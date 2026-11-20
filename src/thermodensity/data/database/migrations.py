@@ -1,0 +1,129 @@
+"""Versioned, forward-only database changes."""
+
+from thermodensity.data.types import INDEX_FIELDS, OMNI_PHYSICAL_FIELDS
+
+OMNI_COLUMNS = {
+    "bx_gse": "bx_gse_nt",
+    "by_gse": "by_gse_nt",
+    "bz_gse": "bz_gse_nt",
+    "bx_gsm": "bx_gsm_nt",
+    "by_gsm": "by_gsm_nt",
+    "bz_gsm": "bz_gsm_nt",
+    "sw_speed": "sw_speed_kms",
+    "vx_gse": "vx_gse_kms",
+    "vy_gse": "vy_gse_kms",
+    "vz_gse": "vz_gse_kms",
+    "proton_density": "proton_density_cm3",
+    "proton_temperature": "proton_temperature_k",
+    "flow_pressure": "flow_pressure_npa",
+    "Dst": "dst_nt",
+    "AE": "ae_nt",
+    "SYM-H": "sym_h_nt",
+    "Kp": "kp",
+    "ap": "ap",
+    "F10.7": "f107_sfu",
+}
+
+MIGRATIONS = (
+    """
+    CREATE SEQUENCE acquisition_order;
+    CREATE TABLE raw_files (
+        source_file_id VARCHAR PRIMARY KEY,
+        sha256 VARCHAR NOT NULL, byte_count UBIGINT NOT NULL,
+        source_url VARCHAR NOT NULL, relative_path VARCHAR NOT NULL,
+        media_type VARCHAR, etag VARCHAR, last_modified VARCHAR,
+        downloaded_at_utc TIMESTAMPTZ NOT NULL
+    );
+    CREATE TABLE download_jobs (
+        job_id UUID PRIMARY KEY,
+        source VARCHAR NOT NULL, product_id VARCHAR NOT NULL,
+        cadence_seconds INTEGER NOT NULL CHECK (cadence_seconds > 0),
+        requested_start_utc TIMESTAMPTZ NOT NULL, requested_end_utc TIMESTAMPTZ NOT NULL,
+        started_at_utc TIMESTAMPTZ NOT NULL, finished_at_utc TIMESTAMPTZ,
+        status VARCHAR NOT NULL CHECK (status IN ('running', 'success', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0, error_message VARCHAR,
+        row_count UBIGINT NOT NULL DEFAULT 0,
+        CHECK (requested_start_utc < requested_end_utc)
+    );
+    CREATE TABLE download_job_files (
+        job_id UUID NOT NULL REFERENCES download_jobs(job_id),
+        source_file_id VARCHAR NOT NULL REFERENCES raw_files(source_file_id),
+        role VARCHAR NOT NULL,
+        PRIMARY KEY (job_id, role)
+    );
+    CREATE TABLE observation_revisions (
+        revision_id BIGINT PRIMARY KEY DEFAULT nextval('acquisition_order'),
+        source VARCHAR NOT NULL, product_id VARCHAR NOT NULL,
+        cadence_seconds INTEGER NOT NULL CHECK (cadence_seconds > 0),
+        time_utc TIMESTAMPTZ NOT NULL, parameter VARCHAR NOT NULL,
+        value DOUBLE, unit VARCHAR NOT NULL, coordinate_system VARCHAR,
+        raw_time VARCHAR, raw_value VARCHAR, raw_unit VARCHAR NOT NULL, conversion VARCHAR NOT NULL,
+        quality_flag VARCHAR NOT NULL,
+        processing_level VARCHAR NOT NULL, priority INTEGER NOT NULL,
+        version_code VARCHAR, source_flag VARCHAR, source_file_id VARCHAR NOT NULL
+            REFERENCES raw_files(source_file_id),
+        job_id UUID NOT NULL REFERENCES download_jobs(job_id),
+        ingested_at_utc TIMESTAMPTZ NOT NULL, last_seen_at_utc TIMESTAMPTZ NOT NULL,
+        CHECK (value IS NULL OR isfinite(value))
+    );
+    CREATE VIEW current_observations AS
+        SELECT * EXCLUDE (priority)
+        FROM observation_revisions
+        QUALIFY row_number() OVER (
+            PARTITION BY source, product_id, cadence_seconds, time_utc, parameter
+            ORDER BY priority DESC,
+                     CASE WHEN source = 'kyoto' THEN try_cast(version_code AS INTEGER) END
+                         DESC NULLS LAST,
+                     revision_id DESC
+        ) = 1;
+    CREATE TABLE coverage_checks (
+        check_id UUID PRIMARY KEY, source VARCHAR NOT NULL, product_id VARCHAR NOT NULL,
+        cadence_seconds INTEGER NOT NULL, parameter VARCHAR NOT NULL,
+        start_utc TIMESTAMPTZ NOT NULL, end_utc TIMESTAMPTZ NOT NULL,
+        checked_at_utc TIMESTAMPTZ NOT NULL, CHECK (start_utc < end_utc)
+    );
+    CREATE TABLE dataset_coverage (
+        check_id UUID NOT NULL REFERENCES coverage_checks(check_id),
+        start_utc TIMESTAMPTZ NOT NULL, end_utc TIMESTAMPTZ NOT NULL,
+        state VARCHAR NOT NULL, last_success_at_utc TIMESTAMPTZ,
+        PRIMARY KEY (check_id, start_utc), CHECK (start_utc < end_utc)
+    );
+    CREATE TABLE model_runs (
+        run_id UUID PRIMARY KEY, model_id VARCHAR NOT NULL, model_version VARCHAR NOT NULL,
+        time_utc TIMESTAMPTZ NOT NULL, altitude_km DOUBLE NOT NULL,
+        grid_resolution_deg DOUBLE NOT NULL, input_hash VARCHAR,
+        output_path VARCHAR, runtime_seconds DOUBLE, status VARCHAR NOT NULL
+    );
+    CREATE TABLE model_run_inputs (
+        run_id UUID NOT NULL REFERENCES model_runs(run_id),
+        parameter VARCHAR NOT NULL, time_utc TIMESTAMPTZ NOT NULL, value DOUBLE,
+        unit VARCHAR NOT NULL, source VARCHAR NOT NULL, product_id VARCHAR NOT NULL,
+        version_code VARCHAR, quality_flag VARCHAR NOT NULL, processing_level VARCHAR NOT NULL,
+        PRIMARY KEY (run_id, parameter, time_utc, source, product_id)
+    );
+    CREATE TABLE app_settings (
+        key VARCHAR PRIMARY KEY, value JSON NOT NULL, updated_at_utc TIMESTAMPTZ NOT NULL
+    );
+    """
+    + "CREATE VIEW omni_observations AS SELECT "
+    + "time_utc, product_id, cadence_seconds, "
+    + ", ".join(
+        f"max(value) FILTER (WHERE parameter = '{name}') AS {column}"
+        for name, column in OMNI_COLUMNS.items()
+    )
+    + """,
+        map(list(parameter), list(quality_flag)) AS quality_by_parameter,
+        map(list(parameter), list(source_file_id)) AS source_file_by_parameter,
+        max(ingested_at_utc) AS ingested_at_utc
+        FROM current_observations WHERE source = 'omni'
+        GROUP BY time_utc, product_id, cadence_seconds;
+    CREATE VIEW space_weather_indices AS
+        SELECT * EXCLUDE (parameter), parameter AS index_name
+        FROM current_observations
+        WHERE parameter IN ("""
+    + ", ".join(f"'{field.name}'" for field in INDEX_FIELDS)
+    + """);
+    """,
+)
+
+assert {field.name for field in OMNI_PHYSICAL_FIELDS} <= OMNI_COLUMNS.keys()

@@ -9,6 +9,13 @@ from thermodensity.core.config import LogLevel
 from thermodensity.core.exceptions import StorageError
 
 
+def _is_download_record(record: logging.LogRecord) -> bool:
+    return record.name.startswith("thermodensity.data.providers.") or record.name in (
+        "thermodensity.data.providers",
+        "thermodensity.data.synchronization",
+    )
+
+
 def configure_logging(log_dir: Path, level: LogLevel) -> None:
     formatter = logging.Formatter(
         "%(asctime)sZ %(levelname)s %(name)s task_id=%(task_id)s %(message)s",
@@ -22,7 +29,7 @@ def configure_logging(log_dir: Path, level: LogLevel) -> None:
         log_dir.mkdir(parents=True, exist_ok=True)
         for filename, threshold, namespace in (
             ("app.log", level, None),
-            ("download.log", level, "thermodensity.data.providers"),
+            ("download.log", level, None),
             ("model.log", level, "thermodensity.models"),
             ("error.log", "ERROR", None),
         ):
@@ -32,6 +39,8 @@ def configure_logging(log_dir: Path, level: LogLevel) -> None:
             handlers.append(handler)
             handler.setLevel(threshold)
             handler.setFormatter(formatter)
+            if filename == "download.log":
+                handler.addFilter(_is_download_record)
             if namespace is not None:
                 handler.addFilter(logging.Filter(namespace))
     except OSError as error:

@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 0，提供 PySide6 桌面入口、可配置的本地运行目录和日志，以及 DuckDB 空 schema 初始化。数据获取、模型和科学计算按 [实施计划](docs/IMPLEMENTATION_PLAN.md) 分阶段验收。
+ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 1，提供本地空间环境数据中心、PySide6 基础窗口及 DuckDB 版本化数据库。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
 
 ## 安装与启动
 
@@ -14,7 +14,7 @@ uv run --locked python scripts/init_database.py
 uv run --locked thermodensity
 ```
 
-也可使用 `uv run --locked python -m thermodensity` 启动。桌面窗口显示版本、数据目录和日志目录。数据库初始化脚本可以重复运行。它在数据库文件内建立 `thermodensity` 空 schema。
+也可使用 `uv run --locked python -m thermodensity` 启动。桌面窗口显示版本、数据目录和日志目录。数据库初始化脚本可以重复运行。它会应用待执行的 schema 迁移，并保留已有的本地数据库内容。
 
 ## 本地数据与日志
 
@@ -22,7 +22,40 @@ uv run --locked thermodensity
 
 - 使用 `THERMODENSITY_DATA_ROOT` 为 GUI 与脚本指定同一个数据根目录。相对路径从命令的工作目录解析。
 - 通过 `THERMODENSITY_LOG_LEVEL` 选择 `DEBUG`、`INFO`、`WARNING` 或 `ERROR`。默认 `INFO`。
-- 数据库文件为 `db/thermodensity.duckdb`。日志位于 `logs/`，包含 `app.log`、`download.log`、`model.log` 和 `error.log`。下载与模型日志会随对应模块接入开始记录事件。
+- 数据库文件为 `db/thermodensity.duckdb`。日志位于 `logs/`，包含 `app.log`、`download.log`、`model.log` 和 `error.log`。下载日志记录任务 ID、窗口、尝试次数和质量统计。
+
+## 空间环境数据
+
+在项目根目录列出产品并检查一个短 UTC 窗口。默认模式为离线，时间窗口为 `[start, end)`。
+
+```bash
+uv run --locked thermodensity-data catalog
+uv run --locked thermodensity-data sync gfz Ap 2024-05-10T00:00:00Z 2024-05-13T00:00:00Z
+uv run --locked thermodensity-data sync gfz Ap 2024-05-10T00:00:00Z 2024-05-13T00:00:00Z --mode online
+uv run --locked thermodensity-data sync kyoto min_asysym 2024-05-10T21:00:00Z 2024-05-10T21:03:00Z --mode manual
+```
+
+- `online` 请求缺失及到期区间，`manual` 强制更新指定窗口。产品有窗口大小上限，较宽区间会拆分。通过 `--parameter` 可指定关注的参数。
+- 默认刷新最近 30 天中超过 24 小时且非最终的数据，最多尝试 3 次，单次超时 25 秒。设置 `THERMODENSITY_SYNC_REFRESH_RECENT_DAYS`、`THERMODENSITY_SYNC_REFRESH_AFTER_HOURS`、`THERMODENSITY_SYNC_MAX_ATTEMPTS`、`THERMODENSITY_SYNC_TIMEOUT_SECONDS` 可调整策略。
+- 退出码 `0` 表示覆盖完整，`1` 表示仍有缺口或下载任务失败，`2` 表示命令、配置或数据库错误。失败时原有数据保持可用，日志可按任务 ID 查询。
+- SET 的 JB2008 太阳指数与 dTc 为待进一步核验的快照接口。数据目录包含的自动同步产品可通过 `catalog` 枚举。字段、时间标签、质量和来源见 [数据字典](docs/DATA_DICTIONARY.md)。
+
+在同一锁定环境的 Python 中运行以下查询。
+
+```python
+from thermodensity.core.config import load_settings
+from thermodensity.data.repositories.observations import ObservationRepository
+from thermodensity.data.types import TimeWindow, parse_utc
+from thermodensity.services.data_service import DataService
+
+window = TimeWindow(parse_utc("2024-05-10T00:00:00Z"), parse_utc("2024-05-13T00:00:00Z"))
+data = DataService(ObservationRepository(load_settings().database_path))
+filters = {"source": "gfz", "parameters": ("Ap",), "cadence_seconds": 86400}
+frame = data.query_dataframe(window, **filters)
+dataset = data.query_xarray(window, **filters)
+```
+
+查询可附加 `product_id` 和 `revisions=True`。Pandas 保留带 UTC 时区的时间列，Xarray 使用 `observation` 维度和 UTC 时间属性。
 
 ## 测试与构建
 
@@ -37,7 +70,7 @@ uv run --locked python -m build
 uv run --locked pre-commit run --all-files
 ```
 
-可执行 `uv run --locked pre-commit install` 安装本地提交钩子。自动化测试仅使用临时本地目录和 Qt offscreen 平台。
+可执行 `uv run --locked pre-commit install` 安装本地提交钩子。自动化测试使用临时本地目录、Qt offscreen、合成 fixture 和 mock HTTP。上述在线命令可用于单独执行真实源小窗口验收。
 
 ## 故障排查
 

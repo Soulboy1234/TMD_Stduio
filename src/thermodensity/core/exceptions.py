@@ -11,3 +11,17 @@ class ConfigurationError(ThermoDensityError):
 
 class StorageError(ThermoDensityError):
     """Local directories, logs or the database could not be initialized."""
+
+
+class ProviderError(ThermoDensityError):
+    """An upstream request or response could not be used."""
+
+
+class DownloadError(ProviderError):
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class DataFormatError(ProviderError):
+    """A response violates the expected source data contract."""

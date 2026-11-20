@@ -1,0 +1,300 @@
+"""Observation revisions, raw provenance, job logging and filtered reads."""
+
+from collections.abc import Sequence
+from datetime import datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import duckdb
+import pandas as pd
+
+from thermodensity.core.exceptions import StorageError
+from thermodensity.data.database.schema import connect, initialize_database, transaction
+from thermodensity.data.ingestion.archive import RawFile
+from thermodensity.data.types import EPOCH, FIELDS, Observation, Product, TimeWindow
+
+_BATCH_COLUMNS = {
+    "time_utc": "TIMESTAMPTZ",
+    "parameter": "VARCHAR",
+    "value": "DOUBLE",
+    "unit": "VARCHAR",
+    "coordinate_system": "VARCHAR",
+    "raw_time": "VARCHAR",
+    "raw_value": "VARCHAR",
+    "raw_unit": "VARCHAR",
+    "conversion": "VARCHAR",
+    "quality_flag": "VARCHAR",
+    "processing_level": "VARCHAR",
+    "priority": "INTEGER",
+    "version_code": "VARCHAR",
+    "source_flag": "VARCHAR",
+}
+_CONTENT_COLUMNS = (
+    "value",
+    "raw_time",
+    "raw_value",
+    "raw_unit",
+    "conversion",
+    "quality_flag",
+    "version_code",
+    "source_flag",
+)
+
+
+def _stage_observations(
+    connection: duckdb.DuckDBPyConnection,
+    product: Product,
+    window: TimeWindow,
+    rows: Sequence[Observation],
+) -> None:
+    by_key: dict[tuple[datetime, str, str], Observation] = {}
+    for row in rows:
+        if (
+            row.parameter not in product.parameters
+            or not window.contains(row.time_utc)
+            or (row.time_utc - EPOCH) % product.step
+        ):
+            raise StorageError("Observation is outside its product, cadence or request window")
+        key = (row.time_utc, row.parameter, row.processing_level)
+        if key in by_key and by_key[key] != row:
+            raise StorageError("Conflicting observations for the same source time and level")
+        by_key[key] = row
+
+    staged = [
+        (
+            row.time_utc,
+            row.parameter,
+            row.value,
+            FIELDS[row.parameter].unit,
+            FIELDS[row.parameter].coordinate_system,
+            row.raw_time,
+            row.raw_value,
+            row.raw_unit,
+            row.conversion,
+            row.quality_flag.value,
+            row.processing_level.value,
+            row.processing_level.priority,
+            row.version_code,
+            row.source_flag,
+        )
+        for row in by_key.values()
+    ]
+    projections = ", ".join(
+        f"unnest(?::{dtype}[]) AS {column}" for column, dtype in _BATCH_COLUMNS.items()
+    )
+    connection.execute(
+        f"CREATE TEMP TABLE incoming AS SELECT {projections}", list(zip(*staged, strict=True))
+    )
+
+
+def _record_revisions(
+    connection: duckdb.DuckDBPyConnection,
+    job_id: UUID,
+    product: Product,
+    source_file_id: str,
+    finished: datetime,
+) -> None:
+    contents_equal = " AND ".join(
+        f"incoming.{column} IS NOT DISTINCT FROM old.{column}" for column in _CONTENT_COLUMNS
+    )
+    connection.execute(
+        f"""
+        CREATE TEMP TABLE classified AS
+        SELECT incoming.*,
+               CASE WHEN {contents_equal} THEN old.revision_id END AS duplicate_id
+        FROM incoming
+        LEFT JOIN observation_revisions old
+          ON old.source = ? AND old.product_id = ? AND old.cadence_seconds = ?
+         AND old.time_utc = incoming.time_utc AND old.parameter = incoming.parameter
+         AND old.processing_level = incoming.processing_level
+        QUALIFY row_number() OVER (
+            PARTITION BY incoming.time_utc, incoming.parameter, incoming.processing_level
+            ORDER BY old.revision_id DESC
+        ) = 1
+        """,
+        [product.source, product.product_id, product.cadence_seconds],
+    )
+    connection.execute(
+        """
+        UPDATE observation_revisions AS revisions
+        SET last_seen_at_utc = greatest(last_seen_at_utc, ?)
+        FROM classified WHERE revisions.revision_id = classified.duplicate_id
+        """,
+        [finished],
+    )
+    columns = ", ".join(_BATCH_COLUMNS)
+    connection.execute(
+        f"""
+        INSERT INTO observation_revisions (
+            source, product_id, cadence_seconds, source_file_id,
+            job_id, ingested_at_utc, last_seen_at_utc, {columns}
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, {columns}
+        FROM classified WHERE duplicate_id IS NULL
+        """,
+        [
+            product.source,
+            product.product_id,
+            product.cadence_seconds,
+            source_file_id,
+            job_id,
+            finished,
+            finished,
+        ],
+    )
+
+
+def _finish_job(
+    connection: duckdb.DuckDBPyConnection,
+    job_id: UUID,
+    finished: datetime,
+    attempts: int,
+    status: str,
+    count: int,
+    message: str | None,
+    files: Sequence[RawFile],
+) -> None:
+    updated = connection.execute(
+        """
+        UPDATE download_jobs
+        SET finished_at_utc = ?, attempts = ?, status = ?, row_count = ?, error_message = ?
+        WHERE job_id = ? AND status = 'running'
+        RETURNING job_id
+        """,
+        [finished, attempts, status, count, message, job_id],
+    ).fetchone()
+    if updated is None:
+        raise StorageError("Download job is absent or no longer running")
+    for raw in files:
+        connection.execute(
+            """
+            INSERT INTO raw_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (source_file_id) DO NOTHING
+            """,
+            [
+                raw.source_file_id,
+                raw.sha256,
+                raw.byte_count,
+                raw.source_url,
+                raw.relative_path,
+                raw.media_type,
+                raw.etag,
+                raw.last_modified,
+                raw.downloaded_at_utc,
+            ],
+        )
+        connection.execute(
+            "INSERT INTO download_job_files VALUES (?, ?, ?)",
+            [job_id, raw.source_file_id, raw.role],
+        )
+
+
+class ObservationRepository:
+    def __init__(self, database_path: Path) -> None:
+        self.database_path = database_path
+        initialize_database(database_path)
+
+    def start_job(self, product: Product, window: TimeWindow, started: datetime) -> UUID:
+        job_id = uuid4()
+        with transaction(self.database_path) as connection:
+            connection.execute(
+                """
+                INSERT INTO download_jobs (
+                    job_id, source, product_id, cadence_seconds, requested_start_utc,
+                    requested_end_utc, started_at_utc, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'running')
+                """,
+                [
+                    job_id,
+                    product.source,
+                    product.product_id,
+                    product.cadence_seconds,
+                    window.start,
+                    window.end,
+                    started,
+                ],
+            )
+        return job_id
+
+    def complete_job(
+        self,
+        job_id: UUID,
+        product: Product,
+        window: TimeWindow,
+        rows: Sequence[Observation],
+        files: Sequence[RawFile],
+        finished: datetime,
+        attempts: int,
+    ) -> None:
+        artifact = next((raw for raw in files if raw.role == "data"), None)
+        if rows and artifact is None:
+            raise StorageError("A data snapshot is required for persisted observations")
+        with transaction(self.database_path) as connection:
+            job_scope = connection.execute(
+                """
+                SELECT source, product_id, cadence_seconds, requested_start_utc, requested_end_utc
+                FROM download_jobs WHERE job_id = ?
+                """,
+                [job_id],
+            ).fetchone()
+            if job_scope != (
+                product.source,
+                product.product_id,
+                product.cadence_seconds,
+                window.start,
+                window.end,
+            ):
+                raise StorageError("Download job does not match the product or requested window")
+            if rows:
+                _stage_observations(connection, product, window, rows)
+            _finish_job(connection, job_id, finished, attempts, "success", len(rows), None, files)
+            if rows and artifact is not None:
+                _record_revisions(connection, job_id, product, artifact.source_file_id, finished)
+
+    def fail_job(
+        self,
+        job_id: UUID,
+        finished: datetime,
+        attempts: int,
+        message: str,
+        files: Sequence[RawFile] = (),
+    ) -> None:
+        with transaction(self.database_path) as connection:
+            _finish_job(connection, job_id, finished, attempts, "failed", 0, message, files)
+
+    def query(
+        self,
+        window: TimeWindow,
+        *,
+        parameters: Sequence[str] | None = None,
+        source: str | None = None,
+        product_id: str | None = None,
+        cadence_seconds: int | None = None,
+        revisions: bool = False,
+    ) -> pd.DataFrame:
+        clauses = ["o.time_utc >= ?", "o.time_utc < ?"]
+        values: list[object] = [window.start, window.end]
+        if parameters is not None:
+            clauses.append("o.parameter IN (SELECT unnest(?::VARCHAR[]))")
+            values.append(list(parameters))
+        for column, value in (
+            ("source", source),
+            ("product_id", product_id),
+            ("cadence_seconds", cadence_seconds),
+        ):
+            if value is not None:
+                clauses.append(f"o.{column} = ?")
+                values.append(value)
+        view = "observation_revisions" if revisions else "current_observations"
+        condition = " AND ".join(clauses)
+        with connect(self.database_path) as connection:
+            return connection.execute(
+                f"""
+                SELECT o.*, r.source_url, r.relative_path AS raw_path, r.sha256
+                FROM {view} o
+                JOIN raw_files r USING (source_file_id)
+                WHERE {condition}
+                ORDER BY time_utc, source, product_id, cadence_seconds, parameter, revision_id
+                """,
+                values,
+            ).fetchdf()

@@ -6,12 +6,16 @@ readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "duckdb>=1.4,<2",
+    "httpx>=0.28,<1",
+    "pandas>=2.2,<3",
     "pydantic-settings>=2.8,<3",
     "PySide6>=6.8,<7",
+    "xarray>=2025.1,<2027",
 ]
 
 [project.scripts]
 thermodensity = "thermodensity.app.main:main"
+thermodensity-data = "thermodensity.app.data_cli:main"
 
 [build-system]
 requires = ["hatchling==1.30.1"]
@@ -22,6 +26,7 @@ dev = [
     "build>=1.2,<2",
     "hatchling==1.30.1",
     "mypy>=1.15,<3",
+    "pandas-stubs>=2.2,<3",
     "pre-commit>=4,<5",
     "pytest>=8.3,<10",
     "pytest-cov>=7,<8",

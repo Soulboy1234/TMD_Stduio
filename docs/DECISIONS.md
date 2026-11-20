@@ -5,3 +5,11 @@
 - 依赖检查由仓库本地 pre-commit 钩子调用锁定环境。GUI 自动化测试使用 Qt offscreen 平台。
 - Ruff 格式化跳过 `AGENTS.md`，以保留规范中的原始代码示例。
 - 仓库初始技术版本使用 `0.1.0.dev0`，正式版本标签须满足 `AGENTS.md` 的发布门槛。
+
+## Phase 1
+
+- 观测按长表保留统一带来源的修订，OMNI 宽表与空间环境指数长表以当前视图对外提供。这样每个变量可独立更新、标记质量和追溯来源。
+- 现有配置路径继续沿用。DuckDB 连接显式选择 schema，避免 `thermodensity.duckdb` 的 catalog 名与 `thermodensity` schema 名冲突。
+- 以 UTC 采样区间起点作为主键，原源时间单列保存。NASA 小时请求用整点边界，数据标签为半小时。Kyoto 小时标签相对整点后移 29 分 30 秒，入口按产品处理。
+- NASA 与 Kyoto 通过 httpx 读取 HAPI 元数据与 CSV，其中 NASA 日 F10.7 单独使用 OMNIWeb 日列表。SET 的整文件端点采用单独快照适配器，增量窗口接口及许可明确后再注册默认同步。
+- 采用 Pandas 2.x 以配合当前 DuckDB DataFrame 输出，避免其在 Pandas 3.1 的弃用警告。以后升级时需要复核 UTC 列、NULL 与 Xarray 互操作。

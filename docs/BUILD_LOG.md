@@ -25,3 +25,41 @@
 ### 待核查与 Phase 1
 
 平台实测覆盖 macOS Apple Silicon。Windows、Linux 和项目许可证仍待确认。Phase 1 从 DuckDB 业务表、迁移与 Repository 开始，随后核对 OMNI 小时产品元数据并落地离线 fixture。其他来源和模型许可见 [待核查事项](OPEN_ISSUES.md)。
+
+## 2026-11-20 · Phase 1 空间环境数据中心
+
+- 在 `6803eeb` 上复查 Phase 0。macOS Apple Silicon、Python 3.11.18，项目所在卷剩余约 1.2 TiB。基线 13 项测试通过，Git 工作区干净。工具、测试和小窗口样本均在项目目录内使用独立数据根。
+- 添加 DuckDB schema v1、受控事务、原始响应 SHA-256 归档、观测修订、下载任务和覆盖区间。NASA OMNI、GFZ 和 Kyoto 产品通过离线 mock 及真实 HTTPS 验收，SET 交付受控快照接口。
+- 同步支持离线、在线补齐和指定产品/区间手动更新。UTC 和采样时间规范化保留原时间；填充值、无效值和字段缺失持续显示为缺口。DataService 支持 Pandas、Xarray 和修订追溯。
+- 联调确认 NASA 小时 HAPI 的参数顺序和整点请求边界，以及 GFZ `Apstatus`。更正后复测，NASA 小时在线同步仅重取当时缺失的一小时。
+- 阶段分支为 `codex/phase-1-data-center`，提交标题为 `feat(data): build Phase 1 space weather data center`。
+
+### 自动化验收
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `uv run --locked pytest -q` | 42 通过、0 失败、0 跳过 |
+| `uv run --locked pytest --cov=thermodensity --cov-report=term-missing` | 42 通过，语句覆盖率 92% |
+| `ruff check .`、`ruff format --check .` | 通过 |
+| `mypy src/thermodensity scripts` | 45 个源文件通过 |
+| `pre-commit run --all-files` | 3 个钩子通过 |
+| `uv lock --check`、隔离构建 sdist 和 wheel | 通过 |
+| 新虚拟环境使用锁定运行时依赖和 wheel | 通过版本查询、产品目录及数据库迁移初始化 |
+
+### 真实 HTTPS 小窗口验收
+
+各在线产品选 3 个原生采样点。大部分窗口位于 2024-05-10 至 2024-05-13 UTC，Kyoto 小时 AE 采用 1986-01-01 00:00–03:00 UTC。所有 13 个产品重开数据库后离线覆盖完整，Pandas 及 Xarray 行数一致。
+
+| 来源 | 产品 | 当前观测数 |
+| --- | --- | --- |
+| NASA | `OMNI2_H0_MRG1HR`、`OMNI_HRO_1MIN`、`OMNI_HRO_5MIN` | 各 45，包含每产品 3 条按共用 X 轴标记的 GSM Bx 派生值 |
+| NASA | `omni2_daily` | 3 |
+| GFZ | `Kp`、`ap`、`Ap`、`Fobs`、`Fadj` | 各 3，共 15。前三者样本为 definitive |
+| Kyoto | `hour_dst`、`hour_ae`、`min_ae`、`min_asysym` | 各 3，共 12。小时 AE 为 definitive，另外三组为 provisional |
+| SET | `SOLFSMY.TXT`、`DTCFILE.TXT` | 各请求首 4096 字节，HTTP 206。解析验证 24 条太阳指数和 3 条 dTc，样本未入同步数据库 |
+
+在线产品合计 165 条变量观测。SET 太阳文件样本首日为 1997-01-01，发行版为 `8_1_0`。全量历史以及模型计算不在本次验收中。
+
+### Phase 2
+
+先定义模型接口、注册表和驱动窗口，并通过 Phase 1 服务显式读取 GFZ Ap 与所选来源的 F10.7，检查 81 天中心窗口和质量。核验 NRLMSIS 2.1 许可及独立参考值后建立回归。JB2008 接入前先补齐 SET 数据许可、缺测、完整覆盖、专用驱动及风暴修正规则的证据。详见 [待核查事项](OPEN_ISSUES.md)。

@@ -1,0 +1,13 @@
+{
+  "HAPI": "3.3.1",
+  "status": {"code": 1200},
+  "startDate": "2024-01-01T00:29:30Z",
+  "stopDate": "2024-01-01T03:29:30Z",
+  "timeStampLocation": "center",
+  "cadence": "PT1H",
+  "parameters": [
+    {"name": "Time", "type": "isotime", "units": "UTC", "fill": null},
+    {"name": "dstValue", "type": "integer", "units": "nT", "fill": "99999"},
+    {"name": "versionCode", "type": "integer", "units": null, "fill": null}
+  ]
+}
