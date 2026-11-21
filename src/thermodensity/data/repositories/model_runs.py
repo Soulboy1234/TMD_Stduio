@@ -83,6 +83,7 @@ class ModelRunRepository:
 
             digest = sha256()
             outputs = {"density": result.density_kg_m3, "temperature": result.temperature_k}
+            outputs["exospheric_temperature"] = result.exospheric_temperature_k
             outputs.update(result.species_number_density)
             for name, output in sorted(outputs.items()):
                 if output is not None:

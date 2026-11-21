@@ -165,6 +165,7 @@ class DensityField:
     density_kg_m3: Output
     temperature_k: Output | None = None
     species_number_density: Mapping[str, Output] = field(default_factory=dict)
+    exospheric_temperature_k: Output | None = None
     driver_metadata: tuple[DriverProvenance, ...] = ()
     provenance_status: ProvenanceStatus = ProvenanceStatus.UNKNOWN
     calculation_metadata: Mapping[str, Any] = field(default_factory=dict)
@@ -186,6 +187,12 @@ class DensityField:
         object.__setattr__(self, "density_kg_m3", output(self.density_kg_m3, "density"))
         if self.temperature_k is not None:
             object.__setattr__(self, "temperature_k", output(self.temperature_k, "temperature"))
+        if self.exospheric_temperature_k is not None:
+            object.__setattr__(
+                self,
+                "exospheric_temperature_k",
+                output(self.exospheric_temperature_k, "exospheric temperature"),
+            )
         species = {
             name: output(values, name, species=True)
             for name, values in self.species_number_density.items()

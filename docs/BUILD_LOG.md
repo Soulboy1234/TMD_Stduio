@@ -79,3 +79,8 @@
 
 - 固定 pymsis 0.13.0，显式调用 NRLMSIS 2.1。实现原生 Automatic、基于 GFZ 的 Database、显式 Manual 及 2.1 SI 输出。离线测试覆盖原生下载、复用缓存、网络异常、禁止异常通量替换、缺测补齐、DuckDB 记录和批量分块。
 - 3 个 NRL Fortran 日 Ap 基准验证通过。自动和数据库的风暴驱动逻辑通过离线样本验证，独立风暴基准留在核查清单。NRL 学术非商业许可已记录。下一任务接入 JB2008 并比对独立参考。
+
+### 任务 4 · JB2008
+
+- 锁定 pyatmos 1.2.7，核对 SET 官方 Fortran、公开数据格式和 SpaceWx 使用条款。Automatic 将成对的已验证报文交给已有归档接口，Database 读取显式保存的 SET 行，Manual 校验 9 个实际驱动。
+- 区分 Orekit 精确驱动回归与 SET 网格受整 sfu 头字段舍入影响的敏感性对照。离线测试验证时滞、跨日 dTc、缓存复用、HTTP 失败保留旧快照及独立数据库数据流。下一任务评估 DTM 变体。

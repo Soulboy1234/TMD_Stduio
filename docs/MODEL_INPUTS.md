@@ -18,3 +18,18 @@ Database 读取 GFZ Fobs 的连续 81 天、GFZ 日 Ap 和 GFZ 3 h ap，日期�
 Manual 加入 `ap_history` 时使用 storm-time 开关 −1。只提供前三项时运行官方 daily-Ap 开关 +1。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，亚秒输入会被显式拒绝。
 
 输出总密度 kg/m³、温度 K，以及 N₂、O₂、O、He、H、Ar、N、异常 O、NO 的数密度 m⁻³。
+
+## JB2008
+
+| 驱动 | 单位 | 时间标签 |
+| --- | --- | --- |
+| `F10.7`、`F10.7_81d`、`S10.7`、`S10.7_81d` | sfu | 请求 UTC 日前 1 日 |
+| `M10.7`、`M10.7_81d` | sfu | 请求 UTC 日前 2 日 |
+| `Y10.7`、`Y10.7_81d` | sfu | 请求 UTC 日前 5 日 |
+| `dTc` | K | 请求时刻。整点使用该小时，其他时刻使用两个相邻整点线性求值并舍入至整数 K |
+
+太阳指数标签为数据发布日 00 UTC。SET 已发布时滞对应日的 81 日中心平均，Provider 不使用替代指标或重新构造 S/M/Y 驱动。SET 的 DTCFILE 是官方 Dst/ap 风暴修正流程的产品。引擎核对真实邻接小时与有效范围，并记录规则和时标。只读入模型实际接收的 dTc。Dst 与 3 h ap 属于上游修正算法的输入，无直接使用时不生成逐次实际值。
+
+Automatic 复用 Phase 1 SET 解析、HTTP 和内容寻址归档。两份文件校验与所需覆盖均通过才替换缓存清单。近期超期和本地覆盖缺失会触发更新，旧的原始快照保留。Database 只读取已显式归档的 SET SOLFSMY.TXT / DTCFILE.TXT。该模式下缺失数据会给出产品及 UTC 时间。Manual 接受已经应用对应时滞和小时取样规则的 9 个值，dTc 标签为请求时刻。
+
+适用高度 90–2500 km，太阳坐标支持 1950–2050。输出为 kg/m³、局地温度 K 和 pyatmos 核心实际返回的温度参数 `TEMP[0]`（exospheric temperature，包含 dTc，先于局地修正）。来源 [SET 模型与文件格式](https://spacewx.com/jb2008/)。

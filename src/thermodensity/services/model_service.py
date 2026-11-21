@@ -21,10 +21,13 @@ from thermodensity.data.repositories.model_runs import ModelRunRepository
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
 from thermodensity.models.drivers.database import DatabaseDriverReader, gfz_sync
+from thermodensity.models.drivers.jb2008 import Jb2008DatabaseProvider
+from thermodensity.models.drivers.jb2008_automatic import Jb2008AutomaticProvider
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.drivers.nrlmsis_automatic import NrlmsisAutomaticProvider
 from thermodensity.models.drivers.nrlmsis_database import NrlmsisDatabaseProvider
 from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.jb2008 import Jb2008
 from thermodensity.models.nrlmsis21 import Nrlmsis21
 from thermodensity.models.registry import ModelRegistry
 from thermodensity.services.data_service import DataService
@@ -68,11 +71,13 @@ class ModelService:
             DataService(observations), partial(gfz_sync, settings, observations)
         )
         return cls(
-            ModelRegistry([Nrlmsis21()]),
+            ModelRegistry([Nrlmsis21(), Jb2008()]),
             DriverResolver(
                 {
                     ("nrlmsis21", DriverMode.AUTOMATIC): NrlmsisAutomaticProvider(),
                     ("nrlmsis21", DriverMode.DATABASE): NrlmsisDatabaseProvider(reader),
+                    ("jb2008", DriverMode.AUTOMATIC): Jb2008AutomaticProvider(settings),
+                    ("jb2008", DriverMode.DATABASE): Jb2008DatabaseProvider(reader),
                 }
             ),
             ModelRunRepository(settings.database_path),
