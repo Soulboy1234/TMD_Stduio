@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 2.0 开发版，提供 NRLMSIS 2.1 和 JB2008 模型计算、本地空间环境数据中心、PySide6 基础窗口和 DuckDB 历史记录。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
+ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 3 开发版，提供 NRLMSIS 2.1 和 JB2008 点计算、全球网格、模型比较、科学导出、PySide6 基础窗口和 DuckDB 历史记录。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
 
 ## 安装与启动
 
@@ -86,6 +86,25 @@ uv run --locked python scripts/smoke_test_models.py --batch 2048
 
 [驱动说明](docs/MODEL_INPUTS.md) · [固定基准](docs/MODEL_VALIDATION.md) · [运行追溯](docs/MODEL_PROVENANCE.md) · [Phase 2 验收](docs/PHASE2_ACCEPTANCE.md)
 
+## 全球网格模拟
+
+已有 GFZ 与 SET 历史驱动时，可直接计算 2025-01-01 12:00 UTC、400 km、2° 的全球场。
+
+```bash
+uv run --locked thermodensity-grid \
+  --data-root data/phase3-acceptance \
+  --time 2025-01-01T12:00:00Z --altitude 400 --resolution 2 \
+  --model nrlmsis21:database --model jb2008:automatic --local-only --progress
+```
+
+- `--model MODEL[:MODE]` 可指定一个或两个模型，省略模式时为 Automatic。 `--local-only` 关闭 Database 自动同步。Automatic 仍按各 Provider 的规则使用本地缓存或下载。
+- 支持 5°、2° 和 1°。网格纬度包含两极，经度从 −180° 开始并排除 +180°。输出单位为 kg/m³，二维数组按纬度、经度排列。
+- 导出目录默认是数据根下的 `exports/grid-<UUID>/`，也可用 `--output` 指定父目录。每个模型有 NetCDF、CSV、Parquet 和 300 dpi PNG。双模型另有共用色标图、三种差异图和 `comparison.nc`。 `summary.json` 包含实际驱动、质量、运行 ID 及文件 SHA-256。
+- 默认显示 log10 密度。用 `--scale linear` 或 `--projection robinson` 调整地图。Cartopy 读取本机 Natural Earth 1:110m 海岸线，可通过 `CARTOPY_DATA_DIR` 指定已有资源。缺失时仍绘制带标签的经纬网并报告原因。
+- Manual 模式使用 `--model nrlmsis21:manual --manual-drivers PATH`。JSON 顶层键是模型 ID，模型下每个驱动使用 `{"values": ..., "unit": ..., "time_tags": ...}`。文件来源和 SHA-256 保存到历史。具体参数见驱动规范。
+
+从空数据目录准备真实驱动、运行逐点核验和检查现有产物的方法见 [Phase 3 验收](docs/PHASE3_ACCEPTANCE.md)。 [驱动规范](docs/MODEL_INPUTS.md)
+
 ## 测试与构建
 
 ```bash
@@ -95,7 +114,7 @@ uv run --locked pytest --cov=thermodensity --cov-report=term-missing
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy src/thermodensity scripts
-uv run --locked python -m build
+uv run --locked python -m build --no-isolation
 uv run --locked pre-commit run --all-files
 ```
 
@@ -105,7 +124,7 @@ uv run --locked pre-commit run --all-files
 
 - 找不到 `uv` 时，按官方安装说明安装并确认命令已加入 PATH。
 - 安装时若选到系统 Python，执行 `uv sync --locked --python 3.11`。可运行环境检查脚本核对架构、版本和已安装的依赖。
-- GUI 在无桌面会话中无法正常显示时，可用 `thermodensity --version` 或运行 GUI 自动化测试验证安装。桌面启动应在可用的图形会话中执行。
+- 无桌面会话可直接使用 `thermodensity-grid`。可用 `thermodensity --version` 或运行 GUI 自动化测试验证安装。桌面启动应在可用的图形会话中执行。
 - 数据目录或数据库初始化失败时，核对数据根目录权限、数据库文件是否能被 DuckDB 打开，以及是否有其他进程占用文件。日志目录可写时，在 `logs/error.log` 查看技术细节。
 
 [架构](docs/ARCHITECTURE.md) · [开发日志](docs/BUILD_LOG.md) · [待核查事项](docs/OPEN_ISSUES.md)

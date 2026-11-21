@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布 · Phase 3（0.1.0.dev3）
+
+- 提供 5°、2°、1° 全球规则网格和可取消的后台分块任务。每个模型固定 UTC 的实际驱动只解析一次。
+- 增加可校验的数值缓存、缓存来源链接及 DuckDB v3 文件哈希记录。
+- 支持同网格比较、共用色标、绝对差、相对差和对数比。新增非 GUI CLI 和 NetCDF、CSV、Parquet、300 dpi PNG、JSON 摘要。
+- 使用 GFZ 与 SET 历史归档完成固定 2° 的 NRLMSIS 2.1 和 JB2008 实际计算及科学文件回读。
+
 ## 未发布 · Phase 2.0（0.1.0.dev2）
 
 - AGENTS.md v1.1 定义 Automatic、Database、Manual 驱动模式及统一运行追溯。

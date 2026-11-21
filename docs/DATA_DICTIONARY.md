@@ -58,3 +58,8 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 ## Phase 2 模型运行
 
 Schema v2 复用 `model_runs` 和 `model_run_inputs`。一次广播请求的完整 UTC、位置、高度和模式存储在 `request` JSON。兼容列 `time_utc` 和 `altitude_km` 指首样点，`grid_resolution_deg` 在点计算中为空。驱动数组和标签分别记录在 `actual_driver_values`、`driver_time_tags`，观测修订、来源 URLs、哈希和质量在 `source_records`。 [运行追溯](MODEL_PROVENANCE.md)
+
+
+## 全球计算记录
+
+DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和 NPZ 文件 SHA-256。 `model_run_artifacts` 保存每次运行的制品路径、格式和文件 SHA-256，比较制品关联两条运行。全球规则网格和实际驱动的精简格式见 [模型运行追溯](MODEL_PROVENANCE.md)。

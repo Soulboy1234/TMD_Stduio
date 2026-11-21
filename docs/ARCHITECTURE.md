@@ -10,12 +10,12 @@
 | 数据源与归档 | `data/providers`、`data/ingestion` | OMNI、GFZ、Kyoto 和 SET 快照接口，HTTPS 客户端和内容寻址原始存档 |
 | 同步 | `data/synchronization.py`、`data/coverage.py` | 校验、缺口规划、刷新、重试、入库后复查 |
 | 持久化 | `data/database`、`data/repositories` | 版本化 DuckDB schema、事务写入、观测修订、覆盖区间及模型运行查询 |
-| 模型与后台 | `models`、`workers` | 模型契约、适配器、注册表和驱动 Provider。后台任务留待 Phase 3 |
-| 科学计算与输出 | `compute`、`visualization`、`export` | 后续实现全球网格、缓存、比较和科学数据导出 |
+| 模型与后台 | `models`、`workers` | 模型契约、适配器、注册表、驱动 Provider 和可取消的后台模拟任务 |
+| 科学计算与输出 | `compute`、`visualization`、`export` | 全球网格、缓存、同网格比较、独立地图和科学文件写入 |
 
 ## 启动与数据流
 
-`thermodensity` 与 `python -m thermodensity` 调用桌面入口。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。GUI 目前仍是 Phase 0 窗口。
+`thermodensity` 与 `python -m thermodensity` 调用桌面入口。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。`thermodensity-grid` 提供无界面模拟和导出。完整桌面页面属于 Phase 4。
 
 1. 调用者提供来源、产品、带时区的时间窗口和可选参数。覆盖 Repository 将请求对齐至产品采样点，按参数从当前观测查出有效、缺失与近期过期区间，并记录检查。
 2. 离线直接返回覆盖。在线将缺口与过期区间合并后按产品窗口上限分块。手动模式请求整个指定区间。Provider 在已选区间内可同时获取同产品的其他字段。
@@ -40,3 +40,14 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 | Manual | 验证显式输入的参数值、单位、时间标签和维度 |
 
 现有模型运行表迁移后记录请求、计算环境和实际驱动。无法核实的元数据如实记录。
+
+
+## Phase 3 全球任务与导出
+
+`GridRequest` 封装标量 UTC、几何高度和规则网格。 `SimulationService` 复用 ModelService 的注册表、请求检查、Resolver 和 Adapter 校验。已验证的标量与向量驱动沿经纬网块广播。 `run_grid` 按 C 顺序采样，调用现有 Adapter 并装配各二维科学变量。温度单位为 K，组分数密度为 m⁻³。Phase 2 的原有点和广播入口同时可用。
+
+`SimulationService.create_task(requests, manual_drivers, progress=callback)` 返回一次性 `SimulationTask`。CLI 可直接执行 `task.run()`，Qt 可在 QThread 中调用同一接口。 `Progress` 包含阶段、任务累计完成量、总量、当前模型和 run_id，回调在工作线程中触发，可转发为 Qt 信号。 `task.snapshot` 可线程安全读取， `result(timeout)` 和 `exception(timeout)` 供任务完成后查询。 `cancel()` 在驱动调用返回、计算块边界、等待缓存锁或提交前生效。当前块和第三方网络调用按本身机制完成。一次多模型任务的运行以 task_id 关联，各模型单独提交。
+
+缓存先验证实际驱动，由计算包版本、Git、计算源码 SHA-256、网格、时空输入、模型选项、来源和质量共同确定。命中须重新核对数值哈希、文件哈希和原始成功记录。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。
+
+`compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](MODEL_PROVENANCE.md)

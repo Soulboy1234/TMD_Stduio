@@ -7,3 +7,15 @@
 `model_run_inputs` 保存每个实际参数的值、单位、标签、计算方法及来源对象。来源字段包括 URL、文件、SHA-256、版本、质量、插值和预测状态。DuckDB 模式保留对应的观测修订 ID。数据根据模式独立解析。
 
 Automatic 来源能力不足和手工未提供证据时标记 `partial`。Database 的 `complete` 表示实际输入和本地修订可追溯，仍可能包含上游未发布的质量或版本。失败且尚未解析驱动时标记 `unknown`。时间标签均为 UTC。
+
+
+## 全球网格与科学文件
+
+DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分辨率、坐标定义和维序。已归一为 UTC 的单一时刻和几何高度沿两轴广播。 `model_run_inputs` 中每种驱动只保存当次实际使用的一份标量或向量及其时间标签，标签数可以与数值个数不同。每个来源的文件 SHA-256、数据修订和质量仍可查询。旧广播行使用原来的逐点请求结构。
+
+- `task_id` 连接同一次多模型请求，每个模型有自己的 `run_id`。状态包括 `success`、`cache_hit`、`cancelled`、`failed`。命中行的 `cached_from_run_id` 指向计算并保存缓存的运行。
+- `input_hash` 覆盖完整请求，包括分块大小。缓存键包括实际驱动与来源、修订、质量、时空/网格和模型选项等计算输入。分块大小只影响执行划分，可跨分块大小命中同一缓存。
+- `result_hash` 是按变量名称排序，对变量名、形状及小端 float64 数组按 C 顺序计算的 SHA-256。时空和来源通过请求另行核对。 `output_sha256` 是 `output_path` 的 NPZ 缓存文件 SHA-256。 `model_run_artifacts` 各行保存实际 NetCDF、CSV、Parquet、PNG 或 JSON 文件路径和文件 SHA-256。
+- 运行元数据包括软件与模型包版本、Git commit、计算源码 SHA-256、关键数值依赖版本、引用和许可状态。网格缓存由内容及其原始成功记录共同确认。损坏文件会重算，旧记录保留当时的校验和。
+- NetCDF schema 1.0 使用 `(time, altitude, latitude, longitude)`。时间编码为自 UTC 1970-01-01 起的整数微秒。密度 `kg m-3`，温度 `K`，组分数密度 `m-3`。实际来源与输入标签以 JSON 写入 `source_metadata` 和 `run_metadata`。Parquet 含完整运行 schema 元数据，CSV 含运行 ID、软件及驱动源摘要。
+- `summary.json` 记录本次各运行及其他制品 SHA-256，摘要自身的文件 SHA-256 可从 DuckDB 查询。差异制品通过两条制品记录关联 A 与 B，两模型各自保留实际驱动。 [Phase 3 验收](PHASE3_ACCEPTANCE.md)

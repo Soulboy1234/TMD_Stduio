@@ -53,3 +53,10 @@ SpaceWx/SET 单独限制官方软件、更新的太阳及地磁数据和商业�
 完整坐标、驱动、参考密度、温度及必要单位换算在 [NRLMSIS 回归用例](../tests/model_regression/test_nrlmsis21.py) 和 [JB2008 回归用例](../tests/model_regression/test_jb2008.py) 中。NRL 研究软件许可及完整上游声明见 [NRL 原始发布件](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/)。
 
 1995-06-15 12:00 UTC 的真实 CelesTrak CSV 子集经 pymsis Automatic 本地文件路径读取，53.5°N、122.3°E、400 km 输出 8.574947935×10⁻¹³ kg/m³ 和 837.174 K。365 日子集的 SHA-256 以 `4338d300c78e` 开头。受当前网络全量响应截断影响，2025 示例的 CelesTrak 在线冷缓存首跑留待复验。
+
+
+## 2° 全球网格
+
+Phase 3 用 2025-01-01 12:00 UTC、400 km 的已归档 GFZ 与 SET 历史驱动验证全球流程。密度在每块须有限、严格为正并通过原 Adapter 的数量级守卫。NRLMSIS 为 10⁻²⁵–10 kg/m³，JB2008 为 10⁻²⁵–10⁻³ kg/m³。上下界是覆盖各自适用高度的工程单位和异常值守卫。越界使该模型运行失败，保留异常和历史，停止发布结果。温度须有限且为正，NRLMSIS 缺测组分保留 NaN。
+
+独立基准包含 250–550 km 热层密度，以及 400 km 的两模型 GFZ/SET 同点验证。验收仅在指定 400 km 场景检查较宽的 10⁻¹⁴–10⁻¹⁰ kg/m³ 范围，用于识别数量级或单位错误。它不参与其他高度的引擎判定。点与分块输出的相对核验容差为 10⁻⁶，保留各独立参考基准原有容差。 [Phase 3 验收](PHASE3_ACCEPTANCE.md)
