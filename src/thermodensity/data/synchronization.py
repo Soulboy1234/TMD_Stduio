@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 
 from thermodensity.core.exceptions import DownloadError, SimulationCancelled, ThermoDensityError
-from thermodensity.core.operation import checkpoint, report_operation
+from thermodensity.core.operation import checkpoint, report_operation, wait_before_retry
 from thermodensity.data.coverage import CoverageReport, CoverageState, merge_windows
 from thermodensity.data.ingestion.archive import RawFile, store_raw
 from thermodensity.data.providers.base import Payload, Provider, download_http
@@ -248,6 +248,17 @@ class DataSynchronizationService:
                 )
                 raise
             except ThermoDensityError as error:
+                try:
+                    checkpoint()
+                except SimulationCancelled as cancelled:
+                    self.repository.fail_job(
+                        job_id,
+                        self._timestamp(),
+                        attempt,
+                        str(cancelled),
+                        (*previous_files, *files),
+                    )
+                    raise
                 if (
                     isinstance(error, DownloadError)
                     and error.retryable
@@ -258,7 +269,15 @@ class DataSynchronizationService:
                     previous_files.extend(
                         replace(raw, role=f"attempt-{attempt}/{raw.role}") for raw in files
                     )
-                    self._sleep(min(60, self.policy.retry_backoff * 2 ** (attempt - 1)))
+                    try:
+                        wait_before_retry(
+                            min(60, self.policy.retry_backoff * 2 ** (attempt - 1)), self._sleep
+                        )
+                    except SimulationCancelled as cancelled:
+                        self.repository.fail_job(
+                            job_id, self._timestamp(), attempt, str(cancelled), previous_files
+                        )
+                        raise
                     continue
                 self.repository.fail_job(
                     job_id, self._timestamp(), attempt, str(error), (*previous_files, *files)

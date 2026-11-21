@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -82,6 +83,9 @@ class MainWindow(QMainWindow):
         top = QHBoxLayout()
         self.root_label = label(str(settings.data_root))
         self.log_label = label(str(settings.log_dir))
+        self.log_label.setWordWrap(False)
+        self.log_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.log_label.setToolTip(str(settings.log_dir))
         self.change_root = QPushButton("切换数据目录…")
         self.change_root.clicked.connect(self._choose_root)
         self.change_root.setEnabled(not self.preferences.root_pinned)
@@ -94,6 +98,8 @@ class MainWindow(QMainWindow):
         main = QHBoxLayout()
         self.navigation = QListWidget()
         self.navigation.setFixedWidth(146)
+        self.navigation.setSpacing(1)
+        self.navigation.setStyleSheet("QListWidget::item { padding: 6px; }")
         self.stack = QStackedWidget()
         main.addWidget(self.navigation)
         main.addWidget(self.stack, 1)
@@ -106,6 +112,11 @@ class MainWindow(QMainWindow):
         scroller.setWidgetResizable(True)
         scroller.setMinimumWidth(300)
         scroller.setWidget(self.inputs)
+        input_side = QWidget()
+        input_layout = QVBoxLayout(input_side)
+        input_layout.setContentsMargins(0, 0, 0, 0)
+        input_layout.addWidget(scroller, 1)
+        input_layout.addWidget(self.inputs.start)
         self.map_options = MapOptions()
         self.map_options.applied.connect(self._apply_map_style)
         self.map = MapPane()
@@ -118,10 +129,10 @@ class MainWindow(QMainWindow):
         result_layout.addWidget(self.map, 1)
         result_layout.addWidget(self.export_button)
         simulation = QSplitter()
-        simulation.addWidget(scroller)
+        simulation.addWidget(input_side)
         simulation.addWidget(result_side)
         simulation.setStretchFactor(1, 1)
-        simulation.setSizes([340, 860])
+        simulation.setSizes([380, 830])
         self.comparison = MapPane(comparison=True)
         self.history = HistoryPage()
         self.history.refresh.connect(self.refresh_history)
@@ -170,7 +181,7 @@ class MainWindow(QMainWindow):
         self.log.setMaximumHeight(98)
         self.log.document().setMaximumBlockCount(750)
         outer.addWidget(self.log)
-        self.statusBar().addPermanentWidget(self.log_label)
+        self.statusBar().addWidget(self.log_label, 1)
         self.setCentralWidget(panel)
         self._open_workspace(settings)
 
@@ -205,6 +216,7 @@ class MainWindow(QMainWindow):
         self.settings = workspace.settings
         self.root_label.setText(str(self.settings.data_root))
         self.log_label.setText(str(self.settings.log_dir))
+        self.log_label.setToolTip(str(self.settings.log_dir))
         if not self.preferences.root_pinned:
             self.preferences.set_data_root(self.settings.data_root)
         self.history.show_runs([])
@@ -258,6 +270,7 @@ class MainWindow(QMainWindow):
         self.log.appendPlainText(title)
         self.progress.setRange(0, 0)
         self.inputs.setEnabled(False)
+        self.inputs.start.setEnabled(False)
         self.models.setEnabled(False)
         self.browse_page.setEnabled(False)
         self.sync_page.setEnabled(False)
@@ -318,6 +331,7 @@ class MainWindow(QMainWindow):
         self.change_root.setEnabled(not self.preferences.root_pinned)
         ready = self.workspace is not None or isinstance(worker.value, DesktopWorkspace)
         self.inputs.setEnabled(ready)
+        self.inputs.start.setEnabled(ready)
         self.models.setEnabled(ready)
         self.browse_page.setEnabled(ready)
         self.sync_page.setEnabled(ready)

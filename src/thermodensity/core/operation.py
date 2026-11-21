@@ -39,3 +39,11 @@ def checkpoint() -> None:
 def report_operation(message: str) -> None:
     if context := _active.get():
         context.report(message)
+
+
+def wait_before_retry(seconds: float, sleep: Callable[[float], None]) -> None:
+    if context := _active.get():
+        context.cancelled.wait(seconds)
+        context.checkpoint()
+    else:
+        sleep(seconds)

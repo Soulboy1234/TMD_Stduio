@@ -52,3 +52,60 @@ raise SystemExit(main([]))
 
     assert result.returncode == 0, result.stderr
     assert "Desktop window opened" in (data_root / "logs" / "app.log").read_text()
+
+
+def test_first_launch_persists_selected_root_and_environment_overrides(tmp_path: Path) -> None:
+    smoke_test = """
+from pathlib import Path
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog
+from thermodensity.app.main import main
+from thermodensity.gui.main_window import MainWindow
+from thermodensity.gui.preferences import DesktopPreferences
+import thermodensity.gui.preferences as preferences_module
+from unittest.mock import patch
+
+app = QApplication([])
+expected = Path("chosen-data").resolve()
+settings = QSettings(str(Path("desktop.ini").resolve()), QSettings.Format.IniFormat)
+preferences = DesktopPreferences(settings)
+assert preferences.data_root is None
+timer = QTimer()
+
+def check():
+    windows = [widget for widget in app.topLevelWidgets() if isinstance(widget, MainWindow)]
+    if not windows or windows[0].worker is not None:
+        return
+    timer.stop()
+    window = windows[0]
+    assert window.workspace is not None
+    assert window.settings.data_root == expected
+    assert preferences.data_root == expected
+    assert window.settings.database_path.is_file()
+    window.close()
+
+timer.timeout.connect(check)
+timer.start(10)
+with patch.object(preferences_module, "DesktopPreferences", return_value=preferences), patch.object(
+    QFileDialog, "getExistingDirectory", return_value=str(expected)
+) as directory:
+    assert main([]) == 0
+    directory.assert_called_once()
+
+import os
+os.environ["THERMODENSITY_DATA_ROOT"] = str(Path("pinned-data").resolve())
+assert preferences.root_pinned
+assert preferences.data_root == expected
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", smoke_test],
+        cwd=tmp_path,
+        env={
+            **{key: value for key, value in os.environ.items() if key != "THERMODENSITY_DATA_ROOT"},
+            "QT_QPA_PLATFORM": "offscreen",
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr

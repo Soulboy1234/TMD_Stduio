@@ -297,8 +297,8 @@ def main() -> None:
     )
     requests: list[str] = []
 
-    def offline(*args: Any, **kwargs: Any) -> None:
-        requests.append(str(args[-1].url))
+    def offline(_client: httpx.Client, request: httpx.Request, **kwargs: Any) -> None:
+        requests.append(str(request.url))
         time.sleep(0.45)
         raise httpx.ConnectError("acceptance network offline")
 

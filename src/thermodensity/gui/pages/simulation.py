@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -29,8 +30,8 @@ from thermodensity.services.manual_drivers import load_manual_drivers
 from thermodensity.services.model_service import ModelService
 
 MODE_NAMES = {
-    DriverMode.AUTOMATIC: "Automatic · 模型提供方",
-    DriverMode.DATABASE: "Database · 项目历史库",
+    DriverMode.AUTOMATIC: "Automatic · 原生或官方",
+    DriverMode.DATABASE: "Database · 本地历史库",
     DriverMode.MANUAL: "Manual · 驱动文件",
 }
 RUNNABLE = {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}
@@ -50,6 +51,8 @@ class SimulationInputs(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.form = QFormLayout(self)
+        self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.time = utc_edit(datetime.now(UTC).replace(microsecond=0))
         self.altitude = QDoubleSpinBox()
         self.altitude.setRange(0, 10000)
@@ -68,22 +71,30 @@ class SimulationInputs(QWidget):
         self.sync = QCheckBox("允许 Database 自动补齐")
         self.sync.setChecked(True)
         self.form.addRow(self.sync)
-        self.form.addRow(
-            label("取消勾选后 Database 仅读本地库。Automatic 仍可按模型提供方策略访问网络。")
-        )
+        sync_hint = label("仅本地只限制 Database。Automatic 仍可使用模型提供方网络。")
+        sync_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.form.addRow(sync_hint)
         self.allow_provisional = QCheckBox("接受临时数据")
         self.allow_provisional.setChecked(True)
         self.allow_unknown = QCheckBox("接受未发布质量或预测状态的来源")
         self.allow_unknown.setChecked(True)
         self.allow_interpolation = QCheckBox("接受标为插值的驱动")
         self.allow_predicted = QCheckBox("接受预报驱动")
+        self.quality_options = QWidget()
+        quality_layout = QVBoxLayout(self.quality_options)
+        quality_layout.setContentsMargins(4, 0, 4, 4)
         for policy in (
             self.allow_provisional,
             self.allow_unknown,
             self.allow_interpolation,
             self.allow_predicted,
         ):
-            self.form.addRow(policy)
+            quality_layout.addWidget(policy)
+        quality = QCheckBox("显示数据质量策略")
+        quality.toggled.connect(self.quality_options.setVisible)
+        self.form.addRow(quality)
+        self.form.addRow(self.quality_options)
+        self.quality_options.hide()
         self.manual_path: Path | None = None
         self.manual_button = QPushButton("导入 Manual JSON…")
         self.manual_button.clicked.connect(self._choose_manual)
@@ -95,12 +106,12 @@ class SimulationInputs(QWidget):
         self.start = QPushButton("开始计算")
         self.start.setObjectName("startSimulation")
         self.start.clicked.connect(self.start_requested)
-        self.form.addRow(self.start)
         self.set_link = QPushButton("准备 JB2008 的 SET 历史数据")
         self.set_link.clicked.connect(self.prepare_set_requested)
         self.form.addRow(self.set_link)
         self.entries: dict[str, ModelInput] = {}
         self.metadata: dict[str, ModelMetadata] = {}
+        self._mode_visibility()
 
     def reset_models(self, metadata: tuple[ModelMetadata, ...], disabled: set[str]) -> None:
         prior = {
@@ -123,10 +134,14 @@ class SimulationInputs(QWidget):
                 continue
             box = QWidget()
             layout = QFormLayout(box)
+            layout.setContentsMargins(4, 6, 4, 6)
+            layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
             prior_selection, prior_mode, prior_options = prior.get(
                 model.model_id, (not self.entries, None, {})
             )
-            selected = QCheckBox(f"{model.model_name}  {model.model_version}")
+            selected = QCheckBox(model.model_name)
+            selected.setToolTip(f"版本 {model.model_version}")
+            selected.toggled.connect(self._mode_visibility)
             selected.setObjectName(f"model-{model.model_id}")
             selected.setChecked(prior_selection)
             bounds = model.valid_altitude_range
@@ -141,18 +156,28 @@ class SimulationInputs(QWidget):
             if (index := mode.findData(prior_mode)) >= 0:
                 mode.setCurrentIndex(index)
             layout.addRow("驱动", mode)
+            mode.currentIndexChanged.connect(self._mode_visibility)
             options = {}
             for name, choices in model.model_options.items():
                 combo = QComboBox()
                 combo.addItem("模型默认", "")
                 combo.addItems(choices)
                 combo.setCurrentText(prior_options.get(name, "模型默认"))
-                layout.addRow(name, combo)
+                layout.addRow("地磁活动" if name == "geomagnetic_activity" else name, combo)
                 options[name] = combo
             self.model_layout.addWidget(box)
             self.entries[model.model_id] = ModelInput(selected, mode, options)
         if not self.entries:
             self.model_layout.addWidget(label("在模型管理中启用一个可运行模型"))
+        self._mode_visibility()
+
+    def _mode_visibility(self) -> None:
+        manual = any(
+            row.selected.isChecked() and row.mode.currentData() == DriverMode.MANUAL
+            for row in self.entries.values()
+        )
+        for widget in (self.manual_button, self.manual_label, self.preview):
+            widget.setVisible(manual)
 
     def _choose_manual(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择模型驱动 JSON", "", "JSON (*.json)")

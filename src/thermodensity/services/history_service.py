@@ -20,9 +20,21 @@ from thermodensity.core.schemas import (
     utc_array,
 )
 from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.data.types import parse_utc
 from thermodensity.models.base import ResolvedDrivers
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.services.manual_drivers import load_manual_drivers
+
+
+def _source_record(source: dict[str, Any]) -> SourceRecord:
+    return SourceRecord(
+        **{
+            **source,
+            "quality_flags": tuple(source["quality_flags"]),
+            "source_time_tags": tuple(parse_utc(tag) for tag in source["source_time_tags"]),
+            "observation_revision_ids": tuple(source["observation_revision_ids"]),
+        }
+    )
 
 
 def request_from_run(run: dict[str, Any]) -> GridRequest:
@@ -77,7 +89,7 @@ class HistoryService:
                 item["parameter"],
                 item["unit"],
                 utc_array(item["driver_time_tags"]),
-                tuple(SourceRecord(**source) for source in item["source_records"]),
+                tuple(_source_record(source) for source in item["source_records"]),
                 item["method"],
             )
             for item in run["inputs"]

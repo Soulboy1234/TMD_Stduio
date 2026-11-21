@@ -15,7 +15,7 @@ import httpx
 
 from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DataFormatError, DownloadError, DriverError
-from thermodensity.core.operation import checkpoint, report_operation
+from thermodensity.core.operation import checkpoint, report_operation, wait_before_retry
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
 from thermodensity.data.ingestion.archive import store_raw
 from thermodensity.data.providers.base import Payload, download_http
@@ -104,7 +104,7 @@ class Jb2008AutomaticProvider:
                 )
                 snapshots.append(Snapshot(raw.relative_path, raw.sha256, raw.source_url))
                 if product != self.source.products[-1]:
-                    sleep(self.settings.sync_min_request_interval_seconds)
+                    wait_before_retry(self.settings.sync_min_request_interval_seconds, sleep)
         checkpoint()
         resolved = self._read(tuple(snapshots), wanted)
         checkpoint()
@@ -131,7 +131,9 @@ class Jb2008AutomaticProvider:
             except DownloadError as error:
                 if not error.retryable or attempt + 1 == self.settings.sync_max_attempts:
                     raise
-                sleep(min(60, self.settings.sync_retry_backoff_seconds * 2**attempt))
+                wait_before_retry(
+                    min(60, self.settings.sync_retry_backoff_seconds * 2**attempt), sleep
+                )
         raise AssertionError("At least one SET download attempt is configured")
 
     @staticmethod

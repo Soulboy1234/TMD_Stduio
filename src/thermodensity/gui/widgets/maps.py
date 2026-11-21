@@ -263,7 +263,11 @@ class MapPane(QWidget):
         )
         lines = []
         if self.comparison:
-            lines.append(f"A = {self._shown[0].model_id}，B = {self._shown[1].model_id}")
+            name_a, name_b = (
+                field.calculation_metadata.get("model_name", field.model_id)
+                for field in self._shown
+            )
+            lines.append(f"A = {name_a}，B = {name_b}")
             if difference is not None:
                 lines.append(
                     f"{difference.formula} · {difference.unit} · 屏蔽 {difference.masked_count} 点"
