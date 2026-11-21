@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from hashlib import sha256
 from typing import Any
+from uuid import UUID
 
 import numpy as np
 
@@ -14,6 +15,8 @@ def encode_json(value: Any) -> str:
     def convert(item: Any) -> str:
         if isinstance(item, datetime):
             return item.isoformat()
+        if isinstance(item, UUID):
+            return str(item)
         raise TypeError(f"Cannot serialize {type(item).__name__}")
 
     return json.dumps(value, default=convert, sort_keys=True, allow_nan=False)

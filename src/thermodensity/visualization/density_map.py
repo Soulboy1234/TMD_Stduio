@@ -1,0 +1,169 @@
+"""Global figures using offline Cartopy resources and a 300 dpi Agg writer."""
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+
+import cartopy
+import cartopy.crs as ccrs
+import numpy as np
+from cartopy.io import shapereader
+from matplotlib.axes import Axes
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.colors import Normalize
+from matplotlib.figure import Figure
+
+from thermodensity.compute.comparison import Difference
+from thermodensity.core.grid import GridRequest
+from thermodensity.core.result import encode_json
+from thermodensity.core.schemas import DensityField, FloatArray
+
+Scale = Literal["log10", "linear"]
+Projection = Literal["plate_carree", "robinson"]
+COASTLINE_WARNING = "Natural Earth 1:110m coastline unavailable. Graticule shown offline."
+_plot_lock = Lock()
+
+
+def _coastline() -> tuple[object, ...]:
+    relative = Path("shapefiles/natural_earth/physical/ne_110m_coastline.shp")
+    for option in ("pre_existing_data_dir", "data_dir", "repo_data_dir"):
+        path = Path(cartopy.config[option]) / relative
+        if not all(path.with_suffix(suffix).is_file() for suffix in (".shp", ".shx", ".dbf")):
+            continue
+        reader = shapereader.Reader(path)
+        try:
+            return tuple(reader.geometries())
+        finally:
+            reader.close()
+    return ()
+
+
+def _edges(axis: FloatArray, first: float, last: float) -> FloatArray:
+    return np.concatenate(([first], (axis[:-1] + axis[1:]) / 2, [last]))
+
+
+def draw_map(
+    request: GridRequest,
+    fields: Sequence[DensityField],
+    *,
+    scale: Scale = "log10",
+    projection: Projection = "plate_carree",
+    difference: Difference | None = None,
+) -> tuple[Figure, tuple[str, ...]]:
+    """Build a standalone figure for Agg or a later Qt canvas."""
+    if len(fields) not in (1, 2) or (difference is not None and len(fields) != 2):
+        raise ValueError("A map requires one or two density fields or a two-model difference")
+    if projection not in ("plate_carree", "robinson") or scale not in ("log10", "linear"):
+        raise ValueError("Unsupported map projection or density scale")
+    plates = ccrs.PlateCarree()
+    map_crs = plates if projection == "plate_carree" else ccrs.Robinson()
+    coastlines = _coastline()
+    warnings = () if coastlines else (COASTLINE_WARNING,)
+    names = [field.calculation_metadata.get("model_name", field.model_id) for field in fields]
+    timestamp = request.time_utc.isoformat().replace("+00:00", "Z")
+
+    if difference is not None:
+        values = [difference.values]
+        titles = [f"{names[0]} (A) · {names[1]} (B)"]
+        label = f"{difference.formula} [{difference.unit}]"
+        finite = difference.values[np.isfinite(difference.values)]
+        limit = float(np.max(np.abs(finite))) if finite.size else 0
+        limit = limit or 1.0
+        color, norm = "RdBu_r", Normalize(-limit, limit)
+    else:
+        values = [np.asarray(field.density_kg_m3) for field in fields]
+        titles = names
+        label = "Mass density [kg m⁻³]"
+        if scale == "log10":
+            values = [np.log10(data) for data in values]
+            label = "log₁₀(ρ / kg m⁻³)"
+        lower, upper = (
+            min(float(data.min()) for data in values),
+            max(float(data.max()) for data in values),
+        )
+        if lower == upper:
+            padding = abs(lower) * 0.01 or 0.01
+            lower, upper = lower - padding, upper + padding
+        color, norm = "viridis", Normalize(lower, upper)
+
+    figure = Figure(figsize=(7.6 * len(values), 4.9), layout="constrained")
+    figure.suptitle(f"{timestamp}   |   {request.altitude_km:g} km geometric altitude", fontsize=12)
+    axes: list[Axes] = []
+    longitudes = _edges(np.append(request.grid.longitude, 180), -180, 180)
+    latitudes = _edges(request.grid.latitude, -90, 90)
+    mesh = None
+    for index, (data, title) in enumerate(zip(values, titles, strict=True), start=1):
+        axis = figure.add_subplot(1, len(values), index, projection=map_crs)
+        axes.append(axis)
+        axis.set_title(title)
+        axis.set_global()
+        # The first meridian's half-cells meet at the antimeridian.
+        wrapped = np.concatenate((data, data[:, :1]), axis=1)
+        mesh = axis.pcolormesh(
+            longitudes,
+            latitudes,
+            wrapped,
+            transform=plates,
+            cmap=color,
+            norm=norm,
+            shading="flat",
+        )
+        if coastlines:
+            axis.add_geometries(
+                coastlines, plates, facecolor="none", edgecolor="0.2", linewidth=0.5
+            )
+        grid = axis.gridlines(
+            crs=plates,
+            draw_labels=True,
+            xlocs=np.arange(-120, 180, 60),
+            ylocs=np.arange(-60, 90, 30),
+            linewidth=0.45,
+            color="0.25",
+            alpha=0.55,
+            linestyle=":",
+            x_inline=False,
+            y_inline=False,
+        )
+        grid.top_labels = False
+        grid.right_labels = False
+        grid.xlabel_style = {"size": 8}
+        grid.ylabel_style = {"size": 8}
+    assert mesh is not None
+    bar = figure.colorbar(mesh, ax=axes, orientation="horizontal", shrink=0.78, pad=0.10)
+    bar.set_label(label)
+    annotations = [*warnings]
+    if difference is not None:
+        annotations.append(f"Masked points: {difference.masked_count:,}")
+    if annotations:
+        figure.supxlabel("  •  ".join(annotations), fontsize=8)
+    return figure, warnings
+
+
+def write_png(
+    path: Path,
+    request: GridRequest,
+    fields: Sequence[DensityField],
+    metadata: Mapping[str, object],
+    *,
+    scale: Scale = "log10",
+    projection: Projection = "plate_carree",
+    difference: Difference | None = None,
+) -> tuple[str, ...]:
+    with _plot_lock:
+        figure, warnings = draw_map(
+            request,
+            fields,
+            scale=scale,
+            projection=projection,
+            difference=difference,
+        )
+        FigureCanvasAgg(figure)
+        figure.savefig(
+            path,
+            format="png",
+            dpi=300,
+            metadata={"Title": "ThermoDensity Studio", "Description": encode_json(dict(metadata))},
+        )
+        figure.clear()
+        return warnings

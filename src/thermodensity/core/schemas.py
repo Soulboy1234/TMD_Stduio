@@ -12,6 +12,8 @@ from numpy.typing import ArrayLike, NDArray
 
 from thermodensity.data.types import as_utc, parse_utc
 
+DENSITY_UNIT = "kg m-3"
+
 TimeArray: TypeAlias = NDArray[np.object_]
 FloatArray: TypeAlias = NDArray[np.float64]
 Output: TypeAlias = float | FloatArray
@@ -201,6 +203,10 @@ class DensityField:
             for name, values in self.species_number_density.items()
         }
         object.__setattr__(self, "species_number_density", MappingProxyType(species))
+
+    @property
+    def density_unit(self) -> str:
+        return DENSITY_UNIT
 
     @property
     def time_utc(self) -> TimeArray:

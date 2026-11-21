@@ -11,7 +11,6 @@ import numpy as np
 from thermodensity.core.schemas import DriverMode, FloatArray, QualityPolicy, SimulationRequest
 
 COORDINATE_SYSTEM = "WGS84 geodetic latitude/longitude, geometric altitude"
-DENSITY_UNIT = "kg m-3"
 
 
 @dataclass(frozen=True)
