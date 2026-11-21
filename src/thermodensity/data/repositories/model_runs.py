@@ -1,6 +1,7 @@
 """Persist complete or failed invocations in the existing model history tables."""
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -23,6 +24,8 @@ class GridRunRecord:
     cached_from_run_id: str | None = None
     output_path: Path | None = None
     output_sha256: str | None = None
+    rerun_of: str | None = None
+    manual_source: Mapping[str, str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,8 @@ class ModelRunRepository:
         if grid_run:
             del parameters["latitude_deg"], parameters["longitude_deg"]
             parameters["grid"] = grid_run.grid.description()
+            if grid_run.manual_source:
+                parameters["manual_source"] = dict(grid_run.manual_source)
         input_rows: list[list[Any]] = []
         input_signature = []
         if drivers is not None:
@@ -96,6 +101,39 @@ class ModelRunRepository:
                     ]
                 )
                 input_signature.append([trace.parameter, trace.unit, actual, time_tags])
+        if grid_run:
+            if grid_run.rerun_of:
+                parameters["rerun_of"] = grid_run.rerun_of
+                original = self.get(grid_run.rerun_of)
+                previous = (
+                    [
+                        (
+                            item["parameter"],
+                            item["unit"],
+                            item["actual_driver_values"],
+                            item["driver_time_tags"],
+                            item["source_records"],
+                            item["method"],
+                        )
+                        for item in original["inputs"]
+                    ]
+                    if original
+                    else []
+                )
+                current = [
+                    (
+                        row[1],
+                        row[4],
+                        json.loads(row[10]),
+                        json.loads(row[11]),
+                        json.loads(row[12]),
+                        row[13],
+                    )
+                    for row in input_rows
+                ]
+                parameters["driver_revision_changed"] = (
+                    current != previous if previous and drivers else None
+                )
         input_hash = sha256(
             encode_json(
                 [
@@ -185,6 +223,23 @@ class ModelRunRepository:
                 [run_id],
             ).fetchone()
         return (str(row[0]), str(row[1]), str(row[2])) if row else None
+
+    def list_runs(
+        self, *, model: str | None = None, task: str | None = None, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        with connect(self.database_path) as connection:
+            query = connection.execute(
+                """
+                SELECT run_id, task_id, model_id, model_name, time_utc, altitude_km, driver_mode,
+                       status, started_at_utc, error_message, grid_resolution_deg
+                FROM model_runs
+                WHERE (? IS NULL OR model_id = ?) AND (? IS NULL OR task_id = ?::UUID)
+                ORDER BY started_at_utc DESC, run_id DESC LIMIT ?
+                """,
+                [model, model, task, task, limit],
+            )
+            fields = [column[0] for column in query.description]
+            return [dict(zip(fields, row, strict=True)) for row in query.fetchall()]
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         with connect(self.database_path) as connection:

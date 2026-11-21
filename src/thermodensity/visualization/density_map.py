@@ -15,12 +15,13 @@ from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
 
 from thermodensity.compute.comparison import Difference
-from thermodensity.core.grid import GridRequest
+from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.result import encode_json
 from thermodensity.core.schemas import DensityField, FloatArray
 
 Scale = Literal["log10", "linear"]
 Projection = Literal["plate_carree", "robinson"]
+ColorLimits = tuple[float, float]
 COASTLINE_WARNING = "Natural Earth 1:110m coastline unavailable. Graticule shown offline."
 _plot_lock = Lock()
 
@@ -43,6 +44,22 @@ def _edges(axis: FloatArray, first: float, last: float) -> FloatArray:
     return np.concatenate(([first], (axis[:-1] + axis[1:]) / 2, [last]))
 
 
+def nearest_grid_point(
+    grid: GlobalGrid, latitude: float, longitude: float
+) -> tuple[int, int] | None:
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return None
+    longitude_distance = np.abs((grid.longitude - longitude + 180) % 360 - 180)
+    return int(np.argmin(np.abs(grid.latitude - latitude))), int(np.argmin(longitude_distance))
+
+
+def validate_color_limits(limits: ColorLimits) -> ColorLimits:
+    lower, upper = limits
+    if not (np.isfinite(lower) and np.isfinite(upper) and lower < upper):
+        raise ValueError("色标上下限必须为有限数值，且下限小于上限")
+    return limits
+
+
 def draw_map(
     request: GridRequest,
     fields: Sequence[DensityField],
@@ -50,6 +67,7 @@ def draw_map(
     scale: Scale = "log10",
     projection: Projection = "plate_carree",
     difference: Difference | None = None,
+    color_limits: ColorLimits | None = None,
 ) -> tuple[Figure, tuple[str, ...]]:
     """Build a standalone figure for Agg or a later Qt canvas."""
     if len(fields) not in (1, 2) or (difference is not None and len(fields) != 2):
@@ -85,6 +103,8 @@ def draw_map(
         if lower == upper:
             padding = abs(lower) * 0.01 or 0.01
             lower, upper = lower - padding, upper + padding
+        if color_limits is not None:
+            lower, upper = validate_color_limits(color_limits)
         color, norm = "viridis", Normalize(lower, upper)
 
     figure = Figure(figsize=(7.6 * len(values), 4.9), layout="constrained")
@@ -149,6 +169,7 @@ def write_png(
     scale: Scale = "log10",
     projection: Projection = "plate_carree",
     difference: Difference | None = None,
+    color_limits: ColorLimits | None = None,
 ) -> tuple[str, ...]:
     with _plot_lock:
         figure, warnings = draw_map(
@@ -157,6 +178,7 @@ def write_png(
             scale=scale,
             projection=projection,
             difference=difference,
+            color_limits=color_limits,
         )
         FigureCanvasAgg(figure)
         figure.savefig(

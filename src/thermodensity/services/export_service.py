@@ -20,7 +20,7 @@ from thermodensity.core.schemas import DensityField
 from thermodensity.data.repositories.model_runs import ModelRunRepository, RunArtifact
 from thermodensity.export.netcdf import FILE_SCHEMA_VERSION, write_comparison_netcdf, write_netcdf
 from thermodensity.export.tables import write_table
-from thermodensity.visualization.density_map import Projection, Scale, write_png
+from thermodensity.visualization.density_map import ColorLimits, Projection, Scale, write_png
 
 
 def _stats(field: DensityField) -> dict[str, float]:
@@ -95,6 +95,7 @@ class GridExportService:
         *,
         scale: Scale = "log10",
         projection: Projection = "plate_carree",
+        color_limits: ColorLimits | None = None,
     ) -> Path:
         if len(fields) not in (1, 2) or len({field.model_id for field in fields}) != len(fields):
             raise ValueError("Export requires one or two distinct grid models")
@@ -111,6 +112,7 @@ class GridExportService:
             "comparisons": [],
             "scale": scale,
             "projection": projection,
+            "color_limits": color_limits,
         }
         artifacts: dict[str, list[RunArtifact]] = {str(field.run_id): [] for field in fields}
         files: list[dict[str, Any]] = []
@@ -139,7 +141,15 @@ class GridExportService:
                 write_netcdf(nc, request, field, metadata)
                 write_table(csv, parquet, request, field, metadata)
                 warnings.update(
-                    write_png(png, request, [field], metadata, scale=scale, projection=projection)
+                    write_png(
+                        png,
+                        request,
+                        [field],
+                        metadata,
+                        scale=scale,
+                        projection=projection,
+                        color_limits=color_limits,
+                    )
                 )
                 for path, format_name in (
                     (nc, "netcdf"),
@@ -168,6 +178,7 @@ class GridExportService:
                         comparison_meta,
                         scale=scale,
                         projection=projection,
+                        color_limits=color_limits,
                     )
                 )
                 register(paired, "png", fields)

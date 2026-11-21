@@ -1,0 +1,254 @@
+"""Offscreen desktop workflow using a deliberately slow synthetic adapter."""
+
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+from matplotlib.backend_bases import MouseEvent
+from PySide6.QtCore import QCoreApplication, QDateTime, QEvent, QSettings, Qt, QTimer
+from PySide6.QtWidgets import QApplication
+
+from thermodensity.core.config import AppSettings
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverMode,
+)
+from thermodensity.gui.main_window import MainWindow
+from thermodensity.gui.preferences import DesktopPreferences
+from thermodensity.models.base import DriverRequirement, ModelMetadata, ValidationReport
+from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.registry import ModelRegistry
+from thermodensity.services.desktop_workspace import DesktopWorkspace
+
+TIME = "2025-01-01T12:00:00Z"
+
+
+class ExampleAdapter:
+    def __init__(self, name):
+        self.calls = 0
+        self.fail = False
+        self.metadata = ModelMetadata(
+            name,
+            name,
+            "1",
+            None,
+            "synthetic fixture",
+            "synthetic fixture",
+            (90, 700),
+            (DriverRequirement("flux", "sfu", "fixture", lambda stamp: (stamp,), 1, 500),),
+            frozenset(DriverMode),
+        )
+
+    def get_metadata(self):
+        return self.metadata
+
+    def calculate(self, request, drivers):
+        self.calls += 1
+        time.sleep(0.08)
+        if self.fail:
+            raise ValueError("simulated kernel error")
+        return DensityField(
+            request,
+            "1",
+            1.0e-12
+            + request.latitude_deg * 1.0e-15
+            + request.longitude_deg * 1.0e-16
+            + drivers.values["flux"] * 1.0e-16,
+        )
+
+    def validate_inputs(self, request, drivers):
+        return ValidationReport()
+
+
+class RecordedProvider:
+    def __init__(self, flux, modes):
+        self.flux = flux
+        self.modes = modes
+
+    def resolve(self, request, metadata):
+        from dataclasses import replace
+
+        self.modes.append(request.driver_mode)
+        resolved = DriverResolver({}).resolve(
+            metadata, replace_mode(request), {"flux": ManualValue(self.flux, "sfu", TIME)}
+        )
+        return replace(resolved, mode=request.driver_mode, provider_id=str(request.driver_mode))
+
+
+def replace_mode(request):
+    from thermodensity.core.schemas import SimulationRequest
+
+    return SimulationRequest(
+        model=request.model,
+        time=request.time_utc,
+        altitude_km=request.altitude_km,
+        latitude=request.latitude_deg,
+        longitude=request.longitude_deg,
+        driver_mode="manual",
+    )
+
+
+def pump_until(app, test, timeout=15):
+    expires = time.monotonic() + timeout
+    while not test():
+        app.processEvents()
+        time.sleep(0.003)
+        if time.monotonic() >= expires:
+            pytest.fail("Qt operation did not complete")
+    app.processEvents()
+
+
+@pytest.fixture
+def desktop(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    left, right = ExampleAdapter("first"), ExampleAdapter("second")
+    modes = []
+    initializer = DesktopWorkspace.open
+
+    def open_workspace(settings):
+        workspace = initializer(settings)
+        workspace.simulation.models.registry = ModelRegistry([left, right])
+        workspace.simulation.models.resolver = DriverResolver(
+            {
+                ("first", DriverMode.DATABASE): RecordedProvider(10, modes),
+                ("second", DriverMode.AUTOMATIC): RecordedProvider(20, modes),
+            }
+        )
+        return workspace
+
+    monkeypatch.setattr(DesktopWorkspace, "open", open_workspace)
+    settings = AppSettings(data_root=tmp_path / "data")
+    preferences = DesktopPreferences(
+        QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    )
+    windows = []
+
+    def create_window():
+        window = MainWindow(settings, preferences)
+        windows.append(window)
+        window.show()
+        pump_until(app, lambda: window.worker is None)
+        window.inputs.time.setDateTime(QDateTime.fromString(TIME, Qt.DateFormat.ISODate))
+        window.inputs.resolution.setCurrentIndex(0)
+        return window
+
+    yield app, create_window, left, right, modes
+    for window in windows:
+        window.close()
+        pump_until(app, lambda window=window: window.worker is None)
+        window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_mixed_modes_map_export_history_and_cache(desktop, tmp_path):
+    app, create_window, left, right, modes = desktop
+    window = create_window()
+    entries = window.inputs.entries
+    entries["first"].mode.setCurrentIndex(entries["first"].mode.findData("database"))
+    entries["second"].selected.setChecked(True)
+    window.inputs.sync.setChecked(False)
+    timer_ticks = []
+    timer = QTimer()
+    timer.timeout.connect(lambda: timer_ticks.append(1) if left.calls else None)
+    timer.start(10)
+    window.inputs.start.click()
+    pump_until(app, lambda: window.worker is None)
+    timer.stop()
+    assert timer_ticks
+    assert modes == [DriverMode.DATABASE, DriverMode.AUTOMATIC]
+    results = window.results
+    assert [field.request.shape for field in results.fields] == [(37, 72)] * 2
+    assert results.records[0]["request"]["synchronize"] is False
+
+    window.map_options.projection.setCurrentIndex(1)
+    window.map_options.applied.emit()
+    window.map.canvas.draw()
+    axis = window.map.canvas.figure.axes[0]
+    import cartopy.crs as ccrs
+
+    xy = axis.projection.transform_point(60, -15, ccrs.PlateCarree())
+    x, y = axis.transData.transform(xy)
+    canvas = window.map.canvas
+    event = MouseEvent("button_press_event", canvas, x, y, button=1)
+    canvas.callbacks.process("button_press_event", event)
+    assert "行 15，列 48" in window.map.point.text()
+    expected = np.asarray(results.fields[0].density_kg_m3)[15, 48]
+    assert window.map.point_table.item(0, 1).text() == f"{expected:.12e}"
+    points = window.map.point.text()
+    canvas.callbacks.process("button_press_event", MouseEvent("button_press_event", canvas, 0, 0))
+    assert window.map.point.text() == points
+    window.navigation.setCurrentRow(1)
+    for index in range(4):
+        window.comparison.mode.setCurrentIndex(index)
+        assert window.comparison.canvas.figure.axes
+
+    count = left.calls + right.calls
+    window.export_results(tmp_path / "exports")
+    pump_until(app, lambda: window.worker is None)
+    summary = next((tmp_path / "exports").glob("*/summary.json"))
+    assert len(json.loads(summary.read_text())["files"]) == 13
+    assert left.calls + right.calls == count
+    ids = tuple(field.run_id for field in results.fields)
+    window.close()
+
+    reopened = create_window()
+    reopened.navigation.setCurrentRow(3)
+    pump_until(app, lambda: reopened.worker is None)
+    reopened.history.table.selectAll()
+    reopened.history.reopen.emit()
+    pump_until(app, lambda: reopened.worker is None)
+    assert tuple(field.run_id for field in reopened.results.fields) == ids
+    reopened.navigation.setCurrentRow(3)
+    pump_until(app, lambda: reopened.worker is None)
+    reopened.history.table.selectAll()
+    reopened.history.rerun.emit()
+    pump_until(app, lambda: reopened.worker is None)
+    assert [row["status"] for row in reopened.results.records] == ["cache_hit", "cache_hit"]
+    assert [row["request"]["rerun_of"] for row in reopened.results.records] == list(ids)
+    assert left.calls + right.calls == count
+
+
+def test_manual_validation_partial_failure_and_cancellation(desktop, tmp_path: Path):
+    app, create_window, left, right, _modes = desktop
+    window = create_window()
+    entries = window.inputs.entries
+    entries["first"].mode.setCurrentIndex(entries["first"].mode.findData("manual"))
+    window.inputs.altitude.setValue(80)
+    window.inputs.start.click()
+    assert "允许范围" in window.status.text()
+    window.inputs.altitude.setValue(400)
+    path = tmp_path / "drives.json"
+    window.inputs.manual_path = path
+    path.write_text(json.dumps({"first": {"flux": {"values": 10, "unit": "K", "time_tags": TIME}}}))
+    window.inputs.preview.click()
+    pump_until(app, lambda: window.worker is None)
+    assert "sfu" in window.log.toPlainText()
+
+    path.write_text(
+        json.dumps({"first": {"flux": {"values": 10, "unit": "sfu", "time_tags": TIME}}})
+    )
+    entries["second"].selected.setChecked(True)
+    right.fail = True
+    window.inputs.start.click()
+    pump_until(app, lambda: window.worker is None)
+    assert "simulated kernel error" in window.status.text()
+    assert [field.model_id for field in window.results.fields] == ["first"]
+    original = window.results.records[0]
+    assert original["inputs"][0]["source_records"][0]["file_hash"]
+    records = window.workspace.history.list_runs(task=str(original["task_id"]))
+    assert {row["status"] for row in records} == {"success", "failed"}
+
+    right.fail = False
+    window.inputs.start.click()
+    pump_until(app, lambda: right.calls == 2)
+    window.cancel_button.click()
+    assert "正在取消" in window.status.text()
+    pump_until(app, lambda: window.worker is None)
+    assert "已取消" in window.status.text()
+    assert [field.model_id for field in window.results.fields] == ["first"]
+    records = window.workspace.history.list_runs(task=str(window.results.records[0]["task_id"]))
+    assert {row["status"] for row in records} == {"cache_hit", "cancelled"}

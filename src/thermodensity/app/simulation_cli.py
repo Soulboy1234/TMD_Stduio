@@ -7,28 +7,12 @@ from pathlib import Path
 
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ThermoDensityError
-from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid, GridRequest
-from thermodensity.core.schemas import DriverMode, SourceRecord
-from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.core.schemas import DriverMode
 from thermodensity.services.export_service import GridExportService
+from thermodensity.services.manual_drivers import load_manual_drivers
 from thermodensity.services.simulation_service import SimulationService
 from thermodensity.workers.compute_worker import Progress
-
-
-def _manual_drivers(path: Path) -> dict[str, dict[str, ManualValue]]:
-    path = path.expanduser().resolve()
-    source = SourceRecord("user", "manual-json", source_file=str(path), file_hash=file_sha256(path))
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("Manual driver JSON must map model IDs to parameters")
-    return {
-        model: {
-            name: ManualValue(entry["values"], entry["unit"], entry["time_tags"], source)
-            for name, entry in inputs.items()
-        }
-        for model, inputs in data.items()
-    }
 
 
 def _progress(update: Progress) -> None:
@@ -94,7 +78,7 @@ def main() -> int:
             )
         if options:
             raise ValueError("Model options include a model outside this task")
-        manual = _manual_drivers(args.manual_drivers) if args.manual_drivers else None
+        manual = load_manual_drivers(args.manual_drivers) if args.manual_drivers else None
         settings = load_settings()
         root = args.data_root or settings.data_root
         service = SimulationService.from_config(data_root=root)

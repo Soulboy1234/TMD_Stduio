@@ -20,6 +20,9 @@ Stage = Literal[
     "computing",
     "publishing",
     "cache_hit",
+    "model_completed",
+    "checking_database",
+    "synchronizing",
     "completed",
     "cancelled",
     "failed",
@@ -41,11 +44,13 @@ class SimulationTask:
         total: int,
         execute: Callable[["SimulationTask"], tuple[DensityField, ...]],
         progress: Callable[[Progress], None] | None,
+        cancellation: Event | None = None,
     ) -> None:
         self.task_id = str(uuid4())
-        self._cancelled = Event()
+        self._cancelled = cancellation if cancellation is not None else Event()
         self._lock = Lock()
         self._snapshot = Progress("pending", 0, total)
+        self._completed_fields: list[DensityField] = []
         self._execute = execute
         self._progress = progress
         self._future: Future[tuple[DensityField, ...]] = Future()
@@ -67,6 +72,15 @@ class SimulationTask:
                 self._progress(current)
             except Exception:
                 logger.exception("Progress listener failed", extra={"task_id": self.task_id})
+
+    @property
+    def completed_fields(self) -> tuple[DensityField, ...]:
+        with self._lock:
+            return tuple(self._completed_fields)
+
+    def add_field(self, field: DensityField) -> None:
+        with self._lock:
+            self._completed_fields.append(field)
 
     def cancel(self) -> None:
         self._cancelled.set()

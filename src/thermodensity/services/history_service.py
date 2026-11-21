@@ -1,0 +1,141 @@
+"""Open persisted grid outputs and reconstruct requests without invoking providers."""
+
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from thermodensity.compute.cache import GridCache
+from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverMode,
+    DriverProvenance,
+    ProvenanceStatus,
+    QualityPolicy,
+    SourceRecord,
+    utc_array,
+)
+from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.models.base import ResolvedDrivers
+from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.services.manual_drivers import load_manual_drivers
+
+
+def request_from_run(run: dict[str, Any]) -> GridRequest:
+    data = run["request"]
+    if not data or "grid" not in data:
+        raise ValueError("此记录是旧版点运行，没有可打开或重跑的全球网格")
+    grid = GlobalGrid(data["grid"]["resolution_deg"])
+    if grid.description() != data["grid"]:
+        raise ValueError("历史网格定义与当前支持的网格不一致")
+    return GridRequest(
+        data["model"],
+        data["time_utc"],
+        data["altitude_km"],
+        grid,
+        driver_mode=data["driver_mode"],
+        quality_policy=QualityPolicy(**data["quality_policy"]),
+        synchronize=data["synchronize"],
+        chunk_size=data["chunk_size"],
+        model_options=data["model_options"],
+    )
+
+
+class HistoryService:
+    def __init__(self, repository: ModelRunRepository, cache: GridCache) -> None:
+        self.repository = repository
+        self.cache = cache
+
+    def list_runs(
+        self, *, model: str | None = None, task: str | None = None, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        return self.repository.list_runs(model=model, task=task, limit=limit)
+
+    def details(self, run_id: str) -> dict[str, Any]:
+        row = self.repository.get(run_id)
+        if row is None:
+            raise ValueError(f"找不到运行 {run_id}")
+        return row
+
+    def open_result(self, run_id: str) -> DensityField:
+        run = self.details(run_id)
+        request = request_from_run(run)
+        key = run["cache_key"]
+        if run["status"] not in {"success", "cache_hit"} or not key:
+            raise ValueError(f"运行状态为 {run['status']}，没有完整网格")
+        if not re.fullmatch(r"[0-9a-f]{64}", key):
+            raise ValueError("运行缓存键校验失败")
+        path = self.cache.directory / f"{key}.npz"
+        if not path.is_file():
+            raise ValueError(f"结果缓存缺失或已移动，请恢复到 {path} 或重新运行")
+        sources = tuple(
+            DriverProvenance(
+                item["parameter"],
+                item["unit"],
+                utc_array(item["driver_time_tags"]),
+                tuple(SourceRecord(**source) for source in item["source_records"]),
+                item["method"],
+            )
+            for item in run["inputs"]
+        )
+        drivers = ResolvedDrivers(
+            {
+                item["parameter"]: np.asarray(item["actual_driver_values"], dtype=float)
+                for item in run["inputs"]
+            },
+            DriverMode(request.driver_mode),
+            run["provider_id"],
+            sources,
+            ProvenanceStatus(run["provenance_status"]),
+        )
+        entry = self.cache.load(key, request, run["model_version"], drivers, run_id)
+        if (
+            entry is None
+            or entry.sha256 != run["output_sha256"]
+            or entry.result_hash != run["result_hash"]
+            or entry.owner_id != str(run["cached_from_run_id"] or run_id)
+        ):
+            raise ValueError(f"结果缓存校验失败，请恢复原文件或重新运行：{path}")
+        return replace(entry.field, run_id=run_id, calculation_metadata=run["calculation_metadata"])
+
+    def prepare_rerun(
+        self, run_ids: Sequence[str]
+    ) -> tuple[list[GridRequest], dict[str, dict[str, ManualValue]], dict[str, str]]:
+        requests = []
+        manual = {}
+        parents = {}
+        for run_id in run_ids:
+            run = self.details(run_id)
+            request = request_from_run(run)
+            requests.append(request)
+            parents[request.model] = run_id
+            if request.driver_mode == DriverMode.MANUAL:
+                manual[request.model] = self._reload_manual(run, request.model)
+        return requests, manual, parents
+
+    @staticmethod
+    def _reload_manual(run: dict[str, Any], model: str) -> dict[str, ManualValue]:
+        source = run["request"].get("manual_source")
+        if not source:
+            source = next(
+                (
+                    {"path": item["source_file"], "sha256": item["file_hash"]}
+                    for driver in run["inputs"]
+                    for item in driver["source_records"]
+                    if item["product_id"] == "manual-json"
+                ),
+                {},
+            )
+        if not source.get("path") or not source.get("sha256"):
+            raise ValueError("旧版 Manual 运行未记录可校验的文件，请在模拟页重新导入")
+        path = Path(source["path"])
+        if not path.is_file():
+            raise ValueError(f"Manual 驱动文件缺失或已移动：{path}")
+        items = load_manual_drivers(path).get(model, {})
+        if not items or any(value.source.file_hash != source["sha256"] for value in items.values()):
+            raise ValueError(f"Manual 驱动文件校验失败：{path}")
+        return items

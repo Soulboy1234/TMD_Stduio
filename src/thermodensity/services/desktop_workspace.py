@@ -1,0 +1,30 @@
+"""Open the selected data workspace and share the same services as the CLI."""
+
+from dataclasses import dataclass
+
+from thermodensity.app.bootstrap import prepare_directories
+from thermodensity.core.config import AppSettings
+from thermodensity.data.database.schema import initialize_database
+from thermodensity.services.export_service import GridExportService
+from thermodensity.services.history_service import HistoryService
+from thermodensity.services.simulation_service import SimulationService
+
+
+@dataclass(frozen=True)
+class DesktopWorkspace:
+    settings: AppSettings
+    simulation: SimulationService
+    history: HistoryService
+    export: GridExportService
+
+    @classmethod
+    def open(cls, settings: AppSettings) -> "DesktopWorkspace":
+        prepare_directories(settings)
+        initialize_database(settings.database_path)
+        simulation = SimulationService.from_config(data_root=settings.data_root)
+        return cls(
+            settings,
+            simulation,
+            HistoryService(simulation.history, simulation.cache),
+            GridExportService(simulation.history),
+        )

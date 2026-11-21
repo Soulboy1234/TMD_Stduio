@@ -1,15 +1,13 @@
 """Console and desktop entry point."""
 
 import argparse
-import logging
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from thermodensity import APP_NAME, __version__
-from thermodensity.app.bootstrap import initialize_application
+from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ThermoDensityError
-
-logger = logging.getLogger(__name__)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -17,19 +15,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     parser.parse_args(argv)
 
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    from thermodensity.gui.main_window import MainWindow
+    from thermodensity.gui.preferences import DesktopPreferences
+
+    app = QApplication.instance() or QApplication([APP_NAME])
+    app.setApplicationName(APP_NAME)
+    preferences = DesktopPreferences()
     try:
-        settings = initialize_application()
+        settings = load_settings()
+        if not preferences.root_pinned:
+            root = preferences.data_root
+            if root is None:
+                folder = QFileDialog.getExistingDirectory(
+                    None, "首次启动 · 选择数据根目录", str(settings.data_root.parent)
+                )
+                if not folder:
+                    return 0
+                root = Path(folder)
+            settings = AppSettings.model_validate({**settings.model_dump(), "data_root": root})
     except ThermoDensityError as error:
         print(f"{APP_NAME}: {error}", file=sys.stderr)
         return 1
 
-    from PySide6.QtWidgets import QApplication
-
-    from thermodensity.gui.main_window import MainWindow
-
-    app = QApplication.instance() or QApplication([APP_NAME])
-    app.setApplicationName(APP_NAME)
-    window = MainWindow(settings)
+    window = MainWindow(settings, preferences)
+    window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     window.show()
-    logger.info("Desktop window opened (%s)", __version__)
     return app.exec()

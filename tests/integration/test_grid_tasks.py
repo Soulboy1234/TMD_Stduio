@@ -269,3 +269,34 @@ def test_publishing_cancellation_leaves_no_temp_file(setup):
         task.run()
     assert not list(service.cache.directory.glob("*"))
     assert service.history.get(task.snapshot.run_id)["status"] == "cancelled"
+
+
+def test_history_reopens_offline_and_links_rerun(setup, tmp_path, monkeypatch):
+    from thermodensity.services.history_service import HistoryService
+    from thermodensity.services.manual_drivers import load_manual_drivers
+
+    service, adapter, request, _, _ = setup
+    path = tmp_path / "manual.json"
+    path.write_text(
+        '{"sample":{"flux":{"values":10,"unit":"sfu","time_tags":"2025-01-01T12:00:00Z"}}}'
+    )
+    (first,) = service.run([request], load_manual_drivers(path))
+    history = HistoryService(service.history, service.cache)
+    record = history.details(first.run_id)
+    assert history.list_runs(model="sample")[0]["run_id"] == UUID(first.run_id)
+    reruns, manual, parents = history.prepare_rerun([first.run_id])
+    (second,) = service.create_task(reruns, manual, parents=parents).run()
+    rerun = history.details(second.run_id)
+    assert rerun["request"]["rerun_of"] == first.run_id
+    assert rerun["request"]["driver_revision_changed"] is False
+    assert rerun["status"] == "cache_hit"
+    path.unlink()
+    with pytest.raises(ValueError, match="Manual"):
+        history.prepare_rerun([first.run_id])
+    monkeypatch.setattr(adapter, "calculate", lambda *args: pytest.fail("history used kernel"))
+    reopened = history.open_result(first.run_id)
+    assert reopened.run_id == first.run_id
+    np.testing.assert_array_equal(reopened.density_kg_m3, first.density_kg_m3)
+    (service.cache.directory / f"{record['cache_key']}.npz").write_bytes(b"broken")
+    with pytest.raises(ValueError, match="校验"):
+        history.open_result(first.run_id)

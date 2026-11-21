@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -17,7 +18,7 @@ from thermodensity.compute.grid_runner import run_grid
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.core.grid import GridRequest
-from thermodensity.core.schemas import DensityField, SimulationRequest
+from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
 from thermodensity.data.repositories.model_runs import GridRunRecord
 from thermodensity.models.base import DensityModel, ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.manual import ManualValue
@@ -84,6 +85,8 @@ class SimulationService:
         manual_drivers: ManualDriversByModel | None = None,
         *,
         progress: Callable[[Progress], None] | None = None,
+        parents: Mapping[str, str] | None = None,
+        cancellation: Event | None = None,
     ) -> SimulationTask:
         jobs = tuple(requests)
         if not jobs or len({job.model for job in jobs}) != len(jobs):
@@ -94,14 +97,17 @@ class SimulationService:
 
         def execute(task: SimulationTask) -> tuple[DensityField, ...]:
             completed = 0
-            fields = []
             for job in jobs:
-                fields.append(self._run_model(job, supplied.get(job.model), task, completed))
+                field = self._run_model(
+                    job, supplied.get(job.model), task, completed, (parents or {}).get(job.model)
+                )
                 completed += job.grid.size
+                task.add_field(field)
+                task.report("model_completed", completed, job.model, field.run_id)
             task.report("completed", completed)
-            return tuple(fields)
+            return task.completed_fields
 
-        return SimulationTask(sum(job.grid.size for job in jobs), execute, progress)
+        return SimulationTask(sum(job.grid.size for job in jobs), execute, progress, cancellation)
 
     def run(
         self,
@@ -118,6 +124,7 @@ class SimulationService:
         supplied: Mapping[str, ManualValue] | None,
         task: SimulationTask,
         offset: int,
+        parent: str | None,
     ) -> DensityField:
         adapter = self.models.registry.get(request.model)
         metadata = adapter.get_metadata()
@@ -129,6 +136,17 @@ class SimulationService:
         drivers: ResolvedDrivers | None = None
         key: str | None = None
         engine: dict[str, Any] = {}
+        manual_source = next(
+            (
+                {"path": value.source.source_file, "sha256": value.source.file_hash}
+                for value in (supplied or {}).values()
+                if value.source.source_file
+            ),
+            None,
+        )
+        record = GridRunRecord(
+            request.grid, task.task_id, "failed", rerun_of=parent, manual_source=manual_source
+        )
 
         def report(stage: Stage, count: int = 0) -> None:
             task.report(stage, offset + count, request.model, run_id)
@@ -137,6 +155,8 @@ class SimulationService:
             report("resolving_drivers")
             task.check_cancelled()
             engine = _engine_metadata(metadata, revision)
+            if point.driver_mode == DriverMode.DATABASE:
+                report("synchronizing" if point.synchronize else "checking_database")
             drivers = self.models.resolve_drivers(point, metadata, supplied)
             validation = self.models.validate_resolved(adapter, point, drivers)
             task.check_cancelled()
@@ -177,7 +197,7 @@ class SimulationService:
                     },
                 )
                 self._record_completed(
-                    point, metadata, result, drivers, entry, hit, request, task, started
+                    point, metadata, result, drivers, entry, hit, record, started
                 )
                 if hit:
                     report("cache_hit", request.grid.size)
@@ -194,7 +214,7 @@ class SimulationService:
                 started=started,
                 runtime_seconds=perf_counter() - start,
                 error=str(error) or status,
-                grid_run=GridRunRecord(request.grid, task.task_id, status, key),
+                grid_run=replace(record, status=status, cache_key=key),
                 calculation_metadata={**engine, "software_version": __version__},
             )
             logger.log(
@@ -225,8 +245,7 @@ class SimulationService:
         drivers: ResolvedDrivers,
         entry: CacheEntry,
         hit: bool,
-        request: GridRequest,
-        task: SimulationTask,
+        record: GridRunRecord,
         started: datetime,
     ) -> None:
         assert result.run_id is not None
@@ -240,14 +259,13 @@ class SimulationService:
                 git_commit=result.calculation_metadata["git_commit"],
                 started=started,
                 runtime_seconds=result.calculation_metadata["runtime_seconds"],
-                grid_run=GridRunRecord(
-                    request.grid,
-                    task.task_id,
-                    "cache_hit" if hit else "success",
-                    entry.path.stem,
-                    entry.owner_id if hit else None,
-                    entry.path,
-                    entry.sha256,
+                grid_run=replace(
+                    record,
+                    status="cache_hit" if hit else "success",
+                    cache_key=entry.path.stem,
+                    cached_from_run_id=entry.owner_id if hit else None,
+                    output_path=entry.path,
+                    output_sha256=entry.sha256,
                 ),
             )
         except BaseException:
