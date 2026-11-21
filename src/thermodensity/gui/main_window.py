@@ -40,7 +40,7 @@ from thermodensity.gui.widgets.inputs import label, text_box, utc_text
 from thermodensity.gui.widgets.maps import GridResults, MapOptions, MapPane, MapStyle
 from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.simulation_service import ManualDriversByModel
-from thermodensity.workers.compute_worker import Progress
+from thermodensity.workers.compute_worker import Progress, SimulationTask
 from thermodensity.workers.qt_worker import DesktopWorker, Operation
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ class MainWindow(QMainWindow):
         self.preferences = preferences or DesktopPreferences()
         self.workspace: DesktopWorkspace | None = None
         self.worker: DesktopWorker | None = None
+        self._simulation_task: SimulationTask | None = None
         self._completion: Callable[[Any], None] | None = None
         self._closing = False
         self._cancelling = False
@@ -289,6 +290,11 @@ class MainWindow(QMainWindow):
     def _progress(self, event: object) -> None:
         if self.sender() is not self.worker:
             return
+        if isinstance(event, SimulationTask):
+            self._simulation_task = event
+            if self._cancelling:
+                event.cancel()
+            return
         if isinstance(event, Progress):
             message = STAGES.get(event.stage, event.stage)
             if event.model:
@@ -309,6 +315,8 @@ class MainWindow(QMainWindow):
             self.status.setText("正在取消，等待当前步骤结束")
             self.log.appendPlainText(self.status.text())
             self.cancel_button.setEnabled(False)
+            if self._simulation_task is not None:
+                self._simulation_task.cancel()
             self.worker.request_cancel()
 
     @Slot()
@@ -318,6 +326,7 @@ class MainWindow(QMainWindow):
             return
         complete, self._completion = self._completion, None
         self.worker = None
+        self._simulation_task = None
         worker.deleteLater()
         if self._closing:
             if isinstance(worker.value, DesktopWorkspace):
@@ -460,6 +469,7 @@ class MainWindow(QMainWindow):
         task = workspace.simulation.create_task(
             requests, manual, progress=report, parents=parents, cancellation=cancelled
         )
+        report(task)
         error = None
         try:
             with operation_context(report, cancelled):

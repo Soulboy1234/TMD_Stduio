@@ -245,10 +245,13 @@ def test_manual_validation_partial_failure_and_cancellation(desktop, tmp_path: P
     right.fail = False
     window.inputs.start.click()
     pump_until(app, lambda: right.calls == 2)
+    assert window._simulation_task is not None
+    task = window._simulation_task
     window.cancel_button.click()
     assert "正在取消" in window.status.text()
     pump_until(app, lambda: window.worker is None)
     assert "已取消" in window.status.text()
+    assert task.snapshot.stage == "cancelled"
     assert [field.model_id for field in window.results.fields] == ["first"]
     records = window.workspace.history.list_runs(task=str(window.results.records[0]["task_id"]))
     assert {row["status"] for row in records} == {"cache_hit", "cancelled"}
