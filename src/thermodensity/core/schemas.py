@@ -1,0 +1,217 @@
+"""Broadcast sampling coordinates and model outputs in canonical units."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any, TypeAlias
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from thermodensity.data.types import as_utc, parse_utc
+
+TimeArray: TypeAlias = NDArray[np.object_]
+FloatArray: TypeAlias = NDArray[np.float64]
+Output: TypeAlias = float | FloatArray
+
+
+class DriverMode(StrEnum):
+    AUTOMATIC = "automatic"
+    DATABASE = "database"
+    MANUAL = "manual"
+
+
+class ProvenanceStatus(StrEnum):
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class QualityPolicy:
+    allow_provisional: bool = True
+    allow_unknown: bool = True
+    allow_interpolated: bool = False
+    allow_predicted: bool = False
+
+
+@dataclass(frozen=True)
+class SourceRecord:
+    data_source: str
+    product_id: str
+    source_url: str | None = None
+    source_file: str | None = None
+    source_version: str | None = None
+    file_hash: str | None = None
+    quality_flags: tuple[str, ...] = ("unknown",)
+    interpolation_status: str = "unknown"
+    prediction_status: str = "unknown"
+    source_time_tags: tuple[datetime, ...] = ()
+    observation_revision_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class DriverProvenance:
+    parameter: str
+    unit: str
+    time_tags: TimeArray
+    sources: tuple[SourceRecord, ...]
+    method: str | None = None
+
+    @property
+    def data_source(self) -> str:
+        return self.sources[0].data_source
+
+    @property
+    def source_version(self) -> str | None:
+        return self.sources[0].source_version
+
+
+def utc_array(value: Any) -> TimeArray:
+    """Parse timezone-aware inputs. NumPy datetime64 represents UTC by contract."""
+    items = np.asarray(value)
+    output = np.empty(items.shape, dtype=object)
+    for index in np.ndindex(items.shape):
+        item = items[index]
+        if isinstance(item, np.datetime64):
+            if np.isnat(item):
+                raise ValueError("NaT is not a UTC timestamp")
+            converted = item.astype("datetime64[us]")
+            if converted != item:
+                raise ValueError("UTC timestamps require microsecond precision or coarser")
+            stamp = converted.item()
+            if not isinstance(stamp, datetime):
+                raise ValueError("UTC timestamp is outside the Python datetime range")
+            output[index] = stamp.replace(tzinfo=UTC)
+        elif isinstance(item, datetime):
+            output[index] = as_utc(item)
+        elif isinstance(item, str):
+            output[index] = parse_utc(item)
+        else:
+            raise ValueError(f"Invalid UTC timestamp: {item!r}")
+    return output
+
+
+@dataclass(frozen=True, init=False)
+class SimulationRequest:
+    """Each broadcast element denotes one sample at WGS84 geodetic coordinates."""
+
+    model: str
+    time_utc: TimeArray
+    altitude_km: FloatArray
+    latitude_deg: FloatArray
+    longitude_deg: FloatArray
+    driver_mode: DriverMode
+    quality_policy: QualityPolicy
+    synchronize: bool
+    chunk_size: int
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        time: Any,
+        altitude_km: ArrayLike,
+        latitude: ArrayLike,
+        longitude: ArrayLike,
+        driver_mode: DriverMode | str = DriverMode.AUTOMATIC,
+        quality_policy: QualityPolicy | None = None,
+        synchronize: bool = True,
+        chunk_size: int = 16384,
+    ) -> None:
+        if not model or isinstance(chunk_size, bool) or not isinstance(chunk_size, int):
+            raise ValueError("A model ID and a positive integer chunk_size are required")
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
+        inputs = (
+            utc_array(time),
+            np.asarray(altitude_km, dtype=np.float64),
+            np.asarray(latitude, dtype=np.float64),
+            np.asarray(longitude, dtype=np.float64),
+        )
+        arrays = np.broadcast_arrays(*inputs)
+        if arrays[0].size == 0:
+            raise ValueError("Simulation sampling cannot be empty")
+        for name, values, minimum, maximum in (
+            ("altitude", arrays[1], -np.inf, np.inf),
+            ("latitude", arrays[2], -90, 90),
+            ("longitude", arrays[3], -180, 180),
+        ):
+            if not np.all(np.isfinite(values) & (values >= minimum) & (values <= maximum)):
+                raise ValueError(f"Invalid {name} coordinates")
+        for name, values in zip(
+            ("time_utc", "altitude_km", "latitude_deg", "longitude_deg"), arrays, strict=True
+        ):
+            copy = values.copy()
+            copy.setflags(write=False)
+            object.__setattr__(self, name, copy)
+        object.__setattr__(self, "model", model)
+        object.__setattr__(self, "driver_mode", DriverMode(driver_mode))
+        object.__setattr__(self, "quality_policy", quality_policy or QualityPolicy())
+        object.__setattr__(self, "synchronize", synchronize)
+        object.__setattr__(self, "chunk_size", chunk_size)
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self.time_utc.shape
+
+
+@dataclass(frozen=True)
+class DensityField:
+    request: SimulationRequest
+    model_version: str
+    density_kg_m3: Output
+    temperature_k: Output | None = None
+    species_number_density: Mapping[str, Output] = field(default_factory=dict)
+    driver_metadata: tuple[DriverProvenance, ...] = ()
+    provenance_status: ProvenanceStatus = ProvenanceStatus.UNKNOWN
+    calculation_metadata: Mapping[str, Any] = field(default_factory=dict)
+    run_id: str | None = None
+
+    def __post_init__(self) -> None:
+        def output(value: Output, name: str, *, species: bool = False) -> Output:
+            values = np.asarray(value, dtype=np.float64)
+            if values.shape != self.request.shape:
+                raise ValueError(f"{name} shape {values.shape} differs from {self.request.shape}")
+            if species:
+                good = (np.isfinite(values) & (values >= 0)) | np.isnan(values)
+            else:
+                good = np.isfinite(values) & (values > 0)
+            if not np.all(good):
+                raise ValueError(f"Invalid {name} from {self.model_id}")
+            return float(values.item()) if not values.ndim else values
+
+        object.__setattr__(self, "density_kg_m3", output(self.density_kg_m3, "density"))
+        if self.temperature_k is not None:
+            object.__setattr__(self, "temperature_k", output(self.temperature_k, "temperature"))
+        species = {
+            name: output(values, name, species=True)
+            for name, values in self.species_number_density.items()
+        }
+        object.__setattr__(self, "species_number_density", MappingProxyType(species))
+
+    @property
+    def time_utc(self) -> TimeArray:
+        return self.request.time_utc
+
+    @property
+    def altitude_km(self) -> FloatArray:
+        return self.request.altitude_km
+
+    @property
+    def latitude_deg(self) -> FloatArray:
+        return self.request.latitude_deg
+
+    @property
+    def longitude_deg(self) -> FloatArray:
+        return self.request.longitude_deg
+
+    @property
+    def model_id(self) -> str:
+        return self.request.model
+
+    @property
+    def driver_mode(self) -> DriverMode:
+        return self.request.driver_mode

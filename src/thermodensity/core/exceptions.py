@@ -25,3 +25,11 @@ class DownloadError(ProviderError):
 
 class DataFormatError(ProviderError):
     """A response violates the expected source data contract."""
+
+
+class DriverError(ThermoDensityError, ValueError):
+    """Drivers are unavailable, incompatible or rejected by the quality policy."""
+
+
+class ModelError(ThermoDensityError):
+    """The requested atmospheric model cannot complete the calculation."""

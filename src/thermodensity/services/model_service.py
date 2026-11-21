@@ -1,0 +1,146 @@
+"""Application boundary for point and broadcast atmospheric model calculations."""
+
+import logging
+import subprocess
+from collections.abc import Mapping
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from time import perf_counter
+from typing import Any
+from uuid import uuid4
+
+from numpy.typing import ArrayLike
+
+from thermodensity.core.exceptions import ModelError
+from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
+from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
+from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.registry import ModelRegistry
+
+logger = logging.getLogger(__name__)
+
+
+def _git_commit() -> str | None:
+    root = Path(__file__).resolve().parents[3]
+    if not (root / ".git").exists():
+        return None
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            text=True,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+class ModelService:
+    def __init__(
+        self, registry: ModelRegistry, resolver: DriverResolver, history: ModelRunRepository
+    ) -> None:
+        self.registry = registry
+        self.resolver = resolver
+        self.history = history
+
+    def calculate(
+        self,
+        *,
+        model: str,
+        time: Any,
+        altitude_km: ArrayLike,
+        latitude: ArrayLike,
+        longitude: ArrayLike,
+        driver_mode: DriverMode | str = DriverMode.AUTOMATIC,
+        manual_drivers: Mapping[str, ManualValue] | None = None,
+        quality_policy: QualityPolicy | None = None,
+        synchronize: bool = True,
+        chunk_size: int = 16384,
+    ) -> DensityField:
+        request = SimulationRequest(
+            model=model,
+            time=time,
+            altitude_km=altitude_km,
+            latitude=latitude,
+            longitude=longitude,
+            driver_mode=driver_mode,
+            quality_policy=quality_policy,
+            synchronize=synchronize,
+            chunk_size=chunk_size,
+        )
+        return self.run(request, manual_drivers)
+
+    def run(
+        self,
+        request: SimulationRequest,
+        manual_drivers: Mapping[str, ManualValue] | None = None,
+    ) -> DensityField:
+        adapter = self.registry.get(request.model)
+        metadata = adapter.get_metadata()
+        run_id = str(uuid4())
+        revision = _git_commit()
+        started = datetime.now(UTC)
+        start = perf_counter()
+        drivers: ResolvedDrivers | None = None
+        try:
+            if metadata.status in (ModelStatus.UNAVAILABLE, ModelStatus.LICENSE_PENDING):
+                raise ModelError(f"{metadata.model_id} status is {metadata.status}")
+            geometry = validate_altitude(request, metadata)
+            if not geometry.allowed:
+                raise ModelError("; ".join(geometry.errors))
+            drivers = self.resolver.resolve(metadata, request, manual_drivers)
+            report = adapter.validate_inputs(request, drivers)
+            if not report.allowed:
+                raise ModelError("; ".join(report.errors))
+            field = adapter.calculate(request, drivers)
+            if field.request is not request or field.model_version != metadata.model_version:
+                raise ModelError("Adapter returned an inconsistent request or model version")
+            result = replace(
+                field,
+                run_id=run_id,
+                driver_metadata=drivers.provenance,
+                provenance_status=drivers.provenance_status,
+                calculation_metadata={
+                    **field.calculation_metadata,
+                    "package_version": metadata.package_version,
+                    "git_commit": revision,
+                    "warnings": report.warnings,
+                    "validation_status": metadata.validation_status,
+                    "license_status": metadata.license_status,
+                    "provider_id": drivers.provider_id,
+                    "runtime_seconds": perf_counter() - start,
+                },
+            )
+        except (Exception, KeyboardInterrupt) as error:
+            logger.warning(
+                "Model %s failed: %s", metadata.model_id, error, extra={"task_id": run_id}
+            )
+            self.history.record(
+                run_id,
+                request,
+                metadata,
+                drivers=drivers,
+                result=None,
+                git_commit=revision,
+                started=started,
+                runtime_seconds=perf_counter() - start,
+                error=str(error),
+            )
+            if isinstance(error, Exception):
+                error.run_id = run_id  # type: ignore[attr-defined]
+            raise
+        self.history.record(
+            run_id,
+            request,
+            metadata,
+            drivers=drivers,
+            result=result,
+            git_commit=revision,
+            started=started,
+            runtime_seconds=perf_counter() - start,
+        )
+        logger.info("Model %s completed", metadata.model_id, extra={"task_id": run_id})
+        return result

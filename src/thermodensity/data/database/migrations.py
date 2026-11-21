@@ -124,6 +124,35 @@ MIGRATIONS = (
     + ", ".join(f"'{field.name}'" for field in INDEX_FIELDS)
     + """);
     """,
+    """
+    CREATE TEMP TABLE phase2_input_backup AS SELECT * FROM model_run_inputs;
+    DROP TABLE model_run_inputs;
+    ALTER TABLE model_runs ALTER COLUMN grid_resolution_deg DROP NOT NULL;
+    CREATE TABLE model_run_inputs (
+        run_id UUID NOT NULL REFERENCES model_runs(run_id),
+        parameter VARCHAR NOT NULL, time_utc TIMESTAMPTZ NOT NULL, value DOUBLE,
+        unit VARCHAR NOT NULL, source VARCHAR NOT NULL, product_id VARCHAR NOT NULL,
+        version_code VARCHAR, quality_flag VARCHAR NOT NULL, processing_level VARCHAR NOT NULL,
+        PRIMARY KEY (run_id, parameter, time_utc, source, product_id)
+    );
+    INSERT INTO model_run_inputs SELECT * FROM phase2_input_backup;
+    DROP TABLE phase2_input_backup;
+    ALTER TABLE model_runs ADD COLUMN model_name VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN package_version VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN git_commit VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN driver_mode VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN provider_id VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN provenance_status VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN started_at_utc TIMESTAMPTZ;
+    ALTER TABLE model_runs ADD COLUMN request JSON;
+    ALTER TABLE model_runs ADD COLUMN calculation_metadata JSON;
+    ALTER TABLE model_runs ADD COLUMN result_hash VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN error_message VARCHAR;
+    ALTER TABLE model_run_inputs ADD COLUMN actual_driver_values JSON;
+    ALTER TABLE model_run_inputs ADD COLUMN driver_time_tags JSON;
+    ALTER TABLE model_run_inputs ADD COLUMN source_records JSON;
+    ALTER TABLE model_run_inputs ADD COLUMN method VARCHAR;
+    """,
 )
 
 assert {field.name for field in OMNI_PHYSICAL_FIELDS} <= OMNI_COLUMNS.keys()

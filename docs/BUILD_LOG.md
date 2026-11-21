@@ -69,3 +69,8 @@
 - 基于 Phase 1 提交 `8059c7e` 创建 `feature/phase2-model-engine`。工作区起始干净，Apple Silicon、项目环境 Python 3.11.18，磁盘剩余约 1.2 TiB。
 - AGENTS.md 修订至 v1.1。核对现有数据库、Repository、同步、数据源及 SET 快照、字段单位和日志。本任务建立计划与运行追溯设计。
 - `.venv/bin/pytest -q` 42 通过、0 失败、0 跳过。审查规范及文档差异后独立提交。下一任务定义统一接口和离线验收用例。
+
+### 任务 2 · 模型契约与运行持久化
+
+- 增加广播请求、统一 DensityField、模型注册、驱动模式隔离和显式输入验证。DuckDB 迁移 v2 在事务中保留已有运行和输入行。首次迁移测试发现 DuckDB 的外键 DDL 限制，调整后验证从 Phase 0、Phase 1 迁移与重复初始化。
+- `pytest -q` 57 通过、0 失败、0 跳过。Ruff 与 mypy 通过。下一任务接入 NRLMSIS 2.1 及独立参考数据。
