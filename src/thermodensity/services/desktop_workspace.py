@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from thermodensity.app.bootstrap import prepare_directories
 from thermodensity.core.config import AppSettings
 from thermodensity.data.database.schema import initialize_database
+from thermodensity.services.desktop_data import DesktopDataService
 from thermodensity.services.export_service import GridExportService
 from thermodensity.services.history_service import HistoryService
+from thermodensity.services.model_service import ModelService
 from thermodensity.services.simulation_service import SimulationService
 
 
@@ -16,15 +18,17 @@ class DesktopWorkspace:
     simulation: SimulationService
     history: HistoryService
     export: GridExportService
+    data: DesktopDataService
 
     @classmethod
     def open(cls, settings: AppSettings) -> "DesktopWorkspace":
         prepare_directories(settings)
         initialize_database(settings.database_path)
-        simulation = SimulationService.from_config(data_root=settings.data_root)
+        simulation = SimulationService(ModelService.from_settings(settings), settings.data_root)
         return cls(
             settings,
             simulation,
             HistoryService(simulation.history, simulation.cache),
             GridExportService(simulation.history),
+            DesktopDataService(settings),
         )

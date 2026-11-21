@@ -8,6 +8,7 @@ from typing import cast
 from thermodensity.core.exceptions import DriverError
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest
 from thermodensity.data.providers.jb2008_drivers import JB2008DriverProvider
+from thermodensity.data.types import Product, TimeWindow
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.database import DatabaseDriverReader, IndexedValues
 from thermodensity.models.drivers.timed import resolve_timed
@@ -32,6 +33,15 @@ def wanted_samples(request: SimulationRequest) -> dict[str, set[datetime]]:
         }
         for r in JB_REQUIREMENTS
     }
+
+
+def driver_windows(request: SimulationRequest) -> dict[Product, TimeWindow]:
+    samples = wanted_samples(request)
+    result = {}
+    for product in (SOLAR_PRODUCT, DTC_PRODUCT):
+        times = {tag for name in product.parameters for tag in samples[name]}
+        result[product] = TimeWindow(min(times), max(times) + product.step)
+    return result
 
 
 def assemble(

@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 from pymsis import utils
 
 from thermodensity.core.exceptions import DriverError
+from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.nrlmsis_database import history_columns
@@ -71,8 +72,15 @@ class NrlmsisAutomaticProvider:
         try:
             with _native_lock, warnings.catch_warnings(record=True) as notices:
                 warnings.simplefilter("always")
+                checkpoint()
+                report_operation("Automatic · pymsis 检查 CelesTrak 驱动文件")
+                before = _identity(path) if path.is_file() else None
                 flux, average, ap = utils.get_f107_ap(dates, interpolate=False)
-                digest, rows = _read_cache(path, _identity(path))
+                checkpoint()
+                current = _identity(path)
+                digest, rows = _read_cache(path, current)
+                should_report = "读入本地文件" if current == before else "数据文件已更新"
+                report_operation(f"Automatic · pymsis {should_report}")
             return self._corroborate(
                 request,
                 metadata,

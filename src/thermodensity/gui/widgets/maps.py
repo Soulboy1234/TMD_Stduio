@@ -117,6 +117,7 @@ class MapPane(QWidget):
         self._shown: tuple[DensityField, ...] = ()
         self._difference: Difference | None = None
         self._dirty = True
+        self._last_coordinate: tuple[float, float] | None = None
         self._differences: tuple[Difference, ...] = ()
         self._layout = QVBoxLayout(self)
         self.mode = QComboBox()
@@ -173,6 +174,7 @@ class MapPane(QWidget):
     def set_results(self, results: GridResults | None) -> None:
         self.results = results
         self._differences = ()
+        self._last_coordinate = None
         self.point.setText("点击地图或输入坐标查值")
         self.point_table.hide()
         self.provenance.setPlainText(
@@ -278,6 +280,8 @@ class MapPane(QWidget):
             lines.append("本地海岸线不可用，使用离线经纬网")
         self.diagnostics.setText("\n".join(lines))
         self._use_figure(figure)
+        if self._last_coordinate is not None:
+            self._show_sample(*self._last_coordinate)
 
     def _pick(self, event: MouseEvent) -> None:
         if not isinstance(event.inaxes, GeoAxes) or event.xdata is None or event.ydata is None:
@@ -288,17 +292,22 @@ class MapPane(QWidget):
         lon, lat = ccrs.PlateCarree().transform_point(event.xdata, event.ydata, axis.projection)
         if not np.isfinite([lon, lat]).all() or abs(lat) > 90.000001 or abs(lon) > 180.000001:
             return
-        self.latitude.setValue(float(np.clip(lat, -90, 90)))
-        self.longitude.setValue(float(np.clip(lon, -180, 180)))
-        self.query_point()
+        latitude, longitude = float(np.clip(lat, -90, 90)), float(np.clip(lon, -180, 180))
+        self.latitude.setValue(latitude)
+        self.longitude.setValue(longitude)
+        self._show_sample(latitude, longitude)
 
     def query_point(self) -> None:
+        self._show_sample(self.latitude.value(), self.longitude.value())
+
+    def _show_sample(self, latitude: float, longitude: float) -> None:
         if self.results is None or not self._shown:
             return
         request = self.results.request
-        index = nearest_grid_point(request.grid, self.latitude.value(), self.longitude.value())
+        index = nearest_grid_point(request.grid, latitude, longitude)
         if index is None:
             return
+        self._last_coordinate = latitude, longitude
         row, col = index
         self.point.setText(
             f"采样纬度 {request.grid.latitude[row]:g}°，经度 {request.grid.longitude[col]:g}°"

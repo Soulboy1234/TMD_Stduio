@@ -298,3 +298,29 @@ class ObservationRepository:
                 """,
                 values,
             ).fetchdf()
+
+    def stored_ranges(self) -> pd.DataFrame:
+        with connect(self.database_path) as connection:
+            return connection.execute("""
+                SELECT source, product_id, cadence_seconds, min(time_utc) AS first_utc,
+                       max(time_utc) AS last_utc, count(*) AS rows,
+                       count(value) AS nonnull_rows, max(last_seen_at_utc) AS updated_utc
+                FROM current_observations GROUP BY source, product_id, cadence_seconds
+                ORDER BY source, product_id, cadence_seconds
+            """).fetchdf()
+
+    def download_jobs(self, *, limit: int = 200) -> pd.DataFrame:
+        with connect(self.database_path) as connection:
+            return connection.execute(
+                """
+                WITH recent AS (
+                    SELECT * FROM download_jobs ORDER BY started_at_utc DESC LIMIT ?
+                )
+                SELECT j.*, f.role, r.relative_path, r.source_url, r.sha256
+                FROM recent j
+                LEFT JOIN download_job_files f USING (job_id)
+                LEFT JOIN raw_files r USING (source_file_id)
+                ORDER BY j.started_at_utc DESC, j.job_id, f.role
+                """,
+                [limit],
+            ).fetchdf()

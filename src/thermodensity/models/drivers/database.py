@@ -12,6 +12,7 @@ import pandas as pd
 
 from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DriverError
+from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.core.schemas import SourceRecord
 from thermodensity.data.coverage import merge_windows
 from thermodensity.data.providers.gfz import GfzProvider
@@ -66,6 +67,8 @@ class DatabaseDriverReader:
         *,
         synchronize: bool,
     ) -> IndexedValues:
+        checkpoint()
+        report_operation(f"检查驱动 · {product.source}/{product.product_id} · {parameter}")
         expected = set(times)
         windows = merge_windows(TimeWindow(time, time + product.step) for time in expected)
         failures: list[str] = []
@@ -80,6 +83,7 @@ class DatabaseDriverReader:
         grouped: dict[tuple[str, str, str | None, str, str], list[tuple[datetime, int]]]
         grouped = defaultdict(list)
         for window in windows:
+            checkpoint()
             frame = self.data.query_dataframe(
                 window,
                 source=product.source,
@@ -101,11 +105,12 @@ class DatabaseDriverReader:
                 )
                 grouped[key].append((time, int(row.revision_id)))
         if missing := sorted(expected - values.keys()):
-            hints = ", ".join(time.isoformat() for time in missing[:4])
+            gaps = merge_windows(TimeWindow(time, time + product.step) for time in missing)
+            hints = ", ".join(f"[{gap.start.isoformat()}, {gap.end.isoformat()})" for gap in gaps)
             detail = f" ({failures[0]})" if failures else ""
             raise DriverError(
                 f"Database {product.source}/{product.product_id}: missing {len(missing)} "
-                f"{parameter} sample(s) starting {hints}{detail}"
+                f"{parameter} sample(s) UTC {hints}{detail}"
             )
         sources = tuple(
             SourceRecord(

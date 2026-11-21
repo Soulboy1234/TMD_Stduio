@@ -138,3 +138,22 @@ class CoverageRepository:
                 """,
                 [product.source, product.product_id, product.cadence_seconds],
             ).fetchdf()
+
+    def latest_checks(self) -> pd.DataFrame:
+        with connect(self.database_path) as connection:
+            return connection.execute("""
+                WITH latest AS (
+                    SELECT * FROM coverage_checks
+                    QUALIFY row_number() OVER (
+                        PARTITION BY source, product_id, cadence_seconds, parameter
+                        ORDER BY checked_at_utc DESC, check_id DESC
+                    ) = 1
+                )
+                SELECT c.source, c.product_id, c.cadence_seconds, c.parameter,
+                       c.start_utc, c.end_utc, c.checked_at_utc,
+                       bool_and(d.state <> 'missing') AS complete,
+                       count_if(d.state = 'missing') AS missing_spans,
+                       count_if(d.state = 'stale') AS stale_spans
+                FROM latest c JOIN dataset_coverage d USING (check_id)
+                GROUP BY ALL ORDER BY c.source, c.product_id, c.parameter
+            """).fetchdf()

@@ -15,6 +15,7 @@ import httpx
 
 from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DataFormatError, DownloadError, DriverError
+from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
 from thermodensity.data.ingestion.archive import store_raw
 from thermodensity.data.providers.base import Payload, download_http
@@ -52,9 +53,13 @@ class Jb2008AutomaticProvider:
         wanted = wanted_samples(request)
         try:
             with _snapshot_lock:
+                checkpoint()
                 cached = self._from_cache(wanted)
                 if cached is None:
+                    report_operation("Automatic · 请求 SET 官方驱动快照")
                     cached = self._refresh(wanted)
+                else:
+                    report_operation("Automatic · 使用通过校验的本地 SET 快照")
             return assemble(request, metadata, "set-https", cached, ProvenanceStatus.PARTIAL)
         except (DataFormatError, DownloadError, OSError, TypeError, KeyError, ValueError) as error:
             raise DriverError(f"JB2008 automatic drivers unavailable: {error}") from error
@@ -81,6 +86,7 @@ class Jb2008AutomaticProvider:
         snapshots = []
         with self._client() as client:
             for product in self.source.products:
+                checkpoint()
                 window = self._window(product, wanted)
                 (payload,) = self.source.download(
                     product,
@@ -99,7 +105,9 @@ class Jb2008AutomaticProvider:
                 snapshots.append(Snapshot(raw.relative_path, raw.sha256, raw.source_url))
                 if product != self.source.products[-1]:
                     sleep(self.settings.sync_min_request_interval_seconds)
+        checkpoint()
         resolved = self._read(tuple(snapshots), wanted)
+        checkpoint()
         self.manifest.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(mode="w", dir=self.manifest.parent, delete=False) as stream:
             temporary = Path(stream.name)
@@ -115,6 +123,7 @@ class Jb2008AutomaticProvider:
         self, client: httpx.Client, url: str, params: Mapping[str, str], role: str
     ) -> Payload:
         for attempt in range(self.settings.sync_max_attempts):
+            checkpoint()
             try:
                 return download_http(
                     client, url, params, role, self.settings.sync_max_response_bytes

@@ -87,6 +87,10 @@ class HistoryPage(QWidget):
         if not (1 <= len(indexes) <= 2):
             raise ValueError("请选择一至两个运行记录")
         selected = sorted((self.records[i] for i in indexes), key=lambda row: row["started_at_utc"])
+        if len(selected) > 1 and (
+            selected[0]["task_id"] is None or selected[0]["task_id"] != selected[1]["task_id"]
+        ):
+            raise ValueError("请选择同一任务下的两个模型或一条运行")
         return tuple(str(row["run_id"]) for row in selected)
 
     def show_details(self, data: Any) -> None:

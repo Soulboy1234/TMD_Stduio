@@ -28,11 +28,14 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import SimulationCancelled, ThermoDensityError
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.operation import operation_context
+from thermodensity.data.synchronization import SyncMode, SyncResult
+from thermodensity.data.types import Product, TimeWindow, parse_utc
+from thermodensity.gui.pages.data_center import BrowsePage, OverviewPage, SyncPage
 from thermodensity.gui.pages.history import HistoryPage
 from thermodensity.gui.pages.models import ModelsPage
 from thermodensity.gui.pages.simulation import SimulationInputs, prepare_manual
 from thermodensity.gui.preferences import DesktopPreferences
-from thermodensity.gui.widgets.inputs import label, text_box
+from thermodensity.gui.widgets.inputs import label, text_box, utc_text
 from thermodensity.gui.widgets.maps import GridResults, MapOptions, MapPane, MapStyle
 from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.simulation_service import ManualDriversByModel
@@ -128,10 +131,26 @@ class MainWindow(QMainWindow):
         self.models = ModelsPage()
         self.models.changed.connect(self._model_enabled)
 
+        self.overview = OverviewPage()
+        self.overview.refresh.connect(self.refresh_overview)
+        self.browse_page = BrowsePage()
+        self.browse_page.browse.connect(self.browse_observations)
+        self.browse_page.export.connect(self._choose_observation_export)
+        self.sync_page = SyncPage()
+        self.sync_page.synchronize.connect(self.sync_observations)
+        self.sync_page.retry_failed.connect(self.retry_download)
+        self.sync_page.refresh.connect(self.refresh_downloads)
+        self.sync_page.global_setting.connect(self.preferences.set_auto_sync)
+        self.sync_page.source_setting.connect(self._source_enabled)
+        self.inputs.prepare_set_requested.connect(self._prepare_set)
+
         self._add_page("全球密度模拟", simulation)
         self._add_page("多模型比较", self.comparison)
         self._add_page("模型管理", self.models)
         self._add_page("运行历史", self.history)
+        self._add_page("总览", self.overview)
+        self._add_page("环境数据浏览", self.browse_page)
+        self._add_page("数据源与同步", self.sync_page)
         self.navigation.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.navigation.currentRowChanged.connect(self._page_changed)
         self.navigation.setCurrentRow(0)
@@ -159,9 +178,19 @@ class MainWindow(QMainWindow):
         self.navigation.addItem(title)
         self.stack.addWidget(widget)
 
+    def show_page(self, page: QWidget) -> None:
+        self.navigation.setCurrentRow(self.stack.indexOf(page))
+
     def _page_changed(self, index: int) -> None:
-        if self.stack.widget(index) is self.history and self.worker is None:
+        if self.worker is not None:
+            return
+        page = self.stack.widget(index)
+        if page is self.history:
             self.refresh_history()
+        elif page is self.overview:
+            self.refresh_overview()
+        elif page is self.sync_page:
+            self.refresh_downloads()
 
     def _open_workspace(self, settings: AppSettings) -> None:
         self._start(
@@ -186,6 +215,11 @@ class MainWindow(QMainWindow):
         self.models.set_models(metadata, disabled)
         self.inputs.reset_models(metadata, disabled)
         self.history.set_models(metadata)
+        products = workspace.data.products
+        self.browse_page.set_products(products)
+        self.sync_page.set_products(
+            products, self.preferences.disabled("sources"), self.preferences.auto_sync
+        )
         self.log.appendPlainText("工作区已就绪，可运行模拟或查询历史")
 
     def _choose_root(self) -> None:
@@ -225,6 +259,8 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 0)
         self.inputs.setEnabled(False)
         self.models.setEnabled(False)
+        self.browse_page.setEnabled(False)
+        self.sync_page.setEnabled(False)
         self.change_root.setEnabled(False)
         self.export_button.setEnabled(False)
         self.map_options.setEnabled(False)
@@ -283,6 +319,8 @@ class MainWindow(QMainWindow):
         ready = self.workspace is not None or isinstance(worker.value, DesktopWorkspace)
         self.inputs.setEnabled(ready)
         self.models.setEnabled(ready)
+        self.browse_page.setEnabled(ready)
+        self.sync_page.setEnabled(ready)
         self.map_options.setEnabled(True)
         self.export_button.setEnabled(self.results is not None)
         try:
@@ -299,6 +337,8 @@ class MainWindow(QMainWindow):
         if run_id:
             info += f" · 运行 {run_id}"
         self.status.setText(info.splitlines()[0][:200])
+        if "jb2008/" in info and ("missing" in info or "Database" in info):
+            self.log.appendPlainText("模拟页可打开 SET 历史数据准备入口。")
         self.log.appendPlainText(info)
         if len(info) > 200:
             self.log.appendPlainText("可在日志中滚动查看完整详情")
@@ -343,12 +383,13 @@ class MainWindow(QMainWindow):
         if workspace is not None and results is not None:
             self._start(
                 "导出 NetCDF / CSV / Parquet / 300 dpi PNG / JSON",
-                lambda _report, _cancel: workspace.export.export(
+                lambda report, _cancel: workspace.export.export(
                     results.fields,
                     directory,
                     scale=style.scale,
                     projection=style.projection,
                     color_limits=style.limits,
+                    progress=report,
                 ),
                 lambda path: self.log.appendPlainText(f"导出位置 {path}"),
             )
@@ -378,7 +419,7 @@ class MainWindow(QMainWindow):
         if workspace is None or self.worker is not None:
             return
         try:
-            requests = self.inputs.requests(self.preferences.auto_sync)
+            requests = self.inputs.requests(self._database_sync_allowed())
         except ValueError as error:
             self._error(error)
             return
@@ -469,7 +510,7 @@ class MainWindow(QMainWindow):
             )
         else:
             disabled = self.preferences.disabled("models")
-            allow_sync = self.preferences.auto_sync
+            allow_sync = self._database_sync_allowed()
 
             def rerun(
                 report: Callable[[object], None], cancelled: Event
@@ -485,3 +526,125 @@ class MainWindow(QMainWindow):
                 return self._execute(workspace, jobs, manual, parents, report, cancelled)
 
             self._start("重新运行历史请求", rerun, self._simulation_done, cancellable=True)
+
+    def _database_sync_allowed(self) -> bool:
+        if "gfz" in self.preferences.disabled("sources"):
+            self.log.appendPlainText("GFZ 历史下载已停用。Database 仍可读取已有观测。")
+            return False
+        return self.preferences.auto_sync
+
+    def _source_enabled(self, source: str, enabled: bool) -> None:
+        self.preferences.set_enabled("sources", source, enabled)
+
+    def _prepare_set(self) -> None:
+        if self.workspace is None or self.worker is not None:
+            return
+        moment = parse_utc(utc_text(self.inputs.time))
+        self.sync_page.prepare_set(self.workspace.data.set_windows(moment))
+        self.show_page(self.sync_page)
+
+    def refresh_overview(self) -> None:
+        workspace = self.workspace
+        if workspace is not None:
+            metadata = workspace.simulation.models.registry.metadata()
+            self._start(
+                "查询总览",
+                lambda _report, _cancel: workspace.data.overview(workspace.history),
+                lambda data: self.overview.show_overview(data, metadata),
+            )
+
+    def browse_observations(self) -> None:
+        workspace = self.workspace
+        if workspace is None or self.worker is not None:
+            return
+        try:
+            window = self.browse_page.period.time_window()
+        except ValueError as error:
+            self._error(error)
+            return
+        filters = self.browse_page.filters()
+        self._start(
+            "查询本地空间环境记录",
+            lambda _report, _cancel: workspace.data.browse(window, filters),
+            self.browse_page.show_records,
+        )
+
+    def _choose_observation_export(self) -> None:
+        if self.worker is not None or self.browse_page.result is None:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "导出环境数据",
+            str(self.settings.data_root / "exports" / "observations.csv"),
+            "CSV (*.csv)",
+        )
+        if filename:
+            self.export_observations(Path(filename))
+
+    def export_observations(self, path: Path) -> None:
+        workspace, result = self.workspace, self.browse_page.result
+        if workspace is not None and result is not None:
+            self._start(
+                "导出环境记录 CSV",
+                lambda _report, _cancel: workspace.data.export_csv(path, result),
+                lambda result_path: self.log.appendPlainText(f"导出位置 {result_path}"),
+            )
+
+    def refresh_downloads(self) -> None:
+        workspace = self.workspace
+        if workspace is not None:
+            self._start(
+                "查询下载任务",
+                lambda _report, _cancel: workspace.data.jobs(),
+                self.sync_page.show_jobs,
+            )
+
+    def sync_observations(self, mode: SyncMode) -> None:
+        if self.workspace is None or self.worker is not None:
+            return
+        try:
+            product = self.sync_page.selected_product()
+            window = self.sync_page.period.time_window()
+        except ValueError as error:
+            self._error(error)
+            return
+        self._sync(product, window, mode)
+
+    def retry_download(self) -> None:
+        if self.workspace is None or self.worker is not None:
+            return
+        try:
+            product, window = self.sync_page.failed_job()
+        except ValueError as error:
+            self._error(error)
+            return
+        self._sync(product, window, SyncMode.MANUAL)
+
+    def _sync(self, product: Product, window: TimeWindow, mode: SyncMode) -> None:
+        workspace = self.workspace
+        if workspace is None:
+            return
+        disabled = self.preferences.disabled("sources")
+
+        def run(report: Callable[[object], None], cancelled: Event) -> tuple[Any, ...]:
+            with operation_context(report, cancelled):
+                try:
+                    result = workspace.data.sync(product, window, mode, disabled)
+                except SimulationCancelled as error:
+                    return workspace.data.jobs(), None, error
+            return workspace.data.jobs(), result, None
+
+        def finish(outcome: tuple[Any, SyncResult | None, Exception | None]) -> None:
+            jobs, result, error = outcome
+            self.sync_page.show_jobs(jobs)
+            if error is not None:
+                self._error(error)
+            if result is not None:
+                self.sync_page.show_coverage(result)
+                failures = [job.error for job in result.jobs if job.error]
+                if failures:
+                    self._error(ValueError(f"{len(failures)} 个下载任务失败 · {failures[0]}"))
+                elif not result.after.complete:
+                    self.status.setText("仍有缺口 · 见覆盖详情")
+
+        self._start("空间环境同步", run, finish, cancellable=True)

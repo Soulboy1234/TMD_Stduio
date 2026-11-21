@@ -60,3 +60,33 @@ def test_data_cli_catalog_and_offline_missing(tmp_path: Path, monkeypatch, capsy
     capture = capsys.readouterr()
     assert "missing Ap" in capture.out and "Coverage incomplete" in capture.out
     assert (tmp_path / "db" / "thermodensity.duckdb").exists()
+
+
+def test_desktop_series_breaks_at_missing_bin(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    import pandas as pd
+
+    from thermodensity.core.config import AppSettings
+    from thermodensity.services.desktop_data import DesktopDataService
+
+    service = DesktopDataService(AppSettings(data_root=tmp_path))
+    times = pd.to_datetime(["2025-01-01T00:00Z", "2025-01-01T02:00Z"], utc=True)
+    rows = pd.DataFrame(
+        {
+            "time_utc": times,
+            "parameter": ["Dst"] * 2,
+            "value": [-32, -27],
+            "source": ["kyoto"] * 2,
+            "product_id": ["hour_dst"] * 2,
+            "cadence_seconds": [3600] * 2,
+            "unit": ["nT"] * 2,
+        }
+    )
+    monkeypatch.setattr(service.data, "query_dataframe", lambda *_args, **_kwargs: rows)
+    window = TimeWindow(datetime(2025, 1, 1, tzinfo=UTC), datetime(2025, 1, 2, tzinfo=UTC))
+    result = service.browse(window, {"parameters": ["Dst"]})
+    (series,) = result.series
+    assert [stamp.hour for stamp in series.times] == [0, 1, 2]
+    assert pd.isna(series.values[1])
+    assert result.records is rows

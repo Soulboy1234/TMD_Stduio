@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from shutil import rmtree
@@ -96,6 +96,7 @@ class GridExportService:
         scale: Scale = "log10",
         projection: Projection = "plate_carree",
         color_limits: ColorLimits | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> Path:
         if len(fields) not in (1, 2) or len({field.model_id for field in fields}) != len(fields):
             raise ValueError("Export requires one or two distinct grid models")
@@ -135,6 +136,8 @@ class GridExportService:
 
             for field, (request, metadata) in zip(fields, jobs, strict=True):
                 name = field.model_id
+                if progress:
+                    progress(f"导出 {name} 的科学数据与地图")
                 nc, csv, parquet, png = (
                     payload / f"{name}.{ext}" for ext in ("nc", "csv", "parquet", "png")
                 )
@@ -160,6 +163,8 @@ class GridExportService:
                     register(path, format_name, [field])
 
             if differences:
+                if progress:
+                    progress("导出双模型并列图与差异文件")
                 reference = jobs[0][0]
                 path = payload / "comparison.nc"
                 write_comparison_netcdf(path, reference, differences, runs)
@@ -211,6 +216,8 @@ class GridExportService:
                 json.dumps(json.loads(encode_json(summary)), indent=2) + "\n", encoding="utf-8"
             )
             register(path, "json", fields)
+            if progress:
+                progress("发布导出目录并登记 SHA-256")
             payload.rename(bundle)
             try:
                 self.history.add_artifacts(artifacts)

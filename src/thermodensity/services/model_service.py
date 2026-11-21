@@ -14,7 +14,7 @@ from uuid import uuid4
 from numpy.typing import ArrayLike
 
 from thermodensity import __version__
-from thermodensity.core.config import load_settings
+from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.logging import configure_logging
 from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
@@ -86,6 +86,10 @@ class ModelService:
             settings = type(settings).model_validate(
                 {**settings.model_dump(), "data_root": data_root}
             )
+        return cls.from_settings(settings)
+
+    @classmethod
+    def from_settings(cls, settings: AppSettings) -> "ModelService":
         configure_logging(settings.log_dir, settings.log_level)
         observations = ObservationRepository(settings.database_path)
         reader = DatabaseDriverReader(

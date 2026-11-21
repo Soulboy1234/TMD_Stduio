@@ -13,7 +13,8 @@ from uuid import UUID
 
 import httpx
 
-from thermodensity.core.exceptions import DownloadError, ThermoDensityError
+from thermodensity.core.exceptions import DownloadError, SimulationCancelled, ThermoDensityError
+from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.data.coverage import CoverageReport, CoverageState, merge_windows
 from thermodensity.data.ingestion.archive import RawFile, store_raw
 from thermodensity.data.providers.base import Payload, Provider, download_http
@@ -147,7 +148,10 @@ class DataSynchronizationService:
         mode: SyncMode = SyncMode.OFFLINE,
     ) -> SyncResult:
         mode = SyncMode(mode)
+        checkpoint()
+        report_operation(f"检查覆盖 · {product.source}/{product.product_id}")
         before = self.check_coverage(product, window, parameters)
+        checkpoint()
         if mode == SyncMode.OFFLINE:
             return SyncResult(before, before, ())
         registered = self.product(product.source, product.product_id)
@@ -162,11 +166,16 @@ class DataSynchronizationService:
             windows = merge_windows(
                 span.window for span in before.spans if span.state != CoverageState.AVAILABLE
             )
-        jobs = tuple(
-            self._run_job(provider, product, chunk)
-            for span in windows
-            for chunk in _split(span, product.max_request)
-        )
+        planned = tuple(chunk for span in windows for chunk in _split(span, product.max_request))
+        jobs_list = []
+        for index, chunk in enumerate(planned, start=1):
+            checkpoint()
+            report_operation(f"同步 {index}/{len(planned)} · {chunk.start} → {chunk.end}")
+            jobs_list.append(self._run_job(provider, product, chunk))
+        checkpoint()
+        if jobs_list:
+            report_operation(f"复查已存覆盖 · {product.product_id}")
+        jobs = tuple(jobs_list)
         after = self.check_coverage(product, window, parameters) if jobs else before
         return SyncResult(before, after, jobs)
 
@@ -197,7 +206,9 @@ class DataSynchronizationService:
             def fetch(
                 url: str, params: Mapping[str, str], role: str, archive: list[RawFile] = files
             ) -> Payload:
+                checkpoint()
                 self._rate_limit()
+                checkpoint()
                 payload = download_http(
                     self.client, url, params, role, self.policy.max_response_bytes
                 )
@@ -215,8 +226,13 @@ class DataSynchronizationService:
                 return payload
 
             try:
+                checkpoint()
+                report_operation(f"请求 {product.product_id} · 第 {attempt} 次 · {job_id}")
                 payloads = provider.download(product, window, fetch)
+                checkpoint()
                 rows = provider.parse(product, window, payloads)
+                checkpoint()
+                report_operation(f"写入已校验观测 · {len(rows):,} 条")
                 self.repository.complete_job(
                     job_id,
                     product,
@@ -226,6 +242,11 @@ class DataSynchronizationService:
                     self._timestamp(),
                     attempt,
                 )
+            except SimulationCancelled as error:
+                self.repository.fail_job(
+                    job_id, self._timestamp(), attempt, str(error), (*previous_files, *files)
+                )
+                raise
             except ThermoDensityError as error:
                 if (
                     isinstance(error, DownloadError)
@@ -233,6 +254,7 @@ class DataSynchronizationService:
                     and attempt < self.policy.max_attempts
                 ):
                     log.warning("Attempt %d failed: %s", attempt, error)
+                    report_operation(f"下载失败，等待退避重试 · {error}")
                     previous_files.extend(
                         replace(raw, role=f"attempt-{attempt}/{raw.role}") for raw in files
                     )
