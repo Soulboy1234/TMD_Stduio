@@ -131,3 +131,11 @@ def test_quality_authorization_is_reflected_in_driver_provenance(source, policy)
         resolver.resolve(
             metadata(), request(quality_policy=QualityPolicy(allow_provisional=False)), param
         )
+
+
+def test_prediction_rejection_explains_why():
+    resolver = DriverResolver({})
+    source = SourceRecord("test", "forecast", prediction_status="predicted")
+    param = {"flux": ManualValue(100, "sfu", request().time_utc, source)}
+    with pytest.raises(DriverError, match=r"quality policy rejected flux from forecast.*predicted"):
+        resolver.resolve(metadata(), request(), param)

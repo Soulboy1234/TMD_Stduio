@@ -1,7 +1,7 @@
 """Input controls for registry-backed desktop grid simulations."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -53,7 +53,12 @@ class SimulationInputs(QWidget):
         self.form = QFormLayout(self)
         self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self.time = utc_edit(datetime.now(UTC).replace(microsecond=0))
+        # MSIS needs 40 days after the selected day for its centered F10.7 mean.
+        historical = datetime.now(UTC) - timedelta(days=42)
+        self.time = utc_edit(historical.replace(hour=12, minute=0, second=0, microsecond=0))
+        self.time.setToolTip(
+            "默认选择 42 天前的 12:00 UTC，为 F10.7 的 81 天中心均值留出观测窗口。"
+        )
         self.altitude = QDoubleSpinBox()
         self.altitude.setRange(0, 10000)
         self.altitude.setValue(400)

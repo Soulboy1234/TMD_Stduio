@@ -255,3 +255,19 @@ def test_manual_validation_partial_failure_and_cancellation(desktop, tmp_path: P
     assert [field.model_id for field in window.results.fields] == ["first"]
     records = window.workspace.history.list_runs(task=str(window.results.records[0]["task_id"]))
     assert {row["status"] for row in records} == {"cache_hit", "cancelled"}
+
+
+def test_initial_utc_leaves_observation_window_for_nrlmsis():
+    from datetime import UTC, datetime, timedelta
+
+    from thermodensity.data.types import parse_utc
+    from thermodensity.gui.pages.simulation import SimulationInputs
+    from thermodensity.gui.widgets.inputs import utc_text
+    from thermodensity.models.nrlmsis21 import flux_window
+
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    inputs = SimulationInputs()
+    stamp = parse_utc(utc_text(inputs.time))
+    assert stamp.hour == 12
+    assert today - timedelta(days=3) <= max(flux_window(stamp)) < today
+    assert not inputs.allow_predicted.isChecked()

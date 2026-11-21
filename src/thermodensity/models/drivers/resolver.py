@@ -74,6 +74,12 @@ class DriverResolver:
             for source in trace.sources:
                 flags = set(source.quality_flags)
                 policy = request.quality_policy
+                if not policy.allow_predicted and source.prediction_status == "predicted":
+                    raise DriverError(
+                        f"Data quality policy rejected {name} from {source.product_id}. "
+                        "The driver includes predicted data. Choose an earlier UTC date "
+                        "or explicitly allow predicted drivers."
+                    )
                 if (
                     flags & {"missing", "fill_value", "suspect"}
                     or (
@@ -87,7 +93,6 @@ class DriverResolver:
                         not policy.allow_interpolated
                         and ("interpolated" in flags or source.interpolation_status == "filled")
                     )
-                    or (not policy.allow_predicted and source.prediction_status == "predicted")
                 ):
                     raise DriverError(
                         f"Data quality policy rejected {name} from {source.product_id}"
