@@ -4,7 +4,7 @@
 
 | 层 | 包 | 职责 |
 | --- | --- | --- |
-| 界面 | `gui` | PySide6 窗口，后续数据和模拟页面经应用服务读写 |
+| 界面 | `gui` | PySide6 页面、地图画布、用户设置与任务信号 |
 | 应用与服务 | `app`、`services` | 装配配置、日志、桌面和数据 CLI。数据查询返回 Pandas 或 Xarray |
 | 领域 | `core`、`data/types.py`、`data/quality.py` | 配置、异常、日志、UTC 时间、原始和标准化观测、质量规则 |
 | 数据源与归档 | `data/providers`、`data/ingestion` | OMNI、GFZ、Kyoto 和 SET 快照接口，HTTPS 客户端和内容寻址原始存档 |
@@ -15,7 +15,7 @@
 
 ## 启动与数据流
 
-`thermodensity` 与 `python -m thermodensity` 调用桌面入口。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。`thermodensity-grid` 提供无界面模拟和导出。完整桌面页面属于 Phase 4。
+`thermodensity` 与 `python -m thermodensity` 调用桌面入口。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。`thermodensity-grid` 提供无界面模拟和导出。桌面首次启动选择工作区，之后按环境变量或持久偏好加载。
 
 1. 调用者提供来源、产品、带时区的时间窗口和可选参数。覆盖 Repository 将请求对齐至产品采样点，按参数从当前观测查出有效、缺失与近期过期区间，并记录检查。
 2. 离线直接返回覆盖。在线将缺口与过期区间合并后按产品窗口上限分块。手动模式请求整个指定区间。Provider 在已选区间内可同时获取同产品的其他字段。
@@ -51,3 +51,12 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 缓存先验证实际驱动，由计算包版本、Git、计算源码 SHA-256、网格、时空输入、模型选项、来源和质量共同确定。命中须重新核对数值哈希、文件哈希和原始成功记录。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。
 
 `compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](MODEL_PROVENANCE.md)
+
+
+## Phase 4 桌面任务与工作区
+
+- `DesktopWorkspace` 在后台初始化目录和 DuckDB 并组装模型、数据、历史与导出服务。GUI 通过服务调用，SQL 由 Repository 执行。QSettings 保存数据根、模型启用偏好、源启用偏好与 Database 下载开关。环境变量显式锁定桌面数据根。运行期间暂停切换目录，新的工作区加载成功后才更新路径和服务。
+- `DesktopWorker` 在 QThread 运行同步接口。Qt 信号进入主线程，后者更新进度和画布。同一窗口一次运行一个后台操作。取消后等待模型块、下载或正式提交边界确认结果。部分成功的模型照常保留结果和历史。关闭窗口等待在途操作完成后销毁窗口。
+- `DesktopDataService` 聚合观察范围、最新覆盖区间、任务和原始文件证据，复用 DataService 和 DataSynchronizationService。图表按各产品的原始时间间隔检测缺口并断线，各来源、产品和分辨率单列。JB2008 Database 的 SET 准备窗口来自驱动时间规则。历史下载偏好与 Automatic 缓存策略独立。
+- `HistoryService` 从原请求及驱动记录恢复网格，通过缓存文件哈希、数值哈希和缓存所有者校验结果。重新打开历史结果无需解析当前数据源。重新运行则走当前 Resolver 和缓存校验，把父运行 ID 和驱动证据变化写入已有 request JSON。
+- `MapPane` 在 Qt 交互画布中调用共享 `draw_map`，投影反算得到地理坐标后按环绕经度选择最近格点。导出在 QThread 以 Agg 绘制，密度图沿用同一投影、变换和手动范围。差异图保持独立的对称范围。

@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 3 开发版，提供 NRLMSIS 2.1 和 JB2008 点计算、全球网格、模型比较、科学导出、PySide6 基础窗口和 DuckDB 历史记录。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
+ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 4 桌面开发版。可在 PySide6 窗口完成 NRLMSIS 2.1 与 JB2008 全球模拟、点位查询、模型比较、空间环境查询与同步、科学导出和历史重跑。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
 
 ## 安装与启动
 
@@ -10,19 +10,27 @@ ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。�
 uv sync --locked --python 3.11
 uv run --locked python scripts/check_environment.py
 uv run --locked thermodensity --version
-uv run --locked python scripts/init_database.py
 uv run --locked thermodensity
 ```
 
-也可使用 `uv run --locked python -m thermodensity` 启动。桌面窗口显示版本、数据目录和日志目录。数据库初始化脚本可以重复运行。它会应用待执行的 schema 迁移，并保留已有的本地数据库内容。
+也可使用 `uv run --locked python -m thermodensity` 启动。首次启动选择已有目录或新建目录。桌面会在后台初始化或升级 DuckDB，保留已有数据。窗口顶部显示当前数据根，底部显示日志目录。
 
 ## 本地数据与日志
 
-默认数据根目录是启动目录下的 `data/`。应用启动和数据库脚本会按需创建 `raw/`、`processed/`、`db/`、`cache/`、`exports/`、`logs/`。默认数据目录不纳入 Git。
+CLI 默认使用启动目录下的 `data/`。桌面优先使用非空的 `THERMODENSITY_DATA_ROOT`，其次使用上次成功打开的目录。应用和数据库脚本按需创建 `raw/`、`processed/`、`db/`、`cache/`、`exports/`、`logs/`。默认数据目录不纳入 Git。
 
 - 使用 `THERMODENSITY_DATA_ROOT` 为 GUI 与脚本指定同一个数据根目录。相对路径从命令的工作目录解析。
 - 通过 `THERMODENSITY_LOG_LEVEL` 选择 `DEBUG`、`INFO`、`WARNING` 或 `ERROR`。默认 `INFO`。
 - 数据库文件为 `db/thermodensity.duckdb`。日志位于 `logs/`，包含 `app.log`、`download.log`、`model.log` 和 `error.log`。下载日志记录任务 ID、窗口、尝试次数和质量统计。
+
+## 桌面操作
+
+1. 在「全球密度模拟」选择 UTC、几何高度和网格。每个模型可独立选择 Automatic、Database 或 Manual。
+2. 点击「开始计算」。任务进度和运行 ID 显示在窗口底部。点击地图或输入经纬度查询最近网格点。
+3. 双模型使用「多模型比较」查看统一色标及三种差异图。点击模拟页「导出当前结果」保存科学数据、地图与 JSON。
+4. 在「运行历史」筛选任务，打开原结果或用已记录参数重跑。「数据源与同步」管理历史数据覆盖和下载。
+
+[桌面用户指南](docs/USER_GUIDE.md) · [Phase 4 验收](docs/PHASE4_ACCEPTANCE.md)
 
 ## 空间环境数据
 
@@ -114,7 +122,7 @@ uv run --locked pytest --cov=thermodensity --cov-report=term-missing
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy src/thermodensity scripts
-uv run --locked python -m build --no-isolation
+uv run --locked python -m build
 uv run --locked pre-commit run --all-files
 ```
 

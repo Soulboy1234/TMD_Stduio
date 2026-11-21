@@ -19,3 +19,7 @@ DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分�
 - 运行元数据包括软件与模型包版本、Git commit、计算源码 SHA-256、关键数值依赖版本、引用和许可状态。网格缓存由内容及其原始成功记录共同确认。损坏文件会重算，旧记录保留当时的校验和。
 - NetCDF schema 1.0 使用 `(time, altitude, latitude, longitude)`。时间编码为自 UTC 1970-01-01 起的整数微秒。密度 `kg m-3`，温度 `K`，组分数密度 `m-3`。实际来源与输入标签以 JSON 写入 `source_metadata` 和 `run_metadata`。Parquet 含完整运行 schema 元数据，CSV 含运行 ID、软件及驱动源摘要。
 - `summary.json` 记录本次各运行及其他制品 SHA-256，摘要自身的文件 SHA-256 可从 DuckDB 查询。差异制品通过两条制品记录关联 A 与 B，两模型各自保留实际驱动。 [Phase 3 验收](PHASE3_ACCEPTANCE.md)
+
+## 桌面历史
+
+全球重跑沿用原请求的 UTC、几何高度、网格和模型选项，并受当前桌面历史下载开关约束。重跑产生独立 `run_id`，请求 JSON 内的 `rerun_of` 指向原运行。`driver_revision_changed` 对照参数值、时标、方法、质量及来源记录。原运行缺少驱动证据或新运行未解析出驱动时，该字段为 null。Manual JSON 保存原文件路径和字节 SHA-256。历史重开使用已保存的驱动元数据、结果缓存和哈希校验。
