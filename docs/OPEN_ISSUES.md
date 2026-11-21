@@ -17,3 +17,4 @@ Phase 2 开工核对确认现有运行表缺少单点与广播请求、包版本
 
 - NRLMSIS 2.1 已通过 NRL Fortran daily-Ap 参考点。独立 storm-time 基准，以及 CelesTrak 每个历史 Ap 和发布均值的逐项质量，仍待补充。NRL 原生源码为学术非商业许可，业务用途须依法联系 NRL。
 - JB2008 可与独立 Orekit 精确参考比较，SET 官方网格补充驱动舍入敏感性对照。SpaceWx 许可限定官方软件、数据与输出再分发。数据库模式须事先显式归档 SET 数据。逐样本预测状态和 SET 历史发布档案仍需要数据方补充。
+- DTM 评估已完成。DTM2013 缺精确源码许可及基准，DTM2020 两变体待许可及 wrapper／参考回归，详见 [DTM 技术评估](DTM_EVALUATION.md)。

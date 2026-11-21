@@ -27,6 +27,8 @@ from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.drivers.nrlmsis_automatic import NrlmsisAutomaticProvider
 from thermodensity.models.drivers.nrlmsis_database import NrlmsisDatabaseProvider
 from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.dtm2013 import DTM2013
+from thermodensity.models.dtm2020 import DTM2020, DTM2020_RESEARCH
 from thermodensity.models.jb2008 import Jb2008
 from thermodensity.models.nrlmsis21 import Nrlmsis21
 from thermodensity.models.registry import ModelRegistry
@@ -71,7 +73,7 @@ class ModelService:
             DataService(observations), partial(gfz_sync, settings, observations)
         )
         return cls(
-            ModelRegistry([Nrlmsis21(), Jb2008()]),
+            ModelRegistry([Nrlmsis21(), Jb2008(), DTM2013, DTM2020, DTM2020_RESEARCH]),
             DriverResolver(
                 {
                     ("nrlmsis21", DriverMode.AUTOMATIC): NrlmsisAutomaticProvider(),
