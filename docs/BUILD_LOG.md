@@ -100,3 +100,9 @@
 - 在隔离 GNU Fortran 16.2.0 环境编译未修改的 NRL 原版源码并生成独立 storm-time 参考。NRL 真实 GFZ 输入、Native/Database 离线合成驱动均通过数值核验。CelesTrak 全量 HTTPS 响应在当前网络截断，真实 1995 年 CSV 子集经原生读取通过。
 - 试跑作者 DTM2020 两个变体，报告原版编译及运行障碍。修复模型服务日志分流，单独记录 run_id。支持显式日 Ap／风暴模式选择。构建工序把 Git 修订写入 sdist 和 wheel。
 - 完整锁定环境回归 78 通过、0 失败、0 跳过，覆盖率 94%，Ruff、mypy、pre-commit、锁检查、构建及新环境安装通过。pyatmos 的 pkg_resources 弃用告警有一条。模型与发布边界见 [Phase 2 验收](PHASE2_ACCEPTANCE.md)。
+
+## Phase 3 · 全球计算与 NetCDF
+
+- 复核 Phase 2 基线 78 项通过。实现 5°、2°、1° 的 WGS84 全球规则网格，每个分块复用固定 UTC 的已校验驱动。
+- NRLMSIS 2.1 的 16,380 点实际内核结果通过独立点计算及四维 NetCDF 回读。JB2008 通过两种分块和外逸层温度核验。
+- `uv run --locked pytest -q` 共 81 项通过。Ruff 与严格 mypy 通过。

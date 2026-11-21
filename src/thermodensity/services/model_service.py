@@ -3,7 +3,7 @@
 import logging
 import subprocess
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -20,7 +20,14 @@ from thermodensity.core.logging import configure_logging
 from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
 from thermodensity.data.repositories.model_runs import ModelRunRepository
 from thermodensity.data.repositories.observations import ObservationRepository
-from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
+from thermodensity.models.base import (
+    DensityModel,
+    ModelMetadata,
+    ModelStatus,
+    ResolvedDrivers,
+    ValidationReport,
+    validate_altitude,
+)
 from thermodensity.models.drivers.database import DatabaseDriverReader, gfz_sync
 from thermodensity.models.drivers.jb2008 import Jb2008DatabaseProvider
 from thermodensity.models.drivers.jb2008_automatic import Jb2008AutomaticProvider
@@ -55,6 +62,13 @@ def _git_commit() -> str | None:
         ).strip()
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+@dataclass(frozen=True)
+class PreparedModel:
+    adapter: DensityModel
+    drivers: ResolvedDrivers
+    report: ValidationReport
 
 
 class ModelService:
@@ -119,6 +133,41 @@ class ModelService:
         )
         return self.run(request, manual_drivers)
 
+    def resolve_drivers(
+        self,
+        request: SimulationRequest,
+        metadata: ModelMetadata,
+        manual_drivers: Mapping[str, ManualValue] | None,
+    ) -> ResolvedDrivers:
+        if metadata.status in (ModelStatus.UNAVAILABLE, ModelStatus.LICENSE_PENDING):
+            raise ModelError(f"{metadata.model_id} status is {metadata.status}")
+        for option, selected in request.model_options.items():
+            choices = metadata.model_options.get(option, ())
+            if selected not in choices:
+                raise ModelError(f"Invalid model option {option}={selected!r} for {request.model}")
+        geometry = validate_altitude(request, metadata)
+        if not geometry.allowed:
+            raise ModelError("; ".join(geometry.errors))
+        return self.resolver.resolve(metadata, request, manual_drivers)
+
+    @staticmethod
+    def validate_resolved(
+        adapter: DensityModel, request: SimulationRequest, drivers: ResolvedDrivers
+    ) -> ValidationReport:
+        report = adapter.validate_inputs(request, drivers)
+        if not report.allowed:
+            raise ModelError("; ".join(report.errors))
+        return report
+
+    def prepare(
+        self,
+        request: SimulationRequest,
+        manual_drivers: Mapping[str, ManualValue] | None = None,
+    ) -> PreparedModel:
+        adapter = self.registry.get(request.model)
+        drivers = self.resolve_drivers(request, adapter.get_metadata(), manual_drivers)
+        return PreparedModel(adapter, drivers, self.validate_resolved(adapter, request, drivers))
+
     def run(
         self,
         request: SimulationRequest,
@@ -132,21 +181,8 @@ class ModelService:
         start = perf_counter()
         drivers: ResolvedDrivers | None = None
         try:
-            if metadata.status in (ModelStatus.UNAVAILABLE, ModelStatus.LICENSE_PENDING):
-                raise ModelError(f"{metadata.model_id} status is {metadata.status}")
-            for option, selected in request.model_options.items():
-                choices = metadata.model_options.get(option, ())
-                if selected not in choices:
-                    raise ModelError(
-                        f"Invalid model option {option}={selected!r} for {request.model}"
-                    )
-            geometry = validate_altitude(request, metadata)
-            if not geometry.allowed:
-                raise ModelError("; ".join(geometry.errors))
-            drivers = self.resolver.resolve(metadata, request, manual_drivers)
-            report = adapter.validate_inputs(request, drivers)
-            if not report.allowed:
-                raise ModelError("; ".join(report.errors))
+            drivers = self.resolve_drivers(request, metadata, manual_drivers)
+            report = self.validate_resolved(adapter, request, drivers)
             field = adapter.calculate(request, drivers)
             if field.request is not request or field.model_version != metadata.model_version:
                 raise ModelError("Adapter returned an inconsistent request or model version")
