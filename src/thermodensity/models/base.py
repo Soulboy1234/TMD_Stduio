@@ -1,7 +1,7 @@
 """The model adapter interface and the contract for resolved model drivers."""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, cast
@@ -72,6 +72,7 @@ class ModelMetadata:
     native_automatic_supported: bool = False
     driver_provider: str = "unknown"
     provenance_capability: ProvenanceStatus = ProvenanceStatus.PARTIAL
+    model_options: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

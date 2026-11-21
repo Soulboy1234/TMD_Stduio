@@ -67,6 +67,7 @@ def test_automatic_calls_native_download_then_uses_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(utils.urllib.request, "urlopen", fetch)
     service = ModelService.from_config(data_root=tmp_path / "data")
     result = service.calculate(**POINT)
+    assert result.density_kg_m3 == pytest.approx(2.6322582698523712e-12, rel=1e-5, abs=0)
     batch = service.calculate(**(POINT | {"longitude": [[122.3, 33], [44, 55]]}), chunk_size=2)
     np.testing.assert_allclose(batch.density_kg_m3[0, 0], result.density_kg_m3, rtol=1e-7)
     assert len(requests) == 1 and cache.exists()
@@ -74,6 +75,8 @@ def test_automatic_calls_native_download_then_uses_cache(monkeypatch, tmp_path):
     values = {row["parameter"]: row["actual_driver_values"] for row in record["inputs"]}
     assert values == {"F10.7": 159, "F10.7_81d": 160, "Ap": 5, "ap_history": [5, 4, 3, 2, 4.5, 4.5]}
     assert record["provider_id"] == "pymsis-native"
+    model_log = tmp_path / "data" / "logs" / "model.log"
+    assert f"task_id={result.run_id}" in model_log.read_text()
     assert record["provenance_status"] == "partial"
     source = record["inputs"][0]["source_records"][0]
     assert source["source_url"] == requests[0] and len(source["file_hash"]) == 64
@@ -141,6 +144,7 @@ def test_database_fills_exact_windows_and_offline_reuses_rows(monkeypatch, tmp_p
     with pytest.raises(DriverError, match="missing 81"):
         service.calculate(**POINT, driver_mode="database", synchronize=False)
     result = service.calculate(**POINT, driver_mode="database")
+    assert result.density_kg_m3 == pytest.approx(2.6322582698523712e-12, rel=1e-5, abs=0)
     assert len(requests) == 5  # three flux chunks, then daily Ap and the 20 bins
     row = service.history.get(result.run_id)
     values = {item["parameter"]: item["actual_driver_values"] for item in row["inputs"]}
@@ -157,3 +161,20 @@ def test_database_fills_exact_windows_and_offline_reuses_rows(monkeypatch, tmp_p
         source="gfz",
     )
     assert len(data) == 102
+
+
+def test_explicit_model_option_selects_daily_ap(monkeypatch, tmp_path):
+    cache = native_cache(monkeypatch, tmp_path)
+    cache.write_bytes(celestrak_csv())
+    service = ModelService.from_config(data_root=tmp_path / "data")
+    daily = service.calculate(**POINT, model_options={"geomagnetic_activity": "daily"})
+    storm = service.calculate(**POINT, model_options={"geomagnetic_activity": "storm"})
+    assert daily.calculation_metadata["geomagnetic_activity"] == 1
+    assert storm.calculation_metadata["geomagnetic_activity"] == -1
+    assert daily.density_kg_m3 != storm.density_kg_m3
+    assert len(service.history.get(daily.run_id)["inputs"]) == 3
+    assert service.history.get(storm.run_id)["request"]["model_options"] == {
+        "geomagnetic_activity": "storm"
+    }
+    with pytest.raises(ModelError, match="geomagnetic_activity"):
+        service.calculate(**POINT, model_options={"geomagnetic_activity": "other"})

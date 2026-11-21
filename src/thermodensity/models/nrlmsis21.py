@@ -67,6 +67,10 @@ SPECIES = {
 }
 
 
+def use_storm_history(request: SimulationRequest) -> bool:
+    return request.model_options.get("geomagnetic_activity", "storm") == "storm"
+
+
 def numpy_dates(times: TimeArray) -> np.ndarray[tuple[int], np.dtype[np.datetime64]]:
     return np.array(
         [stamp.replace(tzinfo=None) for stamp in cast(list[datetime], times.ravel().tolist())],
@@ -89,10 +93,11 @@ class Nrlmsis21:
             optional_drivers=MSIS_REQUIREMENTS[3:],
             available_outputs=("density", "temperature", *SPECIES),
             license_status="NRL academic non-commercial only; pymsis MIT wrapper",
-            validation_status="NRL Fortran daily-Ap reference points verified",
+            validation_status="NRL Fortran daily-Ap and storm-time references verified",
             package_version=version("pymsis"),
             native_automatic_supported=True,
             driver_provider="pymsis / DuckDB GFZ Fobs, Ap, ap / manual",
+            model_options={"geomagnetic_activity": ("daily", "storm")},
         )
 
     def validate_inputs(
@@ -101,7 +106,14 @@ class Nrlmsis21:
         geometry = validate_altitude(request, self.get_metadata())
         if not geometry.allowed:
             return geometry
-        if "ap_history" not in drivers.values and request.driver_mode != DriverMode.MANUAL:
+        explicit = request.model_options.get("geomagnetic_activity")
+        history_available = "ap_history" in drivers.values
+        if explicit == "daily" and history_available:
+            return ValidationReport(("NRLMSIS daily mode accepts daily Ap only",))
+        needs_history = explicit == "storm" or (
+            request.driver_mode != DriverMode.MANUAL and use_storm_history(request)
+        )
+        if needs_history and not history_available:
             return ValidationReport(("NRLMSIS storm mode requires 20 contiguous ap bins",))
         if any(
             stamp.microsecond for stamp in cast(list[datetime], request.time_utc.ravel().tolist())
@@ -154,5 +166,6 @@ class Nrlmsis21:
                 "geomagnetic_activity": geomagnetic_activity,
                 "coordinate_system": "WGS84 geodetic latitude/longitude, geometric altitude km",
                 "backend": "NRLMSIS 2.1 Fortran via pymsis",
+                "model_source_release": "NRL NRLMSIS 2.1, April 2022",
             },
         )

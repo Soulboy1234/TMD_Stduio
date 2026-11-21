@@ -107,6 +107,7 @@ class SimulationRequest:
     quality_policy: QualityPolicy
     synchronize: bool
     chunk_size: int
+    model_options: Mapping[str, str]
 
     def __init__(
         self,
@@ -120,6 +121,7 @@ class SimulationRequest:
         quality_policy: QualityPolicy | None = None,
         synchronize: bool = True,
         chunk_size: int = 16384,
+        model_options: Mapping[str, str] | None = None,
     ) -> None:
         if not model or isinstance(chunk_size, bool) or not isinstance(chunk_size, int):
             raise ValueError("A model ID and a positive integer chunk_size are required")
@@ -152,6 +154,7 @@ class SimulationRequest:
         object.__setattr__(self, "quality_policy", quality_policy or QualityPolicy())
         object.__setattr__(self, "synchronize", synchronize)
         object.__setattr__(self, "chunk_size", chunk_size)
+        object.__setattr__(self, "model_options", MappingProxyType(dict(model_options or {})))
 
     @property
     def shape(self) -> tuple[int, ...]:

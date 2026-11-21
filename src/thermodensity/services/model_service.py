@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from numpy.typing import ArrayLike
 
+from thermodensity import __version__
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.logging import configure_logging
@@ -38,9 +39,13 @@ logger = logging.getLogger(__name__)
 
 
 def _git_commit() -> str | None:
-    root = Path(__file__).resolve().parents[3]
+    module = Path(__file__).resolve()
+    root = module.parents[3]
     if not (root / ".git").exists():
-        return None
+        try:
+            return (module.parents[1] / "_build_revision.txt").read_text("ascii").strip()
+        except OSError:
+            return None
     try:
         return subprocess.check_output(
             ["git", "-C", str(root), "rev-parse", "HEAD"],
@@ -98,6 +103,7 @@ class ModelService:
         quality_policy: QualityPolicy | None = None,
         synchronize: bool = True,
         chunk_size: int = 16384,
+        model_options: Mapping[str, str] | None = None,
     ) -> DensityField:
         request = SimulationRequest(
             model=model,
@@ -109,6 +115,7 @@ class ModelService:
             quality_policy=quality_policy,
             synchronize=synchronize,
             chunk_size=chunk_size,
+            model_options=model_options,
         )
         return self.run(request, manual_drivers)
 
@@ -127,6 +134,12 @@ class ModelService:
         try:
             if metadata.status in (ModelStatus.UNAVAILABLE, ModelStatus.LICENSE_PENDING):
                 raise ModelError(f"{metadata.model_id} status is {metadata.status}")
+            for option, selected in request.model_options.items():
+                choices = metadata.model_options.get(option, ())
+                if selected not in choices:
+                    raise ModelError(
+                        f"Invalid model option {option}={selected!r} for {request.model}"
+                    )
             geometry = validate_altitude(request, metadata)
             if not geometry.allowed:
                 raise ModelError("; ".join(geometry.errors))
@@ -145,6 +158,7 @@ class ModelService:
                 calculation_metadata={
                     **field.calculation_metadata,
                     "package_version": metadata.package_version,
+                    "software_version": __version__,
                     "git_commit": revision,
                     "warnings": report.warnings,
                     "validation_status": metadata.validation_status,

@@ -54,3 +54,7 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 | `model_runs`、`model_run_inputs`、`app_settings` | 运行、实际驱动和设置的 schema，供后续阶段使用 |
 
 逻辑键中的时间为 DuckDB `TIMESTAMPTZ`，连接时区固定 UTC，查询窗口使用半开区间 `[start, end)`。快照按数据源、产品和 SHA-256 归档在数据根目录的 `raw/`。同一自然键同一处理级别的连续重复观测只更新最近见到时间。更正、状态晋升或同级修订回退保留历史。版本级别、产品及修订的具体取值可用 `DataService.query_dataframe(..., revisions=True)` 查询。
+
+## Phase 2 模型运行
+
+Schema v2 复用 `model_runs` 和 `model_run_inputs`。一次广播请求的完整 UTC、位置、高度和模式存储在 `request` JSON。兼容列 `time_utc` 和 `altitude_km` 指首样点，`grid_resolution_deg` 在点计算中为空。驱动数组和标签分别记录在 `actual_driver_values`、`driver_time_tags`，观测修订、来源 URLs、哈希和质量在 `source_records`。 [运行追溯](MODEL_PROVENANCE.md)

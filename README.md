@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 1，提供本地空间环境数据中心、PySide6 基础窗口及 DuckDB 版本化数据库。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
+ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 2.0 开发版，提供 NRLMSIS 2.1 和 JB2008 模型计算、本地空间环境数据中心、PySide6 基础窗口和 DuckDB 历史记录。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
 
 ## 安装与启动
 
@@ -38,7 +38,7 @@ uv run --locked thermodensity-data sync kyoto min_asysym 2024-05-10T21:00:00Z 20
 - `online` 请求缺失及到期区间，`manual` 强制更新指定窗口。产品有窗口大小上限，较宽区间会拆分。通过 `--parameter` 可指定关注的参数。
 - 默认刷新最近 30 天中超过 24 小时且非最终的数据，最多尝试 3 次，单次超时 25 秒。设置 `THERMODENSITY_SYNC_REFRESH_RECENT_DAYS`、`THERMODENSITY_SYNC_REFRESH_AFTER_HOURS`、`THERMODENSITY_SYNC_MAX_ATTEMPTS`、`THERMODENSITY_SYNC_TIMEOUT_SECONDS` 可调整策略。
 - 退出码 `0` 表示覆盖完整，`1` 表示仍有缺口或下载任务失败，`2` 表示命令、配置或数据库错误。失败时原有数据保持可用，日志可按任务 ID 查询。
-- SET 的 JB2008 太阳指数与 dTc 为待进一步核验的快照接口。数据目录包含的自动同步产品可通过 `catalog` 枚举。字段、时间标签、质量和来源见 [数据字典](docs/DATA_DICTIONARY.md)。
+- SET 的 JB2008 太阳指数和 dTc 由模型 Automatic 快照接口管理。历史同步默认产品可通过 `catalog` 枚举。字段、时间标签、质量和来源见 [数据字典](docs/DATA_DICTIONARY.md)。
 
 在同一锁定环境的 Python 中运行以下查询。
 
@@ -56,6 +56,35 @@ dataset = data.query_xarray(window, **filters)
 ```
 
 查询可附加 `product_id` 和 `revisions=True`。Pandas 保留带 UTC 时区的时间列，Xarray 使用 `observation` 维度和 UTC 时间属性。
+
+## 模型计算
+
+在锁定环境运行 Python。以下代码在同一 UTC、位置与 400 km 高度计算两个模型。结果以 kg/m³ 和 K 返回，`run_id` 可查询实际驱动、文件哈希和运行版本。
+
+```python
+from thermodensity.services.model_service import ModelService
+
+service = ModelService.from_config()
+point = dict(time="2025-01-01T12:00:00Z", altitude_km=400, latitude=53.5, longitude=122.3)
+
+for model in ("nrlmsis21", "jb2008"):
+    result = service.calculate(model=model, **point)
+    print(model, result.density_kg_m3, result.temperature_k, result.run_id)
+    history = service.history.get(result.run_id)
+    print(history["provider_id"], history["provenance_status"])
+```
+
+- **Automatic** 是默认模式。NRLMSIS 调用 pymsis 的 CelesTrak 缓存，JB2008 读取由应用管理的 SET 缓存。网络、上游覆盖和数据质量会影响可算日期。可在启动 Python 前用 `PYMSIS_SPACE_WEATHER_FILE` 设置符合 CelesTrak 格式的已下载 CSV。
+- **Database** 通过 `driver_mode="database"` 选择。NRLMSIS 自动检查并补齐 GFZ 的 Fobs、Ap 和 ap，`synchronize=False` 使用已有数据。JB2008 使用显式入库的 SET 专用数据，来源缺失时会列出参数和日期；参见 [SET 入库说明](docs/MODEL_INPUTS.md#jb2008)。
+- **Manual** 通过 `driver_mode="manual"` 和 `manual_drivers` 提供 `ManualValue(values, unit, time_tags)`。模型的 `required_drivers` 和 `optional_drivers` 可由 `service.registry.metadata()` 查询。
+- 经度、纬度、高度及时间可传入可广播数组。例如 `altitude_km=[[350], [400]]` 和 `longitude=[122.3, 123.3, 124.3]` 产生 `(2, 3)` 输出。NRLMSIS 可使用 `model_options={"geomagnetic_activity": "daily"}` 显式选择日 Ap。
+- 模型条目分别列出软件验证与许可状态。NRL 源码与 SET 软件和数据的使用受各自条款约束。DTM 变体及未决项见 [DTM 评估](docs/DTM_EVALUATION.md)。
+
+```bash
+uv run --locked python scripts/smoke_test_models.py --batch 2048
+```
+
+[驱动说明](docs/MODEL_INPUTS.md) · [固定基准](docs/MODEL_VALIDATION.md) · [运行追溯](docs/MODEL_PROVENANCE.md) · [Phase 2 验收](docs/PHASE2_ACCEPTANCE.md)
 
 ## 测试与构建
 
@@ -80,3 +109,5 @@ uv run --locked pre-commit run --all-files
 - 数据目录或数据库初始化失败时，核对数据根目录权限、数据库文件是否能被 DuckDB 打开，以及是否有其他进程占用文件。日志目录可写时，在 `logs/error.log` 查看技术细节。
 
 [架构](docs/ARCHITECTURE.md) · [开发日志](docs/BUILD_LOG.md) · [待核查事项](docs/OPEN_ISSUES.md)
+
+This software incorporates the MSIS® empirical atmospheric model software designed and provided by NRL. Use is governed by the Open Source Academic Research License Agreement contained in the file nrlmsis2.1_license.txt. [NRL release and license](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/)

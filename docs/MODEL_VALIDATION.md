@@ -1,6 +1,6 @@
 # 模型验证
 
-Phase 0 无已验证模型。Phase 2 将为每个模型登记代码与数据许可、实现及包装包版本、驱动定义和时滞、坐标和单位、有依据的适用范围，以及固定输入、独立参考输出、来源和容差。模型许可与回归的核查项见 [待核查事项](OPEN_ISSUES.md)。
+Phase 2 使用固定输入与独立参考验证接口、单位和数值。适用高度、驱动及未决问题分别见 [模型输入](MODEL_INPUTS.md) 和 [待核查事项](OPEN_ISSUES.md)。
 
 ## NRLMSIS 2.1
 
@@ -8,7 +8,7 @@ pymsis 0.13.0 在 macOS arm64 使用 CPython 3.11 wheel，包含原生 Fortran �
 
 固定基准来自 pymsis 发布包随附的 `msis2.1_test_ref_dp.txt`，为独立于 Python Adapter 的 NRL Fortran 双精度参考。测试沿用上游文本输出精度约束，相对容差 0.2%，并核对 CGS 参考密度及 He 数密度换算和局地温度。见 [NRLMSIS 参考回归](../tests/model_regression/test_nrlmsis21.py)。
 
-原生 Automatic 下载和缓存、Database 精确窗口与补齐、真实 2.1 后端批量计算使用离线测试验证。固定参考仅核验 daily-Ap 路径，storm-time 独立数值核验单独记录。
+原生 Automatic 下载和缓存、Database 精确窗口与补齐、真实 2.1 后端批量计算使用离线测试验证。独立数值基准覆盖 daily-Ap 与 storm-time。Automatic 和 Database 的离线风暴路径亦对照同一独立 Fortran 输出，离线驱动 fixture 为合成值。
 
 ## JB2008
 
@@ -33,3 +33,23 @@ SpaceWx/SET 单独限制官方软件、更新的太阳及地磁数据和商业�
 - JB2008 使用来自各指数时滞日的独立 SET F/S/M/Y 日值与中心均值，以及 DTCFILE 的 dTc 189 K。样本源归档 SHA-256 分别以 `17890ee054a6` 和 `e5c00d21ea5b` 开头。太阳版本是 8_1_0，源文件保留 Ssrc，dTc 和平均项的逐样本版本质量有限。
 
 复现入口为 `scripts/smoke_test_models.py`。对已同步环境可运行 `uv run --locked python scripts/smoke_test_models.py --nrlmsis-mode database --local-only --batch 2048`。实际参数和来源经脚本输出的 run_id 查询。单位与输入标签见 [模型驱动](MODEL_INPUTS.md)。
+
+## 固定基准密度误差
+
+密度及绝对误差单位均为 kg/m³。相对误差以独立参考为分母。NRL 日 Ap 的容差为 0.2%，依据原 Fortran 文本输出有效位。风暴回归采用 0.001%，依据双精度参考与 pymsis 接口/输出的浮点精度差。JB2008 采用 Orekit legacy 输入的 0.002% 容差。
+
+| 参考案例 UTC | 参考密度 | 实测密度 | 实测 − 参考 | 相对误差 |
+| --- | ---: | ---: | ---: | ---: |
+| NRL 日 Ap · 1975-04-22 06:44:30 | 1.1310e-10 | 1.130598948e-10 | −4.01052e-14 | −0.035460% |
+| NRL 日 Ap · 1986-05-10 06:07:24 | 1.3300e-10 | 1.330379418e-10 | +3.79418e-14 | +0.028528% |
+| NRL 日 Ap · 1974-02-26 11:45:45 | 1.3000e-10 | 1.300405200e-10 | +4.05200e-14 | +0.031169% |
+| NRL 风暴 · 2025-01-01 12:00:00 | 6.333136706e-12 | 6.333113721e-12 | −2.29852e-17 | −0.000363% |
+| JB2008 · 2004-11-07 00:06:33 | 1.873005600e-12 | 1.873004302e-12 | −1.29810e-18 | −0.0000693% |
+| JB2008 · 2004-11-11 00:07:49.152 | 3.182107500e-12 | 3.182107911e-12 | +4.11373e-19 | +0.0000129% |
+| JB2008 · 2004-11-10 00:01:16.032 | 6.721091400e-12 | 6.721092349e-12 | +9.48737e-19 | +0.0000141% |
+
+风暴参考使用 NRL 2022 年 4 月完整原版 Fortran 与 `msis21.parm`，隔离环境 GNU Fortran 16.2.0 以 `-O3 -cpp -DDBLE` 构建。参考入口读入日序、UT 秒、时空参数及七列 Ap，并设置 `switch_legacy(9)=-1`。实测未改变 NRL 源文件。官方日 Ap 参考和 pymsis 附带参考文本 SHA-256 完全一致，均以 `59210a442f17` 开头。 [NRL 原始发布件](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/) · [独立风暴驱动程序](../tests/model_regression/nrlmsis_storm_reference.f90)
+
+完整坐标、驱动、参考密度、温度及必要单位换算在 [NRLMSIS 回归用例](../tests/model_regression/test_nrlmsis21.py) 和 [JB2008 回归用例](../tests/model_regression/test_jb2008.py) 中。NRL 研究软件许可及完整上游声明见 [NRL 原始发布件](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/)。
+
+1995-06-15 12:00 UTC 的真实 CelesTrak CSV 子集经 pymsis Automatic 本地文件路径读取，53.5°N、122.3°E、400 km 输出 8.574947935×10⁻¹³ kg/m³ 和 837.174 K。365 日子集的 SHA-256 以 `4338d300c78e` 开头。受当前网络全量响应截断影响，2025 示例的 CelesTrak 在线冷缓存首跑留待复验。

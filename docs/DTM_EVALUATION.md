@@ -20,3 +20,7 @@
 各变体作者基准程序均含输入及期待输出，尚未运行本地 Fortran wrapper。发布前需用项目 Provider 逐项验证平均定义、原始 ap 算法、插值时标、驱动许可及来源。MCM/DTM 许可仅授权学术非商业使用，且明确约束修改、传播和复制。现阶段未引入原始源码、系数或 wrapper，两条记录均为 `license_pending`。 [MCM 许可](https://github.com/swami-h2020-eu/mcm/blob/a488a7c9d030bfbe86e88ab3d28a7ec5589b92e0/docs/license.rst) · [DTM2020 论文](https://doi.org/10.1051/swsc/2021032) · [GFZ Hpo](https://kp.gfz.de/en/hp30-and-hp60)
 
 正式接入前，取得对应许可、锁定精确源码与数据快照、运行作者基准及至少一组独立值，并通过统一接口复核 SI 单位、地方太阳时和输入驱动。
+
+### Apple Silicon 编译试验
+
+使用隔离的 GNU Fortran 16.2.0 环境和作者系数。Operational 原样编译后，`lecdtm` 在读系数时因读入单元 `iu10` 未设置而失败。Research 原样编译遇到对 `intent(in)` 的 `XLONG` 赋值，且 `ap60(7)` 声明与使用第 8–10 项冲突。两项都保留原始文件，未获得可用于正式接入的运行结果。复查作者支持的发布件及授权范围后再进行本地适配。

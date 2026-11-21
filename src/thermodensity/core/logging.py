@@ -16,6 +16,13 @@ def _is_download_record(record: logging.LogRecord) -> bool:
     )
 
 
+def _is_model_record(record: logging.LogRecord) -> bool:
+    return record.name.startswith("thermodensity.models.") or record.name in (
+        "thermodensity.models",
+        "thermodensity.services.model_service",
+    )
+
+
 def configure_logging(log_dir: Path, level: LogLevel) -> None:
     formatter = logging.Formatter(
         "%(asctime)sZ %(levelname)s %(name)s task_id=%(task_id)s %(message)s",
@@ -27,11 +34,11 @@ def configure_logging(log_dir: Path, level: LogLevel) -> None:
     handlers: list[RotatingFileHandler] = []
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        for filename, threshold, namespace in (
-            ("app.log", level, None),
-            ("download.log", level, None),
-            ("model.log", level, "thermodensity.models"),
-            ("error.log", "ERROR", None),
+        for filename, threshold in (
+            ("app.log", level),
+            ("download.log", level),
+            ("model.log", level),
+            ("error.log", "ERROR"),
         ):
             handler = RotatingFileHandler(
                 log_dir / filename, encoding="utf-8", maxBytes=5 * 1024 * 1024, backupCount=3
@@ -41,8 +48,8 @@ def configure_logging(log_dir: Path, level: LogLevel) -> None:
             handler.setFormatter(formatter)
             if filename == "download.log":
                 handler.addFilter(_is_download_record)
-            if namespace is not None:
-                handler.addFilter(logging.Filter(namespace))
+            if filename == "model.log":
+                handler.addFilter(_is_model_record)
     except OSError as error:
         for handler in handlers:
             handler.close()

@@ -1,8 +1,11 @@
 # 更新日志
 
-## 未发布 · Phase 2
+## 未发布 · Phase 2.0（0.1.0.dev2）
 
 - AGENTS.md v1.1 定义 Automatic、Database、Manual 驱动模式及统一运行追溯。
+- 接入 NRLMSIS 2.1 与 JB2008 的单点、广播及分块计算，记录实际输入和质量。
+- 使用独立 NRL Fortran 和 Orekit 基准验证，并完成 GFZ 与 SET 实时源的同点比较。
+- 评估 DTM2013 及 DTM2020 两个变体，在注册表显示待核查状态。
 
 ## 未发布 · Phase 1
 

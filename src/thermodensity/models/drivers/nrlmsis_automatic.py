@@ -22,7 +22,14 @@ from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, Sour
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.nrlmsis_database import history_columns
 from thermodensity.models.drivers.timed import resolve_timed
-from thermodensity.models.nrlmsis21 import ap_bins, flux_day, flux_window, midnight, numpy_dates
+from thermodensity.models.nrlmsis21 import (
+    ap_bins,
+    flux_day,
+    flux_window,
+    midnight,
+    numpy_dates,
+    use_storm_history,
+)
 
 CELESTRAK_URL = "https://celestrak.org/SpaceData/SW-All.csv"
 _native_lock = Lock()
@@ -99,41 +106,42 @@ class NrlmsisAutomaticProvider:
         url: str | None,
         native_flagged: bool,
     ) -> ResolvedDrivers:
-        samples: dict[str, dict[datetime, float | tuple[float, ...]]] = {
-            name: {} for name in ("F10.7", "F10.7_81d", "Ap", "ap_history")
-        }
+        storm = use_storm_history(request)
+        names = ("F10.7", "F10.7_81d", "Ap") + (("ap_history",) if storm else ())
+        samples: dict[str, dict[datetime, float | tuple[float, ...]]] = {name: {} for name in names}
         tags: dict[str, set[datetime]] = {name: set() for name in samples}
         for index, time in enumerate(times):
             day = midnight(time)
             previous = flux_day(time)[0]
-            bins = ap_bins(time)
             raw = float(rows[previous]["F10.7_OBS"])
             if not 0 < raw <= 400:
                 raise DriverError(f"Rejected native F10.7 substitution on {previous.date()}")
             centered = float(rows[day]["F10.7_OBS_CENTER81"])
             daily_ap = float(rows[day]["AP_AVG"])
-            history = [float(rows[midnight(tag)][f"AP{tag.hour // 3 + 1}"]) for tag in bins]
-            if any(not 0 <= value <= 400 for value in history):
-                raise DriverError(f"Invalid or missing native ap history for {time.isoformat()}")
-            historical = history_columns(history)
-            expected = (raw, centered, daily_ap, *historical)
-            actual = (flux[index], average[index], *ap[index])
+            expected: tuple[float, ...] = (raw, centered, daily_ap)
+            actual = (flux[index], average[index], ap[index, 0])
+            if storm:
+                bins = ap_bins(time)
+                history = [float(rows[midnight(tag)][f"AP{tag.hour // 3 + 1}"]) for tag in bins]
+                if any(not 0 <= value <= 400 for value in history):
+                    raise DriverError(
+                        f"Invalid or missing native ap history for {time.isoformat()}"
+                    )
+                historical = history_columns(history)
+                expected = (*expected, *historical)
+                actual = (*actual, *ap[index, 1:])
+                samples["ap_history"][time] = historical
+                tags["ap_history"].update(bins)
             if not np.allclose(actual, expected, rtol=0, atol=1e-10):
                 raise DriverError(
                     f"Native drivers disagree with exact UTC rows at {time.isoformat()}"
                 )
-            actual_values: tuple[float | tuple[float, ...], ...] = (
-                raw,
-                centered,
-                daily_ap,
-                historical,
-            )
-            for name, value in zip(samples, actual_values, strict=True):
-                samples[name][time] = value
+            samples["F10.7"][time] = raw
+            samples["F10.7_81d"][time] = centered
+            samples["Ap"][time] = daily_ap
             tags["F10.7"].add(previous)
             tags["F10.7_81d"].update(flux_window(time))
             tags["Ap"].add(day)
-            tags["ap_history"].update(bins)
         sources = {}
         for name, stamps in tags.items():
             codes = {rows.get(midnight(tag), {}).get("F10.7_DATA_TYPE") for tag in stamps}

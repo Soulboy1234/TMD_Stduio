@@ -9,8 +9,8 @@
 | 领域 | `core`、`data/types.py`、`data/quality.py` | 配置、异常、日志、UTC 时间、原始和标准化观测、质量规则 |
 | 数据源与归档 | `data/providers`、`data/ingestion` | OMNI、GFZ、Kyoto 和 SET 快照接口，HTTPS 客户端和内容寻址原始存档 |
 | 同步 | `data/synchronization.py`、`data/coverage.py` | 校验、缺口规划、刷新、重试、入库后复查 |
-| 持久化 | `data/database`、`data/repositories` | 版本化 DuckDB schema、事务写入、修订和覆盖区间查询 |
-| 模型与后台 | `models`、`workers` | 后续接入统一模型和后台任务 |
+| 持久化 | `data/database`、`data/repositories` | 版本化 DuckDB schema、事务写入、观测修订、覆盖区间及模型运行查询 |
+| 模型与后台 | `models`、`workers` | 模型契约、适配器、注册表和驱动 Provider。后台任务留待 Phase 3 |
 | 科学计算与输出 | `compute`、`visualization`、`export` | 后续实现全球网格、缓存、比较和科学数据导出 |
 
 ## 启动与数据流

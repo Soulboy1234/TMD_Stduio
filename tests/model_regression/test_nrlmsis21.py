@@ -45,3 +45,37 @@ def test_nrl_fortran_reference(
     assert run["model_version"] == "2.1"
     assert run["calculation_metadata"]["geomagnetic_activity"] == 1
     assert {item["parameter"] for item in run["inputs"]} == {"F10.7", "F10.7_81d", "Ap"}
+
+
+def test_independently_compiled_nrl_fortran_storm_reference(tmp_path):
+    # Unchanged NRL 2.1 sources, double precision, switch_legacy(9)=-1.
+    stamp = datetime.fromisoformat("2025-01-01T12:00:00Z")
+    inputs = {}
+    for requirement, value in zip(
+        MSIS_REQUIREMENTS,
+        (217.6, 194.89753086419753, 81, (111, 80, 48, 56, 15.875, 5.875)),
+        strict=True,
+    ):
+        tags = requirement.time_tags(stamp)
+        inputs[requirement.name] = ManualValue(
+            value,
+            requirement.unit,
+            tags if requirement.tag_count > 1 else tags[0],
+        )
+    result = ModelService.from_config(data_root=tmp_path).calculate(
+        model="nrlmsis21",
+        time=stamp,
+        altitude_km=400,
+        latitude=53.5,
+        longitude=122.3,
+        driver_mode="manual",
+        manual_drivers=inputs,
+        model_options={"geomagnetic_activity": "storm"},
+    )
+    assert result.calculation_metadata["geomagnetic_activity"] == -1
+    np.testing.assert_allclose(
+        [result.density_kg_m3, result.temperature_k, result.species_number_density["He"]],
+        [6.3331367061749892e-12, 1120.1148632452912, 5.7512686676921602e12],
+        rtol=1e-5,
+        atol=0,
+    )

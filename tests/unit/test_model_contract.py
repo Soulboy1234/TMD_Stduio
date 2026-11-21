@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from thermodensity.core.exceptions import DriverError
-from thermodensity.core.schemas import DensityField, SimulationRequest
+from thermodensity.core.schemas import DensityField, QualityPolicy, SimulationRequest, SourceRecord
 from thermodensity.models.base import DriverMode, DriverRequirement, ModelMetadata
 from thermodensity.models.drivers.manual import ManualDriverProvider, ManualValue
 from thermodensity.models.drivers.resolver import DriverResolver
@@ -106,3 +106,28 @@ def test_registry_rejects_duplicate_and_unknown():
         ModelRegistry([Sample(), Sample()])
     with pytest.raises(ValueError, match="Unknown"):
         ModelRegistry([Sample()]).get("other")
+
+
+@pytest.mark.parametrize(
+    "source,policy",
+    [
+        (
+            SourceRecord("test", "forecast", prediction_status="predicted"),
+            QualityPolicy(allow_predicted=True),
+        ),
+        (
+            SourceRecord("test", "filled", quality_flags=("interpolated",)),
+            QualityPolicy(allow_interpolated=True),
+        ),
+        (SourceRecord("test", "early", quality_flags=("provisional",)), QualityPolicy()),
+    ],
+)
+def test_quality_authorization_is_reflected_in_driver_provenance(source, policy):
+    resolver = DriverResolver({})
+    param = {"flux": ManualValue(100, "sfu", request().time_utc, source)}
+    permissive = resolver.resolve(metadata(), request(quality_policy=policy), param)
+    assert permissive.provenance[0].sources == (source,)
+    with pytest.raises(DriverError, match="quality policy rejected"):
+        resolver.resolve(
+            metadata(), request(quality_policy=QualityPolicy(allow_provisional=False)), param
+        )

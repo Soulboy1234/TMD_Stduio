@@ -19,3 +19,5 @@
 - 规范 v1.1 采用 ModelService → DriverResolver → DriverProvider 的职责划分。Adapter 接收已解析的驱动，原生下载优先用于 Automatic。Database 复用现有数据中心及同步，Manual 只解析显式来源。迁移成本限于扩展运行表及新增模型层，Phase 1 原始归档与观测修订沿用。
 
 - JB2008 使用 pyatmos 1.2.7 数值核和 SET 专用驱动。原生下载器更新前删除缓存文件，且组合读取忽略 dTc 时间标签。Automatic 复用现有 HTTP、解析与归档，在完整校验后原子更换清单。计算端显式传入 SET 定义的 1 基年积日。Linux 和 Windows 移植成本主要在验证 Numba/llvmlite wheel 及 JIT 行为。
+
+- 运行记录保留软件开发版和可识别的 Git commit。从 Git 构建时将提交写入发布包，在清洁 wheel 环境查同一字段。独立 NRL 风暴核验使用临时原厂 Fortran 源码，正文仅记录结果、版本和自写参考驱动程序。

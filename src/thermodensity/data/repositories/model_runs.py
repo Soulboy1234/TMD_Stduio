@@ -48,6 +48,7 @@ class ModelRunRepository:
             "quality_policy": asdict(request.quality_policy),
             "synchronize": request.synchronize,
             "chunk_size": request.chunk_size,
+            "model_options": dict(request.model_options),
         }
         input_rows: list[list[Any]] = []
         input_signature = []
@@ -56,6 +57,8 @@ class ModelRunRepository:
                 values = drivers.values[trace.parameter]
                 source = trace.sources[0]
                 sources = [asdict(item) for item in trace.sources]
+                flags = {flag for item in trace.sources for flag in item.quality_flags}
+                levels = flags & {"definitive", "provisional", "quicklook", "unknown"}
                 time_tags = trace.time_tags.tolist()
                 actual = values.tolist()
                 input_rows.append(
@@ -68,8 +71,8 @@ class ModelRunRepository:
                         source.data_source,
                         source.product_id,
                         source.source_version,
-                        ",".join(source.quality_flags),
-                        "unknown",
+                        ",".join(sorted(flags)),
+                        ",".join(sorted(levels)) or "unknown",
                         _json(actual),
                         _json(time_tags),
                         _json(sources),
