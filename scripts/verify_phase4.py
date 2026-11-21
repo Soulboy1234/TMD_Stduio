@@ -37,10 +37,11 @@ LEFT = Qt.MouseButton.LeftButton
 def wait_for(condition: Callable[[], bool], *, timeout: float = 60) -> None:
     start = time.monotonic()
     while not condition():
-        QTest.qWait(15)
+        QApplication.processEvents()
+        time.sleep(0.004)
         if time.monotonic() - start > timeout:
             raise TimeoutError("Desktop operation did not finish")
-    QTest.qWait(45)
+    QApplication.processEvents()
 
 
 def idle(window: MainWindow) -> None:
