@@ -7,17 +7,9 @@ import numpy as np
 
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.grid import GridRequest
-from thermodensity.core.schemas import DensityField, FloatArray, Output
+from thermodensity.core.result import field_outputs
+from thermodensity.core.schemas import DensityField, FloatArray
 from thermodensity.models.base import DensityModel, ResolvedDrivers
-
-
-def field_outputs(field: DensityField) -> dict[str, Output]:
-    outputs = {"density": field.density_kg_m3, **field.species_number_density}
-    if field.temperature_k is not None:
-        outputs["temperature"] = field.temperature_k
-    if field.exospheric_temperature_k is not None:
-        outputs["exospheric_temperature"] = field.exospheric_temperature_k
-    return outputs
 
 
 def assemble_field(
@@ -26,6 +18,8 @@ def assemble_field(
     outputs: Mapping[str, FloatArray],
     drivers: ResolvedDrivers,
 ) -> DensityField:
+    for array in outputs.values():
+        array.setflags(write=False)
     return DensityField(
         request.field_request(),
         model_version,

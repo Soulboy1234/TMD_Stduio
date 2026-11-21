@@ -33,3 +33,7 @@ class DriverError(ThermoDensityError, ValueError):
 
 class ModelError(ThermoDensityError):
     """The requested atmospheric model cannot complete the calculation."""
+
+
+class SimulationCancelled(ThermoDensityError):
+    """A global simulation stopped at a cooperative cancellation boundary."""

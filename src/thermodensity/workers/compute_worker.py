@@ -1,0 +1,102 @@
+"""Single-use simulation task for Qt workers or standard executors."""
+
+import logging
+from collections.abc import Callable
+from concurrent.futures import Future
+from dataclasses import dataclass
+from threading import Event, Lock
+from typing import Literal
+from uuid import uuid4
+
+from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.core.schemas import DensityField
+
+logger = logging.getLogger(__name__)
+
+Stage = Literal[
+    "pending",
+    "resolving_drivers",
+    "checking_cache",
+    "computing",
+    "publishing",
+    "cache_hit",
+    "completed",
+    "cancelled",
+    "failed",
+]
+
+
+@dataclass(frozen=True)
+class Progress:
+    stage: Stage
+    completed: int
+    total: int
+    model: str | None = None
+    run_id: str | None = None
+
+
+class SimulationTask:
+    def __init__(
+        self,
+        total: int,
+        execute: Callable[["SimulationTask"], tuple[DensityField, ...]],
+        progress: Callable[[Progress], None] | None,
+    ) -> None:
+        self.task_id = str(uuid4())
+        self._cancelled = Event()
+        self._lock = Lock()
+        self._snapshot = Progress("pending", 0, total)
+        self._execute = execute
+        self._progress = progress
+        self._future: Future[tuple[DensityField, ...]] = Future()
+
+    @property
+    def snapshot(self) -> Progress:
+        with self._lock:
+            return self._snapshot
+
+    def report(
+        self, stage: Stage, completed: int, model: str | None = None, run_id: str | None = None
+    ) -> None:
+        with self._lock:
+            self._snapshot = current = Progress(
+                stage, completed, self._snapshot.total, model, run_id
+            )
+        if self._progress is not None:
+            try:
+                self._progress(current)
+            except Exception:
+                logger.exception("Progress listener failed", extra={"task_id": self.task_id})
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def check_cancelled(self) -> None:
+        if self._cancelled.is_set():
+            raise SimulationCancelled("Global simulation cancelled")
+
+    def run(self) -> tuple[DensityField, ...]:
+        # Requesting cancellation does not cancel the Future. The worker must persist the outcome.
+        self._future.set_running_or_notify_cancel()
+        try:
+            result = self._execute(self)
+        except BaseException as error:
+            current = self.snapshot
+            stage: Stage = (
+                "cancelled"
+                if isinstance(error, (SimulationCancelled, KeyboardInterrupt))
+                else "failed"
+            )
+            try:
+                self.report(stage, current.completed, current.model, current.run_id)
+            finally:
+                self._future.set_exception(error)
+            raise
+        self._future.set_result(result)
+        return result
+
+    def result(self, timeout: float | None = None) -> tuple[DensityField, ...]:
+        return self._future.result(timeout)
+
+    def exception(self, timeout: float | None = None) -> BaseException | None:
+        return self._future.exception(timeout)

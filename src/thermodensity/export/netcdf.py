@@ -9,8 +9,8 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
-from thermodensity.compute.grid_runner import field_outputs
 from thermodensity.core.grid import COORDINATE_SYSTEM, DENSITY_UNIT, GridRequest
+from thermodensity.core.result import field_outputs
 from thermodensity.core.schemas import DensityField
 
 FILE_SCHEMA_VERSION = "1.0"

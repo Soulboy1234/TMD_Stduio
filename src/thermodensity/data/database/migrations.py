@@ -153,6 +153,19 @@ MIGRATIONS = (
     ALTER TABLE model_run_inputs ADD COLUMN source_records JSON;
     ALTER TABLE model_run_inputs ADD COLUMN method VARCHAR;
     """,
+    """
+    ALTER TABLE model_runs ADD COLUMN task_id UUID;
+    ALTER TABLE model_runs ADD COLUMN cache_key VARCHAR;
+    ALTER TABLE model_runs ADD COLUMN cached_from_run_id UUID;
+    ALTER TABLE model_runs ADD COLUMN output_sha256 VARCHAR;
+    CREATE TABLE model_run_artifacts (
+        run_id UUID NOT NULL REFERENCES model_runs(run_id),
+        path VARCHAR NOT NULL,
+        format VARCHAR NOT NULL,
+        sha256 VARCHAR NOT NULL,
+        PRIMARY KEY (run_id, path)
+    );
+    """,
 )
 
 assert {field.name for field in OMNI_PHYSICAL_FIELDS} <= OMNI_COLUMNS.keys()

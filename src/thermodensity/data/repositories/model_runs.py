@@ -1,24 +1,35 @@
 """Persist complete or failed invocations in the existing model history tables."""
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from thermodensity.core.grid import GlobalGrid
+from thermodensity.core.result import encode_json, result_hash
 from thermodensity.core.schemas import DensityField, SimulationRequest
 from thermodensity.data.database.schema import connect, transaction
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 
 
-def _json(value: Any) -> str:
-    def convert(item: Any) -> str:
-        if isinstance(item, datetime):
-            return item.isoformat()
-        raise TypeError(f"Cannot record {type(item).__name__} in model history")
+@dataclass(frozen=True)
+class GridRunRecord:
+    grid: GlobalGrid
+    task_id: str
+    status: str
+    cache_key: str | None = None
+    cached_from_run_id: str | None = None
+    output_path: Path | None = None
+    output_sha256: str | None = None
 
-    return json.dumps(value, default=convert, sort_keys=True, allow_nan=False)
+
+@dataclass(frozen=True)
+class RunArtifact:
+    path: Path
+    format: str
+    sha256: str
 
 
 class ModelRunRepository:
@@ -37,6 +48,8 @@ class ModelRunRepository:
         started: datetime,
         runtime_seconds: float,
         error: str | None = None,
+        grid_run: GridRunRecord | None = None,
+        calculation_metadata: dict[str, Any] | None = None,
     ) -> None:
         parameters = {
             "model": request.model,
@@ -50,6 +63,9 @@ class ModelRunRepository:
             "chunk_size": request.chunk_size,
             "model_options": dict(request.model_options),
         }
+        if grid_run:
+            del parameters["latitude_deg"], parameters["longitude_deg"]
+            parameters["grid"] = grid_run.grid.description()
         input_rows: list[list[Any]] = []
         input_signature = []
         if drivers is not None:
@@ -73,34 +89,22 @@ class ModelRunRepository:
                         source.source_version,
                         ",".join(sorted(flags)),
                         ",".join(sorted(levels)) or "unknown",
-                        _json(actual),
-                        _json(time_tags),
-                        _json(sources),
+                        encode_json(actual),
+                        encode_json(time_tags),
+                        encode_json(sources),
                         trace.method,
                     ]
                 )
                 input_signature.append([trace.parameter, trace.unit, actual, time_tags])
-        result_hash = None
-        if result is not None:
-            import numpy as np
-
-            digest = sha256()
-            outputs = {"density": result.density_kg_m3, "temperature": result.temperature_k}
-            outputs["exospheric_temperature"] = result.exospheric_temperature_k
-            outputs.update(result.species_number_density)
-            for name, output in sorted(outputs.items()):
-                if output is not None:
-                    digest.update(_json([name, request.shape]).encode())
-                    digest.update(np.asarray(output, dtype="<f8").tobytes())
-            result_hash = digest.hexdigest()
         input_hash = sha256(
-            _json(
+            encode_json(
                 [
                     parameters,
                     model.model_version,
                     model.package_version,
                     git_commit,
                     input_signature,
+                    grid_run.cache_key if grid_run else None,
                 ]
             ).encode()
         ).hexdigest()
@@ -112,8 +116,9 @@ class ModelRunRepository:
                     run_id, model_id, model_name, model_version, package_version, git_commit,
                     time_utc, altitude_km, driver_mode, provider_id, provenance_status,
                     started_at_utc, request, input_hash, result_hash, calculation_metadata,
-                    runtime_seconds, status, error_message
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    runtime_seconds, status, error_message, grid_resolution_deg, task_id,
+                    cache_key, cached_from_run_id, output_path, output_sha256
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     run_id,
@@ -128,13 +133,23 @@ class ModelRunRepository:
                     drivers.provider_id if drivers else None,
                     drivers.provenance_status if drivers else "unknown",
                     started,
-                    _json(parameters),
+                    encode_json(parameters),
                     input_hash,
-                    result_hash,
-                    _json(dict(result.calculation_metadata)) if result else None,
+                    result_hash(result) if result else None,
+                    encode_json(dict(result.calculation_metadata))
+                    if result
+                    else encode_json(calculation_metadata)
+                    if calculation_metadata
+                    else None,
                     runtime_seconds,
-                    "success" if result else "failed",
+                    grid_run.status if grid_run else "success" if result else "failed",
                     error,
+                    grid_run.grid.resolution_deg if grid_run else None,
+                    grid_run.task_id if grid_run else None,
+                    grid_run.cache_key if grid_run else None,
+                    grid_run.cached_from_run_id if grid_run else None,
+                    str(grid_run.output_path) if grid_run and grid_run.output_path else None,
+                    grid_run.output_sha256 if grid_run else None,
                 ],
             )
             if input_rows:
@@ -149,6 +164,28 @@ class ModelRunRepository:
                     input_rows,
                 )
 
+    def add_artifacts(self, artifacts: dict[str, list[RunArtifact]]) -> None:
+        with transaction(self.database_path) as connection:
+            connection.executemany(
+                "INSERT INTO model_run_artifacts VALUES (?, ?, ?, ?)",
+                [
+                    (run_id, str(artifact.path), artifact.format, artifact.sha256)
+                    for run_id, entries in artifacts.items()
+                    for artifact in entries
+                ],
+            )
+
+    def cache_origin(self, run_id: str) -> tuple[str, str, str] | None:
+        with connect(self.database_path) as connection:
+            row = connection.execute(
+                """
+                SELECT cache_key, result_hash, output_sha256
+                FROM model_runs WHERE run_id = ? AND status = 'success'
+                """,
+                [run_id],
+            ).fetchone()
+        return (str(row[0]), str(row[1]), str(row[2])) if row else None
+
     def get(self, run_id: str) -> dict[str, Any] | None:
         with connect(self.database_path) as connection:
             query = connection.execute("SELECT * FROM model_runs WHERE run_id = ?", [run_id])
@@ -162,6 +199,14 @@ class ModelRunRepository:
             )
             columns = [column[0] for column in query.description]
             inputs = [dict(zip(columns, item, strict=True)) for item in query.fetchall()]
+            record["artifacts"] = [
+                {"path": path, "format": format_name, "sha256": digest}
+                for path, format_name, digest in connection.execute(
+                    "SELECT path, format, sha256 FROM model_run_artifacts "
+                    "WHERE run_id = ? ORDER BY path",
+                    [run_id],
+                ).fetchall()
+            ]
         for key in ("request", "calculation_metadata"):
             if record[key] is not None:
                 record[key] = json.loads(record[key])
