@@ -5,12 +5,17 @@
 > 先完整阅读，再按阶段建设、测试和验收。\
 > **项目暂定名称**：ThermoDensity
 > Studio（热层大气质量密度模拟与可视化平台）\
-> **规范版本**：1.0\
+> **规范版本**：1.1\
 > **优先级**：科学计算正确性 \> 数据可追溯性 \> 稳定性 \> 可维护性 \>
 > 界面美观\
 > **原则**：不得用模拟数据冒充真实数据，不得用未验证的模型代码冒充正式模型，不得静默填补缺测值，不得为了通过测试而删除或弱化验收标准。
 
 ------------------------------------------------------------------------
+
+修订记录
+
+- v1.0：原始项目建设规范。
+- v1.1：增加 Automatic、Database、Manual 驱动模式，明确原生下载与历史数据库的职责，补充运行追溯要求。
 
 # 0. 给 AI 编程代理的执行指令（必须遵守）
 
@@ -80,7 +85,7 @@
     时间、高度和全球经纬度网格，计算指定高度层的全球中性大气质量密度；
 4.  以全球地图形式展示不同模型的质量密度分布；
 5.  支持多模型并列比较、差值分析、时间序列和数据导出；
-6.  当本地数据库缺少计算所需数据时，在运行过程中自动检查数据覆盖并下载缺失区间；
+6.  选择 Database 模式且本地数据库缺少计算所需数据时，在运行过程中自动检查数据覆盖并下载缺失区间；
 7.  对模型版本、驱动数据、质量标识、计算参数和结果进行完整追溯；
 8.  通过 Git、自动化测试和 Harness 流程保证代码可以持续迭代。
 
@@ -153,11 +158,16 @@ Windows/Linux 可移植。优先使用有 ARM64 wheel 的依赖，必须编译�
 1.  **GUI 层**：只负责用户交互、参数输入、结果展示。
 2.  **Application/Service 层**：编排下载、查询、模型运行、缓存和导出。
 3.  **Domain/Core 层**：定义时间、网格、驱动参数、模型结果和业务规则。
-4.  **Provider 层**：封装 OMNI、GFZ、Kyoto、JB2008
-    驱动文件等外部数据源。
+4.  **历史数据 Provider 层**：封装 OMNI、GFZ、Kyoto、JB2008
+    驱动文件等外部数据源的下载和入库。
 5.  **Model Adapter 层**：封装 NRLMSIS、JB2008、DTM 等模型。
 6.  **Persistence 层**：DuckDB、Parquet、NetCDF、配置和运行历史。
 7.  **Worker 层**：后台下载和计算任务，支持进度、取消和异常传递。
+
+8.  **Model Driver Resolver 层**：读取模型驱动要求，按所选模式调用模型驱动
+    Provider，验证数据并提供统一驱动上下文。ModelService 通过注册表查找
+    Adapter，调用 Resolver 后再将上下文交给 Adapter。Adapter 不直接操作
+    DuckDB 或管理项目数据源。
 
 GUI 不得直接访问数据库底层表，也不得直接调用第三方模型函数；必须通过
 Service 接口。
@@ -203,6 +213,7 @@ thermodensity-studio/
 │       │   └── synchronization.py
 │       ├── models/
 │       │   ├── base.py
+│       │   ├── drivers/
 │       │   ├── registry.py
 │       │   ├── nrlmsis21.py
 │       │   ├── jb2008.py
@@ -294,13 +305,29 @@ class DensityModel(Protocol):
 
 -   `ModelMetadata`：模型名称、版本、参考文献、有效高度范围、必需驱动、可选输出、许可状态。
 -   `SimulationRequest`：UTC
-    时间、高度、经纬度网格、模型列表、数据质量策略。
+    时间、高度、地理经纬度、模型 ID、驱动模式、数据质量策略，支持标量和广播数组。
+-   `ModelMetadata` 同时声明 `supported_driver_modes`、`native_automatic_supported`、
+    `driver_provider` 和 `provenance_capability`。
 -   `ModelDrivers`：该模型实际需要的太阳和地磁驱动参数。
--   `DensityField`：密度二维数组、温度、可用组分、网格坐标、模型版本和驱动数据来源。
+-   `DriverMode`、`DriverRequirement`、`ResolvedDrivers`、`DriverProvenance`：
+    分别定义驱动模式、需求、已解析输入和数据追溯。
+-   `DensityField`：标量或 NumPy 数组密度、温度、可用组分、坐标、模型版本和驱动来源。
 -   `ValidationReport`：缺失输入、超出适用范围、数据质量警告和是否允许计算。
 
 所有模型输出的总质量密度统一为 **kg/m³**。模型原始单位必须在 Adapter
 内转换，并用单元测试验证。不得在绘图阶段才猜测单位。
+
+### 3.1.1 模型驱动模式
+
+-   **Automatic**：默认。优先使用模型包的原生驱动下载、缓存和读取。
+    缺少合适的原生能力时，采用可信官方数据 Provider。通常只需输入时空坐标。
+-   **Database**：通过项目 DuckDB 查询。缺失时可使用已配置的项目
+    DataSynchronizationService，再检验完整性。
+-   **Manual**：验证用户显式提供的全部驱动参数或文件的单位、时间和维度。
+
+模型必须声明支持哪些模式。模式不支持或输入不满足条件时明确报错，
+不得静默切换或混用未核验来源。每次运行记录实际来源和质量。
+自动下载只负责获取数据，质量须单独验证。
 
 ## 3.2 NRLMSIS 2.1
 
@@ -310,7 +337,8 @@ class DensityModel(Protocol):
 
 1.  明确指定 MSIS 2.1，不得因默认参数而意外运行 MSISE-00 或 MSIS 2.0。
 2.  支持日期、UTC 时间、经度、纬度、高度数组化输入。
-3.  驱动数据由本项目的数据服务提供，不能依赖第三方包在后台自行下载后绕开本地数据库。
+3.  驱动由 Model Driver Resolver 管理，默认优先用 pymsis 原生驱动与缓存。
+    Database 和 Manual 模式按用户选择独立运行。记录实际值、来源、版本及质量。
 4.  按模型要求提供前一日 F10.7、81 天中心平均 F10.7 和日 Ap 等输入。
 5.  正确处理模型返回数组的维度和变量顺序。
 6.  读取总质量密度、温度和可用中性组分。
@@ -469,7 +497,12 @@ GUI 的模型选择列表从 `ModelRegistry` 自动读取，不得写死在界�
 
 这是本项目的关键功能，必须实现为独立 `DataSynchronizationService`。
 
-用户发起模拟时，执行以下流程：
+用户发起模拟时，ModelService 按模式解析驱动。Automatic 调用模型包
+原生接口或可信官方 Provider，Database 查询 DuckDB 并按需同步，Manual
+检查显式驱动。历史数据库用于长期存储、数据浏览、科研分析与机器学习，
+第三方缓存可保留在相应提供方。
+
+Database 模式启用同步时执行以下流程：
 
 1.  根据所选模型读取必需驱动清单。
 2.  根据模拟时间计算驱动数据需要的完整时间窗口，不只是查询当天。
@@ -498,7 +531,7 @@ GUI 的模型选择列表从 `ModelRegistry` 自动读取，不得写死在界�
 
 模型驱动可能依赖 81
 天中心平均、前一日或前五日数据。数据检查必须覆盖模型要求的前后时间范围。例如，计算日期附近的
-81 天中心平均可能需要前后约 40 天数据。具体窗口由模型 Adapter
+81 天中心平均可能需要前后约 40 天数据。具体窗口由模型驱动需求
 声明，不得由 GUI 自行拼接。
 
 ## 4.3 数据质量控制
@@ -582,7 +615,12 @@ GUI 的模型选择列表从 `ModelRegistry` 自动读取，不得写死在界�
 
 ### `model_run_inputs`
 
-保存一次模拟实际使用的驱动值、来源、版本和质量标记，确保结果可复现。
+保存一次模拟实际使用的驱动，扩展现有运行表以记录 `driver_mode`、
+`provider_id`、`driver_source`、`source_url`、`source_file`、
+`source_version`、`source_hash`、`actual_driver_values`、
+`driver_time_tags`、`quality_flags`、`interpolation_status`、
+`prediction_status` 和 `provenance_status`。字段可归一化，无法核实的信息
+保留空值或 unknown。
 
 ### `app_settings`
 
@@ -632,7 +670,7 @@ data/
 -   高度（km）；
 -   模型（可多选）；
 -   全球经纬度网格分辨率；
--   数据策略（自动补齐/仅使用本地数据）；
+-   驱动模式及 Database 的自动补齐/仅本地策略；
 -   输出显示方式（线性密度/对数密度）。
 
 ## 5.2 网格定义
@@ -665,7 +703,7 @@ data/
 1.  创建 `SimulationRequest`。
 2.  查询所选模型的有效高度范围。
 3.  检查模型驱动参数和数据质量。
-4.  若启用自动补齐，先完成缺失数据下载。
+4.  根据第 3.1.1 节解析驱动。Database 启用自动补齐时，先同步缺失数据。
 5.  构建经纬度网格。
 6.  按模型接口进行数组化计算。
 7.  对大网格采用分块计算，避免一次性创建过大的中间数组。
@@ -973,6 +1011,11 @@ data/
 -   数据源字段缺失时的降级；
 -   多模型任务编排。
 
+### 驱动模式测试
+
+离线 fixture 或 mock 分别验证 Automatic 原生调用、Database 读取和缺口同步、
+Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持原始库完整。
+
 ### 模型回归测试
 
 每个正式模型至少准备若干固定基准点：
@@ -1251,10 +1294,10 @@ test；数据库可查询和持久化。
 
 1.  定义统一模型接口；
 2.  建立模型注册表；
-3.  集成 NRLMSIS 2.1；
-4.  建立 NRLMSIS 基准点；
-5.  集成 JB2008；
-6.  建立 JB2008 基准点；
+3.  建立 Model Driver Resolver 及 Automatic、Database、Manual Provider；
+4.  建立统一驱动 Provenance 与模式隔离测试；
+5.  集成 NRLMSIS 2.1 并建立基准点；
+6.  集成 JB2008 并建立基准点；
 7.  调研 DTM2013/DTM2020 的源代码、许可和驱动；
 8.  在满足条件后集成 DTM。
 

@@ -1,5 +1,9 @@
 # 更新日志
 
+## 未发布 · Phase 2
+
+- AGENTS.md v1.1 定义 Automatic、Database、Manual 驱动模式及统一运行追溯。
+
 ## 未发布 · Phase 1
 
 - 接入 NASA OMNI 的 1 分钟、5 分钟、小时与日 F10.7 产品，GFZ 3 小时/日指数及 Kyoto WDC 小时/分钟指数。

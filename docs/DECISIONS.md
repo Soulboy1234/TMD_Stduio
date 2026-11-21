@@ -13,3 +13,7 @@
 - 以 UTC 采样区间起点作为主键，原源时间单列保存。NASA 小时请求用整点边界，数据标签为半小时。Kyoto 小时标签相对整点后移 29 分 30 秒，入口按产品处理。
 - NASA 与 Kyoto 通过 httpx 读取 HAPI 元数据与 CSV，其中 NASA 日 F10.7 单独使用 OMNIWeb 日列表。SET 的整文件端点采用单独快照适配器，增量窗口接口及许可明确后再注册默认同步。
 - 采用 Pandas 2.x 以配合当前 DuckDB DataFrame 输出，避免其在 Pandas 3.1 的弃用警告。以后升级时需要复核 UTC 列、NULL 与 Xarray 互操作。
+
+## Phase 2
+
+- 规范 v1.1 采用 ModelService → DriverResolver → DriverProvider 的职责划分。Adapter 接收已解析的驱动，原生下载优先用于 Automatic。Database 复用现有数据中心及同步，Manual 只解析显式来源。迁移成本限于扩展运行表及新增模型层，Phase 1 原始归档与观测修订沿用。
