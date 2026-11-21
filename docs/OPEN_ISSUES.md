@@ -14,3 +14,5 @@
 数据引用见 [数据字典](DATA_DICTIONARY.md)。模型候选参考见 AGENTS.md 第 14 节。
 
 Phase 2 开工核对确认现有运行表缺少单点与广播请求、包版本及驱动来源字段，按向前迁移处理。Phase 1 SET 适配器提供文件解析与显式下载，默认同步目录未启用；模型模式与发布许可分别验收。
+
+- NRLMSIS 2.1 已通过 NRL Fortran daily-Ap 参考点。独立 storm-time 基准，以及 CelesTrak 每个历史 Ap 和发布均值的逐项质量，仍待补充。NRL 原生源码为学术非商业许可，业务用途须依法联系 NRL。

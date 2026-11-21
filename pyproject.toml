@@ -9,6 +9,7 @@ dependencies = [
     "httpx>=0.28,<1",
     "numpy>=1.26,<3",
     "pandas>=2.2,<3",
+    "pymsis==0.13.0",
     "pydantic-settings>=2.8,<3",
     "PySide6>=6.8,<7",
     "xarray>=2025.1,<2027",
@@ -58,3 +59,7 @@ exclude = ["AGENTS.md"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["pymsis", "pymsis.*"]
+ignore_missing_imports = true

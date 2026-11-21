@@ -1,0 +1,168 @@
+"""Resolve through pymsis and corroborate its values against the documented CSV cache."""
+
+import csv
+import warnings
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from functools import lru_cache
+from hashlib import sha256
+from io import StringIO
+from os import environ
+from pathlib import Path
+from threading import Lock
+from typing import cast
+
+import numpy as np
+import pymsis
+from numpy.typing import NDArray
+from pymsis import utils
+
+from thermodensity.core.exceptions import DriverError
+from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
+from thermodensity.models.base import ModelMetadata, ResolvedDrivers
+from thermodensity.models.drivers.nrlmsis_database import history_columns
+from thermodensity.models.drivers.timed import resolve_timed
+from thermodensity.models.nrlmsis21 import ap_bins, flux_day, flux_window, midnight, numpy_dates
+
+CELESTRAK_URL = "https://celestrak.org/SpaceData/SW-All.csv"
+_native_lock = Lock()
+
+
+@lru_cache(maxsize=2)
+def _read_cache(
+    path: Path,
+    identity: tuple[int, int, int],
+) -> tuple[str, Mapping[datetime, dict[str, str]]]:
+    if _identity(path) != identity:
+        raise DriverError("pymsis driver file changed during resolution; retry")
+    content = path.read_bytes()
+    if _identity(path) != identity:
+        raise DriverError("pymsis driver file changed during resolution; retry")
+    rows: dict[datetime, dict[str, str]] = {}
+    for row in csv.DictReader(StringIO(content.decode("ascii"))):
+        if row["F10.7_DATA_TYPE"] == "PRM":
+            continue
+        time = datetime.fromisoformat(row["DATE"]).replace(tzinfo=UTC)
+        if time in rows:
+            raise DriverError(f"Duplicate UTC date in pymsis driver file: {time.date()}")
+        rows[time] = row
+    return sha256(content).hexdigest(), rows
+
+
+def _identity(path: Path) -> tuple[int, int, int]:
+    stat = path.stat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+class NrlmsisAutomaticProvider:
+    def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
+        times = sorted(set(cast(list[datetime], request.time_utc.ravel().tolist())))
+        dates = numpy_dates(np.asarray(times, dtype=object))
+        custom = environ.get("PYMSIS_SPACE_WEATHER_FILE")
+        path = Path(custom) if custom else Path(pymsis.__file__).parent / "SW-All.csv"
+        path = path.resolve()
+        try:
+            with _native_lock, warnings.catch_warnings(record=True) as notices:
+                warnings.simplefilter("always")
+                flux, average, ap = utils.get_f107_ap(dates, interpolate=False)
+                digest, rows = _read_cache(path, _identity(path))
+            return self._corroborate(
+                request,
+                metadata,
+                times,
+                flux,
+                average,
+                ap,
+                rows,
+                path,
+                digest,
+                url=None if custom else CELESTRAK_URL,
+                native_flagged=any(
+                    "either interpolated or predicted" in str(item.message) for item in notices
+                ),
+            )
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            raise DriverError(f"NRLMSIS automatic drivers unavailable: {error}") from error
+
+    @staticmethod
+    def _corroborate(
+        request: SimulationRequest,
+        metadata: ModelMetadata,
+        times: list[datetime],
+        flux: NDArray[np.float64],
+        average: NDArray[np.float64],
+        ap: NDArray[np.float64],
+        rows: Mapping[datetime, dict[str, str]],
+        path: Path,
+        digest: str,
+        *,
+        url: str | None,
+        native_flagged: bool,
+    ) -> ResolvedDrivers:
+        samples: dict[str, dict[datetime, float | tuple[float, ...]]] = {
+            name: {} for name in ("F10.7", "F10.7_81d", "Ap", "ap_history")
+        }
+        tags: dict[str, set[datetime]] = {name: set() for name in samples}
+        for index, time in enumerate(times):
+            day = midnight(time)
+            previous = flux_day(time)[0]
+            bins = ap_bins(time)
+            raw = float(rows[previous]["F10.7_OBS"])
+            if not 0 < raw <= 400:
+                raise DriverError(f"Rejected native F10.7 substitution on {previous.date()}")
+            centered = float(rows[day]["F10.7_OBS_CENTER81"])
+            daily_ap = float(rows[day]["AP_AVG"])
+            history = [float(rows[midnight(tag)][f"AP{tag.hour // 3 + 1}"]) for tag in bins]
+            if any(not 0 <= value <= 400 for value in history):
+                raise DriverError(f"Invalid or missing native ap history for {time.isoformat()}")
+            historical = history_columns(history)
+            expected = (raw, centered, daily_ap, *historical)
+            actual = (flux[index], average[index], *ap[index])
+            if not np.allclose(actual, expected, rtol=0, atol=1e-10):
+                raise DriverError(
+                    f"Native drivers disagree with exact UTC rows at {time.isoformat()}"
+                )
+            actual_values: tuple[float | tuple[float, ...], ...] = (
+                raw,
+                centered,
+                daily_ap,
+                historical,
+            )
+            for name, value in zip(samples, actual_values, strict=True):
+                samples[name][time] = value
+            tags["F10.7"].add(previous)
+            tags["F10.7_81d"].update(flux_window(time))
+            tags["Ap"].add(day)
+            tags["ap_history"].update(bins)
+        sources = {}
+        for name, stamps in tags.items():
+            codes = {rows.get(midnight(tag), {}).get("F10.7_DATA_TYPE") for tag in stamps}
+            interpolation = "filled" if "INT" in codes and name.startswith("F10.7") else "unknown"
+            if name == "F10.7" and native_flagged and not codes & {"INT", "PRD"}:
+                raise DriverError("Native data quality warning is inconsistent with the cache")
+            prediction = "predicted" if "PRD" in codes else "unknown"
+            sources[name] = (
+                SourceRecord(
+                    "celestrak" if url else "user CSV",
+                    "SW-All.csv",
+                    url,
+                    str(path),
+                    file_hash=digest,
+                    quality_flags=("unknown", *sorted(code for code in codes if code)),
+                    interpolation_status=interpolation,
+                    prediction_status=prediction,
+                    source_time_tags=tuple(sorted(stamps)),
+                ),
+            )
+        return resolve_timed(
+            request,
+            metadata,
+            "pymsis-native",
+            samples,
+            sources,
+            {
+                "F10.7_81d": "published F10.7_OBS_CENTER81; contributing quality is partial",
+                "ap_history": "native pymsis noninterpolated 3 h sampling and history means",
+            },
+            ProvenanceStatus.PARTIAL,
+        )

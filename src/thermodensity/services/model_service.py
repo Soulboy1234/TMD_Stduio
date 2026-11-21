@@ -5,6 +5,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -12,13 +13,21 @@ from uuid import uuid4
 
 from numpy.typing import ArrayLike
 
+from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ModelError
+from thermodensity.core.logging import configure_logging
 from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
 from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
+from thermodensity.models.drivers.database import DatabaseDriverReader, gfz_sync
 from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.nrlmsis_automatic import NrlmsisAutomaticProvider
+from thermodensity.models.drivers.nrlmsis_database import NrlmsisDatabaseProvider
 from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.nrlmsis21 import Nrlmsis21
 from thermodensity.models.registry import ModelRegistry
+from thermodensity.services.data_service import DataService
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +54,29 @@ class ModelService:
         self.registry = registry
         self.resolver = resolver
         self.history = history
+
+    @classmethod
+    def from_config(cls, *, data_root: Path | None = None) -> "ModelService":
+        settings = load_settings()
+        if data_root is not None:
+            settings = type(settings).model_validate(
+                {**settings.model_dump(), "data_root": data_root}
+            )
+        configure_logging(settings.log_dir, settings.log_level)
+        observations = ObservationRepository(settings.database_path)
+        reader = DatabaseDriverReader(
+            DataService(observations), partial(gfz_sync, settings, observations)
+        )
+        return cls(
+            ModelRegistry([Nrlmsis21()]),
+            DriverResolver(
+                {
+                    ("nrlmsis21", DriverMode.AUTOMATIC): NrlmsisAutomaticProvider(),
+                    ("nrlmsis21", DriverMode.DATABASE): NrlmsisDatabaseProvider(reader),
+                }
+            ),
+            ModelRunRepository(settings.database_path),
+        )
 
     def calculate(
         self,

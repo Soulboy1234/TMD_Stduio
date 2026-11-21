@@ -74,3 +74,8 @@
 
 - 增加广播请求、统一 DensityField、模型注册、驱动模式隔离和显式输入验证。DuckDB 迁移 v2 在事务中保留已有运行和输入行。首次迁移测试发现 DuckDB 的外键 DDL 限制，调整后验证从 Phase 0、Phase 1 迁移与重复初始化。
 - `pytest -q` 57 通过、0 失败、0 跳过。Ruff 与 mypy 通过。下一任务接入 NRLMSIS 2.1 及独立参考数据。
+
+### 任务 3 · NRLMSIS 2.1
+
+- 固定 pymsis 0.13.0，显式调用 NRLMSIS 2.1。实现原生 Automatic、基于 GFZ 的 Database、显式 Manual 及 2.1 SI 输出。离线测试覆盖原生下载、复用缓存、网络异常、禁止异常通量替换、缺测补齐、DuckDB 记录和批量分块。
+- 3 个 NRL Fortran 日 Ap 基准验证通过。自动和数据库的风暴驱动逻辑通过离线样本验证，独立风暴基准留在核查清单。NRL 学术非商业许可已记录。下一任务接入 JB2008 并比对独立参考。
