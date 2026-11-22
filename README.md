@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 4 桌面开发版。可在 PySide6 窗口完成 NRLMSIS 2.1 与 JB2008 全球模拟、点位查询、模型比较、空间环境查询与同步、科学导出和历史重跑。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
+ThermoDensity Studio 面向本地热层大气质量密度模拟与可视化。当前为 Phase 5 本地研究开发版 `0.1.0.dev5`。可在 PySide6 窗口完成 NRLMSIS 2.1 与 JB2008 全球模拟、点位查询、模型比较、空间环境查询与同步、科学导出和历史重跑。可同步 NASA OMNI、GFZ 和 Kyoto WDC 数据，并通过 Pandas 或 Xarray 查询。后续阶段见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。
 
 ## 安装与启动
 
@@ -15,6 +15,27 @@ uv run --locked thermodensity
 
 也可使用 `uv run --locked python -m thermodensity` 启动。首次启动选择已有目录或新建目录。桌面会在后台初始化或升级 DuckDB，保留已有数据。窗口顶部显示当前数据根，底部显示日志目录。
 
+### 安装本地构建制品
+
+在验收所用的 macOS Apple Silicon 上，wheel 与 sdist 均可安装到独立的 Python 3.11 环境。先在仓库导出锁定的运行时依赖并构建制品，然后选其中一种安装。
+
+```bash
+uv sync --locked --python 3.11
+uv export --locked --no-dev --no-emit-project --format requirements-txt -o /tmp/thermodensity-runtime.txt
+uv run --locked python -m build
+uv venv --python 3.11 /tmp/thermodensity-local
+uv pip sync --require-hashes --python /tmp/thermodensity-local/bin/python /tmp/thermodensity-runtime.txt
+uv pip install --no-deps --python /tmp/thermodensity-local/bin/python dist/thermodensity_studio-0.1.0.dev5-py3-none-any.whl
+# 从 sdist 安装时，将上条命令的文件替换为 dist/thermodensity_studio-0.1.0.dev5.tar.gz
+cd /tmp
+/tmp/thermodensity-local/bin/thermodensity --version
+/tmp/thermodensity-local/bin/thermodensity-data --version
+/tmp/thermodensity-local/bin/thermodensity-grid --version
+/tmp/thermodensity-local/bin/thermodensity
+```
+
+本机可能另有未跟踪的 `ThermoDensity Studio.app` 和 `appData/`。该启动器使用本机脚本、Python 环境和路径，适用于已有配置的机器。安装到独立环境时使用包提供的 `thermodensity` 入口，并选择对应数据根。当前版本的安装实测以及发布条件见 [Phase 5 验收](docs/PHASE5_ACCEPTANCE.md)。
+
 ## 本地数据与日志
 
 CLI 默认使用启动目录下的 `data/`。桌面优先使用非空的 `THERMODENSITY_DATA_ROOT`，其次使用上次成功打开的目录。应用和数据库脚本按需创建 `raw/`、`processed/`、`db/`、`cache/`、`exports/`、`logs/`。默认数据目录不纳入 Git。
@@ -22,6 +43,19 @@ CLI 默认使用启动目录下的 `data/`。桌面优先使用非空的 `THERMO
 - 使用 `THERMODENSITY_DATA_ROOT` 为 GUI 与脚本指定同一个数据根目录。相对路径从命令的工作目录解析。
 - 通过 `THERMODENSITY_LOG_LEVEL` 选择 `DEBUG`、`INFO`、`WARNING` 或 `ERROR`。默认 `INFO`。
 - 数据库文件为 `db/thermodensity.duckdb`。日志位于 `logs/`，包含 `app.log`、`download.log`、`model.log` 和 `error.log`。下载日志记录任务 ID、窗口、尝试次数和质量统计。
+
+## 备份与恢复
+
+通过 `THERMODENSITY_DATA_ROOT` 指定要备份的工作区。命令的目标父目录应已存在。
+
+```bash
+THERMODENSITY_DATA_ROOT="$PWD/data" uv run --locked thermodensity-data backup /tmp/thermodensity-backup
+uv run --locked thermodensity-data verify-backup /tmp/thermodensity-backup
+uv run --locked thermodensity-data restore /tmp/thermodensity-backup /tmp/thermodensity-restored
+THERMODENSITY_DATA_ROOT=/tmp/thermodensity-restored uv run --locked thermodensity
+```
+
+备份包括库、所需本地科学文件、结果缓存和已登记的本地导出。恢复到新目录后，可校验并离线打开原运行。外部原始文件与导出请根据备份清单另行保存。[备份、历史与故障排查](docs/USER_GUIDE.md#备份和恢复)
 
 ## 桌面操作
 
@@ -45,7 +79,7 @@ uv run --locked thermodensity-data sync kyoto min_asysym 2024-05-10T21:00:00Z 20
 
 - `online` 请求缺失及到期区间，`manual` 强制更新指定窗口。产品有窗口大小上限，较宽区间会拆分。通过 `--parameter` 可指定关注的参数。
 - 默认刷新最近 30 天中超过 24 小时且非最终的数据，最多尝试 3 次，单次超时 25 秒。设置 `THERMODENSITY_SYNC_REFRESH_RECENT_DAYS`、`THERMODENSITY_SYNC_REFRESH_AFTER_HOURS`、`THERMODENSITY_SYNC_MAX_ATTEMPTS`、`THERMODENSITY_SYNC_TIMEOUT_SECONDS` 可调整策略。
-- 退出码 `0` 表示覆盖完整，`1` 表示仍有缺口或下载任务失败，`2` 表示命令、配置或数据库错误。失败时原有数据保持可用，日志可按任务 ID 查询。
+- 同步退出码 `0` 表示覆盖完整，`1` 表示仍有缺口或下载任务失败，`2` 表示命令、配置或数据库错误，`130` 表示用户中断。失败或取消时已入库的数据保持可用。用 `thermodensity-data jobs --status cancelled` 筛选已取消任务。用 `thermodensity-data retry UUID` 重试所列范围下载任务。
 - SET 的 JB2008 太阳指数和 dTc 由模型 Automatic 快照接口管理。历史同步默认产品可通过 `catalog` 枚举。字段、时间标签、质量和来源见 [数据字典](docs/DATA_DICTIONARY.md)。
 
 在同一锁定环境的 Python 中运行以下查询。
@@ -133,7 +167,7 @@ uv run --locked pre-commit run --all-files
 - 找不到 `uv` 时，按官方安装说明安装并确认命令已加入 PATH。
 - 安装时若选到系统 Python，执行 `uv sync --locked --python 3.11`。可运行环境检查脚本核对架构、版本和已安装的依赖。
 - 无桌面会话可直接使用 `thermodensity-grid`。可用 `thermodensity --version` 或运行 GUI 自动化测试验证安装。桌面启动应在可用的图形会话中执行。
-- 数据目录或数据库初始化失败时，核对数据根目录权限、数据库文件是否能被 DuckDB 打开，以及是否有其他进程占用文件。日志目录可写时，在 `logs/error.log` 查看技术细节。
+- 同一数据根忙时等当前进程的操作结束再试，或切换到独立数据根。遇到空间不足或数据库损坏时，查看 `logs/error.log`，并可从已校验的备份恢复到新目录。模型和下载日志按任务或运行 ID 定位，详见 [用户指南](docs/USER_GUIDE.md)。
 
 [架构](docs/ARCHITECTURE.md) · [开发日志](docs/BUILD_LOG.md) · [待核查事项](docs/OPEN_ISSUES.md)
 

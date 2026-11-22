@@ -142,3 +142,56 @@ def test_backup_uses_filesystem_spelling_for_ap_paths(tmp_path: Path) -> None:
     restored = tmp_path / "restored"
     restore_backup(destination, restored)
     assert file_sha256(restored / "raw/gfz/ap/source.raw") == checksum
+
+
+def test_backup_recovers_committed_wal_and_rejects_unpublished_snapshot(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    from thermodensity.core.config import AppSettings
+    from thermodensity.data.database.schema import initialize_database
+
+    root = tmp_path / "root"
+    database = AppSettings(data_root=root).database_path
+    initialize_database(database)
+    writer = """
+import os
+import sys
+import duckdb
+connection = duckdb.connect(sys.argv[1])
+connection.execute("SET schema='thermodensity'")
+connection.execute("INSERT INTO app_settings VALUES ('wal-fixture', 'true', current_timestamp)")
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-c", writer, str(database)], timeout=20, check=True)
+    assert database.with_suffix(".duckdb.wal").is_file()
+
+    aborted = tmp_path / "aborted"
+    stopper = """
+import os
+import sys
+from pathlib import Path
+from thermodensity.services import backup_service
+original_copy = backup_service.copy2
+def crash(source, target):
+    original_copy(source, target)
+    os._exit(37)
+backup_service.copy2 = crash
+backup_service.create_backup(Path(sys.argv[1]), Path(sys.argv[2]))
+"""
+    failed = subprocess.run(
+        [sys.executable, "-c", stopper, str(root), str(aborted)], timeout=20, check=False
+    )
+    assert failed.returncode == 37 and not aborted.exists()
+    (stage,) = tmp_path.glob(".thermodensity-snapshot-*/snapshot")
+    with pytest.raises(StorageError, match="manifest"):
+        verify_backup(stage)
+
+    destination = tmp_path / "complete"
+    restored = tmp_path / "restored"
+    create_backup(root, destination)
+    restore_backup(destination, restored)
+    with connect(AppSettings(data_root=restored).database_path) as conn:
+        assert conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'wal-fixture'"
+        ).fetchone() == ("true",)

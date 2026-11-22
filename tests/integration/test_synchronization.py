@@ -290,3 +290,44 @@ def test_throttled_and_truncated_http_response_are_retried(tmp_path: Path) -> No
     assert calls == 3 and waits == [3, 1]
     assert len(repo.query(window, revisions=True)) == 1
     assert len(repo.download_jobs()) == 1
+
+
+def test_cancel_after_second_chunk_response_retains_first_commit(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from thermodensity.data.types import Product
+
+    class SingleSampleGfz(GfzProvider):
+        @property
+        def products(self) -> tuple[Product, ...]:
+            return (replace(super().products[0], max_request=STEP),)
+
+    repo = ObservationRepository(tmp_path / "chunks.duckdb")
+    provider = SingleSampleGfz()
+    product = provider.products[0]
+    window = TimeWindow(T0, T0 + 2 * STEP)
+    stop = Event()
+    calls = 0
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            stop.set()
+        return httpx.Response(
+            200, json={"datetime": [request.url.params["start"]], "Kp": [3], "status": ["def"]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(responder)) as client:
+        service = DataSynchronizationService(
+            repo, tmp_path, client, (provider,), policy=SyncPolicy(min_request_interval=0)
+        )
+        with operation_context(None, stop), pytest.raises(SimulationCancelled):
+            service.synchronize(product, window, mode=SyncMode.ONLINE)
+        reopened = ObservationRepository(repo.database_path)
+        assert reopened.query(window).value.tolist() == [3]
+        assert reopened.download_jobs().status.tolist() == ["cancelled", "success"]
+        assert len(list(tmp_path.glob("raw/gfz/Kp/*.raw"))) == 2
+        retry = service.synchronize(product, window, mode=SyncMode.ONLINE)
+        assert retry.after.complete and retry.jobs[0].window.start == T0 + STEP
+    assert len(reopened.query(window, revisions=True)) == 2

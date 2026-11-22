@@ -60,3 +60,9 @@ SpaceWx/SET 单独限制官方软件、更新的太阳及地磁数据和商业�
 Phase 3 用 2025-01-01 12:00 UTC、400 km 的已归档 GFZ 与 SET 历史驱动验证全球流程。密度在每块须有限、严格为正并通过原 Adapter 的数量级守卫。NRLMSIS 为 10⁻²⁵–10 kg/m³，JB2008 为 10⁻²⁵–10⁻³ kg/m³。上下界是覆盖各自适用高度的工程单位和异常值守卫。越界使该模型运行失败，保留异常和历史，停止发布结果。温度须有限且为正，NRLMSIS 缺测组分保留 NaN。
 
 独立基准包含 250–550 km 热层密度，以及 400 km 的两模型 GFZ/SET 同点验证。验收仅在指定 400 km 场景检查较宽的 10⁻¹⁴–10⁻¹⁰ kg/m³ 范围，用于识别数量级或单位错误。它不参与其他高度的引擎判定。点与分块输出的相对核验容差为 10⁻⁶，保留各独立参考基准原有容差。 [Phase 3 验收](PHASE3_ACCEPTANCE.md)
+
+## Phase 5 复验
+
+2026-11-22，Apple M5 Max、macOS 27 arm64、Python 3.11.18。独立模型回归使用原 NRL Fortran 和 Orekit 参考及既有容差。真实全球场使用独立数据根、空结果缓存和已归档 GFZ/SET 驱动。2025-01-01 12:00 UTC、400 km、2° 的两个 91×180 场均与 Phase 3、Phase 4 数值 SHA-256 完全一致。另从 Phase 5 恢复的数据根断网核验 Phase 4 原运行及 NetCDF、CSV、Parquet、PNG。
+
+NRLMSIS Automatic 分开进行了两次上游路径验证。既有 CelesTrak CSV（SHA-256 前缀 `6f97041fb12e`）在网络被禁用的进程中加载，2026-10-10 12:00 UTC、400 km、2° 得到 91×180 场。另在无 CSV 的独立 pymsis 包目录联网首跑 2025-01-01 12:00 UTC、53.5°N、122.3°E、400 km，原生 CelesTrak 下载生成 2,895,003 字节文件，SHA-256 前缀 `28759f0972ca`，密度 6.333205227609939×10⁻¹² kg/m³。联网首跑运行 ID 为 `a8933041-080b-4a2d-8698-e30db79edc09`。此点使用 CelesTrak 实际驱动，与 GFZ Database 基准各自追溯。上游发布状态及细节仍按 Provider 质量证据记录。[Phase 5 验收](PHASE5_ACCEPTANCE.md)
