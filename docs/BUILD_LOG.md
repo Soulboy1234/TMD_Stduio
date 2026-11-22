@@ -267,3 +267,13 @@ macOS 27 arm64，项目 Python 3.11.18、uv 0.13.9。锁定环境以禁止同步
 | `uv run --locked python -m build --installer uv --outdir "$DIST"` 和三个 CLI 的 `--version` | 使用临时 uv 缓存，离线隔离构建 sdist 及由 sdist 生成的 wheel，三个 CLI 均报告 1.0.0 |
 
 回归保留 pyatmos 的 `pkg_resources` 弃用告警。真实 HTTPS、真实驱动全球场、Cocoa 和恢复流程沿用 [既有实测证据](ACCEPTANCE.md#实测证据)。
+
+## v1.1.0 版本复核
+
+2026-11-22，在 macOS arm64 和 Python 3.11.18 上复核文档重构提交 `b71c407`。将 pyproject 和 uv 锁文件中的项目版本更新为 1.1.0，保留原有第三方依赖版本。以本地提交及 `appVersion/v1.1.0/` 记录本次开发基线；本机运行数据与 v0 全量归档继续使用原路径。
+
+- 重构前 1,439 行、52,138 字节，现为 79 行、6,903 字节。与 `a3f8dc2` 逐条对照全部 46 项 MVP 验收条款、勾选与说明，以及全部 12 项发布检查。走查 JB2008、DuckDB、百分比差值和正式标签四条文档导航。
+- `uv sync --locked --offline`、`uv lock --check` 通过。三个活动环境入口 `thermodensity`、`thermodensity-data`、`thermodensity-grid` 的 `--version` 均报告 1.1.0。
+- 临时数据根及断网沙箱中运行 `pytest -q --cov=thermodensity`：134 通过、0 失败、0 跳过，语句覆盖率 90%。独立运行 `pytest -q tests/model_regression`：10 通过、0 失败、0 跳过。两次观察到同一条 pyatmos 弃用告警。
+- `pre-commit run --all-files` 三个钩子均通过（Ruff lint、Ruff 格式、mypy）。`python -m build --installer uv` 在隔离环境中构建 sdist 并由其构建 wheel。
+- 累计验收 45/46；D.7、发布权利及跨平台验证继续开放。操作限制和已知工程问题见 [未决问题](OPEN_ISSUES.md)。下一步可优先验证总览对近期警告的展示。

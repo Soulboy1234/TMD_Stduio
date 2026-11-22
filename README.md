@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v1.0.0 本地开发基线**。桌面可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场并打开历史结果。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
+ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v1.1.0 本地开发基线**。桌面可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场并打开历史结果。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
 ## 安装与启动
 
@@ -32,7 +32,7 @@ uv run --locked thermodensity-data verify-backup /path/to/new-backup
 uv run --locked thermodensity-data restore /path/to/new-backup /path/to/new-data-root
 ```
 
-整理前的完整工作区快照保存在本机 `appVersion/v0/`，校验与解包方法见同目录的 `RESTORE.md`。日常备份和历史路径恢复参见 [用户指南](docs/USER_GUIDE.md#备份和恢复)。
+整理前的完整工作区快照保存在本机 `appVersion/v0/`，校验与解包方法见同目录的 `RESTORE.md`。本地开发基线 v1.1.0 的源码快照保存在 `appVersion/v1.1.0/`，包括该提交的跟踪文件及校验说明。日常备份和历史路径恢复参见 [用户指南](docs/USER_GUIDE.md#备份和恢复)。
 
 ## 测试与构建
 
