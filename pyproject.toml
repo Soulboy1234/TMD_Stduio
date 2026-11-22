@@ -46,6 +46,9 @@ dev = [
 
 [tool.hatch.build.hooks.custom]
 
+[tool.hatch.build.targets.sdist]
+only-include = ["src/thermodensity", "README.md", "CHANGELOG.md", "hatch_build.py", "pyproject.toml", "uv.lock"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/thermodensity"]
 
