@@ -253,3 +253,40 @@ def test_terminal_state_survives_restart(tmp_path: Path, moment: str) -> None:
             raw = repo.download_jobs().iloc[0]
             assert sha256((tmp_path / raw.relative_path).read_bytes()).hexdigest() == raw.sha256
     assert repo.query(window).empty
+
+
+def test_throttled_and_truncated_http_response_are_retried(tmp_path: Path) -> None:
+    repo = ObservationRepository(tmp_path / "network.duckdb")
+    provider = GfzProvider()
+    product = provider.products[0]
+    calls = 0
+    waits = []
+    content = json.dumps({"datetime": [T0.isoformat()], "Kp": [2], "status": ["def"]}).encode()
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429, headers={"Retry-After": "3"})
+        if calls == 2:
+            return httpx.Response(
+                200, headers={"Content-Length": str(len(content) + 24)}, content=content
+            )
+        return httpx.Response(200, content=content)
+
+    with httpx.Client(transport=httpx.MockTransport(responder)) as client:
+        service = DataSynchronizationService(
+            repo,
+            tmp_path,
+            client,
+            (provider,),
+            sleep=waits.append,
+            policy=SyncPolicy(retry_backoff=0.5, min_request_interval=0),
+        )
+        window = TimeWindow(T0, T0 + STEP)
+        result = service.synchronize(product, window, mode=SyncMode.ONLINE)
+        assert result.after.complete and result.jobs[0].attempts == 3
+        assert not service.synchronize(product, window, mode=SyncMode.ONLINE).jobs
+    assert calls == 3 and waits == [3, 1]
+    assert len(repo.query(window, revisions=True)) == 1
+    assert len(repo.download_jobs()) == 1

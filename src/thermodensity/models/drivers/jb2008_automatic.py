@@ -130,7 +130,7 @@ class Jb2008AutomaticProvider:
                 if not error.retryable or attempt + 1 == self.settings.sync_max_attempts:
                     raise
                 wait_before_retry(
-                    min(60, self.settings.sync_retry_backoff_seconds * 2**attempt), sleep
+                    error.retry_delay(self.settings.sync_retry_backoff_seconds * 2**attempt), sleep
                 )
         raise AssertionError("At least one SET download attempt is configured")
 

@@ -241,6 +241,7 @@ class DataSynchronizationService:
                 rows = provider.parse(product, window, payloads)
                 checkpoint()
                 report_operation(f"写入已校验观测 · {len(rows):,} 条")
+                checkpoint()
                 self.repository.complete_job(
                     job_id,
                     product,
@@ -284,7 +285,8 @@ class DataSynchronizationService:
                     )
                     try:
                         wait_before_retry(
-                            min(60, self.policy.retry_backoff * 2 ** (attempt - 1)), self._sleep
+                            error.retry_delay(self.policy.retry_backoff * 2 ** (attempt - 1)),
+                            self._sleep,
                         )
                     except (SimulationCancelled, KeyboardInterrupt) as cancelled:
                         self.repository.cancel_job(
