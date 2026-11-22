@@ -11,6 +11,7 @@ from unittest.mock import patch
 import cartopy.crs as ccrs
 import httpx
 import numpy as np
+import pandas as pd
 import xarray as xr
 from cartopy.mpl.feature_artist import FeatureArtist
 from cartopy.mpl.geoaxes import GeoAxes
@@ -111,9 +112,22 @@ def check_bundle(window: MainWindow, root: Path, results: GridResults) -> dict[s
     files = sorted(bundle.iterdir())
     assert len(files) == 14
     for field in results.fields:
+        density = np.asarray(field.density_kg_m3)
         with xr.open_dataset(bundle / f"{field.model_id}.nc", engine="h5netcdf") as dataset:
             assert dataset.density.shape == (1, 1, 91, 180)
-            np.testing.assert_array_equal(dataset.density[0, 0], np.asarray(field.density_kg_m3))
+            assert dataset.density.dims == ("time", "altitude", "latitude", "longitude")
+            assert dataset.density.attrs["units"] == "kg m-3"
+            assert json.loads(dataset.attrs["run_metadata"])["run_id"] == field.run_id
+            assert json.loads(dataset.source_metadata.item())[0]["driver_time_tags"]
+            np.testing.assert_array_equal(dataset.latitude, field.latitude_deg[:, 0])
+            np.testing.assert_array_equal(dataset.longitude, field.longitude_deg[0, :])
+            np.testing.assert_array_equal(dataset.density[0, 0], density)
+        csv = pd.read_csv(bundle / f"{field.model_id}.csv", float_precision="round_trip")
+        parquet = pd.read_parquet(bundle / f"{field.model_id}.parquet")
+        for table in (csv, parquet):
+            np.testing.assert_array_equal(table.density_kg_m3, density.ravel())
+            np.testing.assert_array_equal(table.latitude, field.latitude_deg.ravel())
+            np.testing.assert_array_equal(table.longitude, field.longitude_deg.ravel())
         record = workspace.history.details(str(field.run_id))
         for artifact in record["artifacts"]:
             path = Path(artifact["path"])
@@ -287,11 +301,16 @@ def empty(window: MainWindow, evidence: Path, requests: list[str]) -> dict[str, 
     assert "正在取消" in window.status.text()
     wait_for(lambda: window.worker is None)
     assert window.status.text() == "已取消"
+    workspace = window.workspace
+    assert workspace is not None
+    statuses = workspace.data.jobs().drop_duplicates("job_id").status.tolist()
+    assert statuses == ["cancelled", "failed"]
     screenshots.append(screenshot(window, evidence, "sync-cancelled"))
     return {
         "screenshots": screenshots,
         "blocked_requests": requests,
         "status": window.status.text(),
+        "download_statuses": statuses,
     }
 
 

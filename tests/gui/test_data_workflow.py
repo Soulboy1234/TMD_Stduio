@@ -84,6 +84,11 @@ def test_sync_failure_retry_and_cancel_keep_desktop_responsive(tmp_path, monkeyp
         assert "已取消" in window.status.text()
         assert len(calls) == 3
         assert window.workspace.data.jobs().iloc[0].error_message == "操作已取消"
+        page.job_status.setCurrentIndex(page.job_status.findData("cancelled"))
+        assert page.jobs_data.status.tolist() == ["cancelled"]
+        page.jobs.selectRow(0)
+        product, original_window = page.retryable_job()
+        assert product.product_id == "Kp" and original_window.start.hour == 0
 
         window.show_page(window.browse_page)
         browser = window.browse_page

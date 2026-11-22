@@ -95,6 +95,10 @@ def main() -> None:
     assert roots[0] != roots[1]
     start = perf_counter()
     samples = {"before": resources()}
+    initial: Counter[str] = Counter()
+    for root in roots:
+        service = SimulationService.from_config(data_root=root)
+        initial.update(row["status"] for row in service.history.list_runs(limit=10000))
     exports = 0
     for index in range(args.cycles):
         exports += cycle(roots[index % 2], index)
@@ -110,7 +114,7 @@ def main() -> None:
     total: Counter[str] = Counter()
     for root in roots:
         service = SimulationService.from_config(data_root=root)
-        total.update(row["status"] for row in service.history.list_runs(limit=args.cycles * 5))
+        total.update(row["status"] for row in service.history.list_runs(limit=10000))
         assert (
             ObservationRepository(service.history.database_path)
             .download_jobs(status="running")
@@ -118,6 +122,7 @@ def main() -> None:
         )
         assert not list(root.glob("exports/grid-*/summary.json.pending"))
         assert not list(root.glob("cache/model_results/.thermodensity-grid-*.tmp"))
+    total.subtract(initial)
     assert total == {
         "success": 2 * args.cycles,
         "cache_hit": 2 * args.cycles,
@@ -128,7 +133,7 @@ def main() -> None:
             {
                 "cycles": args.cycles,
                 "duration_seconds": perf_counter() - start,
-                "runs": total,
+                "runs": +total,
                 "exports": exports,
                 "resources": samples,
                 "app_log_rotations": len(rotations),

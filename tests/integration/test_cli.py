@@ -57,6 +57,7 @@ def test_database_script_reports_success_and_failure(tmp_path: Path) -> None:
     assert database_path.is_file()
     assert str(database_path) in result.stdout
     assert {path.name for path in data_root.iterdir()} == {
+        ".thermodensity.lock",
         "raw",
         "processed",
         "db",

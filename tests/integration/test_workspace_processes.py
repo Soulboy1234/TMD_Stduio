@@ -179,3 +179,106 @@ def test_recover_export_registration(tmp_path: Path, phase: str, exitcode: int) 
         assert len(artifacts) == 5 and not pending.exists()
         for item in artifacts:
             assert file_sha256(Path(item["path"])) == item["sha256"]
+
+
+_SYNC_ACTOR = """
+import json
+import sys
+from pathlib import Path
+from threading import Event
+import httpx
+from thermodensity.core.exceptions import StorageError
+from thermodensity.data.providers.gfz import GfzProvider
+from thermodensity.data.repositories.observations import ObservationRepository
+from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncPolicy
+from thermodensity.data.types import TimeWindow, parse_utc
+
+root, scenario = Path(sys.argv[1]), sys.argv[2]
+try:
+    repo = ObservationRepository(root / "db" / "thermodensity.duckdb")
+except StorageError as error:
+    print(error, file=sys.stderr)
+    sys.exit(2)
+provider = GfzProvider()
+window = TimeWindow(parse_utc("2025-01-01T00:00:00Z"),
+                    parse_utc("2025-01-01T03:00:00Z" if scenario == "hold"
+                              else "2025-01-01T06:00:00Z"))
+starts = []
+def fake(request):
+    start = request.url.params["start"]
+    starts.append(start)
+    if scenario == "hold":
+        print("ready", flush=True)
+        while not (root / "continue").exists():
+            Event().wait(0.025)
+    from datetime import timedelta
+    step = timedelta(hours=3)
+    end = parse_utc(request.url.params["end"])
+    times = [stamp for stamp in (window.start, window.start + step)
+             if parse_utc(start) <= stamp <= end]
+    return httpx.Response(200, json={"datetime": [stamp.isoformat() for stamp in times],
+                                    "Kp": [3] * len(times), "status": ["def"] * len(times)})
+with httpx.Client(transport=httpx.MockTransport(fake)) as client:
+    service = DataSynchronizationService(
+        repo, root, client, (provider,), policy=SyncPolicy(min_request_interval=0)
+    )
+    assert service.synchronize(provider.products[0], window, mode=SyncMode.ONLINE).after.complete
+print(json.dumps(starts))
+"""
+
+
+def _sync_child(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", _SYNC_ACTOR, str(root), "overlap"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_overlap_sync_only_fetches_remaining_window(tmp_path: Path) -> None:
+    first = subprocess.Popen(
+        [sys.executable, "-c", _SYNC_ACTOR, str(tmp_path), "hold"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert first.stdout is not None
+        assert first.stdout.readline().strip() == "ready"
+        rejected = _sync_child(tmp_path)
+        assert rejected.returncode == 2 and "Data root is busy" in rejected.stderr
+        (tmp_path / "continue").touch()
+        output, _ = first.communicate(timeout=30)
+        assert first.returncode == 0 and "T00:00:00" in output
+        retry = _sync_child(tmp_path)
+        assert retry.returncode == 0 and "T03:00:00" in retry.stdout
+        assert "T00:00:00" not in retry.stdout
+        repo = ObservationRepository(tmp_path / "db" / "thermodensity.duckdb")
+        start, end = map(parse_utc, ("2025-01-01T00:00:00Z", "2025-01-01T06:00:00Z"))
+        assert len(repo.query(TimeWindow(start, end), revisions=True)) == 2
+    finally:
+        if first.poll() is None:
+            first.kill()
+            first.communicate(timeout=10)
+
+
+def test_backup_blocks_concurrent_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from thermodensity.services import backup_service
+
+    root = tmp_path / "source"
+    path = root / "db" / "thermodensity.duckdb"
+    repo = ObservationRepository(path)
+    copy2 = backup_service.copy2
+
+    def compete(source: Path, target: Path) -> None:
+        writer = _sync_child(root)
+        assert writer.returncode == 2 and "Data root is busy" in writer.stderr
+        copy2(source, target)
+
+    monkeypatch.setattr(backup_service, "copy2", compete)
+    snapshot = tmp_path / "snapshot"
+    backup_service.create_backup(root, snapshot)
+    assert repo.download_jobs().empty
+    assert _sync_child(root).returncode == 0
+    assert len(repo.download_jobs(status="success")) == 1
+    assert backup_service.verify_backup(snapshot).files[0].path == "db/thermodensity.duckdb"
