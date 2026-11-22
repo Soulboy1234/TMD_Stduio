@@ -154,7 +154,7 @@
 
 - 确认双模型任务已有两个成功结果。模拟页以前默认单选第一个模型，现默认并排使用统一色标，历史重开亦采用相同布局。保留单模型切换和各模型统计。
 - 全球密度、差异图和 PNG 使用 jet。PNG 与 JSON 摘要记录色图。本机 Cartopy 标准目录安装已核验的 Natural Earth 1:110m 海岸线 4.1.0，保持离线绘图。
-- macOS Cocoa 用 Phase 3 真实驱动复算两个 91×180 全球场，数值 SHA-256 与归档一致。双图均有海岸线，6 张 PNG 均记录 jet，缓存重跑与历史重开通过。截图位于 `data/jet-maps.jFqO8k/evidence/density-plate-carree.png`。
+- macOS Cocoa 用 Phase 3 真实驱动复算两个 91×180 全球场，数值 SHA-256 与归档一致。双图均有海岸线，6 张 PNG 均记录 jet，缓存重跑与历史重开通过。截图为 v0 包内成员 `./data/jet-maps.jFqO8k/evidence/density-plate-carree.png`。 [提取命令](ACCEPTANCE.md#历史证据)
 - 增强 Qt 与 PNG 导出回归。全量 115 项通过、0 失败、0 跳过。Ruff、mypy 与三个 pre-commit 钩子通过。
 
 ## 2026-11-22 · Phase 5 稳定性、文档和发布准备
@@ -200,3 +200,47 @@ v0 位于本机 `appVersion/v0/`，包含压缩包、清单、校验文件和中
 | `.mypy_cache/`、`.pytest_cache/`、`.ruff_cache/`、根 `__pycache__/` | 39 MiB、32 KiB、108 KiB、4 KiB | v0 保存整理前缓存，已按具体路径从活动区清理 |
 
 本轮源码、模型和 schema 无计算变更。134 项全量通过、0 失败、0 跳过，覆盖率 90%。模型回归 10 项通过，Ruff、mypy、3 个 pre-commit 钩子和隔离构建通过。保留的七个辅助入口均已实测。核对真实历史驱动的两套 2° 密度场、科学格式、已有历史结果及 Cocoa 运行。按职责提交版本/发行包测试、脚本整理和文档，最终隔离构建的 Git 修订取交付 HEAD。正式可用模型、权利和平台缺口仍按发布门槛跟踪。 [验收记录](ACCEPTANCE.md) · [待核查事项](OPEN_ISSUES.md)
+
+## 2026-11-22 · `data/` 历史开发与验收文件清理
+
+从干净的 `codex/v1-baseline`、`cce15c425984c17e7a7ef56726562a0f432a6c27` 开始。环境为 macOS 27.0 arm64、Python 3.11.18 和 uv 0.13.9。当前 shell 和 macOS 登录会话均未设置 `THERMODENSITY_DATA_ROOT`。桌面指向 `appData/`，在仓库根启动 CLI 的默认数据根为 `data/`。
+
+先用 `shasum -a 256 -c SHA256SUMS` 核验 v0 压缩包、清单和恢复说明，再将候选目录与清单和 tar 成员表比对。归档覆盖候选内 111,148 项，当前相对路径、普通文件 SHA-256、符号链接和权限一致，归档有而现场缺少的条目为 0。另有 16 个归档后新增的 `.DS_Store`，与对应候选目录一同清理。查询使用只读 DuckDB、项目的备份文件引用枚举和路径搬迁映射。活动数据库、SET 快照、符号链接、启动配置及保留脚本均未依赖候选目录。删除前再次检查占用，并逐目录复核文件状态后按精确路径删除。
+
+| `data/` 下的目录 | 删除前 KiB | 原用途 | 归档比对 | 活动引用 | 处置 |
+| --- | ---: | --- | --- | ---: | --- |
+| `jet-maps.jFqO8k/` | 50,260 | 双模型海岸线地图、Cocoa 截图与导出 | 一致 | 0 | 删除 |
+| `mvp-audit.5SUW2n/` | 4,258,516 | MVP 审计、真实数据复验、临时环境与制品 | 一致，另有 5 个 Finder 文件 | 0 | 删除 |
+| `phase1/` | 3,255,620 | 数据中心测试、同步检查、临时环境与制品 | 一致 | 0 | 删除 |
+| `phase3-acceptance/` | 2,095,012 | 全球网格、科学导出、底图与构建验收 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+| `phase4-accepted-empty.H4YTWl/` | 5,412 | 桌面空库正式验收与截图 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+| `phase4-accepted.Xs0VFe/` | 49,552 | 桌面正式验收数据库、截图与导出 | 一致 | 0 | 删除 |
+| `phase4-checks/` | 2,007,256 | 桌面构建制品和 wheel 验收环境 | 一致，另有 3 个 Finder 文件 | 0 | 删除 |
+| `phase4-cli-final.l1G0UK/` | 45,644 | 桌面阶段最终 CLI 复验 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+| `phase4-empty-final.AqqHpB/` | 5,412 | 最终桌面空库复验与截图 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+| `phase4-empty.amQqGT/` | 4,272 | 早期桌面空库验收与截图 | 一致 | 0 | 删除 |
+| `phase4-entry.Txm3CR/` | 1,056 | 桌面入口启动检查 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+| `phase4-native-final.cqkV1N/` | 49,552 | 最终 Cocoa 工作流、导出和截图 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+| `phase4-native.712ijZ/` | 28,460 | Cocoa 运行与进程采样 | 一致 | 0 | 删除 |
+| `phase4-native.944Yji/` | 49,268 | Cocoa 工作流复验、导出和截图 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+| `phase4-wheel-accepted.18rMXn/` | 1,056 | 安装后 wheel 入口检查 | 一致，另有 1 个 Finder 文件 | 0 | 删除 |
+
+`data/` 只剩常规目录 `cache/`、`db/`、`exports/`、`logs/`、`processed/`、`raw/`，以及根目录的 Finder 文件 `.DS_Store`。常规目录删除前后占用相同，`db/` 为 268 KiB、`logs/` 为 4 KiB、其余四个为空。Finder 文件占 12 KiB。无候选保留例外。15 个目录清理前合计占用 11,906,348 KiB（11.35 GiB）。在同一 APFS 卷紧邻删除前后测得可用空间增加 2,548,674,560 字节（2.37 GiB），该读数受共享块及后台同步影响。
+
+清理前后两份主数据库均可只读查询，数据库文件哈希相同。默认空库运行记录为 0。`appData/` 有 17 条运行，数据库枚举 86 条文件引用，另有 2 条 SET 快照引用，按路径、角色与哈希去重共 47 条，均可读取且文件哈希在清理前后一致。只读打开 JB2008 历史运行 `c53dd0d1-3931-404a-9b89-ac2366a8bc13` 的 181 × 360 NPZ，SHA-256 为 `c06a0f514a881f09cb6c5f54ebb6a217e03fef636b7cac729ffb1710c57d89c7`，与库中登记相同。常规数据目录与桌面数据根可访问。
+
+按 v0 成员路径将已删除目录中的双模型截图提取至仓库外，PNG 解码和清单 SHA-256 核验通过。保留脚本已有显式数据根参数，本轮沿用这些入口。 [归档查阅命令](ACCEPTANCE.md#历史证据)
+
+离线测试进程使用 macOS 沙箱断网，数据根、pytest 临时目录、缓存和覆盖率文件位于仓库外。通过 `UV_NO_SYNC=1` 使用现有锁定环境。
+
+| 复验命令 | 结果 |
+| --- | --- |
+| `uv run --locked pytest -q --basetemp "$TEST_TMP" -o cache_dir="$TEST_CACHE"` | 134 通过、0 失败、0 跳过 |
+| `uv run --locked pytest -q --cov=thermodensity --cov-report=term-missing --basetemp "$COVERAGE_TMP" -o cache_dir="$COVERAGE_CACHE"` | 134 通过、0 失败、0 跳过，语句覆盖率 90% |
+| `uv run --locked pytest -q tests/model_regression --basetemp "$MODEL_TMP" -o cache_dir="$MODEL_CACHE"` | 10 通过、0 失败、0 跳过 |
+| `uv lock --check`、`uv run --locked ruff check .`、`uv run --locked ruff format --check .` | 通过 |
+| `uv run --locked mypy src/thermodensity scripts`、`uv run --locked pre-commit run --all-files` | 通过，99 个源文件、3 个钩子 |
+| `uv run --locked python -m build --installer uv --outdir "$DIST"` | 独立目录成功生成 sdist 与 wheel |
+| `uv run --locked thermodensity --version` | 1.0.0 |
+
+pytest 仍报告 pyatmos 的 `pkg_resources` 弃用告警。正式发布的模型状态、授权与平台问题继续追踪。 [未决事项](OPEN_ISSUES.md)

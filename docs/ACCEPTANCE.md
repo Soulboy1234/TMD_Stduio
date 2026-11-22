@@ -40,7 +40,7 @@ cd "$OUTSIDE_SOURCE"
 
 ### 本次科学和历史复验
 
-使用从 v0 恢复的 `data/mvp-audit.5SUW2n/scientific/` 的副本，重新计算 2025-01-01 12:00 UTC、400 km、2°。每个模型 91 × 180 格点，密度单位 kg/m³。已有 GFZ 和 SET 原始驱动按 SHA-256 校验。不同分块和固定点复验通过。绝对差、相对差和对数比的屏蔽数均为 0。验收回读 14 个文件，含 NetCDF、CSV、Parquet 和 6 张 300 dpi PNG。最终提交重新构建，直接 wheel 和 sdist（及其派生 wheel）的 Git 修订与交付提交一致，安装包生成的 NetCDF 也核对了 1.0.0 和交付提交。
+使用 v0 包内成员 `./data/mvp-audit.5SUW2n/scientific/` 的副本，重新计算 2025-01-01 12:00 UTC、400 km、2°。每个模型 91 × 180 格点，密度单位 kg/m³。已有 GFZ 和 SET 原始驱动按 SHA-256 校验。不同分块和固定点复验通过。绝对差、相对差和对数比的屏蔽数均为 0。验收回读 14 个文件，含 NetCDF、CSV、Parquet 和 6 张 300 dpi PNG。最终提交重新构建，直接 wheel 和 sdist（及其派生 wheel）的 Git 修订与交付提交一致，安装包生成的 NetCDF 也核对了 1.0.0 和交付提交。 [查阅归档](#历史证据)
 
 | 模型及本次驱动 | 数值 SHA-256，与历史基准相同 |
 | --- | --- |
@@ -68,9 +68,30 @@ uv run --locked python scripts/acceptance/verify_phase5_restore.py --data-root "
 
 `verify_phase5_stability.py` 从同目录的 `verify_phase3.py` 导入固定时间和 RSS 工具。两份循环数据根均含真实历史驱动，分别独立保存运行。若系统断网策略拦截 macOS 的 `/bin/ps`，可在保留进程采样的情况下禁止 Python 连接外部网络。本次对循环使用 Python 网络审计钩子，其余数据验证使用 macOS 沙箱断网。已有失败记录扣除后形成零计数，先前的字典比较会把它误判为新错误。脚本改为比较两个 `Counter`，继续严格核验每类新增记录。24 轮复验完成 48 个网格、48 个缓存命中、24 次取消和 336 个制品，日志轮转一次。进程 RSS 从第 12 轮的 1,086,357,504 字节升到第 24 轮的 1,146,748,928 字节，长期内存上限仍待验证。
 
-`verify_phase5_restore.py` 需要含运行 `eb418a20-b451-489a-9196-545e579f6f89` 和 `5c7b723d-5cf1-4a5f-be21-ffc68520f760` 的 Phase 4 已恢复数据根。v0 中的原数据在 `data/phase4-accepted.Xs0VFe/`，先复制，使用 `thermodensity-data backup --previous-root` 传入库中登记的旧数据根，再用 `verify-backup` 和 `restore` 解开。本次从 v0 内的原数据完成这一流程，复验 102 条观测及修订、两条原运行和 14 个制品。 [应用数据备份](USER_GUIDE.md#备份和恢复)
+`verify_phase5_restore.py` 需要含运行 `eb418a20-b451-489a-9196-545e579f6f89` 和 `5c7b723d-5cf1-4a5f-be21-ffc68520f760` 的 Phase 4 已恢复数据根。将 v0 包内成员 `./data/phase4-accepted.Xs0VFe/` 提取到仓库外，使用 `thermodensity-data backup --previous-root` 传入库中登记的旧数据根，再用 `verify-backup` 和 `restore` 解开。基线从 v0 内的原数据完成这一流程，复验 102 条观测及修订、两条原运行和 14 个制品。 [应用数据备份](USER_GUIDE.md#备份和恢复)
 
 ## 历史证据
+
+本机 v0 压缩包位于仓库根的 `appVersion/v0/ThermoDensityStudio-v0.tar.gz`，同目录的 `SHA256SUMS` 用于验证整包，`MANIFEST.json` 以去掉前缀 `./` 的相对路径记录成员 SHA-256。以下命令从仓库根运行，将一份历史地图截图提取到仓库外并核验。
+
+```bash
+evidence_dir="$(mktemp -d "${TMPDIR:-/tmp}/thermodensity-evidence.XXXXXXXX")"
+member="./data/jet-maps.jFqO8k/evidence/density-plate-carree.png"
+/usr/bin/tar -xOzf appVersion/v0/ThermoDensityStudio-v0.tar.gz "$member" > "$evidence_dir/density-plate-carree.png"
+(
+  cd "$evidence_dir" &&
+    printf '%s  %s\n' '004c185e6e9ce9617b59238b763d169380cd69481f66e136be69cec4bb4fddc2' density-plate-carree.png |
+    shasum -a 256 -c -
+)
+```
+
+| 证据 | v0 包内成员 |
+| --- | --- |
+| Phase 3 全球场验收 JSON | `./data/phase3-acceptance/verification.json` |
+| MVP 科学验收 JSON | `./data/mvp-audit.5SUW2n/scientific.json` |
+| 双模型地图截图 | `./data/jet-maps.jFqO8k/evidence/density-plate-carree.png` |
+
+需要复跑真实驱动的验收时，先将 `member` 设为所需数据根的包内路径，再用 `/usr/bin/tar -xzf appVersion/v0/ThermoDensityStudio-v0.tar.gz -C "$evidence_dir" "$member"` 提取所需的数据根成员目录。将提取出的目录作为脚本的 `--data-root` 或 `--root` 参数，输出写到独立临时工作区。
 
 整理前原文保存在 v0 压缩包，表中路径相对解包根目录。已跟踪资料也可从本地 Git checkout 查看，例如 `git show 659cbd24a708896b1ba0085e057f8748026ebc7c:docs/PHASE5_ACCEPTANCE.md`。活跃文档中的基准值和许可条件继续引用这些历史证据。
 
