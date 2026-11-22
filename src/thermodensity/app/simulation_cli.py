@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from thermodensity import __version__
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.core.grid import GlobalGrid, GridRequest
@@ -22,6 +23,7 @@ def _progress(update: Progress) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--data-root", type=Path)
     parser.add_argument("--output", type=Path, help="Parent directory for a new export bundle")
     parser.add_argument("--time", required=True, help="ISO 8601 timestamp with UTC offset")

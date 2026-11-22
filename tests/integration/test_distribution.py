@@ -33,6 +33,7 @@ def test_distribution_allowlist_and_revision(tmp_path: Path) -> None:
         ".env",
         "ThermoDensity Studio.app/Contents/MacOS/launcher",
         "other-local-folder/observations.abc",
+        "src/thermodensity/local-inputs/samples.npz",
     )
     for name in pollutants:
         path = checkout / name
@@ -54,7 +55,7 @@ def test_distribution_allowlist_and_revision(tmp_path: Path) -> None:
     for directory in (direct, rebuilt):
         with zipfile.ZipFile(next(directory.glob("*.whl"))) as archive:
             names = set(archive.namelist())
-            assert not names.intersection(pollutants)
+            assert not names.intersection(name.removeprefix("src/") for name in pollutants)
             assert archive.read("thermodensity/_build_revision.txt").decode() == revision
             assert all(name.startswith("thermodensity/") or ".dist-info/" in name for name in names)
             wheel_members.append(names)

@@ -1,6 +1,6 @@
 [project]
 name = "thermodensity-studio"
-version = "0.1.0.dev3"
+version = "0.1.0.dev5"
 description = "Local desktop workspace for thermospheric mass density modeling"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
@@ -47,10 +47,24 @@ dev = [
 [tool.hatch.build.hooks.custom]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["src/thermodensity", "README.md", "CHANGELOG.md", "hatch_build.py", "pyproject.toml", "uv.lock"]
+include = [
+    "/src/thermodensity/**/*.py",
+    "/src/thermodensity/py.typed",
+    "/src/thermodensity/_build_revision.txt",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/hatch_build.py",
+    "/pyproject.toml",
+    "/uv.lock",
+]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/thermodensity"]
+include = [
+    "/src/thermodensity/**/*.py",
+    "/src/thermodensity/py.typed",
+    "/src/thermodensity/_build_revision.txt",
+]
+sources = ["src"]
 
 [tool.pytest.ini_options]
 minversion = "8.3"
