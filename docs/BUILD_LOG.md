@@ -156,3 +156,11 @@
 - 全球密度、差异图和 PNG 使用 jet。PNG 与 JSON 摘要记录色图。本机 Cartopy 标准目录安装已核验的 Natural Earth 1:110m 海岸线 4.1.0，保持离线绘图。
 - macOS Cocoa 用 Phase 3 真实驱动复算两个 91×180 全球场，数值 SHA-256 与归档一致。双图均有海岸线，6 张 PNG 均记录 jet，缓存重跑与历史重开通过。截图位于 `data/jet-maps.jFqO8k/evidence/density-plate-carree.png`。
 - 增强 Qt 与 PNG 导出回归。全量 115 项通过、0 失败、0 跳过。Ruff、mypy 与三个 pre-commit 钩子通过。
+
+## 2026-11-22 · Phase 5 稳定性、文档和发布准备
+
+- 从 `1e9c9ba` 在独立 worktree 建立 `codex/phase5-stability-release`，基线 115 项通过。保持主工作区的 `appData/` 与本机 `.app` 原位。合成污染先复现旧 sdist 问题，再验证三个制品及其构建修订。
+- DuckDB v4 保留既有状态和观测修订，补充用户取消与进程中断状态。验证断网、超时、退避、短响应、限流、永久格式失败及 provisional 更新。真实子进程核对同键、重叠同步、备份期间竞争与缓存和导出发布窗口。
+- 新增备份、核验和恢复 CLI。真实 Phase 4 副本包含 25 个备份文件。隔离原数据根和网络后读回 102 条观测及修订、两个原运行、实际驱动和 14 份导出。另覆盖 WAL、中断、ENOSPC、损坏、旧 schema 和外部 Manual 文件缺失。
+- 独立固定点 10 项通过。两场 2° 密度数值 SHA-256 与 Phase 3/4 完全一致。Cocoa 复验 compute、reopen、empty、比较、非对称格点、导出及取消。24 轮重复流程处理 120 个终态运行和 336 份导出，观测线程、句柄、RSS 与日志轮转。单独完成 CelesTrak 本地 CSV 和联网冷缓存路径验证。
+- 全量 134 通过、0 失败、0 跳过，语句覆盖率 90%。锁、Ruff、严格 mypy、3 个 pre-commit 钩子通过。使用 `139aafb` 构建 `0.1.0.dev5`，源码树外分别验证直接 wheel 与 sdist。正式发布仍受两种模型的 experimental 状态、许可和目标平台验证约束。[Phase 5 验收](PHASE5_ACCEPTANCE.md)
