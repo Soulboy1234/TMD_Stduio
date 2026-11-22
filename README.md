@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v1.0.0 本地开发基线**。桌面可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场并打开历史结果。两个模型均为 `experimental`，正式发布条件见 [发布权利](docs/RELEASE_RIGHTS.md)。
+ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v1.0.0 本地开发基线**。桌面可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场并打开历史结果。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
 ## 安装与启动
 
@@ -59,5 +59,6 @@ uv run --locked python -m build --outdir "$(mktemp -d)"
 ## 文档
 
 - [用户指南](docs/USER_GUIDE.md) · [架构](docs/ARCHITECTURE.md) · [数据字典](docs/DATA_DICTIONARY.md)
-- [模型验证、驱动与追溯](docs/MODEL_VALIDATION.md) · [发布权利](docs/RELEASE_RIGHTS.md)
-- [主规范](AGENTS.md) · [验收记录](docs/ACCEPTANCE.md) · [未决问题](docs/OPEN_ISSUES.md) · [构建日志](docs/BUILD_LOG.md) · [决策](docs/DECISIONS.md) · [变更记录](CHANGELOG.md)
+- [模型驱动与验证](docs/MODEL_VALIDATION.md) · [发布权利](docs/RELEASE_RIGHTS.md)
+- [代理指引](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [测试、验收与发布门槛](docs/ACCEPTANCE.md)
+- [未决问题](docs/OPEN_ISSUES.md) · [构建日志](docs/BUILD_LOG.md) · [决策](docs/DECISIONS.md) · [变更记录](CHANGELOG.md)

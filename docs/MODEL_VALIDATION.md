@@ -1,10 +1,10 @@
 # 模型验证
 
-Phase 2 使用固定输入与独立参考验证接口、单位和数值。适用高度、驱动及未决问题分别见 [模型输入](#模型驱动单位与时间) 和 [待核查事项](OPEN_ISSUES.md)。
+固定输入与独立参考用于验证各 Adapter 的接口、单位和数值。v1.0.0 中 NRLMSIS 2.1 和 JB2008 已通过固定基准回归，注册状态仍为 `experimental`。正式可用须同时满足数值、输入、许可和发布要求。适用高度、驱动及未决问题分别见 [模型输入](#模型驱动单位与时间) 和 [待核查事项](OPEN_ISSUES.md)。
 
 ## NRLMSIS 2.1
 
-pymsis 0.13.0 在 macOS arm64 使用 CPython 3.11 wheel，包含原生 Fortran 后端。Python 包 MIT，NRL MSIS2 源码许可限于学术非商业用途。分别参见 [pymsis](https://github.com/SWxTREC/pymsis) 与 [NRL 源码许可](https://github.com/SWxTREC/pymsis/blob/main/MSIS2_LICENSE)。
+pymsis 0.13.0 在 macOS arm64 使用 CPython 3.11 wheel，包含原生 Fortran 后端。Adapter 须显式指定 `version="2.1"`，对 UTC 日期和时刻、经度、纬度及高度进行数组化计算，并按上游变量枚举和请求维序装配总质量密度、温度及可用中性组分。当前有效高度为 0–1000 km。登记模型和包版本、模型代码及许可，输出必须通过有限性、正值与数量级检查。 [pymsis 源码](https://github.com/SWxTREC/pymsis) · [pymsis 文档](https://swxtrec.github.io/pymsis/) · [CCMC](https://ccmc.gsfc.nasa.gov/models/NRLMSIS~2.1/) · [权利核查](RELEASE_RIGHTS.md)
 
 固定基准来自 pymsis 发布包随附的 `msis2.1_test_ref_dp.txt`，为独立于 Python Adapter 的 NRL Fortran 双精度参考。测试沿用上游文本输出精度约束，相对容差 0.2%，并核对 CGS 参考密度及 He 数密度换算和局地温度。见 [NRLMSIS 参考回归](../tests/model_regression/test_nrlmsis21.py)。
 
@@ -12,11 +12,11 @@ pymsis 0.13.0 在 macOS arm64 使用 CPython 3.11 wheel，包含原生 Fortran �
 
 ## JB2008
 
-pyatmos 1.2.7 为 Python 3.11 可用的 MIT 分发包，核心使用 Numba/llvmlite JIT，无独立 Fortran 编译要求。在 macOS arm64 实测，使用 pyerfa 进行离线 GMST82 换算。上游 `jb2008(t, location, swdata)` 返回 `ATMOS.rho`（kg/m³）和 `ATMOS.T`（K），内部查表缺少日期缺口校验，且有与 SET 年积日约定不同的零基偏移。本实现直接调用固定版本的数值核，显式提供 1 基年积日及同一参考系的太阳和站点角度，并以 UTC 近似 UT1。pyatmos 导入还依赖从 setuptools 81 移除的 `pkg_resources`，运行环境约束为 setuptools 80.x。
+JB2008 接入须用固定 UTC、经纬度、高度及驱动，对照独立参考验证数值核。pyatmos 1.2.7 为 Python 3.11 可用的 MIT 分发包，核心使用 Numba/llvmlite JIT，无独立 Fortran 编译要求。在 macOS arm64 实测，使用 pyerfa 进行离线 GMST82 换算。上游 `jb2008(t, location, swdata)` 返回 `ATMOS.rho`（kg/m³）和 `ATMOS.T`（K），内部查表缺少日期缺口校验，且有与 SET 年积日约定不同的零基偏移。本实现直接调用固定版本的数值核，显式提供 1 基年积日及同一参考系的太阳和站点角度，并以 UTC 近似 UT1。pyatmos 导入还依赖从 setuptools 81 移除的 `pkg_resources`，运行环境约束为 setuptools 80.x。
 
 独立的 Orekit JB2008Test 的 `LegacyInputParams` 提供未取整的固定输入。回归使用该用例相对容差 2×10⁻⁵，覆盖低、中、高 dTc（3、118、327 K）及南北半球。SET 2023-091 验证文件的 `F8.0` 头字段会将真实太阳驱动舍入至整 sfu。另对 250/550 km 网格点计算打印精度 ±0.5 sfu 的角点敏感性范围，核对 SET 报告密度和局地温度。该对比与精确点回归分别记录。 [Orekit 源](https://github.com/CS-SI/Orekit/blob/bdf730121dae7f63db84bcbe6d9bf342d18d7a20/src/test/java/org/orekit/models/earth/atmosphere/JB2008Test.java) · [SET 验证文件](https://sol.spacenvironment.net/JB2008/downloadables/jb2008validate.zip)
 
-SpaceWx/SET 单独限制官方软件、更新的太阳及地磁数据和商业再分发。项目许可范围以 Python 包及对应的 SpaceWx 许可各自为准。工作区不附带 SET 软件或数据文件，模型保持 experimental。 [SpaceWx 许可](https://spacewx.com/wp-content/uploads/2026/10/JB2008_License_Agreement.pdf)
+模型源码和实现说明见 [pyatmos 仓库](https://github.com/lcx366/ATMOS) 和 [CCMC JB2008](https://ccmc.gsfc.nasa.gov/models/JB2008~2008/)。包、官方模型、驱动和输出权利各自核查。 [发布权利](RELEASE_RIGHTS.md)
 
 ## 同点模型比较与性能
 
@@ -52,7 +52,7 @@ SpaceWx/SET 单独限制官方软件、更新的太阳及地磁数据和商业�
 
 完整坐标、驱动、参考密度、温度及必要单位换算在 [NRLMSIS 回归用例](../tests/model_regression/test_nrlmsis21.py) 和 [JB2008 回归用例](../tests/model_regression/test_jb2008.py) 中。NRL 研究软件许可及完整上游声明见 [NRL 原始发布件](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/)。
 
-1995-06-15 12:00 UTC 的真实 CelesTrak CSV 子集经 pymsis Automatic 本地文件路径读取，53.5°N、122.3°E、400 km 输出 8.574947935×10⁻¹³ kg/m³ 和 837.174 K。365 日子集的 SHA-256 以 `4338d300c78e` 开头。受当前网络全量响应截断影响，2025 示例的 CelesTrak 在线冷缓存首跑留待复验。
+1995-06-15 12:00 UTC 的真实 CelesTrak CSV 子集经 pymsis Automatic 本地文件路径读取，53.5°N、122.3°E、400 km 输出 8.574947935×10⁻¹³ kg/m³ 和 837.174 K。365 日子集的 SHA-256 以 `4338d300c78e` 开头。该阶段的全量响应曾截断，2025 示例的 CelesTrak 冷缓存首跑证据见后续 [Phase 5 复验](#phase-5-复验)。
 
 
 ## 2° 全球网格
@@ -69,7 +69,7 @@ NRLMSIS Automatic 分开进行了两次上游路径验证。既有 CelesTrak CSV
 
 ## 模型驱动、单位与时间
 
-请求使用带时区的 UTC 或按约定解释为 UTC 的 NumPy datetime64。经纬度为地理经纬度，海拔为几何高度 km。经度范围 −180° 至 +180°，纬度范围 −90° 至 +90°。采样顺序及各维的含义由调用方通过 NumPy 广播决定。
+共同的 UTC、坐标和单位见 [数据字典](DATA_DICTIONARY.md#时间坐标与单位)。点请求支持经度 −180° 至 +180°、纬度 −90° 至 +90°，采样顺序及各维含义由调用方按 NumPy 广播决定。全球经度轴遵循 [网格约定](REQUIREMENTS.md#全球网格)。三种模式各自记录驱动实际值、单位、时标、来源、版本及质量。 [驱动模式与解析](ARCHITECTURE.md#驱动模式与解析)
 
 ### NRLMSIS 2.1 驱动
 
@@ -82,7 +82,7 @@ NRLMSIS Automatic 分开进行了两次上游路径验证。既有 CelesTrak CSV
 
 Automatic 调用 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=False)`。库从 CelesTrak 下载 SW-All.csv 至包目录，历史请求使用文件及进程内缓存，超出缓存结尾时尝试刷新。pymsis 的公开 `use_space_weather_file()` 可切换本地 CSV。使用本项目时，在启动 Python 前设置 `PYMSIS_SPACE_WEATHER_FILE`，以便 Provider 核对同一文件。应用按公开格式交叉核对精确 UTC 记录，识别缺失、异常通量替换和已标明的预测。发布方的中心平均成分质量、历史 Kp 或 Ap 处理级别存在未知。自订文件来源标记为用户 CSV。
 
-Database 读取 GFZ Fobs 的连续 81 天、GFZ 日 Ap 和 GFZ 3 h ap，日期窗口围绕请求日。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错，在线模式依 Phase 1 策略补齐缺口和检查更新。
+Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ Fobs 日样本，从同一窗口取前一日 F10.7。另独立读取 GFZ 日 Ap，风暴模式同时要求连续 20 个 3 h ap 源样本。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错，在线模式依 Phase 1 策略补齐缺口和检查更新。
 
 Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1。只提供前三项时运行官方 daily-Ap 开关 +1。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，亚秒输入会被显式拒绝。
 
@@ -97,11 +97,13 @@ Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geom
 | `Y10.7`、`Y10.7_81d` | sfu | 请求 UTC 日前 5 日 |
 | `dTc` | K | 请求时刻。整点使用该小时，其他时刻使用两个相邻整点线性求值并舍入至整数 K |
 
-太阳指数标签为数据发布日 00 UTC。SET 已发布时滞对应日的 81 日中心平均，Provider 不使用替代指标或重新构造 S/M/Y 驱动。SET 的 DTCFILE 是官方 Dst/ap 风暴修正流程的产品。引擎核对真实邻接小时与有效范围，并记录规则和时标。只读入模型实际接收的 dTc。Dst 与 3 h ap 属于上游修正算法的输入，无直接使用时不生成逐次实际值。
+太阳指数标签为各时滞对应的样本日 00 UTC，81 日中心均值使用 SET 已发布的对应时滞日数值。OMNI 无法提供完整的 F/S/M/Y 组合，也禁止用 F10.7 人工构造缺失的 S/M/Y 指数。SET 的 DTCFILE 是官方风暴修正产品，上游使用 Dst 和 3 小时 ap。若需从头计算修正量，必须使用经验证的官方算法或可信实现，禁止以 SYM-H 替代 Dst。运行记录保存实际使用的 dTc 和 SET 文件证据及可核实的质量，上游 Dst 和 ap 作为历史观测或上游依赖记录。
 
-Automatic 复用 Phase 1 SET 解析、HTTP 和内容寻址归档。两份文件校验与所需覆盖均通过才替换缓存清单。近期超期和本地覆盖缺失会触发更新，旧的原始快照保留。Database 只读取已显式归档的 SET SOLFSMY.TXT / DTCFILE.TXT。该模式下缺失数据会给出产品及 UTC 时间。Manual 接受已经应用对应时滞和小时取样规则的 9 个值，dTc 标签为请求时刻。
+非整点 dTc 按模型定义使用前后真实相邻 UTC 整点（可跨日），核验双方覆盖及有效范围 0–2000 K，再线性取样、就近舍入到整数 K，记录 `model_linear` 和源小时标签。缺少任一所需小时则报错。此取样不填补历史数据缺口。
 
-适用高度 90–2500 km，太阳坐标支持 1950–2050。输出为 kg/m³、局地温度 K 和 pyatmos 核心实际返回的温度参数 `TEMP[0]`（exospheric temperature，包含 dTc，先于局地修正）。来源 [SET 模型与文件格式](https://spacewx.com/jb2008/)。
+Automatic 复用 Phase 1 SET 解析、HTTP 和内容寻址归档。两份文件校验与所需覆盖均通过才替换缓存清单。近期超期和本地覆盖缺失会触发更新，旧的原始快照保留。Database 只读取显式归档的 SET SOLFSMY.TXT / DTCFILE.TXT。v1.0.0 缺少 SET 数据时报告产品及 UTC 时间，由用户在同步页准备对应窗口，尚未在模拟中自动同步 SET。 [入库方法](#将-set-数据显式写入-database)Manual 接受已经应用对应时滞和小时取样规则的 9 个值，dTc 标签为请求时刻。
+
+适用高度 90–2500 km，太阳坐标支持 1950–2050。输出为 kg/m³、局地温度 K 和 pyatmos 核心实际返回的温度参数 `TEMP[0]`（exospheric temperature，包含 dTc，先于局地修正）。 [SET 模型与文件格式](https://spacewx.com/jb2008/) · [离线模式验证](../tests/integration/test_jb2008_modes.py) · [JB2008 回归](../tests/model_regression/test_jb2008.py)
 
 #### 将 SET 数据显式写入 Database
 
@@ -127,3 +129,32 @@ with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) 
         report = sync.manual_update(product.source, product.product_id, window)
         print(product.product_id, report.after.complete, report.jobs)
 ```
+
+## DTM 验证
+
+查阅日期 2026-11-21。DTM2013、DTM2020 operational 和 DTM2020 research 必须各自维护独立 Adapter 与驱动契约。优先使用作者或机构的 Fortran 源码及官方驱动说明，必要时用 NumPy f2py 或其他稳定的 Fortran 接口封装，GUI 始终通过统一 Python 接口使用。
+
+接入须验证源码与系数、输入驱动、输出和单位、作者基准及至少一组独立结果，并确认许可。验证完成前须保留实验或不可用状态，包括待许可的不可运行条目，禁止参加正式模型比较。当前 DTM2013 为 `unavailable`，DTM2020 两套目录项为 `license_pending`，均不能计算。 [DTM2013 目录记录](../src/thermodensity/models/dtm2013.py) · [DTM2020 目录记录](../src/thermodensity/models/dtm2020.py) · [DTM 权利](RELEASE_RIGHTS.md#dtm-版本评估)
+
+### DTM2013
+
+- CNES 的 Bruinsma 模型在 NASA CCMC 标示 120–1500 km。模型论文描述拟合所用 F30 和 3 h am，CCMC 运行配置使用缩放到 F10.7 尺度的 F30、日值及 81 日均值和 Kp。SWAMI 文档说明 DTM2020 operational 的接口与 DTM2013 相同，接口兼容不足以证明数据产品及系数相同。 [CCMC 模型说明](https://ccmc.gsfc.nasa.gov/models/DTM~2013/) · [原论文](https://doi.org/10.1051/swsc/2015001)
+- 输出物理量包括总及部分质量密度 g/cm³、局地和外逸层温度 K。质量密度转换至 kg/m³ 时乘以 1000，若适配为部分数密度需按各组分分子质量再转换。
+- 已查看 CCMC 的可运行模型文档，尚缺可核验的 DTM2013 源码与系数版本、明确的本地运行许可及精确驱动基准。本地未发现可靠、版本可审计的 Python wrapper。状态为 `unavailable`。
+
+### DTM2020
+
+查阅 SWAMI/MCM 提交 `a488a7c9d030bfbe86e88ab3d28a7ec5589b92e0`。候选构建可用 Fortran 编译器和 NumPy f2py，或隔离独立可执行程序。Fortran 通过 `lecdtm` 将专用系数装载至 COMMON 区，包装器应固定每种变体的系数和精度、隔离状态，并验证并发访问。总与部分质量密度以 g/cm³ 返回。两变体均提供局地和外逸层温度，operational 另有 1σ 密度不确定性接口。作者文档将高度下限写作 120 km，注册表采用 120–1500 km 评估区间，待未来按变体实测。1σ 标称数据支持区间为 200–500 km。 [MCM DTM 文档](https://github.com/swami-h2020-eu/mcm/blob/a488a7c9d030bfbe86e88ab3d28a7ec5589b92e0/docs/dtm2020.rst)
+
+| 变体 | Fortran 与系数 | 驱动和候选数据源 | 参考 |
+| --- | --- | --- | --- |
+| Operational | `dtm2020_F107_Kp-subr.f90`，`dtm3`，`DTM_2020_F107_Kp.dat` | F10.7 日值滞后 24 h、文档约定 81 日均值、3 h 滞后 Kp、过去 24 h 的 Kp 统计量。文档由相邻 3 h ap 插值后转回 Kp，GFZ 可作为实际数据候选 | `Mod_DTM2020F107Kp_Benchmark.f90`，300/800 km，低/高通量 |
+| Research | `dtm2020_F30_Hp-subr.f90`，`dtm5`，`DTM_2020_F30_ap60.dat` | Nobeyama/CLS F30 经作者给出的尺度回归。日量滞后 24 h，另需 81 日均值和 Hp60 对应 ap60 的 10 项当前、滞后或平均值。Hp60 由 GFZ 的 Hpo 系列提供 | `Mod_DTM2020F30Hp60_Benchmark.f90`，同样对比 300/800 km |
+
+各变体的作者基准程序均含输入及期待输出，尚未运行本地 Fortran wrapper。发布前以各自 Provider 验证平均定义、原始 ap 算法、插值时标、驱动来源和许可。Research 必须用对应的 Hp60/ap60，禁止以 Kp 简单替代。 [SWAMI/MCM 源码](https://github.com/swami-h2020-eu/mcm) · [DTM2020 论文](https://doi.org/10.1051/swsc/2021032) · [GFZ Hpo](https://kp.gfz.de/en/hp30-and-hp60)
+
+正式接入前，取得对应许可、锁定精确源码与数据快照、运行作者基准及至少一组独立值，并通过统一接口复核 SI 单位、地方太阳时和输入驱动。
+
+#### Apple Silicon 编译试验
+
+使用隔离的 GNU Fortran 16.2.0 环境和作者系数。Operational 原样编译后，`lecdtm` 在读系数时因读入单元 `iu10` 未设置而失败。Research 原样编译遇到对 `intent(in)` 的 `XLONG` 赋值，且 `ap60(7)` 声明与使用第 8–10 项冲突。两项都保留原始文件，未获得可用于正式接入的运行结果。复查作者支持的发布件及授权范围后再进行本地适配。

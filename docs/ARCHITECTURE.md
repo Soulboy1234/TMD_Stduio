@@ -1,5 +1,9 @@
 # 架构
 
+## 技术栈与分层
+
+以 macOS Apple Silicon 为首要开发和测试平台，尽量保持 Windows/Linux 可移植性。优先选择 ARM64 wheel，必须编译的 Fortran 组件应隔离。安装与质量检查使用 uv、pytest、pytest-cov、Ruff 和 mypy，实际依赖及版本以 [项目配置](../pyproject.toml) 和 [锁文件](../uv.lock) 为准。
+
 应用以 Python 3.11、PySide6 和 DuckDB 为基础。入口通过 `app` 组装依赖，代码采用 `src/thermodensity/` 布局。
 
 | 层 | 包 | 职责 |
@@ -10,50 +14,61 @@
 | 数据源与归档 | `data/providers`、`data/ingestion` | OMNI、GFZ、Kyoto 和 SET 快照接口，HTTPS 客户端和内容寻址原始存档 |
 | 同步 | `data/synchronization.py`、`data/coverage.py` | 校验、缺口规划、刷新、重试、入库后复查 |
 | 持久化 | `data/database`、`data/repositories` | 版本化 DuckDB schema、事务写入、观测修订、覆盖区间及模型运行查询 |
-| 模型与后台 | `models`、`workers` | 模型契约、适配器、注册表、驱动 Provider 和可取消的后台模拟任务 |
+| 模型适配 | `models` | 统一契约、注册表、具体科学内核和单位转换 |
+| 驱动解析 | `models/drivers` | Provider 注册和模式分派，校验驱动及构造实际来源 |
+| 后台任务 | `workers` | Qt 工作线程、可取消的下载与模拟、进度和异常信号 |
 | 科学计算与输出 | `compute`、`visualization`、`export` | 全球网格、缓存、同网格比较、独立地图和科学文件写入 |
+
+科学处理使用 NumPy、Pandas 和 xarray。模型使用 pymsis 和 pyatmos，Fortran wrapper 是 DTM 接入候选。HTTP 通过 httpx 获取和解析 HAPI，自建有界退避。归档和导出使用 DuckDB、PyArrow、h5netcdf/h5py，绘图使用 Matplotlib/Cartopy。配置使用 pydantic-settings，日志使用 Python logging。旧设计中的 SciPy、hapiclient、tenacity 和 netCDF4 是候选工具，具体依赖关系以锁文件为准。
+
+GUI 只负责交互、输入和展示，通过 Service 使用领域对象和业务能力。GUI 禁止直接读取数据库表或调用第三方模型函数，Adapter 禁止查询 DuckDB 或管理项目数据源。业务 SQL 由 Repository 封装。数据下载、数据库、计算、绘图和 GUI 必须保持模块分工。
 
 ## 启动与数据流
 
-`thermodensity` 与 `python -m thermodensity` 调用桌面入口。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。`thermodensity-grid` 提供无界面模拟和导出。桌面首次启动选择工作区，之后按环境变量或持久偏好加载。
+`thermodensity` 与 `python -m thermodensity` 调用桌面入口。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。`thermodensity-grid` 提供无界面模拟和导出。桌面首先选择数据根，之后按环境变量或持久偏好加载。
 
-1. 调用者提供来源、产品、带时区的时间窗口和可选参数。覆盖 Repository 将请求对齐至产品采样点，按参数从当前观测查出有效、缺失与近期过期区间，并记录检查。
-2. 离线直接返回覆盖。在线将缺口与过期区间合并后按产品窗口上限分块。手动模式请求整个指定区间。Provider 在已选区间内可同时获取同产品的其他字段。
-3. 网络层执行超时、响应大小上限、请求间隔及瞬时失败退避。接收响应后，以临时文件和原子改名保存内容寻址快照。Provider 按明确字段、单位、时间与源填充值标准化数据。校验失败的响应与任务错误关联，便于复核。
-4. Repository 在一个事务写入快照引用、任务及观测修订。下载失败保留已有数据并记录错误。所有下载任务结束后复查实际覆盖。
-5. 查询默认返回当前修订，可请求全部修订。Pandas 时间列含 UTC 时区。Xarray 用单一 `observation` 维度保留多个来源、产品与分辨率，时间用 `datetime64` 并标注 UTC。
+DataService 的查询默认返回当前修订，也可请求全部修订。Pandas 时间列含 UTC 时区。Xarray 用单一 `observation` 维度保留多个来源、产品与分辨率，时间用 `datetime64` 并标注 UTC。 [历史同步与覆盖](DATA_DICTIONARY.md#历史同步与覆盖)
 
-## 存储与并发
+## 统一模型接口与注册表
 
-DuckDB 的迁移前进执行，每个版本及应用记录在同一事务提交。Phase 0 的已有命名空间和已有用户表保留。写入以进程内锁串行化，网络操作在数据库事务以外。跨进程竞争由 DuckDB 的文件锁报告。历史观测、当前视图和检查记录的字段见 [数据字典](DATA_DICTIONARY.md)。
+模型须经 [DensityModel](../src/thermodensity/models/base.py) 契约提供 `get_metadata()`、`validate_inputs(request, drivers)` 和 `calculate(request, drivers)`。模型身份和版本由元数据提供。适配层声明有效高度，在超出范围时阻止计算或给出明确警告，严禁静默外推或将外推标记为正常结果。单位转换与其单元测试要求见 [时间坐标与单位](DATA_DICTIONARY.md#时间坐标与单位)。
 
-日志使用 UTC、级别、模块名和任务 ID。原始数据默认保存在 Git 忽略的本地数据目录。同一产品的重复响应共享归档内容，任务记录分别保留。进程异常终止时，可能留下可诊断的 `running` 记录或已归档但尚未关联的响应。下次同步依据已提交观测重新规划缺口。
+| 对象 | 约定 |
+| --- | --- |
+| `ModelMetadata` | ID、名称、模型及包版本、引用和代码来源、有效高度、驱动、可选输出、状态、许可和验证信息。还声明 `supported_driver_modes`、`native_automatic_supported`、`driver_provider` 和 `provenance_capability` |
+| `SimulationRequest` | UTC、地理坐标、几何高度、模型 ID、驱动模式、质量策略及模型选项。支持 NumPy 广播，标量是零维请求 |
+| `DriverMode`、`DriverRequirement` | 模式及实际输入的名称、单位、时间标签、有效范围和维度。完整窗口由模型声明 |
+| `ModelDrivers`、`ResolvedDrivers`、`DriverProvenance` | 实际太阳和地磁驱动，解析后带模式、Provider、时间、来源和质量 |
+| `ValidationReport` | 缺失或无效输入及越界错误、数据质量警告、是否允许计算 |
+| `DensityField` | 标量或广播结果，含密度、可用温度和组分、请求坐标、模型版本及驱动来源 |
 
-## Phase 2 模型计算与驱动
+GUI 模型选择从 [ModelRegistry](../src/thermodensity/models/registry.py) 动态读取。每个模型至少展示名称和版本、可用状态、许可、有效高度、所需输入、最近验证状态、参考文献和代码来源。模型和状态证据见 [模型验证](MODEL_VALIDATION.md)。
 
-ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明的模式解析驱动，再调用 Adapter 的输入验证与计算。坐标和结果遵循 NumPy 广播，标量是零维请求。驱动模式与历史数据同步独立管理。
+## 驱动模式与解析
+
+ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明分派给 Provider，完成驱动及质量校验，再调用 Adapter 校验与计算。Provider 负责获取和刻画数据，下载成功后仍须独立验证质量。缺项、错误或不支持的模式必须明确报错，禁止静默切换模式或混用未经核验的来源。每次运行保存实际输入、来源和质量。 [运行追溯](DATA_DICTIONARY.md#模型运行追溯)
 
 | 模式 | 驱动来源 |
 | --- | --- |
-| Automatic | 优先采用第三方包原生驱动获取和缓存，必要时使用可信官方 Provider |
-| Database | 使用 Phase 1 查询服务和可选同步，读取指定来源的已校验数据 |
-| Manual | 验证显式输入的参数值、单位、时间标签和维度 |
+| Automatic | 默认，通常只需时空输入。优先采用模型包的原生下载、缓存及读取，能力不足时使用可信官方 Provider |
+| Database | 查询项目 DuckDB，按设置使用历史同步补齐后重新验证，也可只查本地。JB2008 采用 [专用 SET 数据准备流程](MODEL_VALIDATION.md#将-set-数据显式写入-database) |
+| Manual | 验证用户明确提供的全部参数或文件，包括值、单位、时间标签和维度 |
 
-现有模型运行表迁移后记录请求、计算环境和实际驱动。无法核实的元数据如实记录。
+模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型专属驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
 
+## 全球任务与导出
 
-## Phase 3 全球任务与导出
+任务须校验模型、有效高度和驱动质量，解析驱动（按设置同步缺口），构建网格并在后台数组化计算。大网格须分块以限制中间数组内存，可用纬度条带或网格块。检查输出维度、有限性、正值和合理数量级后才登记并通知界面展示。 [网格规范](REQUIREMENTS.md#全球网格) · [数值守卫](MODEL_VALIDATION.md#2-全球网格)
 
-`GridRequest` 封装标量 UTC、几何高度和规则网格。 `SimulationService` 复用 ModelService 的注册表、请求检查、Resolver 和 Adapter 校验。已验证的标量与向量驱动沿经纬网块广播。 `run_grid` 按 C 顺序采样，调用现有 Adapter 并装配各二维科学变量。温度单位为 K，组分数密度为 m⁻³。Phase 2 的原有点和广播入口同时可用。
+`GridRequest` 封装标量 UTC、几何高度和规则网格。 `SimulationService` 复用 ModelService 的注册表、请求检查、Resolver 和 Adapter 校验。已验证的标量与向量驱动沿经纬网块广播。 `run_grid` 按 C 顺序采样，调用现有 Adapter 并装配各二维科学变量。原有点和任意广播入口继续可用。
 
 `SimulationService.create_task(requests, manual_drivers, progress=callback)` 返回一次性 `SimulationTask`。CLI 可直接执行 `task.run()`，Qt 可在 QThread 中调用同一接口。 `Progress` 包含阶段、任务累计完成量、总量、当前模型和 run_id，回调在工作线程中触发，可转发为 Qt 信号。 `task.snapshot` 可线程安全读取， `result(timeout)` 和 `exception(timeout)` 供任务完成后查询。 `cancel()` 在驱动调用返回、计算块边界、等待缓存锁或提交前生效。当前块和第三方网络调用按本身机制完成。一次多模型任务的运行以 task_id 关联，各模型单独提交。
 
-缓存先验证实际驱动，由计算包版本、Git、计算源码 SHA-256、网格、时空输入、模型选项、来源和质量共同确定。命中须重新核对数值哈希、文件哈希和原始成功记录。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。
+相同输入优先使用缓存。缓存键至少包含模型 ID 和版本、UTC、高度、网格范围及分辨率、实际驱动哈希、计算代码版本。`compute/cache.py` 使用包版本、Git、计算源码 SHA-256、模型选项、来源和质量等实际输入构造缓存键。输入或版本变化必须使不兼容的已有缓存失效。命中须重新核对数值哈希、文件哈希和原始成功记录。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。中断可能留下待核验制品，必须以登记和哈希判定是否完整。
 
 `compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](DATA_DICTIONARY.md#模型运行追溯)
 
-
-## Phase 4 桌面任务与工作区
+## 桌面任务与工作区
 
 - `DesktopWorkspace` 在后台初始化目录和 DuckDB 并组装模型、数据、历史与导出服务。GUI 通过服务调用，SQL 由 Repository 执行。QSettings 保存数据根、模型启用偏好、源启用偏好与 Database 下载开关。环境变量显式锁定桌面数据根。运行期间暂停切换目录，新的工作区加载成功后才更新路径和服务。
 - `DesktopWorker` 在 QThread 运行同步接口。Qt 信号进入主线程，后者更新进度和画布。同一窗口一次运行一个后台操作。取消后等待模型块、下载或正式提交边界确认结果。部分成功的模型照常保留结果和历史。关闭窗口等待在途操作完成后销毁窗口。
@@ -61,8 +76,16 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 - `HistoryService` 从原请求及驱动记录恢复网格，通过缓存文件哈希、数值哈希和缓存所有者校验结果。重新打开历史结果无需解析当前数据源。重新运行则走当前 Resolver 和缓存校验，把父运行 ID 和驱动证据变化写入已有 request JSON。
 - `MapPane` 在 Qt 交互画布中调用共享 `draw_map`，投影反算得到地理坐标后按环绕经度选择最近格点。导出在 QThread 以 Agg 绘制，密度图沿用同一投影、变换和手动范围。差异图保持独立的对称范围。
 
-## Phase 5 数据根协调与备份
+## 存储与并发
+
+后台任务必须支持进度、取消和异常传递。GUI 用 Qt signal/slot 接收通知。取消后须释放资源并记录状态。DuckDB 采用单写者或受控写入。任何并行读取须符合 DuckDB 连接及线程安全要求，当前实现受同根串行守卫约束。
+
+DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交，保留现有命名空间和用户数据。网络操作在数据库事务外执行。进程突然终止时，可能留下原始快照或 `running` 状态，重开时重新识别中断任务与已提交覆盖。 [DuckDB 结构](DATA_DICTIONARY.md#duckdb-结构)
 
 数据层使用每个规范化数据根的进程间文件锁。正常连接、同步计划到入库、模型计算到运行登记、导出及备份采用相同的锁。同进程以可重入锁串行处理同根操作，不同数据根拥有独立的锁。GUI 使用既有工作线程。项目锁在进程退出时由系统释放，DuckDB 同时提供自身数据库锁。pymsis 原生缓存属于其 Python 环境。
 
-备份在同根锁内打开数据库并执行 CHECKPOINT，核验 WAL 和被引用文件，逐文件保存清单，然后在目标卷同目录内发布。恢复在新根的临时相邻目录核验后再迁移 schema。路径映射保留原库中的来源证据。默认导出目录在重启时通过登记和 SHA-256 完成待发布的摘要。缺少成功历史的 NPZ 在下一次计算时按既有缓存检查处理。缓存回收先以历史引用为边界。[设计决策](DECISIONS.md) · [恢复指南](USER_GUIDE.md#备份和恢复)
+备份在同根锁内打开数据库并执行 CHECKPOINT，核验 WAL 和被引用文件，逐文件保存清单，然后在目标卷同目录内发布。恢复在新根的临时相邻目录核验后再迁移 schema。路径映射保留原库中的来源证据。默认导出目录在重启时通过登记和 SHA-256 完成待发布的摘要。缺少成功历史的 NPZ 在下一次计算时按既有缓存检查处理。缓存回收先以历史引用为边界。 [设计决策](DECISIONS.md) · [恢复指南](USER_GUIDE.md#备份和恢复)
+
+## 日志与错误
+
+`core/logging.py` 配置 UTC 滚动日志，至少有 `app.log`、`download.log`、`model.log`、`error.log`。记录时间、级别、模块、任务 ID 和可用的错误上下文，禁止记录密码、密钥和其他敏感信息。模型计算须记录耗时和内存异常。客户端需提供清楚的错误提示，同时留存诊断堆栈供排查。尚未验证的长期资源上限见 [未决事项](OPEN_ISSUES.md)。

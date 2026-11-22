@@ -6,7 +6,7 @@
 - 初始化 Git 与 `src` 布局。使用 uv 锁定运行与开发依赖，配置 pytest、Ruff、mypy 及本地 pre-commit 检查。
 - 桌面入口提供 `--version` 和 PySide6 最小窗口。校验数据路径及日志级别，四类日志使用 UTC 时间、模块和任务 ID。
 - 数据库脚本创建本地 DuckDB 的空 `thermodensity` schema。两次运行、重开数据库、保留已有表和错误文件均已验证。
-- 阶段分支为 `feature/phase-0-bootstrap`，提交使用 `chore(project): bootstrap Phase 0 engineering foundation`。
+- 阶段分支为 `feature/phase-0-bootstrap`，提交 `6803eeb` 使用 `chore(project): bootstrap Phase 0 engineering foundation`。
 
 ### 验收记录
 
@@ -32,7 +32,7 @@
 - 添加 DuckDB schema v1、受控事务、原始响应 SHA-256 归档、观测修订、下载任务和覆盖区间。NASA OMNI、GFZ 和 Kyoto 产品通过离线 mock 及真实 HTTPS 验收，SET 交付受控快照接口。
 - 同步支持离线、在线补齐和指定产品/区间手动更新。UTC 和采样时间规范化保留原时间；填充值、无效值和字段缺失持续显示为缺口。DataService 支持 Pandas、Xarray 和修订追溯。
 - 联调确认 NASA 小时 HAPI 的参数顺序和整点请求边界，以及 GFZ `Apstatus`。更正后复测，NASA 小时在线同步仅重取当时缺失的一小时。
-- 阶段分支为 `codex/phase-1-data-center`，提交标题为 `feat(data): build Phase 1 space weather data center`。
+- 阶段分支为 `codex/phase-1-data-center`，提交 `8059c7e` 的标题为 `feat(data): build Phase 1 space weather data center`。
 
 ### 自动化验收
 
@@ -167,7 +167,7 @@
 
 ## 2026-11-22 · MVP 验收清单复核
 
-- 从 `18ebed6` 在 `codex/mvp-acceptance-audit` 复核 AGENTS.md §10.2 的全部 46 项。勾选 44 项，保留 2 项未通过。仓库内 `appData/` 的部分科学数据未被 Git 忽略。两种实验模型已实测同网格比较，正式可用状态与许可仍待落实。
+- 从 `18ebed6` 在 `codex/mvp-acceptance-audit` 复核旧 AGENTS.md v1.1 §10.2 的全部 46 项。勾选 44 项，保留 2 项未通过。仓库内 `appData/` 的部分科学数据未被 Git 忽略。两种实验模型已实测同网格比较，正式可用状态与许可仍待落实。
 - 全新 Python 3.11.18 锁定安装、锁文件核对、sdist 和 wheel 构建、独立 wheel 的三个入口通过。真实 HTTPS 小窗口核验 9 个产品，153 条变量观测可在离线重开后查询。两个真实 2° 全球场的数值哈希与此前一致，Cocoa 地图、历史重开、导出和离线失败后取消通过。
 - `pytest -q --cov=thermodensity --cov-report=term-missing` 为 134 通过、0 失败、0 跳过，语句覆盖率 90%。独立模型回归 10 项通过。Ruff lint 和格式、严格 mypy、三个 pre-commit 钩子通过。[MVP 清单复核](ACCEPTANCE.md#phase-5-稳定性和原-mvp-审计)
 
@@ -244,3 +244,26 @@ v0 位于本机 `appVersion/v0/`，包含压缩包、清单、校验文件和中
 | `uv run --locked thermodensity --version` | 1.0.0 |
 
 pytest 仍报告 pyatmos 的 `pkg_resources` 弃用告警。正式发布的模型状态、授权与平台问题继续追踪。 [未决事项](OPEN_ISSUES.md)
+
+## 2026-11-22 · 代理指引与技术文档重构
+
+以干净的 `codex/v1-baseline`、`a3f8dc28f45e53da9a9e68fa24c74249b2df7f10` 为旧规范快照。在独立分支及仓库外逐节建立迁移对照。新 [代理指引](../AGENTS.md) 按任务导向相关小节，唯一新增的文档为 [产品需求](REQUIREMENTS.md)。技术约束并入已有文档，旧 §12、§15 的施工指令通过 [历史证据](ACCEPTANCE.md#历史证据) 查阅。继续沿用 v1.0.0 的 45/46 项累计证据和 D.7 未通过结论。
+
+### 文档核对
+
+用 `wc -lc` 实测根文件由 1,439 行、52,138 字节精简至 79 行、6,903 字节。核对旧 §0–15、46 项编号及原勾选、12 项发布检查及标签条件，走查 JB2008 驱动、DuckDB 字段、百分比差值图和正式标签四条入口。核验 203 处本地链接（含 120 处标题锚点）、12 条 Git 历史文档路径、9 个历史提交及 31 个 v0 成员。v0 核验为只读，文件成员哈希与清单一致。`git diff --check` 通过。总览缺少近期任务警告的现状已登记。 [未决问题](OPEN_ISSUES.md)
+
+### 离线软件回归
+
+macOS 27 arm64，项目 Python 3.11.18、uv 0.13.9。锁定环境以禁止同步的方式使用，测试数据、缓存和构建产物位于仓库外，pytest 在断网沙箱运行。
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run --locked pytest -q` | 134 通过、0 失败、0 跳过 |
+| `uv run --locked pytest -q --cov=thermodensity --cov-report=term-missing` | 134 通过、0 失败、0 跳过，语句覆盖率 90% |
+| `uv run --locked pytest -q tests/model_regression` | 10 通过、0 失败、0 跳过 |
+| `uv lock --check`、`uv run --locked ruff check .`、`uv run --locked ruff format --check .` | 通过，81 个锁定包、146 个文件格式正确 |
+| `uv run --locked mypy src/thermodensity scripts`、`uv run --locked pre-commit run --all-files` | 99 个源文件、3 个钩子通过 |
+| `uv run --locked python -m build --installer uv --outdir "$DIST"` 和三个 CLI 的 `--version` | 使用临时 uv 缓存，离线隔离构建 sdist 及由 sdist 生成的 wheel，三个 CLI 均报告 1.0.0 |
+
+回归保留 pyatmos 的 `pkg_resources` 弃用告警。真实 HTTPS、真实驱动全球场、Cocoa 和恢复流程沿用 [既有实测证据](ACCEPTANCE.md#实测证据)。

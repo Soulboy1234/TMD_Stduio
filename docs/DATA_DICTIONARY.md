@@ -1,6 +1,14 @@
-# 空间环境数据字典
+# 数据字典与科学约定
 
-Phase 1 数据库位于 `data/db/thermodensity.duckdb`，实际根目录由 `THERMODENSITY_DATA_ROOT` 决定。资料核对日期为 2026-11-20。
+本页定义空间环境产品、存储字段和运行文件的科学约定。数据源资料初次核对日期为 2026-11-20。
+
+## 时间坐标与单位
+
+- 内部使用带时区的 UTC 时刻，库字段标明 UTC，输入先按约定归一化。部分科学接口接受约定为 UTC 的 NumPy `datetime64`。禁止把本地时刻直接当 UTC 使用。地方时、太阳时和太阳天顶角等由 Adapter 按模型定义处理，GUI 禁止代传未经验证的近似值。
+- 输入经纬度使用地理坐标，具体 Adapter 如使用其他定义须明示并负责转换。应用网格为 WGS84 地理纬经度和几何高度。高度以 km 表示并标明定义。磁场及速度分量须标明 GSM 或 GSE 等坐标系。 [全球网格定义](REQUIREMENTS.md#全球网格)
+- 总质量密度统一为 kg/m³，温度为 K，组分数密度为 m⁻³，太阳风速度为 km/s，质子数密度为 cm⁻³，磁场及 Dst、SYM-H、AE 为 nT，F10.7 为 sfu。Adapter 内部负责原生单位转换，必须用单元测试验证。代码禁止无说明地混算单位，绘图使用既定单位。
+- 输入字段须有单位、坐标系（适用时）、采样周期与来源。Dst 与 SYM-H 独立记录，日 Ap 与 3 小时 ap 独立记录。太阳风与 IMF 为历史环境观测，只有具体模型确实消费的变量才列在该次驱动中。 [模型实际驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
+- 每次异常值处理须记录规则及影响数量。模型适用范围和越界处理见 [统一模型接口与注册表](ARCHITECTURE.md#统一模型接口与注册表)。
 
 ## 产品、采样与来源
 
@@ -15,12 +23,14 @@ Phase 1 数据库位于 `data/db/thermodensity.duckdb`，实际根目录由 `THE
 | Kyoto WDC | `min_ae`、`min_asysym` | 1 分钟 | Best Available 分钟 AE、SYM-H，源字段 `aeValue`、`symHValue`。使用上游 UTC 整分钟标签 |
 | Space Environment Technologies | `SOLFSMY.TXT`、`DTCFILE.TXT` | 1 日、1 小时 | 快照接口。前者为八项太阳指数及平均值，源报告时间 12:00 UTC，索引键为该日 00:00 UTC。后者为 24 个 UTC 整点 dTc |
 
+OMNI 高分辨率产品（1 分钟或 5 分钟）用于环境过程展示与研究，小时产品用于长区间查询和统计，日产品用于日太阳活动及模型驱动。必须保留产品标识及原始记录周期。GFZ 优先走官方 HTTPS/API，保留 definitive、provisional 或源提供的 nowcast 等状态、URL、下载时间及原始响应。Fobs 和 Fadj 可作太阳通量交叉核验。Kyoto 优先使用 Best Available，须用 HAPI `catalog` 和 `info` 确认产品 ID、参数名、单位和版本列。优先用已接入的 GFZ 提供日 Ap 与 3 小时 Kp/ap，Kyoto 的 `day_ap`、`hour3h_kp` 仅为旧方案候选，使用前须核实。可按研究需要扩充 ASY/SYM 的其他分量。
+
 NASA 小时数据中的 Kp、ap、F10.7 保持源文件的小时记录分辨率。按 3 小时取地磁 ap 用 GFZ `ap` 产品，按日 Ap 用 GFZ `Ap` 产品。NASA 小时及日 F10.7 的调整约定见 OMNI 数据说明。Kyoto 小时 AE 的 HAPI 目录覆盖 1957-07 至 1988-01，其他时期应查询实际可用产品的覆盖。
 
-- NASA 产品元数据的 `/info` 与数据一同快照保存。每日产品列号 50 对应调整 F10.7。引用及产品说明见 [OMNI 小时及日数据](https://omniweb.gsfc.nasa.gov/html/ow_data.html)、[OMNI 高分辨率](https://omniweb.gsfc.nasa.gov/ow_min.html)、[CDAWeb HAPI](https://cdaweb.gsfc.nasa.gov/hapi)。
+- NASA 产品元数据的 `/info` 与数据一同快照保存。每日产品列号 50 对应调整 F10.7。引用及产品说明见 [OMNIWeb / SPDF](https://omniweb.gsfc.nasa.gov/)、[旧规范的 OMNI 数据说明入口](https://omniweb.gsfc.nasa.gov/omniweb/html/ow_data.html)、[OMNI 小时及日数据](https://omniweb.gsfc.nasa.gov/html/ow_data.html)、[OMNI 高分辨率](https://omniweb.gsfc.nasa.gov/ow_min.html)、[CDAWeb HAPI](https://cdaweb.gsfc.nasa.gov/hapi)。
 - GFZ API 数据为 CC BY 4.0。引用 GFZ Potsdam、具体产品和下载日期。Kp 系列引用 DOI 10.5880/Kp.0001。[API 说明](https://kp.gfz.de/en/data) · [DOI](https://doi.org/10.5880/Kp.0001)
-- Kyoto 的数据许可、引用和时间覆盖随 `/info` 保存。服务发布的版本代码 `Mm` 中，主版本 0 为实时或快速发布，1 为临时，2 为最终，次版本是该级别的转换批次。Dst DOI 10.17593/14515-74000，ASY/SYM DOI 10.14989/267216，AE 的引用按对应产品 `/info`。[HAPI 目录](https://wdc.kugi.kyoto-u.ac.jp/hapi/catalog) · [数据政策](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html)
-- SET 文件的公开 HTTPS 快照已用部分内容验证。太阳文件首部标出发行版与 `Ssrc` 规则，代码分别保留。SET 数据引用及再分发条件仍待确认，快照接口默认不在在线补齐目录。[NASA CCMC JB2008](https://ccmc.gsfc.nasa.gov/models/JB2008~2008/) · [SET 太阳指数](https://sol.spacenvironment.net/JB2008/indices/SOLFSMY.TXT) · [SET dTc](https://sol.spacenvironment.net/JB2008/indices/DTCFILE.TXT)
+- Kyoto 的数据许可、引用和时间覆盖随 `/info` 保存。服务发布的版本代码 `Mm` 中，主版本 0 为实时或快速发布，1 为临时，2 为最终，次版本是该级别的转换批次。Dst DOI 10.17593/14515-74000，ASY/SYM DOI 10.14989/267216，AE 的引用按对应产品 `/info`。[Kyoto HAPI](https://wdc.kugi.kyoto-u.ac.jp/hapi/) · [HAPI 目录](https://wdc.kugi.kyoto-u.ac.jp/hapi/catalog) · [数据政策](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html)
+- SET 的 F10.7、S10.7、M10.7、Y10.7 及各自 81 日均值须独立管理，须核对官方文件更新、覆盖和权利。禁止用 F10.7 人工构造 S10.7、M10.7 或 Y10.7。SET 文件的公开 HTTPS 快照已用部分内容验证。太阳文件首部标出发行版与 `Ssrc` 规则，代码分别保留。SET 数据引用及再分发条件仍待确认，快照接口默认不在在线补齐目录。[NASA CCMC JB2008](https://ccmc.gsfc.nasa.gov/models/JB2008~2008/) · [SET 太阳指数](https://sol.spacenvironment.net/JB2008/indices/SOLFSMY.TXT) · [SET dTc](https://sol.spacenvironment.net/JB2008/indices/DTCFILE.TXT)
 
 ## 变量、单位与填充值
 
@@ -37,21 +47,39 @@ NASA 小时数据中的 Kp、ap、F10.7 保持源文件的小时记录分辨率�
 | `F10.7`、`S10.7`、`M10.7`、`Y10.7` 及各自 `_81d` | sfu | 太阳指数及 SET 发布的 81 天中心值，1 sfu = 10⁻²² W m⁻² Hz⁻¹ | OMNI F10.7 `999.9`，GFZ `-1`。SET 空值原样保留，数值占位符仍待确认 |
 | `dTc` | K | SET 已计算的风暴温度修正量 | SET 数值占位符仍待确认 |
 
-OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留文本精度差异，原文如 `999.90` 可追溯。零值有效。空白、空值或 NaN 标记为 `missing`，源填充值为 `fill_value`，非有限或违反已声明物理范围的值为 `suspect`。这三类的标准值为 NULL。基础范围检查包含非负太阳通量/等离子体标量、Kp 0–9、ap/Ap 0–400。SET 日通量中由源标志明确说明为插值或邻值填补的样本标为 `interpolated`，保留其数值和来源。同步有效覆盖接受 `valid`、`derived`，源级别另存为 `definitive`、`provisional`、`quicklook` 或 `unknown`。应用自身没有插值步骤。
+OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留文本精度差异，原文如 `999.90` 可追溯。零值有效。空白、空值或 NaN 标记为 `missing`，源填充值为 `fill_value`，非有限或违反已声明物理范围的值为 `suspect`。这三类的标准值为 NULL。基础范围检查包含非负太阳通量/等离子体标量、Kp 0–9、ap/Ap 0–400。SET 日通量中由源标志明确说明为插值或邻值填补的样本标为 `interpolated`，保留其数值和来源。同步有效覆盖接受 `valid`、`derived`，源级别另存为 `definitive`、`provisional`、`quicklook` 或 `unknown`。这两个维度共同承载原规范要求的质量标记。采集层保留原值、原单位及转换规则。若提供缺口插值功能，须由用户明确允许，记录方法、区间和参数，默认禁止跨长缺口，禁止静默用零、前值或插值填补。当前采集层没有项目插值步骤。上游已插补值及模型定义的 dTc 连续小时取样有各自的来源和标记。运行报告须说明是否使用了 provisional、quicklook 或插值数据。 [JB2008 时标](MODEL_VALIDATION.md#jb2008-驱动)
+
+## 历史同步与覆盖
+
+历史下载由独立的 [DataSynchronizationService](../src/thermodensity/data/synchronization.py) 编排。`Database` 启用自动补齐时执行以下流程，源特定支持按模型驱动文档核对。Automatic 原生下载不自动入项目历史库。 [模式与解析](ARCHITECTURE.md#驱动模式与解析)
+
+1. Resolver 使用模型声明的必要驱动计算完整 UTC 窗口，包括时滞和平均所需的前后样本。例如，81 日中心平均需要中心日前后各 40 日，模型可能另需前一、前二或前五日的驱动。GUI 从模型取得窗口。
+2. 查询本地观测与覆盖，按产品及参数识别缺口和需要刷新的近期 provisional/quicklook 区间。覆盖 Repository 对齐原生采样、按参数记录有效和缺失状态。项目同步合并待取区间并按产品请求上限分块。离线模式只查覆盖。
+3. 受控下载并校验 HTTP 状态、大小、格式及时间范围。现有 Provider 在请求窗口可一并获取同产品的其他字段。原始响应以临时文件和原子改名存档，未通过校验的响应可关联任务错误。解析统一 UTC，按源规则将填充值转为 NULL/NaN 并记录质量。
+4. 校验后事务入库，关联原始响应、观测修订与任务，更新覆盖和下载日志。完成后重新验证实际驱动覆盖与质量，缺失时报告参数和 UTC 区间并阻止模型计算。
+
+历史 definitive 数据默认不频繁重取。对近期非最终观测可按配置判断有效期，自动补齐只取缺失或需要刷新的区间。手动更新可请求指定的整段。每次下载保留原文件或可追溯快照。同一产品的相同响应共享归档内容，分别登记下载任务。新修订可以成为当前值，旧值及版本、处理级别、时间和来源继续保存。网络失败时保留已有数据并报告原因，任务可在 GUI 选择重试。项目 HTTP 请求受超时、响应体大小、最小请求间隔、最大尝试次数和指数退避限制。 [配置字段](../src/thermodensity/core/config.py) · [操作指南](USER_GUIDE.md#本地数据中心)
+
+## 数据根与归档
+
+路径按配置解析，禁止硬编码本机绝对路径。GUI 首次打开可选数据根，CLI 默认相对启动目录使用 `data/`，两者均支持 `THERMODENSITY_DATA_ROOT`。数据库位于该根的 `db/thermodensity.duckdb`。用 `raw/` 存原始响应和快照、`processed/` 预留规范化或 Parquet 快照、`cache/` 存可复用结果和清单、`exports/` 放制品、`logs/` 放日志。可按来源、产品和输出格式组织子目录。 [目录与备份](USER_GUIDE.md#启动与数据目录)
 
 ## DuckDB 结构
+
+下表定义需保留的逻辑记录及 v1.0.0 的实现。字段可经视图、关联表或 JSON 归一化。读写通过 Repository，结构变化沿用前进式迁移并复验已有记录、修订和历史文件引用。 [迁移 SQL](../src/thermodensity/data/database/migrations.py) · [Repository](../src/thermodensity/data/repositories)
 
 | 对象 | 主键与含义 |
 | --- | --- |
 | `schema_migrations` | 迁移版本、应用 UTC 时间 |
 | `observation_revisions` | `revision_id`。观测自然键为 `source, product_id, cadence_seconds, time_utc, parameter`。保留标准值、单位和坐标系，源时间/值/单位/标志、转换规则、质量、处理级别、源版本及入库和再次见到时间 |
 | `current_observations` | 自然键下优先选择最高处理级别，再按 Kyoto 可排序版本号和最新入库修订选择。最终数据中的空值仍保留为缺口 |
-| `omni_observations` | OMNI 当前宽视图，键为 `time_utc, product_id, cadence_seconds`。量纲列名如 `bx_gsm_nt`、`vx_gse_kms`、`proton_density_cm3`，提供变量对应的质量和源文件映射 |
-| `space_weather_indices` | 指数当前长视图，`index_name` 为规范参数名，来源、分辨率、时间、版本、质量和快照可追溯 |
+| `omni_observations` | OMNI 当前宽视图，键为 `time_utc, product_id, cadence_seconds`。字段含 GSM 和 GSE 各三维磁场（`bx_gsm_nt`、`by_gsm_nt`、`bz_gsm_nt`、`bx_gse_nt`、`by_gse_nt`、`bz_gse_nt`）、`sw_speed_kms`、`vx_gse_kms`、`vy_gse_kms`、`vz_gse_kms`、`proton_density_cm3`、`proton_temperature_k`、`flow_pressure_npa` 和可用的 `dst_nt`、`ae_nt`、`sym_h_nt`、`kp`、`ap`、`f107_sfu`，以及 `ingested_at_utc`。逐字段质量和文件 ID 分别在 `quality_by_parameter`、`source_file_by_parameter` |
+| `space_weather_indices` | 指数当前长视图，`index_name` 为规范参数名，至少覆盖 F10.7、S10.7、M10.7、Y10.7、Ap、ap、Kp、Dst、SYM-H、AE。保留 `time_utc`、`value`、`unit`、`cadence_seconds`、`source`、`product_id`、`processing_level`、`version_code`、`quality_flag`、`ingested_at_utc` 和快照关联 |
 | `raw_files`、`download_job_files` | SHA-256、大小、相对路径、原始 URL、ETag、Last-Modified 和首次记录的下载时间。任务关联数据、HAPI info 及重试中已收到的响应 |
-| `download_jobs` | `job_id`。产品、区间、起止、状态、尝试次数、结果行数、错误 |
+| `download_jobs` | `job_id`。产品、区间、起止、状态、尝试次数、结果行数、错误，文件位置经 `download_job_files` 查询 |
 | `coverage_checks`、`dataset_coverage` | 检查 ID、产品和参数、检查时刻和区间。连续区间为 `available`、`missing` 或 `stale`，带有区间内观测最近成功见到时间 |
-| `model_runs`、`model_run_inputs`、`app_settings` | 运行、实际驱动和设置的 schema，供后续阶段使用 |
+| `model_runs`、`model_run_inputs` | 模型名称、版本、UTC、高度、网格分辨率、输入哈希、耗时、状态、输出路径、实际驱动及证据，详见 [模型运行追溯](#模型运行追溯) |
+| `app_settings` | 设置逻辑记录应可保存界面、数据更新、默认网格及路径。现有表预留 `key`、JSON `value` 及 `updated_at_utc`，桌面实际偏好由 QSettings 管理，运行配置由环境和配置对象管理 |
 
 逻辑键中的时间为 DuckDB `TIMESTAMPTZ`，连接时区固定 UTC，查询窗口使用半开区间 `[start, end)`。快照按数据源、产品和 SHA-256 归档在数据根目录的 `raw/`。同一自然键同一处理级别的连续重复观测只更新最近见到时间。更正、状态晋升或同级修订回退保留历史。版本级别、产品及修订的具体取值可用 `DataService.query_dataframe(..., revisions=True)` 查询。
 
@@ -70,10 +98,11 @@ DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和
 
 `model_runs` 记录完整广播请求、模型及包版本、源码 checkout 或构建时固化的 Git commit、驱动模式、Provider、质量策略、执行耗时、状态和输入/结果 SHA-256。旧有标量时间/高度列使用第一个样本，完整坐标由请求 JSON 保存。Phase 2 结果为内存对象，结果哈希对广播形状与 SI 数组内容计算。项目从 Git 构建时将提交哈希写入 sdist 与 wheel。脱离 Git 且缺少构建修订文件的副本，提交哈希为空。
 
-`model_run_inputs` 保存每个实际参数的值、单位、标签、计算方法及来源对象。来源字段包括 URL、文件、SHA-256、版本、质量、插值和预测状态。DuckDB 模式保留对应的观测修订 ID。数据根据模式独立解析。
+`model_run_inputs` 保存每个实际参数的值、单位、标签、计算方法及来源对象。运行行承担 `driver_mode`、`provider_id`、`provenance_status`。输入行的 `actual_driver_values`、`driver_time_tags`、`quality_flag`、`source_records` 保存实际值、时标、质量和来源。来源证据涵盖 `driver_source`、`source_url`、`source_file`、`source_version`、`source_hash`（SHA-256）、质量标识、`interpolation_status` 及 `prediction_status` 的逻辑含义，具体字段见 [来源对象](../src/thermodensity/core/schemas.py)。DuckDB 模式保留对应的观测修订 ID。数据根据模式独立解析。
 
 Automatic 来源能力不足和手工未提供证据时标记 `partial`。Database 的 `complete` 表示实际输入和本地修订可追溯，仍可能包含上游未发布的质量或版本。失败且尚未解析驱动时标记 `unknown`。时间标签均为 UTC。
 
+复现时应能找回完整 SimulationRequest、模型和第三方包版本、软件 Git commit、实际来源及版本和质量、输入和输出哈希及运行耗时。相同模型版本、时空、网格和驱动应尽可能复现相同结果。平台或编译器引入的数值差异以实证确定并记录容差。 [固定基准](MODEL_VALIDATION.md#固定基准密度误差)
 
 ### 全球网格与科学文件
 
@@ -83,7 +112,8 @@ DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分�
 - `input_hash` 覆盖完整请求，包括分块大小。缓存键包括实际驱动与来源、修订、质量、时空/网格和模型选项等计算输入。分块大小只影响执行划分，可跨分块大小命中同一缓存。
 - `result_hash` 是按变量名称排序，对变量名、形状及小端 float64 数组按 C 顺序计算的 SHA-256。时空和来源通过请求另行核对。 `output_sha256` 是 `output_path` 的 NPZ 缓存文件 SHA-256。 `model_run_artifacts` 各行保存实际 NetCDF、CSV、Parquet、PNG 或 JSON 文件路径和文件 SHA-256。
 - 运行元数据包括软件与模型包版本、Git commit、计算源码 SHA-256、关键数值依赖版本、引用和许可状态。网格缓存由内容及其原始成功记录共同确认。损坏文件会重算，旧记录保留当时的校验和。
-- NetCDF schema 1.0 使用 `(time, altitude, latitude, longitude)`。时间编码为自 UTC 1970-01-01 起的整数微秒。密度 `kg m-3`，温度 `K`，组分数密度 `m-3`。实际来源与输入标签以 JSON 写入 `source_metadata` 和 `run_metadata`。Parquet 含完整运行 schema 元数据，CSV 含运行 ID、软件及驱动源摘要。
+- NetCDF 至少使用 `(time, altitude, latitude, longitude)`，当前 schema 为 1.0，时间编码为自 UTC 1970-01-01 起的整数微秒。包括 `density`（`kg m-3`）、模型支持的 `temperature`（K）和组分数密度（`m-3`），以及 `model_id`、`model_version`、`grid_resolution`、`input_quality` 和 `source_metadata`。全局元数据须含软件名称及版本、模型代码和包版本、UTC、高度、坐标定义、数据来源、实际驱动及时标、运行耗时、创建时刻、引用和结果 schema 版本。当前实现用文件属性及全局 `run_metadata` JSON 表达，来源与输入另存于 `source_metadata`。 [NetCDF 实现](../src/thermodensity/export/netcdf.py)
+- CSV 每个格点一行，至少包含纬度、经度、密度、模型、UTC、高度，当前使用 `latitude`、`longitude`、`density_kg_m3`、`model`、`time_utc`、`altitude_km` 字段，并带运行 ID、软件及驱动摘要。Parquet 含完整运行 schema 元数据。 [表格实现](../src/thermodensity/export/tables.py)
 - `summary.json` 记录本次各运行及其他制品 SHA-256，摘要自身的文件 SHA-256 可从 DuckDB 查询。差异制品通过两条制品记录关联 A 与 B，两模型各自保留实际驱动。 [Phase 3 验收](ACCEPTANCE.md#phase-3-全球网格与导出)
 
 ### 桌面历史
