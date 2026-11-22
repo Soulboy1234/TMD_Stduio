@@ -24,16 +24,7 @@ OMNI_COLUMNS = {
     "F10.7": "f107_sfu",
 }
 
-MIGRATIONS = (
-    """
-    CREATE SEQUENCE acquisition_order;
-    CREATE TABLE raw_files (
-        source_file_id VARCHAR PRIMARY KEY,
-        sha256 VARCHAR NOT NULL, byte_count UBIGINT NOT NULL,
-        source_url VARCHAR NOT NULL, relative_path VARCHAR NOT NULL,
-        media_type VARCHAR, etag VARCHAR, last_modified VARCHAR,
-        downloaded_at_utc TIMESTAMPTZ NOT NULL
-    );
+_DOWNLOAD_JOBS = """
     CREATE TABLE download_jobs (
         job_id UUID PRIMARY KEY,
         source VARCHAR NOT NULL, product_id VARCHAR NOT NULL,
@@ -45,6 +36,9 @@ MIGRATIONS = (
         row_count UBIGINT NOT NULL DEFAULT 0,
         CHECK (requested_start_utc < requested_end_utc)
     );
+"""
+
+_OBSERVATIONS = """
     CREATE TABLE download_job_files (
         job_id UUID NOT NULL REFERENCES download_jobs(job_id),
         source_file_id VARCHAR NOT NULL REFERENCES raw_files(source_file_id),
@@ -76,6 +70,44 @@ MIGRATIONS = (
                          DESC NULLS LAST,
                      revision_id DESC
         ) = 1;
+"""
+
+_PRODUCT_VIEWS = (
+    "CREATE VIEW omni_observations AS SELECT "
+    + "time_utc, product_id, cadence_seconds, "
+    + ", ".join(
+        f"max(value) FILTER (WHERE parameter = '{name}') AS {column}"
+        for name, column in OMNI_COLUMNS.items()
+    )
+    + """,
+        map(list(parameter), list(quality_flag)) AS quality_by_parameter,
+        map(list(parameter), list(source_file_id)) AS source_file_by_parameter,
+        max(ingested_at_utc) AS ingested_at_utc
+        FROM current_observations WHERE source = 'omni'
+        GROUP BY time_utc, product_id, cadence_seconds;
+    CREATE VIEW space_weather_indices AS
+        SELECT * EXCLUDE (parameter), parameter AS index_name
+        FROM current_observations
+        WHERE parameter IN ("""
+    + ", ".join(f"'{field.name}'" for field in INDEX_FIELDS)
+    + """);
+    """
+)
+
+MIGRATIONS = (
+    """
+    CREATE SEQUENCE acquisition_order;
+    CREATE TABLE raw_files (
+        source_file_id VARCHAR PRIMARY KEY,
+        sha256 VARCHAR NOT NULL, byte_count UBIGINT NOT NULL,
+        source_url VARCHAR NOT NULL, relative_path VARCHAR NOT NULL,
+        media_type VARCHAR, etag VARCHAR, last_modified VARCHAR,
+        downloaded_at_utc TIMESTAMPTZ NOT NULL
+    );
+    """
+    + _DOWNLOAD_JOBS
+    + _OBSERVATIONS
+    + """
     CREATE TABLE coverage_checks (
         check_id UUID PRIMARY KEY, source VARCHAR NOT NULL, product_id VARCHAR NOT NULL,
         cadence_seconds INTEGER NOT NULL, parameter VARCHAR NOT NULL,
@@ -105,25 +137,7 @@ MIGRATIONS = (
         key VARCHAR PRIMARY KEY, value JSON NOT NULL, updated_at_utc TIMESTAMPTZ NOT NULL
     );
     """
-    + "CREATE VIEW omni_observations AS SELECT "
-    + "time_utc, product_id, cadence_seconds, "
-    + ", ".join(
-        f"max(value) FILTER (WHERE parameter = '{name}') AS {column}"
-        for name, column in OMNI_COLUMNS.items()
-    )
-    + """,
-        map(list(parameter), list(quality_flag)) AS quality_by_parameter,
-        map(list(parameter), list(source_file_id)) AS source_file_by_parameter,
-        max(ingested_at_utc) AS ingested_at_utc
-        FROM current_observations WHERE source = 'omni'
-        GROUP BY time_utc, product_id, cadence_seconds;
-    CREATE VIEW space_weather_indices AS
-        SELECT * EXCLUDE (parameter), parameter AS index_name
-        FROM current_observations
-        WHERE parameter IN ("""
-    + ", ".join(f"'{field.name}'" for field in INDEX_FIELDS)
-    + """);
-    """,
+    + _PRODUCT_VIEWS,
     """
     CREATE TEMP TABLE phase2_input_backup AS SELECT * FROM model_run_inputs;
     DROP TABLE model_run_inputs;
@@ -165,6 +179,30 @@ MIGRATIONS = (
         sha256 VARCHAR NOT NULL,
         PRIMARY KEY (run_id, path)
     );
+    """,
+    """
+    CREATE TEMP TABLE saved_jobs AS SELECT * FROM download_jobs;
+    CREATE TEMP TABLE saved_job_files AS SELECT * FROM download_job_files;
+    CREATE TEMP TABLE saved_revisions AS SELECT * FROM observation_revisions;
+    DROP VIEW omni_observations;
+    DROP VIEW space_weather_indices;
+    DROP VIEW current_observations;
+    DROP TABLE observation_revisions;
+    DROP TABLE download_job_files;
+    DROP TABLE download_jobs;
+    """
+    + _DOWNLOAD_JOBS.replace(
+        "'success', 'failed'", "'success', 'failed', 'cancelled', 'interrupted'"
+    )
+    + _OBSERVATIONS
+    + _PRODUCT_VIEWS
+    + """
+    INSERT INTO download_jobs SELECT * FROM saved_jobs;
+    INSERT INTO download_job_files SELECT * FROM saved_job_files;
+    INSERT INTO observation_revisions SELECT * FROM saved_revisions;
+    DROP TABLE saved_jobs;
+    DROP TABLE saved_job_files;
+    DROP TABLE saved_revisions;
     """,
 )
 

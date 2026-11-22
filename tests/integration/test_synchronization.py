@@ -2,10 +2,14 @@ import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from threading import Event
 
 import duckdb
 import httpx
+import pytest
 
+from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.core.operation import operation_context
 from thermodensity.data.coverage import CoverageState
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.repositories.observations import ObservationRepository
@@ -199,3 +203,53 @@ def test_response_size_limit_rejects_payload_before_archiving(tmp_path: Path) ->
     assert result.jobs[0].attempts == 1
     assert "exceeds 4 bytes" in (result.jobs[0].error or "")
     assert not (tmp_path / "raw").exists()
+
+
+@pytest.mark.parametrize("moment", ["before", "response", "backoff", "network"])
+def test_terminal_state_survives_restart(tmp_path: Path, moment: str) -> None:
+    path = tmp_path / "status.duckdb"
+    repo = ObservationRepository(path)
+    provider = GfzProvider()
+    product = provider.products[0]
+    window = TimeWindow(T0, T0 + STEP)
+    stop = Event()
+    requests = 0
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        if moment == "response":
+            stop.set()
+            return httpx.Response(200, json={"datetime": [T0.isoformat()], "Kp": [5]})
+        raise httpx.ConnectError("fixture network failure", request=request)
+
+    def progress(message: object) -> None:
+        if moment == "backoff" and "退避" in str(message):
+            stop.set()
+
+    if moment == "before":
+        stop.set()
+    policy = SyncPolicy(max_attempts=2, min_request_interval=0, retry_backoff=0)
+    with httpx.Client(transport=httpx.MockTransport(responder)) as client:
+        service = DataSynchronizationService(repo, tmp_path, client, (provider,), policy=policy)
+        with operation_context(progress, stop):
+            if moment == "network":
+                result = service.synchronize(product, window, mode=SyncMode.ONLINE)
+                assert result.jobs[0].attempts == 2
+            else:
+                with pytest.raises(SimulationCancelled):
+                    service.synchronize(product, window, mode=SyncMode.ONLINE)
+
+    repo = ObservationRepository(path)
+    if moment == "before":
+        assert requests == 0
+        assert repo.download_jobs().empty
+    else:
+        expected = "failed" if moment == "network" else "cancelled"
+        assert repo.download_jobs().status.tolist() == [expected]
+        assert len(repo.download_jobs(status=expected)) == 1
+        assert repo.download_jobs(status="success").empty
+        if moment == "response":
+            raw = repo.download_jobs().iloc[0]
+            assert sha256((tmp_path / raw.relative_path).read_bytes()).hexdigest() == raw.sha256
+    assert repo.query(window).empty

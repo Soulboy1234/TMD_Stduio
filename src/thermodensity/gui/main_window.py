@@ -638,7 +638,7 @@ class MainWindow(QMainWindow):
         if self.workspace is None or self.worker is not None:
             return
         try:
-            product, window = self.sync_page.failed_job()
+            product, window = self.sync_page.retryable_job()
         except ValueError as error:
             self._error(error)
             return

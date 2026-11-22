@@ -19,7 +19,7 @@ from thermodensity.data.coverage import CoverageReport, CoverageState, merge_win
 from thermodensity.data.ingestion.archive import RawFile, store_raw
 from thermodensity.data.providers.base import Payload, Provider, download_http
 from thermodensity.data.repositories.coverage import CoverageRepository
-from thermodensity.data.repositories.observations import ObservationRepository
+from thermodensity.data.repositories.observations import DownloadStatus, ObservationRepository
 from thermodensity.data.types import Product, TimeWindow, as_utc
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,10 @@ class JobResult:
     attempts: int
     rows: int = 0
     error: str | None = None
+
+    @property
+    def status(self) -> DownloadStatus:
+        return DownloadStatus.SUCCESS if self.error is None else DownloadStatus.FAILED
 
 
 @dataclass(frozen=True)
@@ -186,7 +190,7 @@ class DataSynchronizationService:
         with self._rate_lock:
             delay = self._next_request - time.monotonic()
             if delay > 0:
-                self._sleep(delay)
+                wait_before_retry(delay, self._sleep)
             self._next_request = time.monotonic() + self.policy.min_request_interval
 
     def _run_job(self, provider: Provider, product: Product, window: TimeWindow) -> JobResult:
@@ -242,20 +246,25 @@ class DataSynchronizationService:
                     self._timestamp(),
                     attempt,
                 )
-            except SimulationCancelled as error:
-                self.repository.fail_job(
-                    job_id, self._timestamp(), attempt, str(error), (*previous_files, *files)
+            except (SimulationCancelled, KeyboardInterrupt) as error:
+                self.repository.cancel_job(
+                    job_id,
+                    self._timestamp(),
+                    attempt,
+                    str(error) or "操作已取消",
+                    (*previous_files, *files),
                 )
+                log.info("Download cancelled on attempt %d", attempt)
                 raise
             except ThermoDensityError as error:
                 try:
                     checkpoint()
-                except SimulationCancelled as cancelled:
-                    self.repository.fail_job(
+                except (SimulationCancelled, KeyboardInterrupt) as cancelled:
+                    self.repository.cancel_job(
                         job_id,
                         self._timestamp(),
                         attempt,
-                        str(cancelled),
+                        str(cancelled) or "操作已取消",
                         (*previous_files, *files),
                     )
                     raise
@@ -273,9 +282,13 @@ class DataSynchronizationService:
                         wait_before_retry(
                             min(60, self.policy.retry_backoff * 2 ** (attempt - 1)), self._sleep
                         )
-                    except SimulationCancelled as cancelled:
-                        self.repository.fail_job(
-                            job_id, self._timestamp(), attempt, str(cancelled), previous_files
+                    except (SimulationCancelled, KeyboardInterrupt) as cancelled:
+                        self.repository.cancel_job(
+                            job_id,
+                            self._timestamp(),
+                            attempt,
+                            str(cancelled) or "操作已取消",
+                            previous_files,
                         )
                         raise
                     continue

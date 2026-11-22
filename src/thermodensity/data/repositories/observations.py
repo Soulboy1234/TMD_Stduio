@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,6 +13,19 @@ from thermodensity.core.exceptions import StorageError
 from thermodensity.data.database.schema import connect, initialize_database, transaction
 from thermodensity.data.ingestion.archive import RawFile
 from thermodensity.data.types import EPOCH, FIELDS, Observation, Product, TimeWindow
+
+
+class DownloadStatus(StrEnum):
+    RUNNING = "running"
+    SUCCESS = "success"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+    @property
+    def retryable(self) -> bool:
+        return self in {self.FAILED, self.CANCELLED, self.INTERRUPTED}
+
 
 _BATCH_COLUMNS = {
     "time_utc": "TIMESTAMPTZ",
@@ -262,6 +276,17 @@ class ObservationRepository:
         with transaction(self.database_path) as connection:
             _finish_job(connection, job_id, finished, attempts, "failed", 0, message, files)
 
+    def cancel_job(
+        self,
+        job_id: UUID,
+        finished: datetime,
+        attempts: int,
+        message: str,
+        files: Sequence[RawFile] = (),
+    ) -> None:
+        with transaction(self.database_path) as connection:
+            _finish_job(connection, job_id, finished, attempts, "cancelled", 0, message, files)
+
     def query(
         self,
         window: TimeWindow,
@@ -309,12 +334,18 @@ class ObservationRepository:
                 ORDER BY source, product_id, cadence_seconds
             """).fetchdf()
 
-    def download_jobs(self, *, limit: int = 200) -> pd.DataFrame:
+    def download_jobs(
+        self, *, limit: int = 200, status: str | None = None, job_id: UUID | None = None
+    ) -> pd.DataFrame:
+        if status is not None:
+            status = DownloadStatus(status).value
         with connect(self.database_path) as connection:
             return connection.execute(
                 """
                 WITH recent AS (
-                    SELECT * FROM download_jobs ORDER BY started_at_utc DESC LIMIT ?
+                    SELECT * FROM download_jobs
+                    WHERE (? IS NULL OR status = ?) AND (? IS NULL OR job_id = ?)
+                    ORDER BY started_at_utc DESC LIMIT ?
                 )
                 SELECT j.*, f.role, r.relative_path, r.source_url, r.sha256
                 FROM recent j
@@ -322,5 +353,5 @@ class ObservationRepository:
                 LEFT JOIN raw_files r USING (source_file_id)
                 ORDER BY j.started_at_utc DESC, j.job_id, f.role
                 """,
-                [limit],
+                [status, status, job_id, job_id, limit],
             ).fetchdf()

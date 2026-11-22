@@ -4,6 +4,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from datetime import timedelta
+from uuid import UUID
 
 import httpx
 
@@ -12,7 +13,7 @@ from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.providers.kyoto_hapi import KyotoHapiProvider
 from thermodensity.data.providers.omni import OmniProvider
-from thermodensity.data.repositories.observations import ObservationRepository
+from thermodensity.data.repositories.observations import DownloadStatus, ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncPolicy
 from thermodensity.data.types import TimeWindow, parse_utc
 
@@ -21,6 +22,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="thermodensity-data", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("catalog", help="List available range-based products")
+    jobs = commands.add_parser("jobs", help="Show persisted download history")
+    jobs.add_argument("--status", choices=list(DownloadStatus))
+    retry = commands.add_parser("retry", help="Retry a failed, cancelled or interrupted job")
+    retry.add_argument("job_id", type=UUID)
     sync = commands.add_parser("sync", help="Check or update a bounded UTC window")
     sync.add_argument("source")
     sync.add_argument("product")
@@ -44,9 +49,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        window = TimeWindow(args.start, args.end)
         settings = initialize_application()
         repository = ObservationRepository(settings.database_path)
+        if args.command == "jobs":
+            print(
+                repository.download_jobs(status=args.status).to_json(
+                    orient="records", date_format="iso", default_handler=str
+                )
+            )
+            return 0
+        if args.command == "retry":
+            rows = repository.download_jobs(job_id=args.job_id)
+            if rows.empty or not DownloadStatus(rows.iloc[0].status).retryable:
+                raise ValueError(f"No retryable download job {args.job_id}")
+            row = rows.iloc[0]
+            source, product = row.source, row.product_id
+            window = TimeWindow(row.requested_start_utc, row.requested_end_utc)
+            parameters, mode = None, SyncMode.MANUAL
+        else:
+            source, product = args.source, args.product
+            window = TimeWindow(args.start, args.end)
+            parameters, mode = args.parameter, SyncMode(args.mode)
         policy = SyncPolicy(
             max_attempts=settings.sync_max_attempts,
             retry_backoff=settings.sync_retry_backoff_seconds,
@@ -60,11 +83,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 repository, settings.data_root, client, providers, policy=policy
             )
             result = service.synchronize(
-                service.product(args.source, args.product),
+                service.product(source, product),
                 window,
-                parameters=args.parameter,
-                mode=SyncMode(args.mode),
+                parameters=parameters,
+                mode=mode,
             )
+    except KeyboardInterrupt:
+        print("Download interrupted by user", file=sys.stderr)
+        return 130
     except (ThermoDensityError, ValueError, OverflowError) as error:
         print(f"thermodensity-data: {error}", file=sys.stderr)
         return 2
@@ -73,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         message = job.error if job.error is not None else f"{job.rows} observations"
         print(
             f"{job.job_id} [{job.window.start}, {job.window.end}): "
-            f"{message} ({job.attempts} attempts)"
+            f"{job.status}: {message} ({job.attempts} attempts)"
         )
     for state, by_parameter in (("missing", result.after.missing), ("stale", result.after.stale)):
         for parameter, windows in by_parameter.items():

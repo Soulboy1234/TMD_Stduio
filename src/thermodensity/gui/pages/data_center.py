@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from thermodensity.data.coverage import CoverageState
+from thermodensity.data.repositories.observations import DownloadStatus
 from thermodensity.data.synchronization import SyncMode, SyncResult
 from thermodensity.data.types import FIELDS, Product, TimeWindow, parse_utc
 from thermodensity.gui.widgets.inputs import (
@@ -364,7 +365,7 @@ class SyncPage(QWidget):
         ):
             button.clicked.connect(lambda _checked=False, mode=mode: self.synchronize.emit(mode))
             actions.addWidget(button)
-        self.retry = QPushButton("重试所选失败任务")
+        self.retry = QPushButton("重试所选任务")
         self.retry.clicked.connect(self.retry_failed)
         actions.addWidget(self.retry)
         refresh = QPushButton("刷新任务记录")
@@ -382,6 +383,17 @@ class SyncPage(QWidget):
         self.jobs.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.jobs.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.jobs_data = pd.DataFrame()
+        self._all_jobs = pd.DataFrame()
+        filters = QHBoxLayout()
+        filters.addWidget(QLabel("任务状态"))
+        self.job_status = QComboBox()
+        self.job_status.addItem("全部", None)
+        for state in DownloadStatus:
+            self.job_status.addItem(state.value, state.value)
+        self.job_status.currentIndexChanged.connect(self._render_jobs)
+        filters.addWidget(self.job_status)
+        filters.addStretch()
+        layout.addLayout(filters)
         layout.addWidget(self.jobs, 1)
         self.job_details = text_box()
         self.job_details.setMaximumHeight(100)
@@ -456,6 +468,14 @@ class SyncPage(QWidget):
         )
 
     def show_jobs(self, jobs: pd.DataFrame) -> None:
+        self._all_jobs = jobs
+        self._render_jobs()
+
+    def _render_jobs(self) -> None:
+        jobs = self._all_jobs
+        status = self.job_status.currentData()
+        if status and not jobs.empty:
+            jobs = jobs[jobs["status"] == status]
         self.jobs_data = jobs
         fields = (
             "source",
@@ -482,10 +502,10 @@ class SyncPage(QWidget):
                 display_json(self.jobs_data.fillna("").iloc[row].to_dict())
             )
 
-    def failed_job(self) -> tuple[Product, TimeWindow]:
+    def retryable_job(self) -> tuple[Product, TimeWindow]:
         index = self.jobs.currentRow()
-        if index < 0 or self.jobs_data.iloc[index]["status"] != "failed":
-            raise ValueError("请先在下载任务列表选择失败记录")
+        if index < 0 or not DownloadStatus(self.jobs_data.iloc[index]["status"]).retryable:
+            raise ValueError("请先选择失败、取消或中断的下载记录")
         row = self.jobs_data.iloc[index]
         self.select_product(row["source"], row["product_id"])
         return self.selected_product(), TimeWindow(
