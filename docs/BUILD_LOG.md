@@ -277,3 +277,11 @@ macOS 27 arm64，项目 Python 3.11.18、uv 0.13.9。锁定环境以禁止同步
 - 临时数据根及断网沙箱中运行 `pytest -q --cov=thermodensity`：134 通过、0 失败、0 跳过，语句覆盖率 90%。独立运行 `pytest -q tests/model_regression`：10 通过、0 失败、0 跳过。两次观察到同一条 pyatmos 弃用告警。
 - `pre-commit run --all-files` 三个钩子均通过（Ruff lint、Ruff 格式、mypy）。`python -m build --installer uv` 在隔离环境中构建 sdist 并由其构建 wheel。
 - 累计验收 45/46；D.7、发布权利及跨平台验证继续开放。操作限制和已知工程问题见 [未决问题](OPEN_ISSUES.md)。下一步可优先验证总览对近期警告的展示。
+
+## 2026-11-22 · 桌面总览近期任务警告
+
+从 v1.1.0 本地基线 `771abe8` 开发。总览的后台查询一次读取最近 30 条运行及各自已保存的校验警告。模型状态和错误保留在同一条记录，下载失败沿用原有展示。旧记录缺少警告字段时返回空列表。新点运行与全球网格按参数汇总来源标记的临时、快报、插值和预报条件；模型算法规定的线性采样与缺测填补分别处理。成功校验后若计算失败，仍保存已取得的警告。
+
+- 新行为先用旧库迁移、离线 CelesTrak CSV 和双模型 Qt 总览三种用例复现（3 项失败）。完成实现后，针对模型记录、NRLMSIS 驱动和总览的检查 8 项通过。
+- 隔离数据根、断网沙箱运行 `pytest -q --cov=thermodensity`。首轮 137 项通过、1 项失败：测试期间修订类型标注，两次计算的代码哈希不同，未命中缓存。固定源码后全量重跑，138 项通过、0 失败、0 跳过，语句覆盖率 91%。另跑 `pytest -q tests/model_regression`，10 项通过，仍有 pyatmos 弃用告警。
+- `uv lock --check`、`pre-commit run --all-files`（Ruff、格式、mypy）、隔离 sdist 和 wheel 构建通过。现行文档链接和清单复核通过。MVP 累计 45/46；下一项可核验长请求期间的取消等待。 [未决事项](OPEN_ISSUES.md)

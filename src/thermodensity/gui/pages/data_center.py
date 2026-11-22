@@ -153,12 +153,13 @@ class OverviewPage(QWidget):
                 for model in models
             )
         )
-        lines = ["最近运行与错误"]
+        lines = ["最近运行、警告与错误"]
         for row in data.runs:
             lines.append(
                 f"{row['started_at_utc']} · {row['model_name']} · {row['status']}"
                 + (f" · {row['error_message']}" if row["error_message"] else "")
             )
+            lines.extend(f"    警告：{warning}" for warning in row["warnings"])
         failures = data.downloads[data.downloads["status"] == "failed"].drop_duplicates("job_id")
         for failed in failures.itertuples():
             lines.append(

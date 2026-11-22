@@ -97,6 +97,24 @@ def test_modes_and_manual_time_validation():
     assert result.provenance[0].source_version is None
 
 
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        (("provisional", "quicklook", "provisional"), ("flux 驱动：临时、快报",)),
+        (("valid", "derived"), ()),
+    ],
+)
+def test_driver_warning_summary_preserves_quality_distinctions(flags, expected):
+    sampling = request()
+    source = SourceRecord(
+        "fixture", "sample", quality_flags=flags, interpolation_status="model_linear"
+    )
+    drivers = DriverResolver({}).resolve(
+        metadata(), sampling, {"flux": ManualValue(100, "sfu", sampling.time_utc, source)}
+    )
+    assert drivers.quality_warnings() == expected
+
+
 def test_registry_rejects_duplicate_and_unknown():
     class Sample:
         def get_metadata(self):

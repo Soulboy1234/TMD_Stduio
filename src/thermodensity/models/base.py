@@ -87,6 +87,28 @@ class ResolvedDrivers(ModelDrivers):
     provenance: tuple[DriverProvenance, ...]
     provenance_status: ProvenanceStatus
 
+    def quality_warnings(self) -> tuple[str, ...]:
+        """Summarize recorded driver conditions after the quality policy accepts them."""
+        labels = (
+            ("provisional", "临时"),
+            ("quicklook", "快报"),
+            ("interpolated", "插值"),
+            ("predicted", "预报"),
+        )
+        warnings = []
+        for trace in self.provenance:
+            flags: set[str] = set()
+            for source in trace.sources:
+                flags.update(source.quality_flags)
+                if source.interpolation_status == "filled":
+                    flags.add("interpolated")
+                if source.prediction_status == "predicted":
+                    flags.add("predicted")
+            conditions = "、".join(label for flag, label in labels if flag in flags)
+            if conditions:
+                warnings.append(f"{trace.parameter} 驱动：{conditions}")
+        return tuple(warnings)
+
 
 @dataclass(frozen=True)
 class ValidationReport:

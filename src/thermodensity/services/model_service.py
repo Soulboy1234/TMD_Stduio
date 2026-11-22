@@ -164,7 +164,7 @@ class ModelService:
         report = adapter.validate_inputs(request, drivers)
         if not report.allowed:
             raise ModelError("; ".join(report.errors))
-        return report
+        return replace(report, warnings=report.warnings + drivers.quality_warnings())
 
     def prepare(
         self,
@@ -188,9 +188,10 @@ class ModelService:
             started = datetime.now(UTC)
             start = perf_counter()
             drivers: ResolvedDrivers | None = None
+            warnings: tuple[str, ...] = ()
             try:
                 drivers = self.resolve_drivers(request, metadata, manual_drivers)
-                report = self.validate_resolved(adapter, request, drivers)
+                warnings = self.validate_resolved(adapter, request, drivers).warnings
                 field = adapter.calculate(request, drivers)
                 if field.request is not request or field.model_version != metadata.model_version:
                     raise ModelError("Adapter returned an inconsistent request or model version")
@@ -204,7 +205,7 @@ class ModelService:
                         "package_version": metadata.package_version,
                         "software_version": __version__,
                         "git_commit": revision,
-                        "warnings": report.warnings,
+                        "warnings": warnings,
                         "validation_status": metadata.validation_status,
                         "license_status": metadata.license_status,
                         "provider_id": drivers.provider_id,
@@ -225,6 +226,7 @@ class ModelService:
                     started=started,
                     runtime_seconds=perf_counter() - start,
                     error=str(error),
+                    calculation_metadata={"warnings": warnings} if warnings else None,
                 )
                 if isinstance(error, Exception):
                     error.run_id = run_id  # type: ignore[attr-defined]

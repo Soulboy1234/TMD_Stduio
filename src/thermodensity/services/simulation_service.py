@@ -143,6 +143,7 @@ class SimulationService:
         start = perf_counter()
         point = request.point_request()
         drivers: ResolvedDrivers | None = None
+        warnings: tuple[str, ...] = ()
         key: str | None = None
         engine: dict[str, Any] = {}
         manual_source = next(
@@ -167,7 +168,7 @@ class SimulationService:
             if point.driver_mode == DriverMode.DATABASE:
                 report("synchronizing" if point.synchronize else "checking_database")
             drivers = self.models.resolve_drivers(point, metadata, supplied)
-            validation = self.models.validate_resolved(adapter, point, drivers)
+            warnings = self.models.validate_resolved(adapter, point, drivers).warnings
             task.check_cancelled()
             key = cache_key(request, drivers, engine)
             report("checking_cache")
@@ -197,7 +198,7 @@ class SimulationService:
                     **field.calculation_metadata,
                     **engine,
                     "provider_id": drivers.provider_id,
-                    "warnings": validation.warnings,
+                    "warnings": warnings,
                     "started_at_utc": started.isoformat(),
                     "runtime_seconds": perf_counter() - start,
                 },
@@ -219,7 +220,11 @@ class SimulationService:
                 runtime_seconds=perf_counter() - start,
                 error=str(error) or status,
                 grid_run=replace(record, status=status, cache_key=key),
-                calculation_metadata={**engine, "software_version": __version__},
+                calculation_metadata={
+                    **engine,
+                    "software_version": __version__,
+                    "warnings": warnings,
+                },
             )
             logger.log(
                 logging.INFO if cancelled else logging.ERROR,

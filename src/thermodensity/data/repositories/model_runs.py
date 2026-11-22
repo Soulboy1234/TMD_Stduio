@@ -272,7 +272,9 @@ class ModelRunRepository:
             query = connection.execute(
                 """
                 SELECT run_id, task_id, model_id, model_name, time_utc, altitude_km, driver_mode,
-                       status, started_at_utc, error_message, grid_resolution_deg
+                       status, started_at_utc, error_message, grid_resolution_deg,
+                       coalesce(json_extract_string(calculation_metadata, '$.warnings[*]'), [])
+                           AS warnings
                 FROM model_runs
                 WHERE (? IS NULL OR model_id = ?) AND (? IS NULL OR task_id = ?::UUID)
                 ORDER BY started_at_utc DESC, run_id DESC LIMIT ?

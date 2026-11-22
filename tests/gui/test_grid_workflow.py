@@ -15,6 +15,7 @@ from thermodensity.core.schemas import (
     DensityField,
     DriverMode,
 )
+from thermodensity.data.types import TimeWindow, parse_utc
 from thermodensity.gui.main_window import MainWindow
 from thermodensity.gui.preferences import DesktopPreferences
 from thermodensity.models.base import DriverRequirement, ModelMetadata, ValidationReport
@@ -30,6 +31,7 @@ class ExampleAdapter:
     def __init__(self, name):
         self.calls = 0
         self.fail = False
+        self.warnings = ()
         self.metadata = ModelMetadata(
             name,
             name,
@@ -60,7 +62,7 @@ class ExampleAdapter:
         )
 
     def validate_inputs(self, request, drivers):
-        return ValidationReport()
+        return ValidationReport(warnings=self.warnings)
 
 
 class RecordedProvider:
@@ -266,6 +268,34 @@ def test_manual_validation_partial_failure_and_cancellation(desktop, tmp_path: P
     assert [field.model_id for field in window.results.fields] == ["first"]
     records = window.workspace.history.list_runs(task=str(window.results.records[0]["task_id"]))
     assert {row["status"] for row in records} == {"cache_hit", "cancelled"}
+
+
+def test_overview_shows_warnings_with_run_errors_and_download_failures(desktop):
+    app, create_window, left, right, _modes = desktop
+    window = create_window()
+    window.inputs.entries["first"].mode.setCurrentIndex(
+        window.inputs.entries["first"].mode.findData("database")
+    )
+    window.inputs.entries["second"].selected.setChecked(True)
+    right.fail = True
+    for adapter in (left, right):
+        adapter.warnings = (f"{adapter.metadata.model_id} fixture warning",)
+    window.inputs.start.click()
+    pump_until(app, lambda: window.worker is None)
+
+    data = window.workspace.data
+    period = TimeWindow(parse_utc(TIME), parse_utc("2025-01-02T00:00:00Z"))
+    job = data.repository.start_job(data.products[0], period, period.start)
+    data.repository.fail_job(job, period.end, 1, "fixture download failure")
+    window.show_page(window.overview)
+    pump_until(app, lambda: window.worker is None)
+    lines = window.overview.recent.toPlainText().splitlines()
+    success = next(i for i, line in enumerate(lines) if "first · success" in line)
+    failure = next(i for i, line in enumerate(lines) if "second · failed" in line)
+    assert "警告：first fixture warning" in lines[success + 1]
+    assert "simulated kernel error" in lines[failure]
+    assert "警告：second fixture warning" in lines[failure + 1]
+    assert any("fixture download failure" in line for line in lines)
 
 
 def test_initial_utc_leaves_observation_window_for_nrlmsis():

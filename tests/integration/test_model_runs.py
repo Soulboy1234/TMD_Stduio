@@ -81,3 +81,4 @@ def test_phase1_model_rows_survive_migration(tmp_path):
     record = ModelRunRepository(path).get(run_id)
     assert record["altitude_km"] == 400
     assert record["inputs"][0]["value"] == 4
+    assert ModelRunRepository(path).list_runs()[0]["warnings"] == []

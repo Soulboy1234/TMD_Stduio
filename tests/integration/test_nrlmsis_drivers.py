@@ -11,6 +11,7 @@ import pytest
 from pymsis import utils
 
 from thermodensity.core.exceptions import DriverError, ModelError
+from thermodensity.core.schemas import QualityPolicy
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.synchronization import DataSynchronizationService, SyncPolicy
 from thermodensity.data.types import TimeWindow, parse_utc
@@ -80,6 +81,25 @@ def test_automatic_calls_native_download_then_uses_cache(monkeypatch, tmp_path):
     assert record["provenance_status"] == "partial"
     source = record["inputs"][0]["source_records"][0]
     assert source["source_url"] == requests[0] and len(source["file_hash"]) == 64
+
+
+def test_overview_reports_only_flagged_native_drivers(monkeypatch, tmp_path):
+    cache = native_cache(monkeypatch, tmp_path)
+    rows = celestrak_csv().splitlines()
+    # These synthetic rows contribute only to the centered 81-day F10.7 average.
+    rows[1] = rows[1].replace(b"OBS", b"INT")
+    rows[2] = rows[2].replace(b"OBS", b"PRD")
+    cache.write_bytes(b"\n".join(rows) + b"\n")
+    service = ModelService.from_config(data_root=tmp_path / "data")
+    with pytest.raises(DriverError, match="policy rejected"):
+        service.calculate(**POINT)
+    result = service.calculate(
+        **POINT, quality_policy=QualityPolicy(allow_predicted=True, allow_interpolated=True)
+    )
+    recent = service.history.list_runs()
+    assert str(recent[0]["run_id"]) == result.run_id
+    assert recent[0]["warnings"] == ["F10.7_81d 驱动：插值、预报"]
+    assert recent[1]["status"] == "failed" and recent[1]["warnings"] == []
 
 
 def test_automatic_network_and_native_substitution_fail_closed(monkeypatch, tmp_path):
