@@ -1,4 +1,7 @@
 /data/
+/appData/
+/appVersion/
+/ThermoDensity Studio.app/
 .env
 .env.*
 .venv/

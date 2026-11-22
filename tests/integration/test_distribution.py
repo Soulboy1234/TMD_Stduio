@@ -27,6 +27,11 @@ def test_distribution_allowlist_and_revision(tmp_path: Path) -> None:
     pollutants = (
         "appData/raw/SET.TXT",
         "appData/cache/result.npz",
+        "appVersion/v0/ThermoDensityStudio-v0.tar.gz",
+        "appVersion/v0/MANIFEST.json",
+        "appVersion/v0/SHA256SUMS",
+        "appVersion/v0/RESTORE.md",
+        "appVersion/v0/extra-local-archive/launch.py",
         "data/db/local.duckdb",
         "cache/result.npz",
         "exports/density.csv",
@@ -45,6 +50,7 @@ def test_distribution_allowlist_and_revision(tmp_path: Path) -> None:
     with tarfile.open(next(direct.glob("*.tar.gz"))) as archive:
         members = {name.partition("/")[2] for name in archive.getnames()}
         assert not members.intersection(pollutants)
+        assert all("appVersion" not in Path(name).parts for name in members)
         assert {"pyproject.toml", "hatch_build.py", "README.md"} <= members
         archive.extractall(tmp_path / "extracted", filter="data")
     extracted = next((tmp_path / "extracted").iterdir())
@@ -56,6 +62,7 @@ def test_distribution_allowlist_and_revision(tmp_path: Path) -> None:
         with zipfile.ZipFile(next(directory.glob("*.whl"))) as archive:
             names = set(archive.namelist())
             assert not names.intersection(name.removeprefix("src/") for name in pollutants)
+            assert all("appVersion" not in Path(name).parts for name in names)
             assert archive.read("thermodensity/_build_revision.txt").decode() == revision
             assert all(name.startswith("thermodensity/") or ".dist-info/" in name for name in names)
             wheel_members.append(names)
