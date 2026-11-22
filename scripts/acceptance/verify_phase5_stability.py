@@ -123,11 +123,8 @@ def main() -> None:
         assert not list(root.glob("exports/grid-*/summary.json.pending"))
         assert not list(root.glob("cache/model_results/.thermodensity-grid-*.tmp"))
     total.subtract(initial)
-    assert total == {
-        "success": 2 * args.cycles,
-        "cache_hit": 2 * args.cycles,
-        "cancelled": args.cycles,
-    }
+    expected = Counter(success=2 * args.cycles, cache_hit=2 * args.cycles, cancelled=args.cycles)
+    assert total == expected, f"Unexpected run counts: {total} (expected {expected})"
     print(
         json.dumps(
             {
