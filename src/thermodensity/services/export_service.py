@@ -20,7 +20,13 @@ from thermodensity.core.schemas import DensityField
 from thermodensity.data.repositories.model_runs import ModelRunRepository, RunArtifact
 from thermodensity.export.netcdf import FILE_SCHEMA_VERSION, write_comparison_netcdf, write_netcdf
 from thermodensity.export.tables import write_table
-from thermodensity.visualization.density_map import ColorLimits, Projection, Scale, write_png
+from thermodensity.visualization.density_map import (
+    MAP_COLORMAP,
+    ColorLimits,
+    Projection,
+    Scale,
+    write_png,
+)
 
 
 def _stats(field: DensityField) -> dict[str, float]:
@@ -112,6 +118,7 @@ class GridExportService:
             "runs": runs,
             "comparisons": [],
             "scale": scale,
+            "colormap": MAP_COLORMAP,
             "projection": projection,
             "color_limits": color_limits,
         }

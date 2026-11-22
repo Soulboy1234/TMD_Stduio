@@ -51,6 +51,7 @@ def test_bundle_readback_and_atomic_failure(tmp_path, monkeypatch):
     summary_path = bundle / "summary.json"
     summary = json.loads(summary_path.read_text())
     assert summary["map_warnings"]
+    assert summary["colormap"] == "jet"
     assert len(summary["comparisons"]) == 3
     for field in fields:
         path = bundle / field.model_id
@@ -79,6 +80,7 @@ def test_bundle_readback_and_atomic_failure(tmp_path, monkeypatch):
             pic.load()
             assert pic.format == "PNG"
             assert pic.info["dpi"] == pytest.approx((300, 300), abs=0.03)
+            assert json.loads(pic.info["Description"])["colormap"] == "jet"
         record = model_service.history.get(field.run_id)
         assert str(record["task_id"]) == summary["runs"][0]["task_id"]
         for artifact in record["artifacts"]:

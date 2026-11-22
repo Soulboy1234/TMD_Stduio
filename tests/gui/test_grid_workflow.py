@@ -163,6 +163,15 @@ def test_mixed_modes_map_export_history_and_cache(desktop, tmp_path):
     results = window.results
     assert [field.request.shape for field in results.fields] == [(37, 72)] * 2
     assert results.records[0]["request"]["synchronize"] is False
+    paired = window.map.canvas.figure.axes[:-1]
+    assert [axis.get_title() for axis in paired] == ["first", "second"]
+    meshes = [axis.collections[0] for axis in paired]
+    assert [mesh.get_cmap().name for mesh in meshes] == ["jet", "jet"]
+    assert meshes[0].norm is meshes[1].norm
+
+    window.map.mode.setCurrentIndex(window.map.mode.findText("second"))
+    assert [axis.get_title() for axis in window.map.canvas.figure.axes[:-1]] == ["second"]
+    window.map.mode.setCurrentIndex(0)
 
     window.map_options.projection.setCurrentIndex(1)
     window.map_options.applied.emit()
@@ -178,6 +187,7 @@ def test_mixed_modes_map_export_history_and_cache(desktop, tmp_path):
     assert "行 15，列 48" in window.map.point.text()
     expected = np.asarray(results.fields[0].density_kg_m3)[15, 48]
     assert window.map.point_table.item(0, 1).text() == f"{expected:.12e}"
+    assert window.map.point_table.rowCount() == 2
     points = window.map.point.text()
     canvas.callbacks.process("button_press_event", MouseEvent("button_press_event", canvas, 0, 0))
     assert window.map.point.text() == points
@@ -202,6 +212,7 @@ def test_mixed_modes_map_export_history_and_cache(desktop, tmp_path):
     reopened.history.reopen.emit()
     pump_until(app, lambda: reopened.worker is None)
     assert tuple(field.run_id for field in reopened.results.fields) == ids
+    assert len(reopened.map.canvas.figure.axes) == 3
     reopened.navigation.setCurrentRow(3)
     pump_until(app, lambda: reopened.worker is None)
     reopened.history.table.selectAll()

@@ -12,6 +12,7 @@ import cartopy.crs as ccrs
 import httpx
 import numpy as np
 import xarray as xr
+from cartopy.mpl.feature_artist import FeatureArtist
 from cartopy.mpl.geoaxes import GeoAxes
 from PIL import Image
 from PySide6.QtCore import QDateTime, QPoint, QSettings, Qt
@@ -128,6 +129,17 @@ def check_bundle(window: MainWindow, root: Path, results: GridResults) -> dict[s
     }
 
 
+def verify_paired_map(window: MainWindow) -> bool:
+    left, right = window.map.canvas.figure.axes[:-1]
+    assert [left.get_title(), right.get_title()] == ["NRLMSIS 2.1", "JB2008"]
+    assert left.collections[0].get_cmap().name == right.collections[0].get_cmap().name == "jet"
+    assert left.collections[0].norm is right.collections[0].norm
+    return all(
+        any(isinstance(artist, FeatureArtist) for artist in axis.collections)
+        for axis in (left, right)
+    )
+
+
 def compute(window: MainWindow, root: Path, evidence: Path) -> dict[str, Any]:
     assert not list((root / "cache" / "model_results").glob("*.npz"))
     window.inputs.time.setDateTime(QDateTime.fromString(STAMP, Qt.DateFormat.ISODate))
@@ -149,6 +161,7 @@ def compute(window: MainWindow, root: Path, evidence: Path) -> dict[str, Any]:
     first_seconds = time.monotonic() - start
     results = verify_results(window, expected_status="success")
     assert "使用通过校验的本地 SET 快照" in window.log.toPlainText()
+    coastlines = verify_paired_map(window)
     screenshots = [screenshot(window, evidence, "density-plate-carree")]
     task_id = str(results.records[0]["task_id"])
 
@@ -206,6 +219,7 @@ def compute(window: MainWindow, root: Path, evidence: Path) -> dict[str, Any]:
         "cache_run_ids": [field.run_id for field in hits.fields],
         "code": results.records[0]["git_commit"],
         "hashes": HASHES,
+        "paired_jet_coastlines": coastlines,
         "modes": ("database/local only", "automatic/archived SET"),
         "utc": STAMP,
         "altitude_km": 400,
@@ -229,6 +243,7 @@ def reopen(window: MainWindow, evidence: Path) -> dict[str, Any]:
     idle(window)
     result = verify_results(window, expected_status="success")
     assert [field.run_id for field in result.fields] == before["run_ids"]
+    verify_paired_map(window)
     window.show_page(window.comparison)
     return {
         "task_id": before["task_id"],

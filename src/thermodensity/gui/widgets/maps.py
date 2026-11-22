@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from thermodensity.compute.comparison import Difference, compare_fields
+from thermodensity.compute.comparison import Difference, compare_fields, require_aligned
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.schemas import DensityField
 from thermodensity.gui.widgets.inputs import display_json, label, rows_to_table, text_box
@@ -51,14 +51,13 @@ class GridResults:
     fields: tuple[DensityField, ...]
     records: tuple[dict[str, Any], ...]
 
-    @property
-    def request(self) -> GridRequest:
-        field = self.fields[0]
+    def request(self, index: int) -> GridRequest:
+        field = self.fields[index]
         return GridRequest(
             field.model_id,
             cast(datetime, field.time_utc.flat[0]),
             float(field.altitude_km.flat[0]),
-            GlobalGrid(int(self.records[0]["grid_resolution_deg"])),
+            GlobalGrid(int(self.records[index]["grid_resolution_deg"])),
         )
 
 
@@ -213,12 +212,16 @@ class MapPane(QWidget):
                         [f"{item.formula} [{item.unit}]" for item in self._differences]
                     )
             elif not self.comparison:
-                self.mode.addItems(
-                    [
-                        str(field.calculation_metadata.get("model_name", field.model_id))
-                        for field in fields
-                    ]
-                )
+                if len(fields) == 2:
+                    try:
+                        require_aligned(*fields)
+                    except ValueError:
+                        pass  # Each result can still be viewed on its own grid.
+                    else:
+                        self.mode.addItem("并列地图 · 统一色标", -1)
+                for index, field in enumerate(fields):
+                    name = str(field.calculation_metadata.get("model_name", field.model_id))
+                    self.mode.addItem(name, index)
         self.mode.blockSignals(False)
         self.invalidate()
 
@@ -249,8 +252,9 @@ class MapPane(QWidget):
             )
             self._use_figure(Figure(layout="constrained"))
             return
-        request = self.results.request
-        self._shown = self.results.fields if self.comparison else (self.results.fields[index],)
+        selected = self._selected_field()
+        request = self.results.request(max(0, selected))
+        self._shown = self.results.fields if selected < 0 else (self.results.fields[selected],)
         difference = self._differences[index - 1] if self.comparison and index > 0 else None
         self._difference = difference
         figure, warnings = draw_map(
@@ -273,19 +277,26 @@ class MapPane(QWidget):
                     f"{difference.formula} · {difference.unit} · 屏蔽 {difference.masked_count} 点"
                 )
         else:
-            values = self._shown[0].density_kg_m3
             lines.append(
                 f"{request.grid.shape[0]}×{request.grid.shape[1]}"
-                f" · {request.grid.size:,} 点 · kg/m³"
-                f"   最小 {np.min(values):.6g}   最大 {np.max(values):.6g}"
-                f"   均值（按网格点） {np.mean(values):.6g}   中位数 {np.median(values):.6g}"
+                f" · 每个模型 {request.grid.size:,} 点 · kg/m³"
             )
+            for field in self._shown:
+                values = field.density_kg_m3
+                name = field.calculation_metadata.get("model_name", field.model_id)
+                lines.append(
+                    f"{name} · 最小 {np.min(values):.6g} · 最大 {np.max(values):.6g}"
+                    f" · 均值（按网格点） {np.mean(values):.6g} · 中位数 {np.median(values):.6g}"
+                )
         if warnings:
             lines.append("本地海岸线不可用，使用离线经纬网")
         self.diagnostics.setText("\n".join(lines))
         self._use_figure(figure)
         if self._last_coordinate is not None:
             self._show_sample(*self._last_coordinate)
+
+    def _selected_field(self) -> int:
+        return -1 if self.comparison else cast(int, self.mode.currentData())
 
     def _pick(self, event: MouseEvent) -> None:
         if not isinstance(event.inaxes, GeoAxes) or event.xdata is None or event.ydata is None:
@@ -307,7 +318,7 @@ class MapPane(QWidget):
     def _show_sample(self, latitude: float, longitude: float) -> None:
         if self.results is None or not self._shown:
             return
-        request = self.results.request
+        request = self.results.request(max(0, self._selected_field()))
         index = nearest_grid_point(request.grid, latitude, longitude)
         if index is None:
             return

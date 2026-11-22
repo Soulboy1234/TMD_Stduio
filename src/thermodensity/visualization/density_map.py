@@ -22,6 +22,7 @@ from thermodensity.core.schemas import DensityField, FloatArray
 Scale = Literal["log10", "linear"]
 Projection = Literal["plate_carree", "robinson"]
 ColorLimits = tuple[float, float]
+MAP_COLORMAP = "jet"
 COASTLINE_WARNING = "Natural Earth 1:110m coastline unavailable. Graticule shown offline."
 _plot_lock = Lock()
 
@@ -88,7 +89,7 @@ def draw_map(
         finite = difference.values[np.isfinite(difference.values)]
         limit = float(np.max(np.abs(finite))) if finite.size else 0
         limit = limit or 1.0
-        color, norm = "RdBu_r", Normalize(-limit, limit)
+        norm = Normalize(-limit, limit)
     else:
         values = [np.asarray(field.density_kg_m3) for field in fields]
         titles = names
@@ -105,7 +106,7 @@ def draw_map(
             lower, upper = lower - padding, upper + padding
         if color_limits is not None:
             lower, upper = validate_color_limits(color_limits)
-        color, norm = "viridis", Normalize(lower, upper)
+        norm = Normalize(lower, upper)
 
     figure = Figure(figsize=(7.6 * len(values), 4.9), layout="constrained")
     figure.suptitle(f"{timestamp}   |   {request.altitude_km:g} km geometric altitude", fontsize=12)
@@ -125,7 +126,7 @@ def draw_map(
             latitudes,
             wrapped,
             transform=plates,
-            cmap=color,
+            cmap=MAP_COLORMAP,
             norm=norm,
             shading="flat",
         )
@@ -185,7 +186,10 @@ def write_png(
             path,
             format="png",
             dpi=300,
-            metadata={"Title": "ThermoDensity Studio", "Description": encode_json(dict(metadata))},
+            metadata={
+                "Title": "ThermoDensity Studio",
+                "Description": encode_json({**metadata, "colormap": MAP_COLORMAP}),
+            },
         )
         figure.clear()
         return warnings
