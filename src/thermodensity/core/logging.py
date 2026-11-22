@@ -22,6 +22,7 @@ def _is_model_record(record: logging.LogRecord) -> bool:
         "thermodensity.services.model_service",
         "thermodensity.services.simulation_service",
         "thermodensity.compute.cache",
+        "thermodensity.workers.compute_worker",
     )
 
 
