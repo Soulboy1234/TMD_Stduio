@@ -1,12 +1,18 @@
 # 更新日志
 
+## 2026-11-22 · v1.0.0 本地开发基线
+
+- 实际解包核验整理前完整 v0 快照，新增本机数据、归档与启动器的 Git 忽略规则。
+- 将项目包版本更新至 1.0.0，归并开发文档并集中可复现的验收脚本。
+- 延续 NRLMSIS 2.1 和 JB2008 的 experimental 状态，正式发布条件仍待满足。 [验收记录](docs/ACCEPTANCE.md)
+
 ## 未发布 · Phase 5（0.1.0.dev5）
 
 - sdist 和 wheel 使用文件白名单，保留构建提交信息。在独立环境验证从 wheel 和 sdist 安装后启动桌面与两种 CLI。
 - 下载任务区分成功、失败、用户取消和进程中断。既有错误信息保留。项目同步和 SET 快照增加限流及响应体截断处理。
 - 每个数据根实施跨进程互斥。项目缓存和导出可辨别是否登记成功，已登记导出的摘要可在重启后核对并完成发布。
 - 新增 `thermodensity-data backup`、`verify-backup` 和 `restore`。备份保全历史网格与追溯，恢复可在异路径离线打开原运行。
-- 固定点容差及两套 2° 历史场复验通过。模型继续登记为 experimental。详见 [Phase 5 验收](docs/PHASE5_ACCEPTANCE.md)。
+- 固定点容差及两套 2° 历史场复验通过。模型继续登记为 experimental。详见 [Phase 5 验收](docs/ACCEPTANCE.md#phase-5-稳定性和原-mvp-审计)。
 
 ## 未发布 · Phase 4
 

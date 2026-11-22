@@ -50,7 +50,7 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 缓存先验证实际驱动，由计算包版本、Git、计算源码 SHA-256、网格、时空输入、模型选项、来源和质量共同确定。命中须重新核对数值哈希、文件哈希和原始成功记录。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。
 
-`compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](MODEL_PROVENANCE.md)
+`compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](DATA_DICTIONARY.md#模型运行追溯)
 
 
 ## Phase 4 桌面任务与工作区

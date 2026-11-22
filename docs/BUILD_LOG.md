@@ -88,7 +88,7 @@
 ### 任务 5 · DTM 评估
 
 - 核对 CCMC 的 DTM2013 及 SWAMI/MCM 固定版本的 DTM2020 源码签名、系数、两套驱动和作者基准。注册表对三种候选分别显示不可用或待许可状态，并在读取驱动前拒绝计算。
-- [DTM 评估](DTM_EVALUATION.md) 记录转换、构建选项、权益和验证缺口。下一任务用两种已实现模型执行同批采样比较。
+- [DTM 评估](RELEASE_RIGHTS.md#dtm-版本评估) 记录转换、构建选项、权益和验证缺口。下一任务用两种已实现模型执行同批采样比较。
 
 ### 任务 6 · 同点比较
 
@@ -99,7 +99,7 @@
 
 - 在隔离 GNU Fortran 16.2.0 环境编译未修改的 NRL 原版源码并生成独立 storm-time 参考。NRL 真实 GFZ 输入、Native/Database 离线合成驱动均通过数值核验。CelesTrak 全量 HTTPS 响应在当前网络截断，真实 1995 年 CSV 子集经原生读取通过。
 - 试跑作者 DTM2020 两个变体，报告原版编译及运行障碍。修复模型服务日志分流，单独记录 run_id。支持显式日 Ap／风暴模式选择。构建工序把 Git 修订写入 sdist 和 wheel。
-- 完整锁定环境回归 78 通过、0 失败、0 跳过，覆盖率 94%，Ruff、mypy、pre-commit、锁检查、构建及新环境安装通过。pyatmos 的 pkg_resources 弃用告警有一条。模型与发布边界见 [Phase 2 验收](PHASE2_ACCEPTANCE.md)。
+- 完整锁定环境回归 78 通过、0 失败、0 跳过，覆盖率 94%，Ruff、mypy、pre-commit、锁检查、构建及新环境安装通过。pyatmos 的 pkg_resources 弃用告警有一条。模型与发布边界见 [Phase 2 验收](ACCEPTANCE.md#phase-2-模型与驱动)。
 
 ## Phase 3 · 全球计算与 NetCDF
 
@@ -122,7 +122,7 @@
 ## Phase 3 · 真实驱动与交接
 
 - 在独立数据根复用真实 GFZ 和 SET 快照。2025-01-01 12:00 UTC、400 km 实际计算 NRLMSIS 2.1 与 JB2008，各 91 × 180。七点对照和不同分块一致，全部 14 个导出文件完成回读或清单核对。
-- Apple M5 Max 上双模型完整计算 2.478 秒，已解析同输入的缓存重跑 0.226 秒。数值、文件、来源及阶段内存数据见 [Phase 3 验收报告](PHASE3_ACCEPTANCE.md)。
+- Apple M5 Max 上双模型完整计算 2.478 秒，已解析同输入的缓存重跑 0.226 秒。数值、文件、来源及阶段内存数据见 [Phase 3 验收报告](ACCEPTANCE.md#phase-3-全球网格与导出)。
 - 锁定环境 99 通过、0 失败、0 跳过，覆盖率 94%。Ruff、mypy、三个 pre-commit 钩子、构建和独立 wheel 实际 CLI 运行全部通过。真实驱动、缓存、导出与构建产物保存在 Git 忽略目录。
 
 ## 2026-11-21 · Phase 4 模拟与历史增量
@@ -140,7 +140,7 @@
 ## 2026-11-21 · Phase 4 桌面验收
 
 - macOS Cocoa 使用独立 Phase 3 驱动副本和空结果缓存。2025-01-01 12:00 UTC、400 km、2° 下，两模型都得到 91×180 场，数值 SHA-256 完全匹配 Phase 3。验证双模型地图、点击查值、14 份导出制品、历史重跑的缓存命中和进程重启后的离线重开。
-- 独立空库验证缺驱动、受控 HTTP 连接失败、原区间重试与取消。首次目录选择及下载恢复由 offscreen 测试覆盖。Cocoa 截图、运行 ID 与 SHA-256 见 [Phase 4 验收](PHASE4_ACCEPTANCE.md)。
+- 独立空库验证缺驱动、受控 HTTP 连接失败、原区间重试与取消。首次目录选择及下载恢复由 offscreen 测试覆盖。Cocoa 截图、运行 ID 与 SHA-256 见 [Phase 4 验收](ACCEPTANCE.md#phase-4-原生桌面)。
 - 锁定环境 113 项测试通过，0 失败、0 跳过，语句覆盖率 91%。锁文件、Ruff、mypy、pre-commit、sdist 与 wheel 构建、独立 wheel 环境的入口检查通过。
 - Phase 5 优先验证数据库备份与恢复、缓存档案、长时间运行及跨平台安装测试。模型许可事项继续追踪。
 
@@ -163,10 +163,40 @@
 - DuckDB v4 保留既有状态和观测修订，补充用户取消与进程中断状态。验证断网、超时、退避、短响应、限流、永久格式失败及 provisional 更新。真实子进程核对同键、重叠同步、备份期间竞争与缓存和导出发布窗口。
 - 新增备份、核验和恢复 CLI。真实 Phase 4 副本包含 25 个备份文件。隔离原数据根和网络后读回 102 条观测及修订、两个原运行、实际驱动和 14 份导出。另覆盖 WAL、中断、ENOSPC、损坏、旧 schema 和外部 Manual 文件缺失。
 - 独立固定点 10 项通过。两场 2° 密度数值 SHA-256 与 Phase 3/4 完全一致。Cocoa 复验 compute、reopen、empty、比较、非对称格点、导出及取消。24 轮重复流程处理 120 个终态运行和 336 份导出，观测线程、句柄、RSS 与日志轮转。单独完成 CelesTrak 本地 CSV 和联网冷缓存路径验证。
-- 全量 134 通过、0 失败、0 跳过，语句覆盖率 90%。锁、Ruff、严格 mypy、3 个 pre-commit 钩子通过。使用 `139aafb` 构建 `0.1.0.dev5`，源码树外分别验证直接 wheel 与 sdist。正式发布仍受两种模型的 experimental 状态、许可和目标平台验证约束。[Phase 5 验收](PHASE5_ACCEPTANCE.md)
+- 全量 134 通过、0 失败、0 跳过，语句覆盖率 90%。锁、Ruff、严格 mypy、3 个 pre-commit 钩子通过。使用 `139aafb` 构建 `0.1.0.dev5`，源码树外分别验证直接 wheel 与 sdist。正式发布仍受两种模型的 experimental 状态、许可和目标平台验证约束。[Phase 5 验收](ACCEPTANCE.md#phase-5-稳定性和原-mvp-审计)
 
 ## 2026-11-22 · MVP 验收清单复核
 
 - 从 `18ebed6` 在 `codex/mvp-acceptance-audit` 复核 AGENTS.md §10.2 的全部 46 项。勾选 44 项，保留 2 项未通过。仓库内 `appData/` 的部分科学数据未被 Git 忽略。两种实验模型已实测同网格比较，正式可用状态与许可仍待落实。
 - 全新 Python 3.11.18 锁定安装、锁文件核对、sdist 和 wheel 构建、独立 wheel 的三个入口通过。真实 HTTPS 小窗口核验 9 个产品，153 条变量观测可在离线重开后查询。两个真实 2° 全球场的数值哈希与此前一致，Cocoa 地图、历史重开、导出和离线失败后取消通过。
-- `pytest -q --cov=thermodensity --cov-report=term-missing` 为 134 通过、0 失败、0 跳过，语句覆盖率 90%。独立模型回归 10 项通过。Ruff lint 和格式、严格 mypy、三个 pre-commit 钩子通过。[MVP 清单复核](PHASE5_ACCEPTANCE.md#mvp-清单复核)
+- `pytest -q --cov=thermodensity --cov-report=term-missing` 为 134 通过、0 失败、0 跳过，语句覆盖率 90%。独立模型回归 10 项通过。Ruff lint 和格式、严格 mypy、三个 pre-commit 钩子通过。[MVP 清单复核](ACCEPTANCE.md#phase-5-稳定性和原-mvp-审计)
+
+## 2026-11-22 · v1.0.0 本地开发基线
+
+起点为 `codex/mvp-acceptance-audit` 的 `659cbd24a708896b1ba0085e057f8748026ebc7c`，比 `main` 多一笔 MVP 审计。Git 检查发现 0 个已跟踪修改、49 个未跟踪文件、118,341 个已忽略文件。旧 Phase 5 worktree 登记在仓库外，从原分支和工作树取快照。现场为 macOS 27.0 arm64、Python 3.11.18（系统 3.9.6）、uv 0.13.9、Apple Git 2.54.0，约 1.2 TiB 可用。使用仓库外已有的 uv 安装。预检、临时副本、构建和验收输出均在仓库外。
+
+应用、数据下载、模型任务和 Git 写入检查未发现活跃占用或 DuckDB WAL。使用 macOS bsdtar/PAX 在仓库外生成并完整解包。归档前后源清单及恢复清单共 136,133 项一致，包含 118,647 个普通文件、17,339 个目录（114 个为空）和 147 个链接。复核旧 HEAD、启动脚本 `0755`、两处 macOS 扩展属性和两份主 DuckDB。默认库为可读的 Phase 0 空 schema，`appData/` 数据库可读出 17 条运行及 2,192 条指数。历史 NPZ 同时匹配源文件和历史记录。旧测试目录中的损坏或不可读库按源字节保留，清单有列举。
+
+v0 位于本机 `appVersion/v0/`，包含压缩包、清单、校验文件和中文恢复说明。压缩包 5,088,546,107 字节，SHA-256 为 `2cd95b12997cdfb62be66475a6ca918782a320d2b1cea36d29228cf9f9ef8b3f`。四个文件落位后从最终位置完成校验，随后创建 `codex/v1-baseline`。
+
+### 实际文件去向
+
+大小按整理前根目录的磁盘用量记录。
+
+| 整理前位置 | 大小 | 用途与活动区去向 |
+| --- | ---: | --- |
+| `.git/` | 25 MiB | 原位保留 Git 历史和其他 worktree 登记 |
+| `.venv/` | 2.0 GiB | 原位保留锁定 Python 环境，同步项目包版本 |
+| `ThermoDensity Studio.app/`、`.DS_Store` | 各 8 KiB | 原位保留本机启动器和 Finder 属性文件 |
+| `data/`、`appData/` | 11 GiB、54 MiB | 原位保留两处数据根、历史证据与结果引用 |
+| `appVersion/` | 0 B | 原为空，用于放置经验证的 v0。快照排除该目录自身 |
+| `src/`、`tests/` | 1.4 MiB、968 KiB | 源码、测试及 fixtures 原位保留，现有发行包测试补充归档用例 |
+| `pyproject.toml`、`uv.lock`、`hatch_build.py`、`.python-version`、`.gitignore`、`.pre-commit-config.yaml` | 锁文件 156 KiB，其余各 4 KiB | 原位保留依赖锁和构建校验，调整项目版本和根目录忽略规则 |
+| `scripts/` | 56 KiB | 环境检查、数据库初始化、模型 smoke 原位保留。四个 `verify_phase*.py` 移至 `scripts/acceptance/`，保留 Phase 5 stability 对 Phase 3 的导入 |
+| `AGENTS.md`、`README.md`、`CHANGELOG.md` | 52 KiB、16 KiB、4 KiB | 原位保留规范 v1.1、安装入口与变更记录，更新 A.5 和活动文档链接 |
+| `docs/` | 172 KiB | 指南、架构、数据字典、模型验证、发布权利、决策、未决和构建日志原位保留。模型驱动并入 `MODEL_VALIDATION.md`，运行追溯并入 `DATA_DICTIONARY.md`。DTM 评估并入 `RELEASE_RIGHTS.md`，缺口由 `OPEN_ISSUES.md` 跟踪 |
+| 历史实施计划及 Phase 2–5 计划与报告 | 包含在上述 `docs/` | 原文留存于 v0 和原 Git 提交。现行结论、阻塞项、历史路径及复现入口集中到 `ACCEPTANCE.md` |
+| `dist/`、`.coverage` | 各 76 KiB | v0 保留旧 0.1.0.dev0 制品和旧覆盖率文件。活动区验收输出使用临时路径 |
+| `.mypy_cache/`、`.pytest_cache/`、`.ruff_cache/`、根 `__pycache__/` | 39 MiB、32 KiB、108 KiB、4 KiB | v0 保存整理前缓存，已按具体路径从活动区清理 |
+
+本轮源码、模型和 schema 无计算变更。134 项全量通过、0 失败、0 跳过，覆盖率 90%。模型回归 10 项通过，Ruff、mypy、3 个 pre-commit 钩子和隔离构建通过。保留的七个辅助入口均已实测。核对真实历史驱动的两套 2° 密度场、科学格式、已有历史结果及 Cocoa 运行。按职责提交版本/发行包测试、脚本整理和文档，最终隔离构建的 Git 修订取交付 HEAD。正式可用模型、权利和平台缺口仍按发布门槛跟踪。 [验收记录](ACCEPTANCE.md) · [待核查事项](OPEN_ISSUES.md)

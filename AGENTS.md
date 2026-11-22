@@ -257,7 +257,7 @@ thermodensity-studio/
 │   ├── DATA_DICTIONARY.md
 │   ├── MODEL_VALIDATION.md
 │   ├── USER_GUIDE.md
-│   ├── IMPLEMENTATION_PLAN.md
+│   ├── ACCEPTANCE.md
 │   ├── DECISIONS.md
 │   ├── OPEN_ISSUES.md
 │   └── BUILD_LOG.md
@@ -1051,7 +1051,7 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 以下项目必须逐项通过，不能只以"程序能启动"作为完成标准。
 
-2026-11-22 按 `18ebed6` 在 macOS Apple Silicon 复核。46 项中 44 项通过，2 项未通过，MVP 验收尚未完成。证据和复现方法见 [MVP 清单复核](docs/PHASE5_ACCEPTANCE.md#mvp-清单复核)。
+2026-11-22 的历史复核以 `18ebed6` 为代码基线，46 项中 44 项通过。v1.0.0 本地开发基线复测关闭 A.5，D.7 仍未通过。证据和复现方法见 [验收记录](docs/ACCEPTANCE.md)。
 
 ### A. 工程和 Git
 
@@ -1059,8 +1059,8 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 -   [x] `uv.lock` 与 `pyproject.toml` 一致。
 -   [x] 项目采用 `src` 布局和模块化架构。
 -   [x] Git 仓库已初始化。
--   [ ] `.gitignore` 排除数据库、缓存、原始数据和导出结果。
-    默认 `data/` 已覆盖。仓库内实际使用的 `appData/` 仍有原始数据、缓存和导出结果可被 Git 暂存。
+-   [x] `.gitignore` 排除数据库、缓存、原始数据和导出结果。
+    已复验仓库根的 `data/`、`appData/`、`appVersion/` 和本机启动器的忽略规则。
 -   [x] 每个阶段有独立、可追踪的 Git commit。
 -   [x] README 包含安装、启动、数据目录、测试和故障排查方法。
 
@@ -1270,7 +1270,7 @@ refactor(core): separate grid calculation service
 -   日志系统；
 -   `README.md`；
 -   `docs/ARCHITECTURE.md`；
--   `docs/IMPLEMENTATION_PLAN.md`；
+-   初始实施计划（历史原文入口见 [验收记录](docs/ACCEPTANCE.md#历史证据)）；
 -   `docs/OPEN_ISSUES.md`。
 
 验收：全新环境可安装，最小程序可以启动并输出版本信息。

@@ -38,7 +38,7 @@ Manual 的 JSON 顶层按模型 ID 分组。以下是 NRLMSIS 日 Ap 模式的�
 }
 ```
 
-[全部驱动及时滞规则](MODEL_INPUTS.md)
+[全部驱动及时滞规则](MODEL_VALIDATION.md#模型驱动单位与时间)
 
 ## 比较与导出
 
@@ -60,7 +60,7 @@ Manual 的 JSON 顶层按模型 ID 分组。以下是 NRLMSIS 日 Ap 模式的�
 - 「打开结果」校验本地 NPZ 内容与记录，恢复原运行的地图。若文件移动，按提示恢复至当前数据根的 `cache/model_results/`。若校验失败，可从完整备份恢复。重跑会产生新的运行 ID。打开历史无需联网或调用模型内核，早期点记录可查看详情。
 - 「按原设置重跑」创建新任务和新运行 ID，保存 `rerun_of` 和驱动修订比较结果。Automatic 和 Database 使用当前可用来源。相同输入仍须重新解析驱动并校验缓存。Manual 复查已登记文件和 SHA-256；文件缺失、移动或变化时，可在模拟页重导所需 JSON 并单独发起模拟。
 
-[运行追溯](MODEL_PROVENANCE.md) · [模型验证](MODEL_VALIDATION.md) · [桌面验收](PHASE4_ACCEPTANCE.md)
+[运行追溯](DATA_DICTIONARY.md#模型运行追溯) · [模型验证](MODEL_VALIDATION.md) · [桌面验收](ACCEPTANCE.md#phase-4-原生桌面)
 
 
 ## 取消、断网和进程退出
@@ -80,4 +80,4 @@ Manual 的 JSON 顶层按模型 ID 分组。以下是 NRLMSIS 日 Ap 模式的�
 
 备份保存 DuckDB、观测修订、原始响应、SET 快照、模型结果 NPZ、标准科学目录和已登记的根内文件。日志、桌面偏好及根外文件由本机另行管理。根外 Manual JSON、CelesTrak CSV 和导出链接在清单保留路径及已知 SHA-256。可将原文件按清单校验后放回记录的外部路径。若只能放在新位置，可在 Manual 模拟中重新导入并生成新的运行记录。缺少外部 Manual 文件时，已有运行的实际驱动和已保存网格仍可离线查看，按原设置重跑需补齐原文件。根内旧版绝对路径会映射到新根，运行原有来源及哈希保留在库中。
 
-若已通过文件复制搬迁过 Phase 4 数据根，可在首次备份该副本时用 `--previous-root /path/to/recorded-root` 声明其库中登记的旧根。该路径只用于识别历史绝对路径，备份从当前副本读取文件。异地恢复和发布条件见 [Phase 5 验收](PHASE5_ACCEPTANCE.md)。
+若已通过文件复制搬迁过 Phase 4 数据根，可在首次备份该副本时用 `--previous-root /path/to/recorded-root` 声明其库中登记的旧根。该路径只用于识别历史绝对路径，备份从当前副本读取文件。异地恢复和发布条件见 [Phase 5 验收](ACCEPTANCE.md#phase-5-稳定性和原-mvp-审计)。
