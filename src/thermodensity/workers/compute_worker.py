@@ -97,6 +97,15 @@ class SimulationTask:
             with operation_context(None, self._cancelled):
                 result = self._execute(self)
         except BaseException as error:
+            error.add_note(f"ThermoDensity task_id={self.task_id}")
+            logger.log(
+                logging.INFO
+                if isinstance(error, (SimulationCancelled, KeyboardInterrupt))
+                else logging.ERROR,
+                "Simulation task stopped: %s",
+                error,
+                extra={"task_id": self.task_id},
+            )
             current = self.snapshot
             stage: Stage = (
                 "cancelled"

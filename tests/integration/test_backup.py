@@ -110,3 +110,35 @@ def test_old_schema_and_out_of_space(tmp_path: Path, monkeypatch: pytest.MonkeyP
         create_backup(root, tmp_path / "failed")
     assert not (tmp_path / "failed").exists()
     assert not list(tmp_path.glob(".thermodensity-snapshot-*"))
+
+
+def test_backup_uses_filesystem_spelling_for_ap_paths(tmp_path: Path) -> None:
+    from thermodensity.core.config import AppSettings
+    from thermodensity.data.database.schema import initialize_database
+
+    root = tmp_path / "source"
+    database = AppSettings(data_root=root).database_path
+    initialize_database(database)
+    (root / "raw/gfz/Ap").mkdir(parents=True)
+    observed = root / "raw/gfz/ap/source.raw"
+    observed.parent.mkdir(exist_ok=True)
+    observed.write_bytes(b"synthetic response")
+    checksum = file_sha256(observed)
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO raw_files VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, current_timestamp)",
+            [
+                "synthetic",
+                checksum,
+                observed.stat().st_size,
+                "https://fixture.invalid/synthetic",
+                "raw/gfz/ap/source.raw",
+            ],
+        )
+    destination = tmp_path / "backup"
+    manifest = create_backup(root, destination)
+    if (root / "raw/gfz/Ap/source.raw").is_file():
+        assert manifest.case_aliases == {"raw/gfz/ap/source.raw": "raw/gfz/Ap/source.raw"}
+    restored = tmp_path / "restored"
+    restore_backup(destination, restored)
+    assert file_sha256(restored / "raw/gfz/ap/source.raw") == checksum

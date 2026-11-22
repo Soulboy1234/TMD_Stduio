@@ -64,6 +64,11 @@ class GridCache:
     def __init__(self, directory: Path) -> None:
         self.directory = directory.resolve()
 
+    def discard_staging(self) -> None:
+        for path in self.directory.glob(".thermodensity-grid-*.tmp"):
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+
     def load(
         self,
         key: str,
@@ -118,7 +123,7 @@ class GridCache:
                 "calculation_metadata": dict(field.calculation_metadata),
             }
         )
-        with atomic_output(path) as temporary:
+        with atomic_output(path, prefix=".thermodensity-grid-") as temporary:
             with temporary.open("wb") as stream:
                 arrays: dict[str, Any] = {
                     f"field_{name}": values for name, values in field_outputs(field).items()

@@ -20,6 +20,7 @@ from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.core.workspace_paths import RELOCATION_FILE, WorkspacePaths, relative_file
 from thermodensity.data.database.backup import StoredFile, file_references, schema_version
 from thermodensity.data.database.schema import connect, initialize_database
+from thermodensity.data.repositories.model_runs import ModelRunRepository
 
 _DATABASE = "db/thermodensity.duckdb"
 _MANIFEST = "manifest.json"
@@ -52,6 +53,7 @@ class BackupManifest(BaseModel):
     recorded_roots: tuple[str, ...]
     files: tuple[SnapshotFile, ...]
     external_files: tuple[ExternalFile, ...]
+    case_aliases: dict[str, str] = Field(default_factory=dict)
 
 
 def _files(base: Path, directory: Path) -> Iterator[str]:
@@ -130,34 +132,71 @@ def _set_references(root: Path) -> Iterator[StoredFile]:
             raise StorageError(f"Invalid SET snapshot manifest: {error}") from error
 
 
+def _actual_spelling(root: Path, name: str) -> str:
+    """Record the spelling returned by the filesystem (macOS may alias Ap and ap)."""
+    directory = root
+    if not (root / name).exists():
+        return name
+    for part in relative_file(name).parts:
+        requested = directory / part
+        matches = [
+            entry for entry in directory.iterdir() if entry.name.casefold() == part.casefold()
+        ]
+        directory = next(
+            (entry for entry in matches if entry.name == part),
+            next((entry for entry in matches if entry.samefile(requested)), requested),
+        )
+    return directory.relative_to(root).as_posix()
+
+
 def _snapshot_inputs(
-    paths: WorkspacePaths, references: Iterator[StoredFile]
-) -> tuple[dict[str, set[str]], tuple[ExternalFile, ...]]:
+    paths: WorkspacePaths,
+    references: Iterator[StoredFile],
+    *,
+    aliases: dict[str, str] | None = None,
+) -> tuple[dict[str, set[str]], tuple[ExternalFile, ...], dict[str, str]]:
     included: dict[str, set[str]] = {_DATABASE: set()}
     for folder in _DATA_DIRS:
         for name in _files(paths.root, paths.root / folder):
-            if not _transient(name):
+            if not _transient(paths.root, name):
                 included[name] = set()
     external: set[StoredFile] = set()
+    found_aliases: dict[str, str] = {}
     for reference in references:
         part = paths.relative(reference.path)
         if part is None:
             external.add(reference)
-        elif reference.sha256 is not None:
-            included.setdefault(part.as_posix(), set()).add(reference.sha256)
-        else:
-            included.setdefault(part.as_posix(), set())
-    return included, tuple(
+            continue
+        name = part.as_posix()
+        actual = (
+            aliases.get(name, name)
+            if aliases is not None
+            else name
+            if name in included
+            else _actual_spelling(paths.root, name)
+        )
+        if actual != name:
+            found_aliases[name] = actual
+        hashes = included.setdefault(actual, set())
+        if reference.sha256 is not None:
+            hashes.add(reference.sha256)
+    external_files = tuple(
         ExternalFile(**asdict(item))
         for item in sorted(external, key=lambda item: (item.path, item.role, item.sha256 or ""))
     )
+    return included, external_files, found_aliases
 
 
-def _transient(name: str) -> bool:
+def _transient(root: Path, name: str) -> bool:
     parts = Path(name).parts
-    return (parts[:2] == ("cache", "model_results") and parts[-1].endswith(".tmp")) or (
-        parts[0] == "exports" and any(part.startswith(".staging-") for part in parts[1:])
-    )
+    if parts[:2] == ("cache", "model_results"):
+        return parts[-1].startswith(".thermodensity-grid-") and parts[-1].endswith(".tmp")
+    if parts[0] == "exports" and len(parts) > 2:
+        return parts[1].startswith(".thermodensity-export-") or (
+            parts[1].startswith("grid-")
+            and (root / "exports" / parts[1] / "summary.json.pending").is_file()
+        )
+    return False
 
 
 def create_backup(
@@ -177,7 +216,9 @@ def create_backup(
             if database.with_suffix(database.suffix + ".wal").exists():
                 raise StorageError("DuckDB still has a WAL after checkpoint. Close other writers.")
             version = schema_version(connection)
-            included, external = _snapshot_inputs(
+            if version >= 3:
+                ModelRunRepository(database).recover_exports(paths.root / "exports")
+            included, external, aliases = _snapshot_inputs(
                 paths, _all_references(connection, version, paths.root)
             )
             files = {name: _regular_file(paths.root, name) for name in sorted(included)}
@@ -198,6 +239,7 @@ def create_backup(
             recorded_roots=paths.recorded_roots,
             files=tuple(entries),
             external_files=external,
+            case_aliases=aliases,
         )
         (stage / _MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
         verify_backup(stage)
@@ -215,8 +257,13 @@ def _verify_inventory(payload: Path, manifest: BackupManifest) -> None:
     paths = [entry.path for entry in manifest.files]
     for name in paths:
         relative_file(name)
-    if len(paths) != len(set(paths)) or set(_files(payload, payload)) != set(paths):
-        raise StorageError("Backup file inventory does not match the manifest")
+    actual = set(_files(payload, payload))
+    expected = set(paths)
+    if len(paths) != len(expected) or actual != expected:
+        raise StorageError(
+            "Backup file inventory does not match the manifest "
+            f"(missing: {sorted(expected - actual)[:5]}, extra: {sorted(actual - expected)[:5]})"
+        )
     if _DATABASE not in paths:
         raise StorageError("Backup file inventory has no DuckDB database")
     for entry in manifest.files:
@@ -240,11 +287,18 @@ def verify_backup(snapshot: Path) -> BackupManifest:
             version = schema_version(connection)
             if version != manifest.database_schema:
                 raise StorageError("DuckDB schema does not match backup manifest")
-            expected, external = _snapshot_inputs(
+            expected, external, aliases = _snapshot_inputs(
                 WorkspacePaths(payload, manifest.recorded_roots),
                 _all_references(connection, version, payload),
+                aliases=manifest.case_aliases,
             )
             actual = {entry.path: entry.sha256 for entry in manifest.files}
+            for alias, name in manifest.case_aliases.items():
+                relative_file(alias)
+                if alias == name or alias in actual or alias.casefold() != name.casefold():
+                    raise StorageError(f"Invalid case alias in backup manifest: {alias}")
+            if aliases != manifest.case_aliases:
+                raise StorageError("Case aliases do not match stored file references")
             if any(
                 name not in actual or (hashes and hashes != {actual[name]})
                 for name, hashes in expected.items()
@@ -286,6 +340,15 @@ def restore_backup(snapshot: Path, destination: Path) -> BackupManifest:
             target.parent.mkdir(parents=True, exist_ok=True)
             copy2(source, target)
         _verify_inventory(stage, manifest)
+        for alias, name in manifest.case_aliases.items():
+            target = stage / alias
+            source = stage / name
+            if not target.exists():
+                _ensure_space([source], stage)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                copy2(source, target)
+                if file_sha256(source) != file_sha256(target):
+                    raise StorageError(f"Case alias checksum mismatch: {alias}")
         (stage / RELOCATION_FILE).write_text(
             json.dumps({"version": 1, "previous_roots": manifest.recorded_roots}) + "\n",
             encoding="utf-8",

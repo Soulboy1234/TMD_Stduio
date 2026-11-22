@@ -130,20 +130,27 @@ class GridExportService:
             files: list[dict[str, Any]] = []
             warnings: set[str] = set()
 
-            with TemporaryDirectory(prefix=".staging-", dir=destination) as directory:
+            with TemporaryDirectory(prefix=".thermodensity-export-", dir=destination) as directory:
                 stage = Path(directory)
                 payload = stage / "bundle"
                 payload.mkdir()
 
-                def register(path: Path, format_name: str, owners: Sequence[DensityField]) -> None:
+                def register(
+                    path: Path,
+                    format_name: str,
+                    owners: Sequence[DensityField],
+                    *,
+                    name: str | None = None,
+                ) -> None:
                     checksum = file_sha256(path)
-                    artifact = RunArtifact(bundle / path.name, format_name, checksum)
+                    name = name or path.name
+                    artifact = RunArtifact(bundle / name, format_name, checksum)
                     ids = [str(field.run_id) for field in owners]
                     for run_id in ids:
                         artifacts[run_id].append(artifact)
                     files.append(
                         {
-                            "path": path.name,
+                            "path": name,
                             "format": format_name,
                             "sha256": checksum,
                             "run_ids": ids,
@@ -227,17 +234,19 @@ class GridExportService:
 
                 summary["map_warnings"] = sorted(warnings)
                 summary["files"] = files
-                path = payload / "summary.json"
+                path = payload / "summary.json.pending"
                 path.write_text(
                     json.dumps(json.loads(encode_json(summary)), indent=2) + "\n", encoding="utf-8"
                 )
-                register(path, "json", fields)
+                register(path, "json", fields, name="summary.json")
                 if progress:
                     progress("发布导出目录并登记 SHA-256")
                 payload.rename(bundle)
                 try:
                     self.history.add_artifacts(artifacts)
                 except BaseException:
-                    rmtree(bundle)
+                    if not self.history.export_registered(bundle / "summary.json"):
+                        rmtree(bundle)
                     raise
+                (bundle / path.name).rename(bundle / "summary.json")
             return bundle

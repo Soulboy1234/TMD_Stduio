@@ -1,6 +1,7 @@
 """Persist complete or failed invocations in the existing model history tables."""
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -8,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid
 from thermodensity.core.result import encode_json, result_hash
 from thermodensity.core.schemas import DensityField, SimulationRequest
@@ -214,6 +216,43 @@ class ModelRunRepository:
                     for artifact in entries
                 ],
             )
+
+    def export_registered(self, path: Path) -> bool:
+        with connect(self.database_path) as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM model_run_artifacts WHERE path = ? LIMIT 1", [str(path)]
+                ).fetchone()
+                is not None
+            )
+
+    def recover_exports(self, directory: Path) -> None:
+        """Complete publish operations whose artifacts already committed."""
+        with connect(self.database_path) as connection:
+            for pending in directory.glob("grid-*/summary.json.pending"):
+                if pending.is_symlink() or pending.parent.is_symlink():
+                    continue
+                target = pending.with_suffix("")
+                if target.exists():
+                    continue
+                bundle = pending.parent
+                artifacts = connection.execute(
+                    "SELECT DISTINCT path, sha256 FROM model_run_artifacts "
+                    "WHERE starts_with(path, ?)",
+                    [str(bundle) + os.sep],
+                ).fetchall()
+                if not any(path == str(target) for path, _ in artifacts):
+                    continue
+                for path, digest in artifacts:
+                    checked = pending if path == str(target) else Path(path)
+                    if (
+                        not checked.is_file()
+                        or checked.is_symlink()
+                        or file_sha256(checked) != digest
+                    ):
+                        break
+                else:
+                    pending.rename(target)
 
     def cache_origin(self, run_id: str) -> tuple[str, str, str] | None:
         with connect(self.database_path) as connection:

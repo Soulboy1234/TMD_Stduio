@@ -96,6 +96,8 @@ class ModelService:
         reader = DatabaseDriverReader(
             DataService(observations), partial(gfz_sync, settings, observations)
         )
+        history = ModelRunRepository(settings.database_path)
+        history.recover_exports(settings.data_root / "exports")
         return cls(
             ModelRegistry([Nrlmsis21(), Jb2008(), DTM2013, DTM2020, DTM2020_RESEARCH]),
             DriverResolver(
@@ -106,7 +108,7 @@ class ModelService:
                     ("jb2008", DriverMode.DATABASE): Jb2008DatabaseProvider(reader),
                 }
             ),
-            ModelRunRepository(settings.database_path),
+            history,
         )
 
     def calculate(

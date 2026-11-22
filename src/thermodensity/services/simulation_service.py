@@ -100,6 +100,7 @@ class SimulationService:
             with workspace_lock(
                 database_root(self.history.database_path), waiting=task.check_cancelled
             ):
+                self.cache.discard_staging()
                 completed = 0
                 for job in jobs:
                     field = self._run_model(
