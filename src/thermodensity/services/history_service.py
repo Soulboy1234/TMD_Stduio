@@ -3,7 +3,6 @@
 import re
 from collections.abc import Sequence
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -20,6 +19,7 @@ from thermodensity.core.schemas import (
     utc_array,
 )
 from thermodensity.core.workspace_lock import database_root, workspace_lock
+from thermodensity.core.workspace_paths import WorkspacePaths
 from thermodensity.data.repositories.model_runs import ModelRunRepository
 from thermodensity.data.types import parse_utc
 from thermodensity.models.base import ResolvedDrivers
@@ -133,8 +133,7 @@ class HistoryService:
                 manual[request.model] = self._reload_manual(run, request.model)
         return requests, manual, parents
 
-    @staticmethod
-    def _reload_manual(run: dict[str, Any], model: str) -> dict[str, ManualValue]:
+    def _reload_manual(self, run: dict[str, Any], model: str) -> dict[str, ManualValue]:
         source = run["request"].get("manual_source")
         if not source:
             source = next(
@@ -148,7 +147,9 @@ class HistoryService:
             )
         if not source.get("path") or not source.get("sha256"):
             raise ValueError("旧版 Manual 运行未记录可校验的文件，请在模拟页重新导入")
-        path = Path(source["path"])
+        path = WorkspacePaths.open(database_root(self.repository.database_path)).local(
+            source["path"]
+        )
         if not path.is_file():
             raise ValueError(f"Manual 驱动文件缺失或已移动：{path}")
         items = load_manual_drivers(path).get(model, {})

@@ -1,0 +1,112 @@
+"""Restore from the backup alone and reject damaged or incomplete snapshots."""
+
+import errno
+import json
+from pathlib import Path
+
+import pytest
+
+from thermodensity.core.exceptions import StorageError
+from thermodensity.core.files import file_sha256
+from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.result import result_hash
+from thermodensity.data.database.migrations import MIGRATIONS
+from thermodensity.data.database.schema import connect
+from thermodensity.services.backup_service import create_backup, restore_backup, verify_backup
+from thermodensity.services.history_service import HistoryService
+from thermodensity.services.manual_drivers import load_manual_drivers
+from thermodensity.services.simulation_service import SimulationService
+
+
+def test_restore_reopens_history_with_external_manual_file_missing(tmp_path: Path) -> None:
+    original = tmp_path / "source"
+    manual_file = tmp_path / "manual.json"
+    stamp = "2025-01-01T12:00:00Z"
+    manual_file.write_text(
+        json.dumps(
+            {
+                "nrlmsis21": {
+                    "F10.7": {"values": 150, "unit": "sfu", "time_tags": "2024-12-31T00:00:00Z"},
+                    "F10.7_81d": {
+                        "values": 150,
+                        "unit": "sfu",
+                        "time_tags": "2025-01-01T00:00:00Z",
+                    },
+                    "Ap": {"values": 8, "unit": "index", "time_tags": "2025-01-01T00:00:00Z"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = SimulationService.from_config(data_root=original)
+    request = GridRequest(
+        "nrlmsis21",
+        stamp,
+        400,
+        GlobalGrid(5),
+        driver_mode="manual",
+        model_options={"geomagnetic_activity": "daily"},
+    )
+    (field,) = service.run([request], load_manual_drivers(manual_file))
+    assert field.run_id is not None
+    backup = tmp_path / "backup"
+    create_backup(original, backup)
+    original.rename(tmp_path / "original-offline")
+    manual_file.rename(tmp_path / "manual-offline.json")
+
+    restored = tmp_path / "restored"
+    manifest = verify_backup(backup)
+    assert manifest.external_files[0].path == str(manual_file)
+    restore_backup(backup, restored)
+    reopened = SimulationService.from_config(data_root=restored)
+    history = HistoryService(reopened.history, reopened.cache)
+    result = history.open_result(field.run_id)
+    assert result_hash(result) == result_hash(field)
+    row = history.details(field.run_id)
+    assert Path(row["output_path"]).is_relative_to(restored)
+    assert file_sha256(Path(row["output_path"])) == row["output_sha256"]
+    assert row["request"]["manual_source"]["path"] == str(manual_file)
+    with pytest.raises(ValueError, match="Manual 驱动文件缺失"):
+        history.prepare_rerun([field.run_id])
+
+    with pytest.raises(StorageError, match="already exists"):
+        restore_backup(backup, restored)
+    cache = next((backup / "files" / "cache" / "model_results").glob("*.npz"))
+    before = cache.read_bytes()
+    cache.unlink()
+    with pytest.raises(StorageError, match="inventory"):
+        restore_backup(backup, tmp_path / "missing-file")
+    cache.write_bytes(before[:-1] + bytes([before[-1] ^ 1]))
+    with pytest.raises(StorageError, match="checksum"):
+        restore_backup(backup, tmp_path / "tampered")
+    assert not (tmp_path / "tampered").exists()
+
+
+def test_old_schema_and_out_of_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "older"
+    path = root / "db" / "thermodensity.duckdb"
+    path.parent.mkdir(parents=True)
+    with connect(path, select_schema=False) as conn:
+        conn.execute("CREATE SCHEMA thermodensity; SET schema='thermodensity'")
+        conn.execute("CREATE TABLE schema_migrations(version INTEGER, applied_at_utc TIMESTAMPTZ)")
+        conn.execute(MIGRATIONS[0])
+        conn.execute("INSERT INTO schema_migrations VALUES (1, current_timestamp)")
+
+    destination = tmp_path / "snapshot"
+    create_backup(root, destination)
+    assert verify_backup(destination).database_schema == 1
+    restored = tmp_path / "new"
+    restore_backup(destination, restored)
+    with connect(restored / "db" / path.name) as conn:
+        assert conn.execute("SELECT max(version) FROM schema_migrations").fetchone() == (
+            len(MIGRATIONS),
+        )
+
+    def out_of_space(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "fixture disk full")
+
+    monkeypatch.setattr("thermodensity.services.backup_service.copy2", out_of_space)
+    with pytest.raises(StorageError, match="disk full"):
+        create_backup(root, tmp_path / "failed")
+    assert not (tmp_path / "failed").exists()
+    assert not list(tmp_path.glob(".thermodensity-snapshot-*"))

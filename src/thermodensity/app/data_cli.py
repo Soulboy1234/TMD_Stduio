@@ -1,14 +1,18 @@
 """Inspect and synchronize the Phase 1 data center from the command line."""
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from datetime import timedelta
+from pathlib import Path
 from uuid import UUID
 
 import httpx
 
+from thermodensity import __version__
 from thermodensity.app.bootstrap import initialize_application
+from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.providers.kyoto_hapi import KyotoHapiProvider
@@ -16,16 +20,34 @@ from thermodensity.data.providers.omni import OmniProvider
 from thermodensity.data.repositories.observations import DownloadStatus, ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncPolicy
 from thermodensity.data.types import TimeWindow, parse_utc
+from thermodensity.services.backup_service import (
+    create_backup,
+    external_status,
+    restore_backup,
+    verify_backup,
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="thermodensity-data", description=__doc__)
+    parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("catalog", help="List available range-based products")
     jobs = commands.add_parser("jobs", help="Show persisted download history")
     jobs.add_argument("--status", choices=list(DownloadStatus))
     retry = commands.add_parser("retry", help="Retry a failed, cancelled or interrupted job")
     retry.add_argument("job_id", type=UUID)
+    backup = commands.add_parser("backup", help="Create a verified snapshot of the selected root")
+    backup.add_argument("destination", type=Path)
+    backup.add_argument("--previous-root", type=Path, help="Recorded root of a legacy local copy")
+    verify = commands.add_parser("verify-backup", help="Verify a snapshot without restoring it")
+    verify.add_argument("snapshot", type=Path)
+    verify.add_argument(
+        "--check-external", action="store_true", help="Read referenced external files"
+    )
+    restore = commands.add_parser("restore", help="Restore a verified snapshot to a new data root")
+    restore.add_argument("snapshot", type=Path)
+    restore.add_argument("destination", type=Path)
     sync = commands.add_parser("sync", help="Check or update a bounded UTC window")
     sync.add_argument("source")
     sync.add_argument("product")
@@ -49,6 +71,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
+        if args.command in {"backup", "verify-backup", "restore"}:
+            return _snapshot_command(args)
         settings = initialize_application()
         repository = ObservationRepository(settings.database_path)
         if args.command == "jobs":
@@ -89,7 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 mode=mode,
             )
     except KeyboardInterrupt:
-        print("Download interrupted by user", file=sys.stderr)
+        print("Operation interrupted by user", file=sys.stderr)
         return 130
     except (ThermoDensityError, ValueError, OverflowError) as error:
         print(f"thermodensity-data: {error}", file=sys.stderr)
@@ -107,3 +131,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"{state} {parameter} [{gap.start}, {gap.end})")
     print("Coverage complete" if result.after.complete else "Coverage incomplete")
     return int(not result.after.complete or any(job.error for job in result.jobs))
+
+
+def _snapshot_command(args: argparse.Namespace) -> int:
+    if args.command == "backup":
+        manifest = create_backup(
+            load_settings().data_root, args.destination, previous_root=args.previous_root
+        )
+    elif args.command == "restore":
+        manifest = restore_backup(args.snapshot, args.destination)
+    else:
+        manifest = verify_backup(args.snapshot)
+        if args.check_external:
+            references = [
+                {**item.model_dump(), "status": external_status(item)}
+                for item in manifest.external_files
+            ]
+            print(json.dumps(references, indent=2))
+            return int(any(reference["status"] != "verified" for reference in references))
+    print(manifest.model_dump_json(indent=2))
+    return 0

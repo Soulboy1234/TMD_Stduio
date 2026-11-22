@@ -11,6 +11,8 @@ from typing import Any
 from thermodensity.core.grid import GlobalGrid
 from thermodensity.core.result import encode_json, result_hash
 from thermodensity.core.schemas import DensityField, SimulationRequest
+from thermodensity.core.workspace_lock import database_root
+from thermodensity.core.workspace_paths import WorkspacePaths
 from thermodensity.data.database.schema import connect, transaction
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 
@@ -262,6 +264,11 @@ class ModelRunRepository:
                     [run_id],
                 ).fetchall()
             ]
+        paths = WorkspacePaths.open(database_root(self.database_path))
+        if record["output_path"] is not None:
+            record["output_path"] = str(paths.local(record["output_path"]))
+        for artifact in record["artifacts"]:
+            artifact["path"] = str(paths.local(artifact["path"]))
         for key in ("request", "calculation_metadata"):
             if record[key] is not None:
                 record[key] = json.loads(record[key])
