@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Lock
 from time import sleep
 
 import httpx
@@ -17,6 +16,7 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DataFormatError, DownloadError, DriverError
 from thermodensity.core.operation import checkpoint, report_operation, wait_before_retry
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
+from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.ingestion.archive import store_raw
 from thermodensity.data.providers.base import Payload, download_http
 from thermodensity.data.providers.jb2008_drivers import JB2008DriverProvider
@@ -24,8 +24,6 @@ from thermodensity.data.types import Product, Quality, TimeWindow
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.database import IndexedValues
 from thermodensity.models.drivers.jb2008 import assemble, wanted_samples
-
-_snapshot_lock = Lock()
 
 
 @dataclass(frozen=True)
@@ -52,7 +50,7 @@ class Jb2008AutomaticProvider:
     def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
         wanted = wanted_samples(request)
         try:
-            with _snapshot_lock:
+            with workspace_lock(self.settings.data_root, waiting=checkpoint):
                 checkpoint()
                 cached = self._from_cache(wanted)
                 if cached is None:

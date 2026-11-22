@@ -19,6 +19,7 @@ from thermodensity.core.schemas import (
     SourceRecord,
     utc_array,
 )
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import ModelRunRepository
 from thermodensity.data.types import parse_utc
 from thermodensity.models.base import ResolvedDrivers
@@ -74,45 +75,48 @@ class HistoryService:
         return row
 
     def open_result(self, run_id: str) -> DensityField:
-        run = self.details(run_id)
-        request = request_from_run(run)
-        key = run["cache_key"]
-        if run["status"] not in {"success", "cache_hit"} or not key:
-            raise ValueError(f"运行状态为 {run['status']}，没有完整网格")
-        if not re.fullmatch(r"[0-9a-f]{64}", key):
-            raise ValueError("运行缓存键校验失败")
-        path = self.cache.directory / f"{key}.npz"
-        if not path.is_file():
-            raise ValueError(f"结果缓存缺失或已移动，请恢复到 {path} 或重新运行")
-        sources = tuple(
-            DriverProvenance(
-                item["parameter"],
-                item["unit"],
-                utc_array(item["driver_time_tags"]),
-                tuple(_source_record(source) for source in item["source_records"]),
-                item["method"],
-            )
-            for item in run["inputs"]
-        )
-        drivers = ResolvedDrivers(
-            {
-                item["parameter"]: np.asarray(item["actual_driver_values"], dtype=float)
+        with workspace_lock(database_root(self.repository.database_path)):
+            run = self.details(run_id)
+            request = request_from_run(run)
+            key = run["cache_key"]
+            if run["status"] not in {"success", "cache_hit"} or not key:
+                raise ValueError(f"运行状态为 {run['status']}，没有完整网格")
+            if not re.fullmatch(r"[0-9a-f]{64}", key):
+                raise ValueError("运行缓存键校验失败")
+            path = self.cache.directory / f"{key}.npz"
+            if not path.is_file():
+                raise ValueError(f"结果缓存缺失或已移动，请恢复到 {path} 或重新运行")
+            sources = tuple(
+                DriverProvenance(
+                    item["parameter"],
+                    item["unit"],
+                    utc_array(item["driver_time_tags"]),
+                    tuple(_source_record(source) for source in item["source_records"]),
+                    item["method"],
+                )
                 for item in run["inputs"]
-            },
-            DriverMode(request.driver_mode),
-            run["provider_id"],
-            sources,
-            ProvenanceStatus(run["provenance_status"]),
-        )
-        entry = self.cache.load(key, request, run["model_version"], drivers, run_id)
-        if (
-            entry is None
-            or entry.sha256 != run["output_sha256"]
-            or entry.result_hash != run["result_hash"]
-            or entry.owner_id != str(run["cached_from_run_id"] or run_id)
-        ):
-            raise ValueError(f"结果缓存校验失败，请恢复原文件或重新运行：{path}")
-        return replace(entry.field, run_id=run_id, calculation_metadata=run["calculation_metadata"])
+            )
+            drivers = ResolvedDrivers(
+                {
+                    item["parameter"]: np.asarray(item["actual_driver_values"], dtype=float)
+                    for item in run["inputs"]
+                },
+                DriverMode(request.driver_mode),
+                run["provider_id"],
+                sources,
+                ProvenanceStatus(run["provenance_status"]),
+            )
+            entry = self.cache.load(key, request, run["model_version"], drivers, run_id)
+            if (
+                entry is None
+                or entry.sha256 != run["output_sha256"]
+                or entry.result_hash != run["result_hash"]
+                or entry.owner_id != str(run["cached_from_run_id"] or run_id)
+            ):
+                raise ValueError(f"结果缓存校验失败，请恢复原文件或重新运行：{path}")
+            return replace(
+                entry.field, run_id=run_id, calculation_metadata=run["calculation_metadata"]
+            )
 
     def prepare_rerun(
         self, run_ids: Sequence[str]

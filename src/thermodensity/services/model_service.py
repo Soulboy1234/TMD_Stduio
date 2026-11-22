@@ -18,6 +18,7 @@ from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.logging import configure_logging
 from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import ModelRunRepository
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.models.base import (
@@ -177,63 +178,64 @@ class ModelService:
         request: SimulationRequest,
         manual_drivers: Mapping[str, ManualValue] | None = None,
     ) -> DensityField:
-        adapter = self.registry.get(request.model)
-        metadata = adapter.get_metadata()
-        run_id = str(uuid4())
-        revision = _git_commit()
-        started = datetime.now(UTC)
-        start = perf_counter()
-        drivers: ResolvedDrivers | None = None
-        try:
-            drivers = self.resolve_drivers(request, metadata, manual_drivers)
-            report = self.validate_resolved(adapter, request, drivers)
-            field = adapter.calculate(request, drivers)
-            if field.request is not request or field.model_version != metadata.model_version:
-                raise ModelError("Adapter returned an inconsistent request or model version")
-            result = replace(
-                field,
-                run_id=run_id,
-                driver_metadata=drivers.provenance,
-                provenance_status=drivers.provenance_status,
-                calculation_metadata={
-                    **field.calculation_metadata,
-                    "package_version": metadata.package_version,
-                    "software_version": __version__,
-                    "git_commit": revision,
-                    "warnings": report.warnings,
-                    "validation_status": metadata.validation_status,
-                    "license_status": metadata.license_status,
-                    "provider_id": drivers.provider_id,
-                    "runtime_seconds": perf_counter() - start,
-                },
-            )
-        except (Exception, KeyboardInterrupt) as error:
-            logger.warning(
-                "Model %s failed: %s", metadata.model_id, error, extra={"task_id": run_id}
-            )
+        with workspace_lock(database_root(self.history.database_path)):
+            adapter = self.registry.get(request.model)
+            metadata = adapter.get_metadata()
+            run_id = str(uuid4())
+            revision = _git_commit()
+            started = datetime.now(UTC)
+            start = perf_counter()
+            drivers: ResolvedDrivers | None = None
+            try:
+                drivers = self.resolve_drivers(request, metadata, manual_drivers)
+                report = self.validate_resolved(adapter, request, drivers)
+                field = adapter.calculate(request, drivers)
+                if field.request is not request or field.model_version != metadata.model_version:
+                    raise ModelError("Adapter returned an inconsistent request or model version")
+                result = replace(
+                    field,
+                    run_id=run_id,
+                    driver_metadata=drivers.provenance,
+                    provenance_status=drivers.provenance_status,
+                    calculation_metadata={
+                        **field.calculation_metadata,
+                        "package_version": metadata.package_version,
+                        "software_version": __version__,
+                        "git_commit": revision,
+                        "warnings": report.warnings,
+                        "validation_status": metadata.validation_status,
+                        "license_status": metadata.license_status,
+                        "provider_id": drivers.provider_id,
+                        "runtime_seconds": perf_counter() - start,
+                    },
+                )
+            except (Exception, KeyboardInterrupt) as error:
+                logger.warning(
+                    "Model %s failed: %s", metadata.model_id, error, extra={"task_id": run_id}
+                )
+                self.history.record(
+                    run_id,
+                    request,
+                    metadata,
+                    drivers=drivers,
+                    result=None,
+                    git_commit=revision,
+                    started=started,
+                    runtime_seconds=perf_counter() - start,
+                    error=str(error),
+                )
+                if isinstance(error, Exception):
+                    error.run_id = run_id  # type: ignore[attr-defined]
+                raise
             self.history.record(
                 run_id,
                 request,
                 metadata,
                 drivers=drivers,
-                result=None,
+                result=result,
                 git_commit=revision,
                 started=started,
                 runtime_seconds=perf_counter() - start,
-                error=str(error),
             )
-            if isinstance(error, Exception):
-                error.run_id = run_id  # type: ignore[attr-defined]
-            raise
-        self.history.record(
-            run_id,
-            request,
-            metadata,
-            drivers=drivers,
-            result=result,
-            git_commit=revision,
-            started=started,
-            runtime_seconds=perf_counter() - start,
-        )
-        logger.info("Model %s completed", metadata.model_id, extra={"task_id": run_id})
-        return result
+            logger.info("Model %s completed", metadata.model_id, extra={"task_id": run_id})
+            return result

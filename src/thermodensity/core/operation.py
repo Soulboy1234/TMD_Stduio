@@ -22,8 +22,15 @@ class OperationContext:
 _active: ContextVar[OperationContext | None] = ContextVar("operation_context", default=None)
 
 
+def _ignore_progress(message: object) -> None:
+    pass
+
+
 @contextmanager
-def operation_context(report: Callable[[object], None], cancelled: Event) -> Iterator[None]:
+def operation_context(report: Callable[[object], None] | None, cancelled: Event) -> Iterator[None]:
+    parent = _active.get()
+    if report is None:
+        report = parent.report if parent else _ignore_progress
     token = _active.set(OperationContext(report, cancelled))
     try:
         yield

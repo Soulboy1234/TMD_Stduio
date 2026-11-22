@@ -19,6 +19,7 @@ from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import GridRunRecord
 from thermodensity.models.base import DensityModel, ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.manual import ManualValue
@@ -96,16 +97,23 @@ class SimulationService:
             raise ValueError("Manual driver inputs include a model outside this task")
 
         def execute(task: SimulationTask) -> tuple[DensityField, ...]:
-            completed = 0
-            for job in jobs:
-                field = self._run_model(
-                    job, supplied.get(job.model), task, completed, (parents or {}).get(job.model)
-                )
-                completed += job.grid.size
-                task.add_field(field)
-                task.report("model_completed", completed, job.model, field.run_id)
-            task.report("completed", completed)
-            return task.completed_fields
+            with workspace_lock(
+                database_root(self.history.database_path), waiting=task.check_cancelled
+            ):
+                completed = 0
+                for job in jobs:
+                    field = self._run_model(
+                        job,
+                        supplied.get(job.model),
+                        task,
+                        completed,
+                        (parents or {}).get(job.model),
+                    )
+                    completed += job.grid.size
+                    task.add_field(field)
+                    task.report("model_completed", completed, job.model, field.run_id)
+                task.report("completed", completed)
+                return task.completed_fields
 
         return SimulationTask(sum(job.grid.size for job in jobs), execute, progress, cancellation)
 
@@ -162,45 +170,40 @@ class SimulationService:
             task.check_cancelled()
             key = cache_key(request, drivers, engine)
             report("checking_cache")
-            with self.cache.lock(key, task.check_cancelled):
-                entry = self.cache.load(key, request, metadata.model_version, drivers, run_id)
-                if entry and self.history.cache_origin(entry.owner_id) != (
-                    key,
-                    entry.result_hash,
-                    entry.sha256,
-                ):
-                    logger.warning(
-                        "Ignoring grid cache without matching successful history",
-                        extra={"task_id": run_id},
-                    )
-                    entry = None
-                task.check_cancelled()
-                hit = entry is not None
-                field = (
-                    entry.field
-                    if entry
-                    else self._calculate(request, adapter, drivers, task, report)
+            entry = self.cache.load(key, request, metadata.model_version, drivers, run_id)
+            if entry and self.history.cache_origin(entry.owner_id) != (
+                key,
+                entry.result_hash,
+                entry.sha256,
+            ):
+                logger.warning(
+                    "Ignoring grid cache without matching successful history",
+                    extra={"task_id": run_id},
                 )
-                if entry is None:
-                    report("publishing", request.grid.size)
-                    entry = self.cache.publish(key, run_id, field, task.check_cancelled)
-                result = replace(
-                    field,
-                    run_id=run_id,
-                    calculation_metadata={
-                        **field.calculation_metadata,
-                        **engine,
-                        "provider_id": drivers.provider_id,
-                        "warnings": validation.warnings,
-                        "started_at_utc": started.isoformat(),
-                        "runtime_seconds": perf_counter() - start,
-                    },
-                )
-                self._record_completed(
-                    point, metadata, result, drivers, entry, hit, record, started
-                )
-                if hit:
-                    report("cache_hit", request.grid.size)
+                entry = None
+            task.check_cancelled()
+            hit = entry is not None
+            field = (
+                entry.field if entry else self._calculate(request, adapter, drivers, task, report)
+            )
+            if entry is None:
+                report("publishing", request.grid.size)
+                entry = self.cache.publish(key, run_id, field, task.check_cancelled)
+            result = replace(
+                field,
+                run_id=run_id,
+                calculation_metadata={
+                    **field.calculation_metadata,
+                    **engine,
+                    "provider_id": drivers.provider_id,
+                    "warnings": validation.warnings,
+                    "started_at_utc": started.isoformat(),
+                    "runtime_seconds": perf_counter() - start,
+                },
+            )
+            self._record_completed(point, metadata, result, drivers, entry, hit, record, started)
+            if hit:
+                report("cache_hit", request.grid.size)
         except (Exception, KeyboardInterrupt) as error:
             cancelled = isinstance(error, (SimulationCancelled, KeyboardInterrupt))
             status = "cancelled" if cancelled else "failed"

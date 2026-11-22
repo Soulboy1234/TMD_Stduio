@@ -17,6 +17,7 @@ from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.result import encode_json, result_hash
 from thermodensity.core.schemas import DensityField
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import ModelRunRepository, RunArtifact
 from thermodensity.export.netcdf import FILE_SCHEMA_VERSION, write_comparison_netcdf, write_netcdf
 from thermodensity.export.tables import write_table
@@ -104,131 +105,139 @@ class GridExportService:
         color_limits: ColorLimits | None = None,
         progress: Callable[[str], None] | None = None,
     ) -> Path:
-        if len(fields) not in (1, 2) or len({field.model_id for field in fields}) != len(fields):
-            raise ValueError("Export requires one or two distinct grid models")
-        jobs = [self._checked_run(field) for field in fields]
-        differences = compare_fields(fields[0], fields[1]) if len(fields) == 2 else ()
-        destination = output_root.expanduser().resolve()
-        destination.mkdir(parents=True, exist_ok=True)
-        bundle = destination / f"grid-{uuid4()}"
-        runs = [job[1] for job in jobs]
-        summary: dict[str, Any] = {
-            "schema_version": FILE_SCHEMA_VERSION,
-            "created_at_utc": datetime.now(UTC),
-            "runs": runs,
-            "comparisons": [],
-            "scale": scale,
-            "colormap": MAP_COLORMAP,
-            "projection": projection,
-            "color_limits": color_limits,
-        }
-        artifacts: dict[str, list[RunArtifact]] = {str(field.run_id): [] for field in fields}
-        files: list[dict[str, Any]] = []
-        warnings: set[str] = set()
+        with workspace_lock(database_root(self.history.database_path)):
+            if len(fields) not in (1, 2) or len({field.model_id for field in fields}) != len(
+                fields
+            ):
+                raise ValueError("Export requires one or two distinct grid models")
+            jobs = [self._checked_run(field) for field in fields]
+            differences = compare_fields(fields[0], fields[1]) if len(fields) == 2 else ()
+            destination = output_root.expanduser().resolve()
+            destination.mkdir(parents=True, exist_ok=True)
+            bundle = destination / f"grid-{uuid4()}"
+            runs = [job[1] for job in jobs]
+            summary: dict[str, Any] = {
+                "schema_version": FILE_SCHEMA_VERSION,
+                "created_at_utc": datetime.now(UTC),
+                "runs": runs,
+                "comparisons": [],
+                "scale": scale,
+                "colormap": MAP_COLORMAP,
+                "projection": projection,
+                "color_limits": color_limits,
+            }
+            artifacts: dict[str, list[RunArtifact]] = {str(field.run_id): [] for field in fields}
+            files: list[dict[str, Any]] = []
+            warnings: set[str] = set()
 
-        with TemporaryDirectory(prefix=".staging-", dir=destination) as directory:
-            stage = Path(directory)
-            payload = stage / "bundle"
-            payload.mkdir()
+            with TemporaryDirectory(prefix=".staging-", dir=destination) as directory:
+                stage = Path(directory)
+                payload = stage / "bundle"
+                payload.mkdir()
 
-            def register(path: Path, format_name: str, owners: Sequence[DensityField]) -> None:
-                checksum = file_sha256(path)
-                artifact = RunArtifact(bundle / path.name, format_name, checksum)
-                ids = [str(field.run_id) for field in owners]
-                for run_id in ids:
-                    artifacts[run_id].append(artifact)
-                files.append(
-                    {"path": path.name, "format": format_name, "sha256": checksum, "run_ids": ids}
-                )
-
-            for field, (request, metadata) in zip(fields, jobs, strict=True):
-                name = field.model_id
-                if progress:
-                    progress(f"导出 {name} 的科学数据与地图")
-                nc, csv, parquet, png = (
-                    payload / f"{name}.{ext}" for ext in ("nc", "csv", "parquet", "png")
-                )
-                write_netcdf(nc, request, field, metadata)
-                write_table(csv, parquet, request, field, metadata)
-                warnings.update(
-                    write_png(
-                        png,
-                        request,
-                        [field],
-                        metadata,
-                        scale=scale,
-                        projection=projection,
-                        color_limits=color_limits,
+                def register(path: Path, format_name: str, owners: Sequence[DensityField]) -> None:
+                    checksum = file_sha256(path)
+                    artifact = RunArtifact(bundle / path.name, format_name, checksum)
+                    ids = [str(field.run_id) for field in owners]
+                    for run_id in ids:
+                        artifacts[run_id].append(artifact)
+                    files.append(
+                        {
+                            "path": path.name,
+                            "format": format_name,
+                            "sha256": checksum,
+                            "run_ids": ids,
+                        }
                     )
-                )
-                for path, format_name in (
-                    (nc, "netcdf"),
-                    (csv, "csv"),
-                    (parquet, "parquet"),
-                    (png, "png"),
-                ):
-                    register(path, format_name, [field])
 
-            if differences:
-                if progress:
-                    progress("导出双模型并列图与差异文件")
-                reference = jobs[0][0]
-                path = payload / "comparison.nc"
-                write_comparison_netcdf(path, reference, differences, runs)
-                register(path, "netcdf", fields)
-                comparison_meta = {
-                    "runs": runs,
-                    "model_a": fields[0].model_id,
-                    "model_b": fields[1].model_id,
-                }
-                paired = payload / "paired.png"
-                warnings.update(
-                    write_png(
-                        paired,
-                        reference,
-                        fields,
-                        comparison_meta,
-                        scale=scale,
-                        projection=projection,
-                        color_limits=color_limits,
+                for field, (request, metadata) in zip(fields, jobs, strict=True):
+                    name = field.model_id
+                    if progress:
+                        progress(f"导出 {name} 的科学数据与地图")
+                    nc, csv, parquet, png = (
+                        payload / f"{name}.{ext}" for ext in ("nc", "csv", "parquet", "png")
                     )
-                )
-                register(paired, "png", fields)
-                for item in differences:
-                    properties = {
-                        "name": item.name,
-                        "formula": item.formula,
-                        "unit": item.unit,
-                        "masked_count": item.masked_count,
-                        "mask_reasons": item.invalid,
-                    }
-                    summary["comparisons"].append(properties)
-                    path = payload / f"{item.name}.png"
+                    write_netcdf(nc, request, field, metadata)
+                    write_table(csv, parquet, request, field, metadata)
                     warnings.update(
                         write_png(
-                            path,
-                            reference,
-                            fields,
-                            comparison_meta | properties,
+                            png,
+                            request,
+                            [field],
+                            metadata,
+                            scale=scale,
                             projection=projection,
-                            difference=item,
+                            color_limits=color_limits,
                         )
                     )
-                    register(path, "png", fields)
+                    for path, format_name in (
+                        (nc, "netcdf"),
+                        (csv, "csv"),
+                        (parquet, "parquet"),
+                        (png, "png"),
+                    ):
+                        register(path, format_name, [field])
 
-            summary["map_warnings"] = sorted(warnings)
-            summary["files"] = files
-            path = payload / "summary.json"
-            path.write_text(
-                json.dumps(json.loads(encode_json(summary)), indent=2) + "\n", encoding="utf-8"
-            )
-            register(path, "json", fields)
-            if progress:
-                progress("发布导出目录并登记 SHA-256")
-            payload.rename(bundle)
-            try:
-                self.history.add_artifacts(artifacts)
-            except BaseException:
-                rmtree(bundle)
-                raise
-        return bundle
+                if differences:
+                    if progress:
+                        progress("导出双模型并列图与差异文件")
+                    reference = jobs[0][0]
+                    path = payload / "comparison.nc"
+                    write_comparison_netcdf(path, reference, differences, runs)
+                    register(path, "netcdf", fields)
+                    comparison_meta = {
+                        "runs": runs,
+                        "model_a": fields[0].model_id,
+                        "model_b": fields[1].model_id,
+                    }
+                    paired = payload / "paired.png"
+                    warnings.update(
+                        write_png(
+                            paired,
+                            reference,
+                            fields,
+                            comparison_meta,
+                            scale=scale,
+                            projection=projection,
+                            color_limits=color_limits,
+                        )
+                    )
+                    register(paired, "png", fields)
+                    for item in differences:
+                        properties = {
+                            "name": item.name,
+                            "formula": item.formula,
+                            "unit": item.unit,
+                            "masked_count": item.masked_count,
+                            "mask_reasons": item.invalid,
+                        }
+                        summary["comparisons"].append(properties)
+                        path = payload / f"{item.name}.png"
+                        warnings.update(
+                            write_png(
+                                path,
+                                reference,
+                                fields,
+                                comparison_meta | properties,
+                                projection=projection,
+                                difference=item,
+                            )
+                        )
+                        register(path, "png", fields)
+
+                summary["map_warnings"] = sorted(warnings)
+                summary["files"] = files
+                path = payload / "summary.json"
+                path.write_text(
+                    json.dumps(json.loads(encode_json(summary)), indent=2) + "\n", encoding="utf-8"
+                )
+                register(path, "json", fields)
+                if progress:
+                    progress("发布导出目录并登记 SHA-256")
+                payload.rename(bundle)
+                try:
+                    self.history.add_artifacts(artifacts)
+                except BaseException:
+                    rmtree(bundle)
+                    raise
+            return bundle

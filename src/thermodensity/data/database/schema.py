@@ -3,16 +3,12 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from threading import RLock
 
 import duckdb
 
 from thermodensity.core.exceptions import StorageError
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.database.migrations import MIGRATIONS
-
-# DuckDB handles concurrency across connections in one process. Serialize the
-# write transactions in this process and let DuckDB reject competing processes.
-_write_lock = RLock()
 
 
 @contextmanager
@@ -20,7 +16,10 @@ def connect(
     database_path: Path, *, select_schema: bool = True
 ) -> Iterator[duckdb.DuckDBPyConnection]:
     try:
-        with duckdb.connect(str(database_path), config={"TimeZone": "UTC"}) as connection:
+        with (
+            workspace_lock(database_root(database_path)),
+            duckdb.connect(str(database_path), config={"TimeZone": "UTC"}) as connection,
+        ):
             if select_schema:
                 connection.execute("SET schema = 'thermodensity'")
             yield connection
@@ -32,7 +31,7 @@ def connect(
 def transaction(
     database_path: Path, *, select_schema: bool = True
 ) -> Iterator[duckdb.DuckDBPyConnection]:
-    with _write_lock, connect(database_path, select_schema=select_schema) as connection:
+    with connect(database_path, select_schema=select_schema) as connection:
         connection.begin()
         try:
             yield connection
@@ -48,7 +47,10 @@ def initialize_database(database_path: Path) -> None:
     except OSError as error:
         raise StorageError(f"Cannot create the DuckDB directory: {error}") from error
 
-    with transaction(database_path, select_schema=False) as connection:
+    with (
+        workspace_lock(database_root(database_path)) as first,
+        transaction(database_path, select_schema=False) as connection,
+    ):
         connection.execute("CREATE SCHEMA IF NOT EXISTS thermodensity")
         connection.execute("SET schema = 'thermodensity'")
         connection.execute("""
@@ -71,3 +73,11 @@ def initialize_database(database_path: Path) -> None:
                     "INSERT INTO schema_migrations VALUES (?, current_timestamp)",
                     [version],
                 )
+
+        if first:
+            connection.execute("""
+                UPDATE download_jobs SET status = 'interrupted',
+                    finished_at_utc = current_timestamp,
+                    error_message = 'Process ended before download reached a terminal state'
+                WHERE status = 'running'
+            """)

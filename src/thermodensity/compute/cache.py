@@ -2,12 +2,10 @@
 
 import json
 import logging
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import Path
-from threading import Lock
 from typing import Any
 from uuid import UUID
 from zipfile import BadZipFile
@@ -23,7 +21,6 @@ from thermodensity.models.base import ResolvedDrivers
 
 logger = logging.getLogger(__name__)
 _CACHE_SCHEMA = 1
-_locks = tuple(Lock() for _ in range(64))
 
 
 def cache_key(request: GridRequest, drivers: ResolvedDrivers, engine: dict[str, object]) -> str:
@@ -66,17 +63,6 @@ class CacheEntry:
 class GridCache:
     def __init__(self, directory: Path) -> None:
         self.directory = directory.resolve()
-
-    @contextmanager
-    def lock(self, key: str, check_cancelled: Callable[[], None]) -> Iterator[None]:
-        lock = _locks[int(key[:8], 16) % len(_locks)]
-        while not lock.acquire(timeout=0.1):
-            check_cancelled()
-        try:
-            check_cancelled()
-            yield
-        finally:
-            lock.release()
 
     def load(
         self,

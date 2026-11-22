@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import uuid4
 
 from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.core.operation import operation_context
 from thermodensity.core.schemas import DensityField
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,8 @@ class SimulationTask:
         # Requesting cancellation does not cancel the Future. The worker must persist the outcome.
         self._future.set_running_or_notify_cancel()
         try:
-            result = self._execute(self)
+            with operation_context(None, self._cancelled):
+                result = self._execute(self)
         except BaseException as error:
             current = self.snapshot
             stage: Stage = (

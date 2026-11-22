@@ -15,6 +15,7 @@ import httpx
 
 from thermodensity.core.exceptions import DownloadError, SimulationCancelled, ThermoDensityError
 from thermodensity.core.operation import checkpoint, report_operation, wait_before_retry
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.coverage import CoverageReport, CoverageState, merge_windows
 from thermodensity.data.ingestion.archive import RawFile, store_raw
 from thermodensity.data.providers.base import Payload, Provider, download_http
@@ -151,37 +152,40 @@ class DataSynchronizationService:
         parameters: Sequence[str] | None = None,
         mode: SyncMode = SyncMode.OFFLINE,
     ) -> SyncResult:
-        mode = SyncMode(mode)
-        checkpoint()
-        report_operation(f"检查覆盖 · {product.source}/{product.product_id}")
-        before = self.check_coverage(product, window, parameters)
-        checkpoint()
-        if mode == SyncMode.OFFLINE:
-            return SyncResult(before, before, ())
-        registered = self.product(product.source, product.product_id)
-        if product != registered:
-            raise ValueError(f"Product definition mismatch for {product.product_id}")
-        _, provider = self._products[(product.source, product.product_id)]
-        windows: tuple[TimeWindow, ...]
-        if mode == SyncMode.MANUAL:
-            aligned = window.aligned(product.cadence_seconds)
-            windows = () if aligned is None else (aligned,)
-        else:
-            windows = merge_windows(
-                span.window for span in before.spans if span.state != CoverageState.AVAILABLE
-            )
-        planned = tuple(chunk for span in windows for chunk in _split(span, product.max_request))
-        jobs_list = []
-        for index, chunk in enumerate(planned, start=1):
+        with workspace_lock(database_root(self.repository.database_path), waiting=checkpoint):
+            mode = SyncMode(mode)
             checkpoint()
-            report_operation(f"同步 {index}/{len(planned)} · {chunk.start} → {chunk.end}")
-            jobs_list.append(self._run_job(provider, product, chunk))
-        checkpoint()
-        if jobs_list:
-            report_operation(f"复查已存覆盖 · {product.product_id}")
-        jobs = tuple(jobs_list)
-        after = self.check_coverage(product, window, parameters) if jobs else before
-        return SyncResult(before, after, jobs)
+            report_operation(f"检查覆盖 · {product.source}/{product.product_id}")
+            before = self.check_coverage(product, window, parameters)
+            checkpoint()
+            if mode == SyncMode.OFFLINE:
+                return SyncResult(before, before, ())
+            registered = self.product(product.source, product.product_id)
+            if product != registered:
+                raise ValueError(f"Product definition mismatch for {product.product_id}")
+            _, provider = self._products[(product.source, product.product_id)]
+            windows: tuple[TimeWindow, ...]
+            if mode == SyncMode.MANUAL:
+                aligned = window.aligned(product.cadence_seconds)
+                windows = () if aligned is None else (aligned,)
+            else:
+                windows = merge_windows(
+                    span.window for span in before.spans if span.state != CoverageState.AVAILABLE
+                )
+            planned = tuple(
+                chunk for span in windows for chunk in _split(span, product.max_request)
+            )
+            jobs_list = []
+            for index, chunk in enumerate(planned, start=1):
+                checkpoint()
+                report_operation(f"同步 {index}/{len(planned)} · {chunk.start} → {chunk.end}")
+                jobs_list.append(self._run_job(provider, product, chunk))
+            checkpoint()
+            if jobs_list:
+                report_operation(f"复查已存覆盖 · {product.product_id}")
+            jobs = tuple(jobs_list)
+            after = self.check_coverage(product, window, parameters) if jobs else before
+            return SyncResult(before, after, jobs)
 
     def manual_update(self, source: str, product_id: str, window: TimeWindow) -> SyncResult:
         return self.synchronize(self.product(source, product_id), window, mode=SyncMode.MANUAL)
