@@ -81,7 +81,7 @@ Cocoa 首次任务约 3.16 秒，缓存重跑约 0.59 秒。Plate Carrée 默认
 | 锁文件一致 | 通过。`uv lock --check` |
 | src 布局与分层 | 通过。模块、CLI 与构建清单核对 |
 | Git 仓库 | 通过。基线、开发分支与 worktree 已核对 |
-| 忽略数据库、缓存、原始数据和导出 | 通过。默认数据目录忽略且打包白名单独立验证 |
+| 忽略数据库、缓存、原始数据和导出 | **复核未通过**。默认 `data/` 和数据库文件已忽略。仓库内实际使用的 `appData/` 仍有 12 个缓存、3 个原始数据文件和 28 个导出文件可被 Git 暂存。打包白名单另行通过。 |
 | 阶段提交可追踪 | 通过。见本报告 Git 记录 |
 | README 涵盖安装、启动、目录、测试、故障 | 通过。两种安装路径实测 |
 
@@ -138,6 +138,21 @@ Cocoa 首次任务约 3.16 秒，缓存重跑约 0.59 秒。Plate Carrée 默认
 | 网络异常不崩溃 | 通过。含真实进程离线与 HTTP fixture |
 | 坏数据库/写入失败有明确提示 | 通过。CLI 损坏库、路径阻挡、ENOSPC 和备份原子发布测试 |
 | 取消释放资源 | 通过。子进程释放、Qt worker、循环句柄和线程采样 |
+
+### MVP 清单复核
+
+2026-11-22 在 macOS 27.0 arm64 上，以 `18ebed6` 为代码基线，用 Python 3.11.18 和 uv 0.13.9 复核。44 项通过，2 项未通过。本机证据位于 Git 忽略目录 `data/mvp-audit.5SUW2n/`。[AGENTS.md §10.2](../AGENTS.md#102-mvp-验收清单)
+
+| 清单 | 通过 / 总计 | 本轮证据 |
+| --- | ---: | --- |
+| A · 工程和 Git | 6 / 7 | `uv sync --locked --python 3.11` 在新环境成功。`uv lock --check` 和 `python -m build` 通过。在源码目录外按 README 的哈希锁安装 wheel，三个入口报告 `0.1.0.dev5`。Phase 0–5 的可追踪提交分别包括 `6803eeb`、`8059c7e`、`6735334`、`ca0052f`、`fa79dc9` 和 `18ebed6`。`git check-ignore` 和 `git ls-files --others --exclude-standard -- appData` 确认仓库内 `appData/` 的忽略缺口。 |
+| B · 数据系统 | 11 / 11 | 在独立空库手动执行 9 个真实 HTTPS 小窗口同步，共 153 条变量观测。新进程按原窗口离线检查均覆盖完整。查询复核来源 URL、原始文件、采样周期、质量和 Kyoto 版本。自动补齐、仅下载所需窗口、断网保留、填充值转空和修订另由 [同步测试](../tests/integration/test_synchronization.py) 及 [仓储测试](../tests/integration/test_observation_repository.py) 覆盖。 |
+| C · 模型计算 | 6 / 6 | `pytest -q tests/model_regression` 为 10 通过。用实际适配器验证 NRLMSIS 2.1 的 1001 km 与 JB2008 的 89 km 均被拒绝并报告允许范围。Cocoa 的空库任务报告缺驱动。DTM2013 和两个 DTM2020 变体保持不可用或待许可。[模型验证](MODEL_VALIDATION.md) · [DTM 状态测试](../tests/unit/test_dtm_catalog.py) |
+| D · 全球网格和地图 | 8 / 9 | 用真实 GFZ 和 SET 历史归档在隔离数据根复算 2025-01-01 12:00 UTC、400 km 的两个 91 × 180 场。数值哈希与此前一致，两个块长和非对称格点通过。Cocoa 双图显示共用 log10 色标和海岸线，三类差值图复验通过。模型注册表中的正式可用模型数为 0。[发布权利核查](RELEASE_RIGHTS.md) |
+| E · 结果管理 | 6 / 6 | 每套 14 个制品。NetCDF、CSV、Parquet 数值回读，6 张 PNG 解码并核对约 300 dpi，逐格式核对模型、UTC、高度、网格、驱动来源和软件版本。Cocoa 新进程重开原任务，同输入重跑取得缓存命中。输入变动由 [缓存回归](../tests/integration/test_grid_tasks.py) 核对。 |
+| F · 稳定性和代码质量 | 7 / 7 | `pytest -q --cov=thermodensity --cov-report=term-missing` 为 134 通过、0 失败、0 跳过、语句覆盖率 90%，有 1 条 pyatmos 上游弃用告警。Ruff lint、格式、mypy（99 个源文件）和三个 pre-commit 钩子通过。Cocoa 重现网络失败及重试取消，Qt 响应、坏库提示、写入失败和取消释放由 [GUI 测试](../tests/gui/test_data_workflow.py)、[CLI 测试](../tests/integration/test_cli.py) 和 [进程测试](../tests/integration/test_workspace_processes.py) 核验。 |
+
+手动数据源检查使用 `thermodensity-data sync SOURCE PRODUCT START END --mode online`，随后以 `--mode offline` 重开检查。OMNI 小时、1 分钟、5 分钟产品分别以 3600、60、300 秒入库，每个产品 45 条变量观测。GFZ `ap`、`Ap`、`Kp` 和 Kyoto `hour_dst`、`hour_ae`、`min_asysym` 各 3 条。样本取自 2024-05-10 至 13 日的部分区间，以及 Kyoto 小时 AE 的 1986-01-01 00:00–03:00 UTC。科学和原生桌面复验使用 `scripts/verify_phase3.py` 与 `scripts/verify_phase4.py compute|reopen|empty`，均使用独立数据根。
 
 ## AGENTS.md §11.6 逐项结果
 

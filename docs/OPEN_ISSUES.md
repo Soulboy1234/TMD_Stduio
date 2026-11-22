@@ -16,6 +16,7 @@
 | 桌面 | 同步取消保留已提交分块。第三方正在执行的网络请求或模型块完成后才确认取消 | 复验各上游在目标平台的超时，进一步缩短取消等待 |
 | 桌面 | 历史网格依赖校验后的 NPZ。备份已包含它。Phase 2 点运行支持详情。Manual 原文件若位于根外，恢复后重跑需按清单补齐 | 外部文件由工作区所有者保管并核验。历史详情和已归档网格可独立离线查看 |
 | 地图 | 海岸线使用本机 Natural Earth 1:110m 数据，干净环境需准备底图。缺失时显示经纬网 | 发布前验证各目标平台的底图安装路径和离线部署 |
-| 发布前 | 项目许可证、两种正式可用模型及各方再分发许可待确认。Windows/Linux 与其他 macOS 版本尚未实测 | 由项目所有者确认授权和目标平台。两模型满足代码、独立验证及许可门槛后才能登记正式可用。见 [发布权利核查](RELEASE_RIGHTS.md) |
+| MVP §10.2 A.5 | 默认 `data/` 已忽略。仓库内实际使用的 `appData/` 的原始数据、缓存和导出可被 Git 暂存 | 补充 `appData/` 的忽略规则并用 `git check-ignore` 和 `git ls-files --others --exclude-standard -- appData` 复验。参见 [MVP 清单复核](PHASE5_ACCEPTANCE.md#mvp-清单复核) |
+| MVP §10.2 D.7 与发布 | NRLMSIS 2.1 和 JB2008 已通过数值回归和同网格比较，均为 `experimental`。项目许可证及模型使用、再分发许可待确认。Windows/Linux 与其他 macOS 版本尚未实测 | 由项目所有者确认授权和目标平台。两模型满足代码、独立验证及许可门槛后登记正式可用。见 [发布权利核查](RELEASE_RIGHTS.md) |
 
 参考 [数据字典](DATA_DICTIONARY.md)、[模型验证](MODEL_VALIDATION.md)、[DTM 评估](DTM_EVALUATION.md) 和 AGENTS.md 第 14 节。

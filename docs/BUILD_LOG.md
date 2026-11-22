@@ -164,3 +164,9 @@
 - 新增备份、核验和恢复 CLI。真实 Phase 4 副本包含 25 个备份文件。隔离原数据根和网络后读回 102 条观测及修订、两个原运行、实际驱动和 14 份导出。另覆盖 WAL、中断、ENOSPC、损坏、旧 schema 和外部 Manual 文件缺失。
 - 独立固定点 10 项通过。两场 2° 密度数值 SHA-256 与 Phase 3/4 完全一致。Cocoa 复验 compute、reopen、empty、比较、非对称格点、导出及取消。24 轮重复流程处理 120 个终态运行和 336 份导出，观测线程、句柄、RSS 与日志轮转。单独完成 CelesTrak 本地 CSV 和联网冷缓存路径验证。
 - 全量 134 通过、0 失败、0 跳过，语句覆盖率 90%。锁、Ruff、严格 mypy、3 个 pre-commit 钩子通过。使用 `139aafb` 构建 `0.1.0.dev5`，源码树外分别验证直接 wheel 与 sdist。正式发布仍受两种模型的 experimental 状态、许可和目标平台验证约束。[Phase 5 验收](PHASE5_ACCEPTANCE.md)
+
+## 2026-11-22 · MVP 验收清单复核
+
+- 从 `18ebed6` 在 `codex/mvp-acceptance-audit` 复核 AGENTS.md §10.2 的全部 46 项。勾选 44 项，保留 2 项未通过。仓库内 `appData/` 的部分科学数据未被 Git 忽略。两种实验模型已实测同网格比较，正式可用状态与许可仍待落实。
+- 全新 Python 3.11.18 锁定安装、锁文件核对、sdist 和 wheel 构建、独立 wheel 的三个入口通过。真实 HTTPS 小窗口核验 9 个产品，153 条变量观测可在离线重开后查询。两个真实 2° 全球场的数值哈希与此前一致，Cocoa 地图、历史重开、导出和离线失败后取消通过。
+- `pytest -q --cov=thermodensity --cov-report=term-missing` 为 134 通过、0 失败、0 跳过，语句覆盖率 90%。独立模型回归 10 项通过。Ruff lint 和格式、严格 mypy、三个 pre-commit 钩子通过。[MVP 清单复核](PHASE5_ACCEPTANCE.md#mvp-清单复核)
