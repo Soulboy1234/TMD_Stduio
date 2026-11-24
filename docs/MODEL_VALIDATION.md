@@ -84,9 +84,9 @@ NRLMSIS Automatic 分开进行了两次上游路径验证。既有 CelesTrak CSV
 
 Automatic 调用 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=False)`。库从 CelesTrak 下载 SW-All.csv 至包目录，历史请求使用文件及进程内缓存，超出缓存结尾时尝试刷新。pymsis 的公开 `use_space_weather_file()` 可切换本地 CSV。使用本项目时，在启动 Python 前设置 `PYMSIS_SPACE_WEATHER_FILE`，以便 Provider 核对同一文件。应用按公开格式交叉核对精确 UTC 记录，识别缺失、异常通量替换和已标明的预测。发布方的中心平均成分质量、历史 Kp 或 Ap 处理级别存在未知。自订文件来源标记为用户 CSV。
 
-Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ Fobs 日样本，从同一窗口取前一日 F10.7。另独立读取 GFZ 日 Ap，风暴模式同时要求连续 20 个 3 h ap 源样本。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错，在线模式依 Phase 1 策略补齐缺口和检查更新。
+Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ Fobs 日样本，从同一窗口取前一日 F10.7。日 F10.7 的来源只记录该日样本，81 日均值记录全部 81 个实际样本及各自修订。另独立读取 GFZ 日 Ap，风暴模式同时要求连续 20 个 3 h ap 源样本。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错；在线模式补齐和刷新后仍缺失或过期时，默认停止计算并报告错误及 UTC 窗口。
 
-Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1。只提供前三项时运行官方 daily-Ap 开关 +1。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，亚秒输入会被显式拒绝。
+Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，任何非零亚微秒或微秒输入会被显式拒绝；额外的零精度位可归一化为整秒。
 
 输出总密度 kg/m³、温度 K，以及 N₂、O₂、O、He、H、Ar、N、异常 O、NO 的数密度 m⁻³。
 
@@ -101,9 +101,9 @@ Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geom
 
 太阳指数标签为各时滞对应的样本日 00 UTC，81 日中心均值使用 SET 已发布的对应时滞日数值。OMNI 无法提供完整的 F/S/M/Y 组合，也禁止用 F10.7 人工构造缺失的 S/M/Y 指数。SET 的 DTCFILE 是官方风暴修正产品，上游使用 Dst 和 3 小时 ap。若需从头计算修正量，必须使用经验证的官方算法或可信实现，禁止以 SYM-H 替代 Dst。运行记录保存实际使用的 dTc 和 SET 文件证据及可核实的质量，上游 Dst 和 ap 作为历史观测或上游依赖记录。
 
-非整点 dTc 按模型定义使用前后真实相邻 UTC 整点（可跨日），核验双方覆盖及有效范围 0–2000 K，再线性取样、就近舍入到整数 K，记录 `model_linear` 和源小时标签。缺少任一所需小时则报错。此取样不填补历史数据缺口。
+非整点 dTc 按模型定义使用前后真实相邻 UTC 整点（可跨日），核验双方覆盖及有效范围 0–2000 K，再线性取样、就近舍入到整数 K，记录 `model_linear` 和源小时标签。缺少任一所需小时则报错。此取样不填补历史数据缺口。Manual dTc 也必须是 0–2000 K 范围内的整数 K；浮点表示的整数可接受，非整数值拒绝。
 
-Automatic 复用 Phase 1 SET 解析、HTTP 和内容寻址归档。两份文件校验与所需覆盖均通过才替换缓存清单。近期超期和本地覆盖缺失会触发更新，旧的原始快照保留。Database 只读取显式归档的 SET SOLFSMY.TXT / DTCFILE.TXT。v1.0.0 缺少 SET 数据时报告产品及 UTC 时间，由用户在同步页准备对应窗口，尚未在模拟中自动同步 SET。 [入库方法](#将-set-数据显式写入-database)Manual 接受已经应用对应时滞和小时取样规则的 9 个值，dTc 标签为请求时刻。
+Automatic 复用 Phase 1 SET 解析、HTTP 和内容寻址归档。两份文件校验与所需覆盖均通过才替换缓存清单。近期超期和本地覆盖缺失会触发更新，旧的原始快照保留。Database 只读取显式归档的 SET SOLFSMY.TXT / DTCFILE.TXT。v1.0.0 缺少 SET 数据时报告产品及 UTC 时间，由用户在同步页准备对应窗口，尚未在模拟中自动同步 SET。 [入库方法](#将-set-数据显式写入-database) Manual 接受已经应用对应时滞和小时取样规则的 9 个值，dTc 标签为请求时刻。
 
 适用高度 90–2500 km，太阳坐标支持 1950–2050。输出为 kg/m³、局地温度 K 和 pyatmos 核心实际返回的温度参数 `TEMP[0]`（exospheric temperature，包含 dTc，先于局地修正）。 [SET 模型与文件格式](https://spacewx.com/jb2008/) · [离线模式验证](../tests/integration/test_jb2008_modes.py) · [JB2008 回归](../tests/model_regression/test_jb2008.py)
 

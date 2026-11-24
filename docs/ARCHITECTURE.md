@@ -52,7 +52,7 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 | --- | --- |
 | Automatic | 默认，通常只需时空输入。优先采用模型包的原生下载、缓存及读取，能力不足时使用可信官方 Provider |
 | Database | 查询项目 DuckDB，按设置使用历史同步补齐后重新验证，也可只查本地。JB2008 采用 [专用 SET 数据准备流程](MODEL_VALIDATION.md#将-set-数据显式写入-database) |
-| Manual | 验证用户明确提供的全部参数或文件，包括值、单位、时间标签和维度 |
+| Manual | 验证用户明确提供的全部参数或文件，包括值、单位、时间标签和维度。任务创建时复制并冻结数组快照；多分量参数必须显式给出完整宽度 |
 
 模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型专属驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
 
@@ -62,9 +62,9 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 `GridRequest` 封装标量 UTC、几何高度和规则网格。 `SimulationService` 复用 ModelService 的注册表、请求检查、Resolver 和 Adapter 校验。已验证的标量与向量驱动沿经纬网块广播。 `run_grid` 按 C 顺序采样，调用现有 Adapter 并装配各二维科学变量。原有点和任意广播入口继续可用。
 
-`SimulationService.create_task(requests, manual_drivers, progress=callback)` 返回一次性 `SimulationTask`。CLI 可直接执行 `task.run()`，Qt 可在 QThread 中调用同一接口。 `Progress` 包含阶段、任务累计完成量、总量、当前模型和 run_id，回调在工作线程中触发，可转发为 Qt 信号。 `task.snapshot` 可线程安全读取， `result(timeout)` 和 `exception(timeout)` 供任务完成后查询。 `cancel()` 在驱动调用返回、计算块边界、等待缓存锁或提交前生效。当前块和第三方网络调用按本身机制完成。一次多模型任务的运行以 task_id 关联，各模型单独提交。
+`SimulationService.create_task(requests, manual_drivers, progress=callback)` 返回一次性 `SimulationTask`。CLI 可直接执行 `task.run()`，Qt 可在 QThread 中调用同一接口。Manual 数组在任务创建边界深复制并设为只读，缓存键、分块计算和追溯均使用同一快照，调用者随后修改原数组不会改变任务。 `Progress` 包含阶段、任务累计完成量、总量、当前模型和 run_id，回调在工作线程中触发，可转发为 Qt 信号。 `task.snapshot` 可线程安全读取， `result(timeout)` 和 `exception(timeout)` 供任务完成后查询。 `cancel()` 在驱动调用返回、计算块边界、等待缓存锁或提交前生效。当前块和第三方网络调用按本身机制完成。一次多模型任务的运行以 task_id 关联，各模型单独提交。
 
-相同输入优先使用缓存。缓存键至少包含模型 ID 和版本、UTC、高度、网格范围及分辨率、实际驱动哈希、计算代码版本。`compute/cache.py` 使用包版本、Git、计算源码 SHA-256、模型选项、来源和质量等实际输入构造缓存键。输入或版本变化必须使不兼容的已有缓存失效。命中须重新核对数值哈希、文件哈希和原始成功记录。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。中断可能留下待核验制品，必须以登记和哈希判定是否完整。
+相同输入优先使用缓存。缓存键至少包含模型 ID 和版本、UTC、高度、网格范围及分辨率、实际驱动哈希、计算代码版本。`compute/cache.py` 使用包版本、Git、计算源码 SHA-256、模型选项、来源和质量等实际输入构造缓存键。输入或版本变化必须使不兼容的已有缓存失效。命中须重新核对数值哈希、文件哈希和原始成功记录。缓存制品采用 `缓存键-运行 ID.npz` 的不可变路径；同键重算不会覆盖仍被旧运行引用的字节。旧版 `缓存键.npz` 可读，但其缺失只会在 schema v5 标记为不可用，禁止把新结果冒充旧结果。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。中断可能留下待核验制品，必须以登记和哈希判定是否完整。
 
 `compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](DATA_DICTIONARY.md#模型运行追溯)
 
@@ -88,4 +88,4 @@ DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交
 
 ## 日志与错误
 
-`core/logging.py` 配置 UTC 滚动日志，至少有 `app.log`、`download.log`、`model.log`、`error.log`。记录时间、级别、模块、任务 ID 和可用的错误上下文，禁止记录密码、密钥和其他敏感信息。模型计算须记录耗时和内存异常。客户端需提供清楚的错误提示，同时留存诊断堆栈供排查。尚未验证的长期资源上限见 [未决事项](OPEN_ISSUES.md)。
+`core/logging.py` 配置 UTC 滚动日志，至少有 `app.log`、`download.log`、`model.log`、`error.log`。每个工作区以规范化数据根注册独立处理器和引用计数，任务通过上下文绑定工作区；并行工作区的记录不得串写。关闭或初始化失败只释放本工作区，不能移除其他活动工作区的处理器。记录时间、级别、模块、任务 ID 和可用的错误上下文，禁止记录密码、密钥和其他敏感信息。模型计算须记录耗时和内存异常。客户端需提供清楚的错误提示，同时留存诊断堆栈供排查。尚未验证的长期资源上限见 [未决事项](OPEN_ISSUES.md)。

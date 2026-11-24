@@ -170,6 +170,30 @@ uv run --locked python scripts/acceptance/verify_phase3.py --d7 --data-root "$IS
 
 本次在隔离根断网调用真实注册表，命令退出码为 2，分别报告两项状态和权利缺口。合成测试走通同一 2° 网格、三种差异和导出回读路径。真实双模型运算、原生双图及其共用色标的证据见下方 v1.0.0 和 Phase 3/4 历史记录。本次另用 NRL 2022 原版 Fortran 复现独立参考，详见 [模型验证](MODEL_VALIDATION.md#nrlmsis-21)。本次未产生真实双模型运行 ID。
 
+### 2026-11-24 · 审计缺陷修复离线复验
+
+以审计基线 `e3cd45e` 的 BUG-001 至 BUG-014 为范围，在分支
+`codex/fix-audited-bugs` 分四批完成。审计探针保留原文；14 个旧行为探针在修复
+后均按预期失败，正式回归测试改为断言正确行为。两个真实模型后端仍为
+`experimental`，普通离线套件以 `native_model` 标记排除 22 项原生后端测试，
+子进程并发与恢复测试改用带零调用哨兵的确定性合成 Adapter。
+
+| 核验 | 结果 |
+| --- | --- |
+| macOS `sandbox-exec` 断网执行 `pytest -q -m 'not native_model'` | 146 通过、0 失败、22 取消选择 |
+| 同一范围执行 `--cov=thermodensity --cov-report=term` | 146 通过、语句覆盖率 87%（5,492 条中 703 条未覆盖） |
+| `pytest --collect-only -m native_model` | 22 个原生后端用例，未在本轮执行 |
+| `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .` | 通过，153 个文件格式正确 |
+| `.venv/bin/mypy src/thermodensity scripts` | 通过，100 个源文件 |
+| `.venv/bin/python -m build --no-isolation` | 成功生成 1.1.0 sdist 与 wheel |
+| `scripts/acceptance/verify_phase3.py --d7` | 按门槛预期退出 2；两个后端仍为 `experimental` 且使用依据未补齐 |
+
+当前 shell 无 `uv`，因此 `uv lock --check --offline` 未执行；pre-commit 的三个钩子
+均因找不到 `uv` 而在启动检查器前失败。钩子对应的 Ruff、格式和 mypy 已直接使用
+现有 `.venv` 独立执行并通过。未安装或升级依赖。全部测试数据根、覆盖率文件、
+构建输出和迁移故障注入均位于临时目录，没有读写用户的 `data/`、`appData/`、
+`appVersion/`、数据库、缓存或历史导出。 [当期构建日志](BUILD_LOG.md#2026-11-24--审计缺陷修复)
+
 ### v1.1.0 本地开发基线
 
 2026-11-22 复核文档重构提交 `b71c407`。46 项验收条文、勾选状态及 12 项发布检查逐条与重构前的版本一致。当前累计 45/46，D.7 仍未通过。该基线的总览缺少近期任务警告；后续修复见 [已关闭事项](OPEN_ISSUES.md#已关闭)。

@@ -58,7 +58,7 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 3. 受控下载并校验 HTTP 状态、大小、格式及时间范围。现有 Provider 在请求窗口可一并获取同产品的其他字段。原始响应以临时文件和原子改名存档，未通过校验的响应可关联任务错误。解析统一 UTC，按源规则将填充值转为 NULL/NaN 并记录质量。
 4. 校验后事务入库，关联原始响应、观测修订与任务，更新覆盖和下载日志。完成后重新验证实际驱动覆盖与质量，缺失时报告参数和 UTC 区间并阻止模型计算。
 
-历史 definitive 数据默认不频繁重取。对近期非最终观测可按配置判断有效期，自动补齐只取缺失或需要刷新的区间。手动更新可请求指定的整段。每次下载保留原文件或可追溯快照。同一产品的相同响应共享归档内容，分别登记下载任务。新修订可以成为当前值，旧值及版本、处理级别、时间和来源继续保存。网络失败时保留已有数据并报告原因，任务可在 GUI 选择重试。项目 HTTP 请求受超时、响应体大小、最小请求间隔、最大尝试次数和指数退避限制。 [配置字段](../src/thermodensity/core/config.py) · [操作指南](USER_GUIDE.md#本地数据中心)
+历史 definitive 数据默认不频繁重取。对近期非最终观测可按配置判断有效期，自动补齐只取缺失或需要刷新的区间。手动更新可请求指定的整段。每次下载保留原文件或可追溯快照。同一产品的相同响应共享归档内容，分别登记下载任务。新修订可以成为当前值，旧值及版本、处理级别、时间和来源继续保存。网络失败时保留已有数据并报告原因，任务可在 GUI 选择重试。若在线刷新后所需样本仍过期，来源对象须携带刷新错误、受影响 UTC 窗口和最近成功时间；默认质量策略拒绝本次模型调用，只有显式 `allow_stale` 才允许继续并保留警告。项目 HTTP 请求受超时、响应体大小、最小请求间隔、最大尝试次数和指数退避限制。 [配置字段](../src/thermodensity/core/config.py) · [操作指南](USER_GUIDE.md#本地数据中心)
 
 ## 数据根与归档
 
@@ -98,7 +98,7 @@ DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和
 
 `model_runs` 记录完整广播请求、模型及包版本、源码 checkout 或构建时固化的 Git commit、驱动模式、Provider、质量策略、执行耗时、状态和输入/结果 SHA-256。旧有标量时间/高度列使用第一个样本，完整坐标由请求 JSON 保存。Phase 2 结果为内存对象，结果哈希对广播形状与 SI 数组内容计算。项目从 Git 构建时将提交哈希写入 sdist 与 wheel。脱离 Git 且缺少构建修订文件的副本，提交哈希为空。
 
-`model_run_inputs` 保存每个实际参数的值、单位、标签、计算方法及来源对象。运行行承担 `driver_mode`、`provider_id`、`provenance_status`。输入行的 `actual_driver_values`、`driver_time_tags`、`quality_flag`、`source_records` 保存实际值、时标、质量和来源。来源证据涵盖 `driver_source`、`source_url`、`source_file`、`source_version`、`source_hash`（SHA-256）、质量标识、`interpolation_status` 及 `prediction_status` 的逻辑含义，具体字段见 [来源对象](../src/thermodensity/core/schemas.py)。DuckDB 模式保留对应的观测修订 ID。数据根据模式独立解析。
+`model_run_inputs` 保存每个实际参数的值、单位、标签、计算方法及来源对象。运行行承担 `driver_mode`、`provider_id`、`provenance_status`。输入行的 `actual_driver_values`、`driver_time_tags`、`quality_flag`、`source_records` 保存实际值、时标、质量和来源；Database 来源按实际参数过滤，日 F10.7、81 日均值等各自只携带参与该值的修订 ID。来源证据涵盖 `driver_source`、`source_url`、`source_file`、`source_version`、`source_hash`（SHA-256）、质量标识、`interpolation_status`、`prediction_status`、刷新错误、过期窗口及最近成功时间，具体字段见 [来源对象](../src/thermodensity/core/schemas.py)。DuckDB 模式保留对应的观测修订 ID。数据根据模式独立解析。
 
 Automatic 来源能力不足和手工未提供证据时标记 `partial`。Database 的 `complete` 表示实际输入和本地修订可追溯，仍可能包含上游未发布的质量或版本。失败且尚未解析驱动时标记 `unknown`。时间标签均为 UTC。
 
@@ -122,7 +122,7 @@ DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分�
 
 ### Phase 5 迁移与恢复
 
-DuckDB schema v4 扩展项目下载状态。用户取消保存 `cancelled`，进程退出后受控重开时将剩余进行中的任务标为 `interrupted`。迁移保留原下载任务、状态、时间、响应关联、观测的原始标签与修订 ID。
+DuckDB schema v4 扩展项目下载状态。用户取消保存 `cancelled`，进程退出后受控重开时将剩余进行中的任务标为 `interrupted`。迁移保留原下载任务、状态、时间、响应关联、观测的原始标签与修订 ID。schema v5 为历史结果增加输出可用状态和缺失原因；迁移保留旧运行的 owner、路径和 SHA-256。旧字节已经丢失时标为不可恢复，不改写为新制品。
 
 备份清单记录 DuckDB schema、软件版本、归档相对路径、大小、SHA-256、原数据根以及根外文件引用。恢复时运行 ID、原始驱动来源和原哈希随数据库保留。历史显示在当前数据根解析后的 NPZ 与导出路径。文件核验针对原始字节。对旧 macOS 卷合并存储但记录为不同大小写的 `Ap` 与 `ap` 路径，清单保存对应关系，必要时在恢复卷补建路径。模型来源仍显示原产品 ID 与时标。
 

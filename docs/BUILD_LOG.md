@@ -324,3 +324,31 @@ uv run --locked --no-sync pytest -q --basetemp "$TEST_ROOT" tests/unit tests/gui
 ```
 
 真实 Phase 3/4 双模型、原生窗口与独立 Adapter 回归为历史证据。本次未启动真实双模型计算，也没有运行 ID 或新的结果哈希。下一步向上游或权利人补齐当前后端的使用依据，再在独立历史数据副本上完成实测。 [历史基线](ACCEPTANCE.md#v100-本地开发基线) · [未决事项](OPEN_ISSUES.md)
+
+## 2026-11-24 · 审计缺陷修复
+
+从审计基线 `e3cd45e` 建立 `codex/fix-audited-bugs`，先以 `3e94ab1` 原样保全
+`docs/audit/` 四份未提交交付物。按计划分批提交：A `49dfe77` 隔离原生模型并
+修复微小密度容差；B `c826860` 修复 Manual 快照、ap 历史、过期刷新和不可变
+缓存制品；C `2beecf8` 修复逐参数来源、预测质量、UTC 精度和 Manual dTc；
+D `e1ab018` 修复底图降级、多工作区日志、SET CLI 重试和历史选择。每项先加入
+正式回归断言，再做最小生产修复。原 `probe_audit.py` 未修改，BUG-001 至 014 的
+旧行为探针均已确认不再成立。
+
+关键故障注入只使用合成 DuckDB 和临时数据根。缓存迁移同时覆盖旧 NPZ 尚在和
+已经丢失：前者保留旧运行、owner、路径和 SHA，新结果使用独立路径；后者如实
+标记不可恢复，新结果仍可备份、异路径恢复及重开。在线刷新失败的来源证据包含
+错误、UTC 窗口和最近成功时刻，默认策略在模型调用前拒绝过期值。
+
+最终在 macOS arm64、Python 3.11.18 的临时目录运行；`sandbox-exec` 禁止网络，
+Qt 使用 offscreen。普通离线全量和覆盖率各为 146 通过、0 失败、22 取消选择，
+覆盖率 87%（5,492 条中 703 条未覆盖）。22 项 `native_model` 用例因真实后端依据
+仍待核实而未运行。Ruff lint、153 文件格式检查、mypy 100 个源文件均通过；
+`python -m build --no-isolation` 成功生成 1.1.0 sdist 和 wheel。D.7 入口按门槛
+预期退出 2，继续保留两个后端的 `experimental` 状态。
+
+本机没有 `uv`，`uv lock --check --offline` 未执行。pre-commit 启动后，Ruff、
+格式和 mypy 三个钩子均在调用实际检查器前报告 `Executable uv not found`；同等
+检查已直接从现有 `.venv` 执行并通过，未安装或升级依赖。运行旧 BUG-013 审计
+探针时，其未 mock 的 SET 路径曾发起一次真实请求；该探针只使用 pytest 临时根，
+没有写入用户数据。随后的正式回归和最终全量均在断网沙箱完成。 [验收记录](ACCEPTANCE.md#2026-11-24--审计缺陷修复离线复验)
