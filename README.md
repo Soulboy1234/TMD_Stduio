@@ -32,7 +32,7 @@ uv run --locked thermodensity-data verify-backup /path/to/new-backup
 uv run --locked thermodensity-data restore /path/to/new-backup /path/to/new-data-root
 ```
 
-整理前的完整工作区快照保存在本机 `appVersion/v0/`，校验与解包方法见同目录的 `RESTORE.md`。本地开发基线 v1.1.0 的源码快照保存在 `appVersion/v1.1.0/`，包括该提交的跟踪文件及校验说明。日常备份和历史路径恢复参见 [用户指南](docs/USER_GUIDE.md#备份和恢复)。
+整理前的完整工作区快照与本地开发基线 v1.1.0 的源码快照曾保存在本机 `appVersion/v0/` 和 `appVersion/v1.1.0/`，含各自跟踪文件、校验说明与解包方法。该目录受 `.gitignore` 覆盖，未随当前工作区迁移保留，当前基线不依赖它；需要历史快照时由项目负责人另行提供。日常备份和历史路径恢复参见 [用户指南](docs/USER_GUIDE.md#备份和恢复)。
 
 ## 测试与构建
 

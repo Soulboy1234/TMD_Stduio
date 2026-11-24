@@ -6,6 +6,7 @@
 - `scripts/check_environment.py` 增加 `PYTHONPATH` 与 `Path.mkdir` 来源报告，用于识别使 pytest 临时目录出现大批 `EEXIST` 的外部注入；README 补充判别方式。产品行为未变。
 - 修正数据字典来源对象的哈希字段名，由 `source_hash` 改为代码实际字段 `file_hash`。
 - 清理根目录 7 个 `.handover-*` 隔离目录（426 MiB 自动化临时产物），核查并删除迁移遗留的 `前项目隐藏文件/`；两个真实数据根未改动。
+- 旧版本快照 `appVersion/v0`、`appVersion/v1.1.0` 经负责人确认未随迁移保留、无需恢复；README 与验收记录改为如实说明，不再假定其存在。D.7 与 S6.1 的模型使用依据核查暂缓，两个后端保持 `experimental`。
 - 恢复迁移副本缺失的 Git 基线、忽略规则、pre-commit 和构建修订链；全量 178 项测试及质量检查通过，发行包重新包含正确的提交修订。模型实验状态与 D.7 结论不变。
 - 新增项目接管报告与下一阶段开发计划，登记当前副本的证据口径、风险清单和 Phase 6 工作分解。 [接管报告](docs/PROJECT_HANDOVER.md) · [开发计划](docs/NEXT_PHASE_PLAN.md)
 - 桌面模拟页新增固定经纬度和几何高度的 UTC 密度时间序列，支持一至两个模型、显式小时步长以及对数/线性纵轴。

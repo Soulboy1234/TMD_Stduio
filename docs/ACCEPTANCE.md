@@ -277,7 +277,7 @@ uv run --locked python scripts/acceptance/verify_phase5_restore.py --data-root "
 
 旧 `AGENTS.md` v1.1 全文及 §0–15 的原文可用 `git show a3f8dc28f45e53da9a9e68fa24c74249b2df7f10:AGENTS.md` 查阅。Phase 0–5 的既往执行顺序、交付物和阶段条件保留在原规范、实施提交与 [构建日志](BUILD_LOG.md) 中。
 
-本机 v0 压缩包位于仓库根的 `appVersion/v0/ThermoDensityStudio-v0.tar.gz`，同目录的 `SHA256SUMS` 用于验证整包，`MANIFEST.json` 以去掉前缀 `./` 的相对路径记录成员 SHA-256。以下命令从仓库根运行，将一份历史地图截图提取到仓库外并核验。
+本机 v0 压缩包位于仓库根的 `appVersion/v0/ThermoDensityStudio-v0.tar.gz`，同目录的 `SHA256SUMS` 用于验证整包，`MANIFEST.json` 以去掉前缀 `./` 的相对路径记录成员 SHA-256。该目录未随当前工作区迁移保留，经项目负责人确认也不需要恢复；下列读取与复跑命令仅当负责人重新提供该快照时适用，当前基线不以它为前提。以下命令从仓库根运行，将一份历史地图截图提取到仓库外并核验。
 
 ```bash
 evidence_dir="$(mktemp -d "${TMPDIR:-/tmp}/thermodensity-evidence.XXXXXXXX")"

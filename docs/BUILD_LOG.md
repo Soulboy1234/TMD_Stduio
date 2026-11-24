@@ -442,6 +442,7 @@ D.7 与两个模型的 `experimental` 状态未因本次工程复验而改变。
 - `thermodensity`、`thermodensity-data`、`thermodensity-grid` 均报告 1.1.0；
   `QT_QPA_PLATFORM=offscreen` 下 `MainWindow` 可在临时数据根构建成功。
 
-未关闭事项：`appVersion/v0`、`appVersion/v1.1.0` 两个 README 声明的本机快照目录
-在当前工作区不存在（见 [未决问题](OPEN_ISSUES.md)）。D.7 与两个模型的
-`experimental` 状态未因本次工程复验而改变。
+经项目负责人确认：`appVersion/v0`、`appVersion/v1.1.0` 两份旧版本快照未随本次
+迁移保留，也不需要恢复，README 已改为如实说明该目录不受当前基线依赖。D.7 与
+S6.1 的模型使用依据核查按负责人决定暂时搁置，两个后端继续保持 `experimental`，
+D.7 不勾选；本次工程复验不改变其状态。
