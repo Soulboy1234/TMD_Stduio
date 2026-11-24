@@ -88,7 +88,7 @@ class SimulationTask:
 
     def check_cancelled(self) -> None:
         if self._cancelled.is_set():
-            raise SimulationCancelled("Global simulation cancelled")
+            raise SimulationCancelled("Simulation cancelled")
 
     def run(self) -> tuple[DensityField, ...]:
         # Requesting cancellation does not cancel the Future. The worker must persist the outcome.

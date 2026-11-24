@@ -64,6 +64,8 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 `SimulationService.create_task(requests, manual_drivers, progress=callback)` 返回一次性 `SimulationTask`。CLI 可直接执行 `task.run()`，Qt 可在 QThread 中调用同一接口。Manual 数组在任务创建边界深复制并设为只读，缓存键、分块计算和追溯均使用同一快照，调用者随后修改原数组不会改变任务。 `Progress` 包含阶段、任务累计完成量、总量、当前模型和 run_id，回调在工作线程中触发，可转发为 Qt 信号。 `task.snapshot` 可线程安全读取， `result(timeout)` 和 `exception(timeout)` 供任务完成后查询。 `cancel()` 在驱动调用返回、计算块边界、等待缓存锁或提交前生效。当前块和第三方网络调用按本身机制完成。一次多模型任务的运行以 task_id 关联，各模型单独提交。
 
+`PointTimeSeriesRequest` 封装固定 WGS84 地理经纬度、几何高度、UTC 起止时间和显式步长，产生一维广播 `SimulationRequest`。`TimeSeriesService` 通过共享的 `ModelService` 为每个模型解析完整时轴的驱动、执行 Adapter 并记录运行；GUI 仅在 `DesktopWorker` 中调用该 Service。该路径不使用全球网格缓存，也不在绘图层插值或填补驱动。`draw_time_series` 只接受时间轴、空间位置和高度完全对齐的一至两个 `DensityField`。
+
 相同输入优先使用缓存。缓存键至少包含模型 ID 和版本、UTC、高度、网格范围及分辨率、实际驱动哈希、计算代码版本。`compute/cache.py` 使用包版本、Git、计算源码 SHA-256、模型选项、来源和质量等实际输入构造缓存键。输入或版本变化必须使不兼容的已有缓存失效。命中须重新核对数值哈希、文件哈希和原始成功记录。缓存制品采用 `缓存键-运行 ID.npz` 的不可变路径；同键重算不会覆盖仍被旧运行引用的字节。旧版 `缓存键.npz` 可读，但其缺失只会在 schema v5 标记为不可用，禁止把新结果冒充旧结果。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。中断可能留下待核验制品，必须以登记和哈希判定是否完整。
 
 `compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](DATA_DICTIONARY.md#模型运行追溯)

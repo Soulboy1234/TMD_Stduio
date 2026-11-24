@@ -38,6 +38,7 @@ from thermodensity.gui.pages.simulation import SimulationInputs, prepare_manual
 from thermodensity.gui.preferences import DesktopPreferences
 from thermodensity.gui.widgets.inputs import label, text_box, utc_text
 from thermodensity.gui.widgets.maps import GridResults, MapOptions, MapPane, MapStyle
+from thermodensity.gui.widgets.time_series import TimeSeriesPane, TimeSeriesResults
 from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.simulation_service import ManualDriversByModel
 from thermodensity.workers.compute_worker import Progress, SimulationTask
@@ -75,6 +76,7 @@ class MainWindow(QMainWindow):
         self._last_progress = ""
         self._task_label = ""
         self.results: GridResults | None = None
+        self.time_series_results: TimeSeriesResults | None = None
         self.map_style = MapStyle()
         self.setWindowTitle(APP_NAME)
         self.resize(1370, 900)
@@ -108,6 +110,7 @@ class MainWindow(QMainWindow):
 
         self.inputs = SimulationInputs()
         self.inputs.start_requested.connect(self.start_simulation)
+        self.inputs.output_changed.connect(self._simulation_output_changed)
         self.inputs.preview.clicked.connect(self.preview_manual)
         scroller = QScrollArea()
         scroller.setWidgetResizable(True)
@@ -121,13 +124,17 @@ class MainWindow(QMainWindow):
         self.map_options = MapOptions()
         self.map_options.applied.connect(self._apply_map_style)
         self.map = MapPane()
+        self.time_series = TimeSeriesPane()
+        self.result_stack = QStackedWidget()
+        self.result_stack.addWidget(self.map)
+        self.result_stack.addWidget(self.time_series)
         self.export_button = QPushButton("导出当前结果…")
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self._choose_export)
         result_side = QWidget()
         result_layout = QVBoxLayout(result_side)
         result_layout.addWidget(self.map_options)
-        result_layout.addWidget(self.map, 1)
+        result_layout.addWidget(self.result_stack, 1)
         result_layout.addWidget(self.export_button)
         simulation = QSplitter()
         simulation.addWidget(input_side)
@@ -156,7 +163,7 @@ class MainWindow(QMainWindow):
         self.sync_page.source_setting.connect(self._source_enabled)
         self.inputs.prepare_set_requested.connect(self._prepare_set)
 
-        self._add_page("全球密度模拟", simulation)
+        self._add_page("密度模拟", simulation)
         self._add_page("多模型比较", self.comparison)
         self._add_page("模型管理", self.models)
         self._add_page("运行历史", self.history)
@@ -166,6 +173,7 @@ class MainWindow(QMainWindow):
         self.navigation.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.navigation.currentRowChanged.connect(self._page_changed)
         self.navigation.setCurrentRow(0)
+        self._simulation_output_changed()
 
         controls = QHBoxLayout()
         self.status = label("正在打开数据目录")
@@ -226,6 +234,7 @@ class MainWindow(QMainWindow):
         self.history.show_runs([])
         self.history.details.clear()
         self._show_results(None)
+        self._show_time_series_results(None)
         metadata = workspace.simulation.models.registry.metadata()
         disabled = self.preferences.disabled("models")
         self.models.set_models(metadata, disabled)
@@ -348,7 +357,7 @@ class MainWindow(QMainWindow):
         self.browse_page.setEnabled(ready)
         self.sync_page.setEnabled(ready)
         self.map_options.setEnabled(True)
-        self.export_button.setEnabled(self.results is not None)
+        self._update_result_controls()
         try:
             if worker.error is not None:
                 self._error(worker.error)
@@ -386,7 +395,23 @@ class MainWindow(QMainWindow):
         self.results = results
         self.map.set_results(results)
         self.comparison.set_results(results)
-        self.export_button.setEnabled(results is not None and self.worker is None)
+        self._update_result_controls()
+
+    def _show_time_series_results(self, results: TimeSeriesResults | None) -> None:
+        self.time_series_results = results
+        self.time_series.set_results(results)
+        self._update_result_controls()
+
+    def _simulation_output_changed(self) -> None:
+        series = self.inputs.is_time_series
+        self.result_stack.setCurrentWidget(self.time_series if series else self.map)
+        self.map_options.setVisible(not series)
+        self._update_result_controls()
+
+    def _update_result_controls(self) -> None:
+        self.export_button.setEnabled(
+            not self.inputs.is_time_series and self.results is not None and self.worker is None
+        )
 
     def _apply_map_style(self) -> None:
         try:
@@ -428,7 +453,11 @@ class MainWindow(QMainWindow):
         if workspace is None or self.worker is not None:
             return
         try:
-            requests = self.inputs.requests(False, manual_only=True)
+            requests = (
+                self.inputs.series_requests(False, manual_only=True)
+                if self.inputs.is_time_series
+                else self.inputs.requests(False, manual_only=True)
+            )
         except ValueError as error:
             self._error(error)
             return
@@ -447,6 +476,9 @@ class MainWindow(QMainWindow):
         workspace = self.workspace
         if workspace is None or self.worker is not None:
             return
+        if self.inputs.is_time_series:
+            self.start_time_series()
+            return
         try:
             requests = self.inputs.requests(self._database_sync_allowed())
         except ValueError as error:
@@ -462,6 +494,53 @@ class MainWindow(QMainWindow):
             return self._execute(workspace, requests, manual, {}, report, cancelled)
 
         self._start("全球密度模拟", run, self._simulation_done, cancellable=True)
+
+    def start_time_series(self) -> None:
+        workspace = self.workspace
+        if workspace is None or self.worker is not None:
+            return
+        try:
+            requests = self.inputs.series_requests(self._database_sync_allowed())
+        except ValueError as error:
+            self._error(error)
+            return
+        path = self.inputs.manual_path
+        self._show_time_series_results(None)
+
+        def run(
+            report: Callable[[object], None], cancelled: Event
+        ) -> tuple[TimeSeriesResults, Exception | None]:
+            manual, _ = prepare_manual(workspace.simulation.models, requests, path)
+            task = workspace.time_series.create_task(
+                requests, manual, progress=report, cancellation=cancelled
+            )
+            report(task)
+            error = None
+            try:
+                with operation_context(report, cancelled):
+                    if cancelled.is_set():
+                        task.cancel()
+                    task.run()
+            except Exception as failure:
+                error = failure
+            fields = task.completed_fields
+            records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
+            return TimeSeriesResults(fields, records), error
+
+        self._start("定点密度时间序列", run, self._time_series_done, cancellable=True)
+
+    def _time_series_done(self, outcome: tuple[TimeSeriesResults, Exception | None]) -> None:
+        results, error = outcome
+        if results.fields:
+            self._show_time_series_results(results)
+            self.navigation.setCurrentRow(0)
+            for record in results.records:
+                self.log.appendPlainText(
+                    f"{record['model_id']} · {record['status']} · {record['provider_id']} "
+                    f"· 运行 {record['run_id']}"
+                )
+        if error is not None:
+            self._error(error)
 
     @staticmethod
     def _execute(
@@ -491,6 +570,7 @@ class MainWindow(QMainWindow):
     def _simulation_done(self, outcome: tuple[GridResults, Exception | None]) -> None:
         results, error = outcome
         if results.fields:
+            self.inputs.output.setCurrentIndex(self.inputs.output.findData("global_grid"))
             self._show_results(results)
             self.navigation.setCurrentRow(0)
             for record in results.records:

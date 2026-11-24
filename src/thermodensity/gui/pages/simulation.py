@@ -1,5 +1,6 @@
 """Input controls for registry-backed desktop grid simulations."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import (
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.schemas import DriverMode, QualityPolicy
+from thermodensity.core.time_series import PointTimeSeriesRequest
 from thermodensity.gui.widgets.inputs import display_json, label, utc_edit, utc_text
 from thermodensity.models.base import ModelMetadata, ModelStatus
 from thermodensity.models.drivers.manual import ManualValue
@@ -47,6 +50,7 @@ class ModelInput:
 class SimulationInputs(QWidget):
     start_requested = Signal()
     prepare_set_requested = Signal()
+    output_changed = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -55,6 +59,13 @@ class SimulationInputs(QWidget):
         self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         # MSIS needs 40 days after the selected day for its centered F10.7 mean.
         historical = datetime.now(UTC) - timedelta(days=42)
+        historical = historical.replace(hour=12, minute=0, second=0, microsecond=0)
+        self.output = QComboBox()
+        self.output.addItem("全球经纬度图", "global_grid")
+        self.output.addItem("定点密度时间序列", "time_series")
+        self.output.currentIndexChanged.connect(self._output_visibility)
+        self.output.currentIndexChanged.connect(self.output_changed)
+        self.form.addRow("模拟输出", self.output)
         self.time = utc_edit(historical.replace(hour=12, minute=0, second=0, microsecond=0))
         self.time.setToolTip(
             "默认选择 42 天前的 12:00 UTC，为 F10.7 的 81 天中心均值留出观测窗口。"
@@ -67,9 +78,25 @@ class SimulationInputs(QWidget):
         for degrees in (5, 2, 1):
             self.resolution.addItem(f"{degrees}°", degrees)
         self.resolution.setCurrentIndex(1)
-        self.form.addRow("模拟时刻 (UTC)", self.time)
+        self.time_label = QLabel("模拟时刻 (UTC)")
+        self.form.addRow(self.time_label, self.time)
         self.form.addRow("几何高度 (km)", self.altitude)
         self.form.addRow("全球网格", self.resolution)
+        self.series_end = utc_edit(historical + timedelta(hours=24))
+        self.series_step = QSpinBox()
+        self.series_step.setRange(1, 24 * 365)
+        self.series_step.setValue(1)
+        self.series_step.setSuffix(" h")
+        self.latitude = QDoubleSpinBox()
+        self.latitude.setRange(-90, 90)
+        self.latitude.setDecimals(4)
+        self.longitude = QDoubleSpinBox()
+        self.longitude.setRange(-180, 180)
+        self.longitude.setDecimals(4)
+        self.form.addRow("结束时刻 (UTC)", self.series_end)
+        self.form.addRow("时间步长", self.series_step)
+        self.form.addRow("地理纬度 (°)", self.latitude)
+        self.form.addRow("地理经度 (°)", self.longitude)
         self.models = QGroupBox("模型与驱动模式")
         self.model_layout = QVBoxLayout(self.models)
         self.form.addRow(self.models)
@@ -116,7 +143,20 @@ class SimulationInputs(QWidget):
         self.form.addRow(self.set_link)
         self.entries: dict[str, ModelInput] = {}
         self.metadata: dict[str, ModelMetadata] = {}
+        self._output_visibility()
         self._mode_visibility()
+
+    @property
+    def is_time_series(self) -> bool:
+        return bool(self.output.currentData() == "time_series")
+
+    def _output_visibility(self) -> None:
+        series = self.is_time_series
+        self.time_label.setText("开始时刻 (UTC)" if series else "模拟时刻 (UTC)")
+        self.form.setRowVisible(self.resolution, not series)
+        for widget in (self.series_end, self.series_step, self.latitude, self.longitude):
+            self.form.setRowVisible(widget, series)
+        self.start.setText("计算时间序列" if series else "开始计算")
 
     def reset_models(self, metadata: tuple[ModelMetadata, ...], disabled: set[str]) -> None:
         prior = {
@@ -230,9 +270,68 @@ class SimulationInputs(QWidget):
             raise ValueError("请选择使用 Manual 的模型" if manual_only else "请选择一至两个模型")
         return requests
 
+    def series_requests(
+        self, auto_sync: bool, *, manual_only: bool = False
+    ) -> list[PointTimeSeriesRequest]:
+        requests = []
+        for key, entry, mode, _meta, altitude in self._selected(manual_only):
+            requests.append(
+                PointTimeSeriesRequest(
+                    key,
+                    utc_text(self.time),
+                    utc_text(self.series_end),
+                    timedelta(hours=self.series_step.value()),
+                    altitude,
+                    self.latitude.value(),
+                    self.longitude.value(),
+                    driver_mode=mode,
+                    quality_policy=self._quality_policy(),
+                    synchronize=mode == DriverMode.DATABASE and auto_sync and self.sync.isChecked(),
+                    model_options=self._model_options(entry),
+                )
+            )
+        if not (1 <= len(requests) <= 2):
+            raise ValueError("请选择使用 Manual 的模型" if manual_only else "请选择一至两个模型")
+        return requests
+
+    def _selected(
+        self, manual_only: bool
+    ) -> Iterator[tuple[str, ModelInput, DriverMode, ModelMetadata, float]]:
+        for key, entry in self.entries.items():
+            mode = DriverMode(entry.mode.currentData())
+            if not entry.selected.isChecked() or (manual_only and mode != DriverMode.MANUAL):
+                continue
+            meta = self.metadata[key]
+            altitude = self.altitude.value()
+            bounds = meta.valid_altitude_range
+            if bounds and not bounds[0] <= altitude <= bounds[1]:
+                raise ValueError(
+                    f"{meta.model_name} 高度为 {altitude:g} km，"
+                    f"允许范围 {bounds[0]:g}–{bounds[1]:g} km"
+                )
+            yield key, entry, mode, meta, altitude
+
+    def _quality_policy(self) -> QualityPolicy:
+        return QualityPolicy(
+            allow_provisional=self.allow_provisional.isChecked(),
+            allow_unknown=self.allow_unknown.isChecked(),
+            allow_interpolated=self.allow_interpolation.isChecked(),
+            allow_predicted=self.allow_predicted.isChecked(),
+        )
+
+    @staticmethod
+    def _model_options(entry: ModelInput) -> dict[str, str]:
+        return {
+            name: combo.currentText()
+            for name, combo in entry.options.items()
+            if combo.currentIndex() > 0
+        }
+
 
 def prepare_manual(
-    models: ModelService, requests: list[GridRequest], path: Path | None
+    models: ModelService,
+    requests: list[GridRequest] | list[PointTimeSeriesRequest],
+    path: Path | None,
 ) -> tuple[dict[str, dict[str, ManualValue]], str]:
     selected = [r for r in requests if r.driver_mode == DriverMode.MANUAL]
     if not selected:
@@ -255,7 +354,12 @@ def prepare_manual(
             for name, value in items.items()
         }
         try:
-            models.prepare(request.point_request(), items)
+            sampling = (
+                request.sampling_request()
+                if isinstance(request, PointTimeSeriesRequest)
+                else request.point_request()
+            )
+            models.prepare(sampling, items)
         except (ThermoDensityError, ValueError, TypeError) as error:
             errors.append(f"{request.model}: {error}")
     if errors:

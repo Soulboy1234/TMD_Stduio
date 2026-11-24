@@ -75,7 +75,9 @@ class RecordedProvider:
 
         self.modes.append(request.driver_mode)
         resolved = DriverResolver({}).resolve(
-            metadata, replace_mode(request), {"flux": ManualValue(self.flux, "sfu", TIME)}
+            metadata,
+            replace_mode(request),
+            {"flux": ManualValue(self.flux, "sfu", request.time_utc)},
         )
         return replace(resolved, mode=request.driver_mode, provider_id=str(request.driver_mode))
 
@@ -223,6 +225,43 @@ def test_mixed_modes_map_export_history_and_cache(desktop, tmp_path):
     assert [row["status"] for row in reopened.results.records] == ["cache_hit", "cache_hit"]
     assert [row["request"]["rerun_of"] for row in reopened.results.records] == list(ids)
     assert left.calls + right.calls == count
+
+
+def test_fixed_location_time_series_runs_in_background_and_updates_chart(desktop):
+    app, create_window, left, _right, modes = desktop
+    window = create_window()
+    window.inputs.output.setCurrentIndex(window.inputs.output.findData("time_series"))
+    window.inputs.series_end.setDateTime(
+        QDateTime.fromString("2025-01-01T15:00:00Z", Qt.DateFormat.ISODate)
+    )
+    window.inputs.series_step.setValue(1)
+    window.inputs.latitude.setValue(31.2304)
+    window.inputs.longitude.setValue(121.4737)
+    entries = window.inputs.entries
+    entries["first"].mode.setCurrentIndex(entries["first"].mode.findData("database"))
+    window.inputs.sync.setChecked(False)
+    timer_ticks = []
+    timer = QTimer()
+    timer.timeout.connect(lambda: timer_ticks.append(1) if left.calls else None)
+    timer.start(10)
+
+    window.inputs.start.click()
+    pump_until(app, lambda: window.worker is None)
+    timer.stop()
+
+    assert timer_ticks
+    assert modes == [DriverMode.DATABASE]
+    results = window.time_series_results
+    assert results is not None
+    assert results.fields[0].request.shape == (4,)
+    np.testing.assert_array_equal(results.fields[0].latitude_deg, np.full(4, 31.2304))
+    np.testing.assert_array_equal(results.fields[0].longitude_deg, np.full(4, 121.4737))
+    axis = window.time_series.canvas.figure.axes[0]
+    assert len(axis.lines) == 1
+    assert axis.get_ylabel() == "Mass density [kg m⁻³]"
+    assert not window.map_options.isVisible()
+    assert not window.export_button.isEnabled()
+    assert len(results.records[0]["request"]["time_utc"]) == 4
 
 
 def test_manual_validation_partial_failure_and_cancellation(desktop, tmp_path: Path):

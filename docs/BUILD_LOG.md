@@ -352,3 +352,13 @@ Qt 使用 offscreen。普通离线全量和覆盖率各为 146 通过、0 失败
 检查已直接从现有 `.venv` 执行并通过，未安装或升级依赖。运行旧 BUG-013 审计
 探针时，其未 mock 的 SET 路径曾发起一次真实请求；该探针只使用 pytest 临时根，
 没有写入用户数据。随后的正式回归和最终全量均在断网沙箱完成。 [验收记录](ACCEPTANCE.md#2026-11-24--审计缺陷修复离线复验)
+
+## 2026-11-24 · 定点密度时间序列
+
+从已完成审计修复的 `e7849aa` 建立 `codex/feature-density-time-series`。模拟页新增「全球经纬度图」与「定点密度时间序列」输出切换。定点请求显式包含 WGS84 地理经纬度、几何高度、UTC 起止时间和小时步长；起止端点都采样，时间差必须整除步长，单次上限 10,000 点。
+
+`TimeSeriesService` 在后台任务中将完整一维时轴交给现有 `ModelService`，沿用 Automatic、Database 或 Manual 的实际驱动解析、质量拒绝和运行追溯。绘图只接受时间和空间位置对齐的结果，默认对数纵轴，可切换线性纵轴，密度单位为 kg/m³。取消在当前模型返回后确认，已完成字段保留并记录。自动化全部使用合成 Adapter、Manual 驱动和临时 DuckDB，未读写用户数据或请求实时源。
+
+- 定向领域、Service 和 Qt 流程：16 通过、0 失败。
+- macOS `sandbox-exec` 禁止远端出站，`.venv/bin/pytest -q -m 'not native_model' --cov=thermodensity`：156 通过、0 失败、22 取消选择，5,801 条语句覆盖率 87%。取消选择的用例仍是现有待核实原生模型路径。
+- `.venv/bin/ruff check .`、159 个文件格式检查、`.venv/bin/mypy src/thermodensity scripts`（104 个源文件）和 `git diff --check` 通过。`.venv/bin/python -m build --no-isolation` 生成 1.1.0 sdist 及 wheel，wheel 已核对包含四个时间序列模块。本机继续没有 `uv`，未执行锁文件检查。

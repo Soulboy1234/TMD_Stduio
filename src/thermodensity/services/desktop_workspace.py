@@ -10,12 +10,14 @@ from thermodensity.services.export_service import GridExportService
 from thermodensity.services.history_service import HistoryService
 from thermodensity.services.model_service import ModelService
 from thermodensity.services.simulation_service import SimulationService
+from thermodensity.services.time_series_service import TimeSeriesService
 
 
 @dataclass(frozen=True)
 class DesktopWorkspace:
     settings: AppSettings
     simulation: SimulationService
+    time_series: TimeSeriesService
     history: HistoryService
     export: GridExportService
     data: DesktopDataService
@@ -28,6 +30,7 @@ class DesktopWorkspace:
         return cls(
             settings,
             simulation,
+            TimeSeriesService(simulation.models),
             HistoryService(simulation.history, simulation.cache),
             GridExportService(simulation.history),
             DesktopDataService(settings),
