@@ -79,7 +79,7 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 | `download_jobs` | `job_id`。产品、区间、起止、状态、尝试次数、结果行数、错误，文件位置经 `download_job_files` 查询 |
 | `coverage_checks`、`dataset_coverage` | 检查 ID、产品和参数、检查时刻和区间。连续区间为 `available`、`missing` 或 `stale`，带有区间内观测最近成功见到时间 |
 | `model_runs`、`model_run_inputs` | 模型名称、版本、UTC、高度、网格分辨率、输入哈希、耗时、状态、输出路径、实际驱动及证据，详见 [模型运行追溯](#模型运行追溯) |
-| `app_settings` | 设置逻辑记录应可保存界面、数据更新、默认网格及路径。现有表预留 `key`、JSON `value` 及 `updated_at_utc`，桌面实际偏好由 QSettings 管理，运行配置由环境和配置对象管理 |
+| `app_settings` | 设置逻辑记录应可保存界面、数据更新、默认网格及路径。现有表预留 `key`、JSON `value` 及 `updated_at_utc`，界面实际偏好由用户级 `preferences.json` 管理，运行配置由环境和配置对象管理 |
 
 逻辑键中的时间为 DuckDB `TIMESTAMPTZ`，连接时区固定 UTC，查询窗口使用半开区间 `[start, end)`。快照按数据源、产品和 SHA-256 归档在数据根目录的 `raw/`。同一自然键同一处理级别的连续重复观测只更新最近见到时间。更正、状态晋升或同级修订回退保留历史。版本级别、产品及修订的具体取值可用 `DataService.query_dataframe(..., revisions=True)` 查询。
 
@@ -116,9 +116,9 @@ DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分�
 - CSV 每个格点一行，至少包含纬度、经度、密度、模型、UTC、高度，当前使用 `latitude`、`longitude`、`density_kg_m3`、`model`、`time_utc`、`altitude_km` 字段，并带运行 ID、软件及驱动摘要。Parquet 含完整运行 schema 元数据。 [表格实现](../src/thermodensity/export/tables.py)
 - `summary.json` 记录本次各运行及其他制品 SHA-256，摘要自身的文件 SHA-256 可从 DuckDB 查询。差异制品通过两条制品记录关联 A 与 B，两模型各自保留实际驱动。 [Phase 3 验收](ACCEPTANCE.md#phase-3-全球网格与导出)
 
-### 桌面历史
+### 历史运行
 
-全球重跑沿用原请求的 UTC、几何高度、网格和模型选项，并受当前桌面历史下载开关约束。重跑产生独立 `run_id`，请求 JSON 内的 `rerun_of` 指向原运行。`driver_revision_changed` 对照参数值、时标、方法、质量及来源记录。原运行缺少驱动证据或新运行未解析出驱动时，该字段为 null。Manual JSON 保存原文件路径和字节 SHA-256。历史重开使用已保存的驱动元数据、结果缓存和哈希校验。
+全球重跑沿用原请求的 UTC、几何高度、网格和模型选项，并受控制台历史下载开关约束。重跑产生独立 `run_id`，请求 JSON 内的 `rerun_of` 指向原运行。`driver_revision_changed` 对照参数值、时标、方法、质量及来源记录。原运行缺少驱动证据或新运行未解析出驱动时，该字段为 null。Manual JSON 保存原文件路径和字节 SHA-256。历史重开使用已保存的驱动元数据、结果缓存和哈希校验。
 
 ### Phase 5 迁移与恢复
 

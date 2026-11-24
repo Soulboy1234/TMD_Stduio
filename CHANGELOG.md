@@ -1,8 +1,19 @@
 # 更新日志
 
+## 2026-11-24 · v1.2.0 迁移到 Windows 与浏览器控制台
+
+- 界面层由 PySide6 桌面窗口改为本地回环 HTTP 服务加随包分发的静态单页。`thermodensity` 启动后在 `127.0.0.1` 监听（默认 8765，占用时回退空闲端口），打印地址并用系统默认浏览器打开；`--host`、`--port`、`--no-browser`、`--data-root` 控制监听与浏览器行为。
+- 删除 `ThermoDensity Studio.app`、`src/thermodensity/gui/`、`workers/qt_worker.py`、`tests/gui/` 与 `scripts/acceptance/verify_phase4.py`；移除 `PySide6` 依赖，包依赖集不再包含 Qt。
+- 新增 `src/thermodensity/web/`：`StudioState` 承接原七个页面的全部业务调用，`Job` 在独立线程执行并对外暴露阶段、进度、日志与终态，`server` 提供 `/api/*` 路由与 Host/Origin 校验，`render` 以 Agg 后端把地图与时间序列渲染成 PNG data URL。
+- 七个功能页在浏览器中等价可用：密度模拟（网格与定点时间序列）、多模型比较（并列图与绝对/相对/对数差值）、模型管理、运行历史（详情、打开、重跑）、总览、环境数据浏览（含 CSV 导出）、数据源与同步（检查、补齐、更新、重试、SET 准备窗）。
+- 地图点选采样改为后端返回 `GeoAxes` 像素包围盒、前端反算经纬度，行为与原画布一致；手动色标、投影与 log₁₀/线性变换沿用共享 `draw_map`。
+- 偏好从 `QSettings` 改为用户级 JSON（`%APPDATA%\ThermoDensity Studio\preferences.json` 或 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），支持 `THERMODENSITY_PREFERENCES` 覆盖；损坏文件只告警并回退默认值。`THERMODENSITY_DATA_ROOT` 继续锁定数据根。
+- Windows 启动入口：`launcher/ThermoDensity Studio.cmd`（纯 ASCII，`pythonw.exe -m thermodensity`，缺 `.venv` 时提示同步命令）与 `scripts/create_windows_shortcut.py`（PowerShell 写桌面/开始菜单 `.lnk`，工作目录指向仓库根，最小化窗口，`--dry-run` 可预览）。
+- 新增 `tests/web/`（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性共 19 项）与 `scripts/acceptance/verify_web_console.py`（10 项端到端检查，可追加真实数据根只读复验）。全量离线测试 164 通过、22 项原生后端用例按标记跳过。
+- 文档同步：README、需求、架构、用户指南、验收、决策、发布权利、交接报告均按浏览器控制台与 Windows 入口改写；原“Phase 4 原生桌面”证据标注为已退役。
+
 ## 未发布
 
-- 修复桌面启动器硬编码迁移前项目路径的问题：改由 `.app` 包自身位置推导项目根，支持 `THERMODENSITY_PROJECT` 覆盖，移动仓库后可直接双击启动。
 - `scripts/check_environment.py` 增加 `PYTHONPATH` 与 `Path.mkdir` 来源报告，用于识别使 pytest 临时目录出现大批 `EEXIST` 的外部注入；README 补充判别方式。产品行为未变。
 - 修正数据字典来源对象的哈希字段名，由 `source_hash` 改为代码实际字段 `file_hash`。
 - 清理根目录 7 个 `.handover-*` 隔离目录（426 MiB 自动化临时产物），核查并删除迁移遗留的 `前项目隐藏文件/`；两个真实数据根未改动。

@@ -1,0 +1,1142 @@
+"""Console workflow state: one workspace, one background job, rendered results."""
+
+import json
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import Event, RLock
+from typing import Any, cast
+from uuid import uuid4
+
+import numpy as np
+
+from thermodensity import APP_NAME, __version__
+from thermodensity.compute.comparison import require_aligned
+from thermodensity.core.config import AppSettings
+from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.operation import operation_context
+from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy
+from thermodensity.core.time_series import PointTimeSeriesRequest
+from thermodensity.data.synchronization import SyncMode, SyncResult
+from thermodensity.data.types import FIELDS, Product, TimeWindow, parse_utc
+from thermodensity.models.base import ModelMetadata, ModelStatus
+from thermodensity.services.desktop_data import BrowseResult
+from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.services.manual_preview import prepare_manual
+from thermodensity.services.simulation_service import ManualDriversByModel
+from thermodensity.visualization.density_map import (
+    ColorLimits,
+    Projection,
+    Scale,
+    nearest_grid_point,
+    validate_color_limits,
+)
+from thermodensity.visualization.density_time_series import TimeSeriesScale
+from thermodensity.web.jobs import Job
+from thermodensity.web.preferences import Preferences
+from thermodensity.web.render import (
+    DIFFERENCE_LABELS,
+    browse_view,
+    coverage_view,
+    map_view,
+    series_view,
+)
+
+logger = logging.getLogger(__name__)
+RUNNABLE = {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}
+MODE_NAMES = {
+    DriverMode.AUTOMATIC: "Automatic · 原生或官方",
+    DriverMode.DATABASE: "Database · 本地历史库",
+    DriverMode.MANUAL: "Manual · 驱动文件",
+}
+HISTORY_COLUMNS = (
+    "model_name",
+    "time_utc",
+    "altitude_km",
+    "driver_mode",
+    "status",
+    "task_id",
+    "run_id",
+)
+
+
+class ApiError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class GridOutcome:
+    fields: tuple[DensityField, ...]
+    records: tuple[dict[str, Any], ...]
+
+    def request(self, index: int) -> GridRequest:
+        field = self.fields[index]
+        return GridRequest(
+            field.model_id,
+            cast(datetime, field.time_utc.flat[0]),
+            float(field.altitude_km.flat[0]),
+            GlobalGrid(int(self.records[index]["grid_resolution_deg"])),
+        )
+
+
+@dataclass(frozen=True)
+class SeriesOutcome:
+    fields: tuple[DensityField, ...]
+    records: tuple[dict[str, Any], ...]
+
+
+def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any]:
+    values = np.asarray(field.density_kg_m3)
+    metadata = field.calculation_metadata
+    return {
+        "model_id": field.model_id,
+        "model_name": metadata.get("model_name", field.model_id),
+        "model_version": field.model_version,
+        "run_id": field.run_id,
+        "status": record.get("status"),
+        "driver_mode": record.get("driver_mode"),
+        "provider_id": record.get("provider_id"),
+        "time_utc": cast(datetime, field.time_utc.flat[0]).isoformat(),
+        "altitude_km": float(field.altitude_km.flat[0]),
+        "shape": list(field.request.shape),
+        "minimum": float(np.min(values)),
+        "maximum": float(np.max(values)),
+        "mean": float(np.mean(values)),
+        "median": float(np.median(values)),
+        "warnings": list(metadata.get("warnings", ())),
+        "cached_from_run_id": record.get("cached_from_run_id"),
+    }
+
+
+class StudioState:
+    def __init__(
+        self,
+        settings: AppSettings,
+        preferences: Preferences,
+        workspace: DesktopWorkspace,
+    ) -> None:
+        self.settings = settings
+        self.preferences = preferences
+        self.workspace = workspace
+        self.grid: GridOutcome | None = None
+        self.series: SeriesOutcome | None = None
+        self.browse_result: BrowseResult | None = None
+        self._job: Job | None = None
+        self._lock = RLock()
+        self._shutdown: Any = None
+        self._map_request: GridRequest | None = None
+        self._map_fields: tuple[DensityField, ...] = ()
+        self.last_output = "grid"
+
+    # ---------------------------------------------------------------- metadata
+
+    def bootstrap(self) -> dict[str, Any]:
+        workspace = self.workspace
+        metadata = workspace.simulation.models.registry.metadata()
+        disabled_models = self.preferences.disabled("models")
+        disabled_sources = self.preferences.disabled("sources")
+        return {
+            "app_name": APP_NAME,
+            "version": __version__,
+            "data_root": str(self.settings.data_root),
+            "log_dir": str(self.settings.log_dir),
+            "pinned": self.preferences.root_pinned,
+            "preferences": self.preferences.as_dict(),
+            "models": [self._model_payload(item, disabled_models) for item in metadata],
+            "products": [
+                {
+                    "source": product.source,
+                    "product_id": product.product_id,
+                    "cadence_seconds": product.cadence_seconds,
+                    "parameters": list(product.parameters),
+                }
+                for product in workspace.data.products
+            ],
+            "fields": [
+                {"name": name, "unit": field.unit} for name, field in sorted(FIELDS.items())
+            ],
+            "modes": {mode.value: title for mode, title in MODE_NAMES.items()},
+            "auto_sync": self.preferences.auto_sync,
+            "disabled_models": sorted(disabled_models),
+            "disabled_sources": sorted(disabled_sources),
+            "defaults": self._defaults(),
+        }
+
+    @staticmethod
+    def _model_payload(meta: ModelMetadata, disabled: set[str]) -> dict[str, Any]:
+        return {
+            "id": meta.model_id,
+            "name": meta.model_name,
+            "version": meta.model_version,
+            "package_name": meta.package_name,
+            "package_version": meta.package_version,
+            "status": str(meta.status),
+            "license_status": meta.license_status,
+            "validation_status": meta.validation_status,
+            "altitude": list(meta.valid_altitude_range) if meta.valid_altitude_range else None,
+            "modes": sorted(str(mode) for mode in meta.supported_driver_modes),
+            "options": {name: list(values) for name, values in meta.model_options.items()},
+            "required_drivers": [
+                {"name": item.name, "unit": item.unit, "description": item.description}
+                for item in meta.required_drivers
+            ],
+            "optional_drivers": [
+                {"name": item.name, "unit": item.unit, "description": item.description}
+                for item in meta.optional_drivers
+            ],
+            "source_code": meta.source_code,
+            "reference": meta.reference,
+            "native_automatic": meta.native_automatic_supported,
+            "driver_provider": meta.driver_provider,
+            "runnable": meta.status in RUNNABLE,
+            "enabled": meta.model_id not in disabled and meta.status in RUNNABLE,
+        }
+
+    @staticmethod
+    def _defaults() -> dict[str, Any]:
+        # MSIS needs 40 days after the selected day for its centered F10.7 mean.
+        historical = (datetime.now(UTC) - timedelta(days=42)).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        )
+        return {
+            "time": historical.isoformat(),
+            "series_end": (historical + timedelta(hours=24)).isoformat(),
+            "series_step_hours": 1,
+            "altitude_km": 400.0,
+            "resolution_deg": 2,
+            "latitude": 0.0,
+            "longitude": 0.0,
+        }
+
+    # ------------------------------------------------------------------- jobs
+
+    def _start(self, kind: str, operation: Any) -> Job:
+        with self._lock:
+            if self._job is not None and self._job.active:
+                raise ApiError("已有后台任务在运行，请先等待完成或取消", 409)
+            job = Job(kind, operation)
+            self._job = job
+        job.start()
+        return job
+
+    def job_view(self, job_id: str | None = None) -> dict[str, Any] | None:
+        job = self._job
+        if job is None or (job_id is not None and job.id != job_id):
+            return None
+        return job.view()
+
+    def ensure_idle(self) -> None:
+        with self._lock:
+            job = self._job
+        if job is not None and job.active:
+            raise ApiError("后台任务运行中，请稍后再试", 409)
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        job = self._job
+        if job is None or job.id != job_id:
+            raise ApiError("找不到该任务", 404)
+        if not job.cancel():
+            raise ApiError("任务已结束，无法取消", 409)
+        return job.view()
+
+    def bind_shutdown(self, callback: Any) -> None:
+        self._shutdown = callback
+
+    def shutdown(self) -> None:
+        if self._shutdown is not None:
+            self._shutdown()
+
+    # ---------------------------------------------------------------- requests
+
+    def _metadata(self) -> dict[str, ModelMetadata]:
+        return {
+            item.model_id: item for item in self.workspace.simulation.models.registry.metadata()
+        }
+
+    def _quality(self, payload: dict[str, Any]) -> QualityPolicy:
+        quality = payload.get("quality")
+        if not isinstance(quality, dict):
+            quality = {}
+        return QualityPolicy(
+            allow_provisional=bool(quality.get("allow_provisional", True)),
+            allow_unknown=bool(quality.get("allow_unknown", True)),
+            allow_interpolated=bool(quality.get("allow_interpolated", False)),
+            allow_predicted=bool(quality.get("allow_predicted", False)),
+        )
+
+    def _selected_models(
+        self, payload: dict[str, Any], *, manual_only: bool = False
+    ) -> list[tuple[str, DriverMode, dict[str, str], float]]:
+        entries = payload.get("models")
+        if not isinstance(entries, list) or not entries:
+            raise ApiError("请选择一至两个模型")
+        metadata = self._metadata()
+        disabled = self.preferences.disabled("models")
+        altitude = float(payload.get("altitude_km", 400.0))
+        selected = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ApiError("模型参数格式错误")
+            model_id = str(entry.get("model", ""))
+            meta = metadata.get(model_id)
+            if meta is None:
+                raise ApiError(f"未知模型 {model_id}")
+            if meta.status not in RUNNABLE or model_id in disabled:
+                raise ApiError(f"模型 {meta.model_name} 未启用或不可运行")
+            try:
+                mode = DriverMode(str(entry.get("mode", DriverMode.AUTOMATIC)))
+            except ValueError as error:
+                raise ApiError(f"{meta.model_name} 的驱动模式无效") from error
+            if mode not in meta.supported_driver_modes:
+                raise ApiError(f"{meta.model_name} 不支持 {mode} 模式")
+            if manual_only and mode != DriverMode.MANUAL:
+                continue
+            bounds = meta.valid_altitude_range
+            if bounds and not bounds[0] <= altitude <= bounds[1]:
+                raise ApiError(
+                    f"{meta.model_name} 高度为 {altitude:g} km，"
+                    f"允许范围 {bounds[0]:g}–{bounds[1]:g} km"
+                )
+            options = entry.get("options")
+            selected.append(
+                (
+                    model_id,
+                    mode,
+                    {str(k): str(v) for k, v in options.items()}
+                    if isinstance(options, dict)
+                    else {},
+                    altitude,
+                )
+            )
+        if not 1 <= len(selected) <= 2:
+            raise ApiError("请选择使用 Manual 的模型" if manual_only else "请选择一至两个模型")
+        if len({item[0] for item in selected}) != len(selected):
+            raise ApiError("同一模型只能选择一次")
+        return selected
+
+    def _manual_path(self, payload: dict[str, Any]) -> Path | None:
+        manual = payload.get("manual")
+        if not isinstance(manual, dict):
+            return None
+        content = manual.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise ApiError("驱动文件为空")
+        filename = Path(str(manual.get("filename", "drivers.json"))).name
+        if not filename.lower().endswith(".json"):
+            filename += ".json"
+        directory = self.settings.data_root / "raw" / "manual"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{uuid4().hex}-{filename}"
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def _grid_requests(self, payload: dict[str, Any], path: Path | None) -> list[GridRequest]:
+        time = parse_utc(str(payload.get("time", "")))
+        resolution = int(payload.get("resolution_deg", 2))
+        policy = self._quality(payload)
+        allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
+        requests = [
+            GridRequest(
+                model,
+                time,
+                altitude,
+                GlobalGrid(resolution),
+                driver_mode=mode,
+                quality_policy=policy,
+                synchronize=mode == DriverMode.DATABASE and allow_sync,
+                model_options=options,
+            )
+            for model, mode, options, altitude in self._selected_models(payload)
+        ]
+        if (manual := [item for item in requests if item.driver_mode == DriverMode.MANUAL]) and (
+            path is None
+        ):
+            raise ApiError(f"{len(manual)} 个模型使用 Manual 模式，需要导入驱动 JSON")
+        return requests
+
+    def _series_requests(
+        self, payload: dict[str, Any], path: Path | None
+    ) -> list[PointTimeSeriesRequest]:
+        series = payload.get("series")
+        if not isinstance(series, dict):
+            raise ApiError("缺少时间序列参数")
+        try:
+            end = parse_utc(str(series.get("end", "")))
+            step = timedelta(hours=float(series.get("step_hours", 1)))
+        except ValueError as error:
+            raise ApiError(str(error)) from error
+        start = parse_utc(str(payload.get("time", "")))
+        latitude = float(series.get("latitude", 0.0))
+        longitude = float(series.get("longitude", 0.0))
+        policy = self._quality(payload)
+        allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
+        requests = []
+        for model, mode, options, altitude in self._selected_models(payload):
+            try:
+                requests.append(
+                    PointTimeSeriesRequest(
+                        model,
+                        start,
+                        end,
+                        step,
+                        altitude,
+                        latitude,
+                        longitude,
+                        driver_mode=mode,
+                        quality_policy=policy,
+                        synchronize=mode == DriverMode.DATABASE and allow_sync,
+                        model_options=options,
+                    )
+                )
+            except ValueError as error:
+                raise ApiError(f"{model}: {error}") from error
+        if (manual := [item for item in requests if item.driver_mode == DriverMode.MANUAL]) and (
+            path is None
+        ):
+            raise ApiError(f"{len(manual)} 个模型使用 Manual 模式，需要导入驱动 JSON")
+        return requests
+
+    # ------------------------------------------------------------- simulation
+
+    def start_simulation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        output = str(payload.get("output", "global_grid"))
+        path = self._manual_path(payload)
+        if output == "time_series":
+            series = self._series_requests(payload, path)
+            job = self._start("series", self._series_operation(series, path))
+        else:
+            grid = self._grid_requests(payload, path)
+            job = self._start("grid", self._grid_operation(grid, path))
+        return job.view()
+
+    def preview_manual(self, payload: dict[str, Any]) -> dict[str, Any]:
+        path = self._manual_path(payload)
+        if path is None:
+            raise ApiError("请先选择驱动 JSON")
+        if str(payload.get("output", "global_grid")) == "time_series":
+            requests: list[Any] = self._series_requests(payload, path)
+        else:
+            requests = self._grid_requests(payload, path)
+        manual, preview = prepare_manual(self.workspace.simulation.models, requests, path)
+        return {"models": sorted(manual), "preview": preview}
+
+    def _grid_operation(self, requests: list[GridRequest], path: Path | None) -> Any:
+        workspace = self.workspace
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            manual, _ = prepare_manual(workspace.simulation.models, requests, path)
+            task = workspace.simulation.create_task(
+                requests,
+                manual,
+                progress=report,
+                cancellation=cancelled,
+            )
+            report(task)
+            with operation_context(report, cancelled):
+                if cancelled.is_set():
+                    task.cancel()
+                task.run()
+            fields = task.completed_fields
+            records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
+            self.grid = GridOutcome(fields, records)
+            self.last_output = "grid"
+            return self._grid_payload()
+
+        return operation
+
+    def _series_operation(self, requests: list[PointTimeSeriesRequest], path: Path | None) -> Any:
+        workspace = self.workspace
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            manual, _ = prepare_manual(workspace.simulation.models, requests, path)
+            task = workspace.time_series.create_task(
+                requests, manual, progress=report, cancellation=cancelled
+            )
+            report(task)
+            with operation_context(report, cancelled):
+                if cancelled.is_set():
+                    task.cancel()
+                task.run()
+            fields = task.completed_fields
+            records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
+            self.series = SeriesOutcome(fields, records)
+            self.last_output = "series"
+            return self._series_payload()
+
+        return operation
+
+    # ----------------------------------------------------------------- results
+
+    def _grid_payload(self) -> dict[str, Any]:
+        outcome = self.grid
+        if outcome is None:
+            return {"kind": None, "fields": [], "records": [], "views": []}
+        return {
+            "kind": "grid",
+            "fields": [
+                _field_summary(field, record)
+                for field, record in zip(outcome.fields, outcome.records, strict=True)
+            ],
+            "records": list(outcome.records),
+            "views": self._views("grid"),
+        }
+
+    def _series_payload(self) -> dict[str, Any]:
+        outcome = self.series
+        if outcome is None:
+            return {"kind": None, "fields": [], "records": []}
+        return {
+            "kind": "series",
+            "fields": [
+                _field_summary(field, record)
+                for field, record in zip(outcome.fields, outcome.records, strict=True)
+            ],
+            "records": list(outcome.records),
+        }
+
+    def results(self, page: str) -> dict[str, Any]:
+        if page == "comparison":
+            payload = self._grid_payload()
+            payload["views"] = self._views("comparison")
+            return payload
+        if page == "series":
+            return self._series_payload()
+        if page == "grid":
+            return self._grid_payload()
+        return self._series_payload() if self.last_output == "series" else self._grid_payload()
+
+    def _views(self, page: str) -> list[dict[str, str]]:
+        outcome = self.grid
+        if outcome is None:
+            return []
+        names = [
+            str(field.calculation_metadata.get("model_name", field.model_id))
+            for field in outcome.fields
+        ]
+        views: list[dict[str, str]] = []
+        aligned = False
+        if len(outcome.fields) == 2:
+            try:
+                require_aligned(*outcome.fields)
+            except ValueError:
+                aligned = False
+            else:
+                aligned = True
+        if page == "comparison":
+            if not aligned:
+                return []
+            views.append({"key": "both", "label": "并列地图 · 统一色标"})
+            views.extend(
+                {"key": f"diff:{key}", "label": label} for key, label in DIFFERENCE_LABELS.items()
+            )
+            return views
+        if aligned:
+            views.append({"key": "both", "label": "并列地图 · 统一色标"})
+        views.extend({"key": str(index), "label": name} for index, name in enumerate(names))
+        return views
+
+    def map_payload(self, query: dict[str, str]) -> dict[str, Any]:
+        outcome = self.grid
+        if outcome is None:
+            raise ApiError("运行全球模拟或从历史打开结果，暂无地图")
+        page = query.get("page", "grid")
+        view = query.get("view") or ("both" if self._views(page) else "0")
+        try:
+            index = int(view) if view.isdigit() else 0
+        except ValueError:
+            index = 0
+        request = outcome.request(max(0, min(index, len(outcome.fields) - 1)))
+        if view in {"both"} or view.startswith("diff:"):
+            request = outcome.request(0)
+        scale = cast(Scale, query.get("scale", "log10"))
+        projection = cast(Projection, query.get("projection", "plate_carree"))
+        limits = self._limits(query)
+        payload = map_view(
+            request,
+            outcome.fields,
+            view=view,
+            scale=scale,
+            projection=projection,
+            limits=limits,
+            page=page,
+        )
+        self._map_request = request
+        shown = outcome.fields
+        if view.isdigit() and int(view) < len(outcome.fields):
+            shown = (outcome.fields[int(view)],)
+        self._map_fields = shown
+        return payload
+
+    @staticmethod
+    def _limits(query: dict[str, str]) -> ColorLimits | None:
+        lower, upper = query.get("min", "").strip(), query.get("max", "").strip()
+        if not lower and not upper:
+            return None
+        try:
+            return validate_color_limits((float(lower), float(upper)))
+        except (TypeError, ValueError) as error:
+            raise ApiError("手动色标需填写有限上下限，且下限小于上限") from error
+
+    def series_payload(self, query: dict[str, str]) -> dict[str, Any]:
+        outcome = self.series
+        if outcome is None or not outcome.fields:
+            raise ApiError("暂无时间序列结果")
+        scale = cast(TimeSeriesScale, query.get("scale", "log"))
+        return series_view(outcome.fields, scale=scale)
+
+    def sample(self, payload: dict[str, Any]) -> dict[str, Any]:
+        outcome = self.grid
+        if outcome is None or not outcome.fields:
+            raise ApiError("暂无全球结果可采样")
+        request = self._map_request or outcome.request(0)
+        try:
+            latitude = float(payload["latitude"])
+            longitude = float(payload["longitude"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ApiError("请输入有效纬度和经度") from error
+        index = nearest_grid_point(request.grid, latitude, longitude)
+        if index is None:
+            raise ApiError("经纬度超出范围")
+        row, column = index
+        rows = []
+        for field in self._map_fields or outcome.fields:
+            record = next(
+                (item for item in outcome.records if str(item["run_id"]) == field.run_id), {}
+            )
+            sources = sorted({trace.data_source for trace in field.driver_metadata})
+            rows.append(
+                [
+                    str(field.calculation_metadata.get("model_name", field.model_id)),
+                    f"{np.asarray(field.density_kg_m3)[index]:.12e}",
+                    f"{record.get('driver_mode')} / {record.get('provider_id')} / "
+                    f"{', '.join(sources)}",
+                ]
+            )
+        latitude_text = f"{request.grid.latitude[row]:g}"
+        longitude_text = f"{request.grid.longitude[column]:g}"
+        return {
+            "message": (
+                f"采样纬度 {latitude_text}°，经度 {longitude_text}°"
+                f" · 行 {row}，列 {column}（从 0 开始） · {request.time_utc.isoformat()}"
+                f" · {request.altitude_km:g} km"
+            ),
+            "rows": rows,
+            "row": row,
+            "column": column,
+        }
+
+    def start_export(self, payload: dict[str, Any]) -> dict[str, Any]:
+        outcome = self.grid
+        if outcome is None or not outcome.fields:
+            raise ApiError("暂无可导出的全球结果")
+        directory = self._export_directory(payload, "grid")
+        scale = cast(Scale, str(payload.get("scale", "log10")))
+        projection = cast(Projection, str(payload.get("projection", "plate_carree")))
+        limits = payload.get("limits")
+        color_limits = None
+        if isinstance(limits, (list, tuple)) and len(limits) == 2:
+            try:
+                color_limits = validate_color_limits((float(limits[0]), float(limits[1])))
+            except (TypeError, ValueError) as error:
+                raise ApiError("手动色标需填写有限上下限，且下限小于上限") from error
+        workspace = self.workspace
+
+        def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
+            path = workspace.export.export(
+                outcome.fields,
+                directory,
+                scale=scale,
+                projection=projection,
+                color_limits=color_limits,
+            )
+            summary = path / "summary.json"
+            count = 0
+            if summary.is_file():
+                count = len(json.loads(summary.read_text(encoding="utf-8"))["files"])
+            return {"path": str(path), "count": count}
+
+        return self._start("export", operation).view()
+
+    def _export_directory(self, payload: dict[str, Any], prefix: str) -> Path:
+        value = payload.get("directory")
+        if isinstance(value, str) and value.strip():
+            directory = Path(value).expanduser()
+            if not directory.is_absolute():
+                raise ApiError("导出目录必须是绝对路径")
+        else:
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            directory = self.settings.data_root / "exports" / f"{prefix}-{stamp}"
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise ApiError(f"无法创建导出目录：{error}") from error
+        return directory
+
+    # ------------------------------------------------------------------ history
+
+    def history(self, query: dict[str, str]) -> dict[str, Any]:
+        runs = self.workspace.history.list_runs(
+            model=query.get("model") or None, task=query.get("task") or None
+        )
+        metadata = self.workspace.simulation.models.registry.metadata()
+        return {
+            "runs": [
+                {key: run[key] for key in (*HISTORY_COLUMNS, "started_at_utc")} for run in runs
+            ],
+            "models": [{"id": item.model_id, "name": item.model_name} for item in metadata],
+        }
+
+    def select_runs(self, run_ids: Any) -> tuple[str, ...]:
+        if not isinstance(run_ids, list) or not run_ids:
+            raise ApiError("请选择一至两个运行记录")
+        ids = [str(item) for item in run_ids]
+        if not 1 <= len(ids) <= 2:
+            raise ApiError("请选择一至两个运行记录")
+        records = [self.workspace.history.details(run_id) for run_id in ids]
+        if len(records) == 2 and (
+            records[0]["task_id"] is None or records[0]["task_id"] != records[1]["task_id"]
+        ):
+            raise ApiError("请选择同一任务下的两个模型或一条运行")
+        records.sort(
+            key=lambda row: (
+                row["started_at_utc"] is None,
+                row["started_at_utc"] or row["run_id"],
+                str(row["run_id"]),
+            )
+        )
+        return tuple(str(row["run_id"]) for row in records)
+
+    def history_details(self, run_ids: Any) -> dict[str, Any]:
+        ids = self.select_runs(run_ids)
+        return {"details": [self.workspace.history.details(run_id) for run_id in ids]}
+
+    def start_history_open(self, run_ids: Any) -> dict[str, Any]:
+        ids = self.select_runs(run_ids)
+        workspace = self.workspace
+
+        def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
+            fields = tuple(workspace.history.open_result(run_id) for run_id in ids)
+            records = tuple(workspace.history.details(run_id) for run_id in ids)
+            self.grid = GridOutcome(fields, records)
+            self.series = None
+            self.last_output = "grid"
+            return self._grid_payload()
+
+        return self._start("open", operation).view()
+
+    def start_history_rerun(self, run_ids: Any) -> dict[str, Any]:
+        ids = self.select_runs(run_ids)
+        workspace = self.workspace
+        disabled = self.preferences.disabled("models")
+        allow_sync = self._database_sync_allowed()
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            from dataclasses import replace
+
+            requests, manual, parents = workspace.history.prepare_rerun(ids)
+            if len({job.model for job in requests}) != len(requests):
+                raise ValueError("重跑的两个运行须属于不同模型")
+            if any(job.model in disabled for job in requests):
+                raise ValueError("请先在模型管理中启用所选模型")
+            jobs = [replace(job, synchronize=job.synchronize and allow_sync) for job in requests]
+            return self._execute_grid(jobs, manual, parents, report, cancelled)
+
+        return self._start("rerun", operation).view()
+
+    def _execute_grid(
+        self,
+        requests: list[GridRequest],
+        manual: ManualDriversByModel,
+        parents: dict[str, str],
+        report: Any,
+        cancelled: Event,
+    ) -> dict[str, Any]:
+        workspace = self.workspace
+        task = workspace.simulation.create_task(
+            requests, manual, progress=report, parents=parents, cancellation=cancelled
+        )
+        report(task)
+        with operation_context(report, cancelled):
+            if cancelled.is_set():
+                task.cancel()
+            task.run()
+        fields = task.completed_fields
+        records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
+        self.grid = GridOutcome(fields, records)
+        self.series = None
+        self.last_output = "grid"
+        return self._grid_payload()
+
+    def _database_sync_allowed(self) -> bool:
+        return "gfz" not in self.preferences.disabled("sources") and self.preferences.auto_sync
+
+    # --------------------------------------------------------------------- data
+
+    def overview(self) -> dict[str, Any]:
+        workspace = self.workspace
+        data = workspace.data.overview(workspace.history)
+        frame = data.stored
+        present = set(frame["source"])
+        summary = " · ".join(
+            f"{name.upper()} {'有记录' if name in present else '为空'}"
+            for name in ("omni", "gfz", "kyoto", "jb2008")
+        )
+        if frame.empty:
+            message = (
+                f"DuckDB {data.size_bytes / 1024**2:.2f} MiB · {summary}\n"
+                "当前库为空。可在数据同步页下载，或选择已有数据目录。\n"
+            )
+        else:
+            message = (
+                f"DuckDB {data.size_bytes / 1024**2:.2f} MiB · {summary}\n"
+                f"已存 UTC {frame.first_utc.min()} → {frame.last_utc.max()} · "
+                f"最近更新 {frame.updated_utc.max()}\n"
+            )
+        message += "起止时间表示已有记录范围。请用数据同步页检查指定区间是否连续完整。"
+        recent = ["最近运行、警告与错误"]
+        for row in data.runs:
+            recent.append(
+                f"{row['started_at_utc']} · {row['model_name']} · {row['status']}"
+                + (f" · {row['error_message']}" if row["error_message"] else "")
+            )
+            recent.extend(f"    警告：{warning}" for warning in row["warnings"])
+        failures = data.downloads[data.downloads["status"] == "failed"].drop_duplicates("job_id")
+        for failed in failures.itertuples():
+            recent.append(
+                f"{failed.finished_at_utc} · {failed.source}/{failed.product_id}"
+                f" · {failed.error_message}"
+            )
+        metadata = workspace.simulation.models.registry.metadata()
+        return {
+            "message": message,
+            "stored": _rows(
+                frame,
+                (
+                    "source",
+                    "product_id",
+                    "cadence_seconds",
+                    "first_utc",
+                    "last_utc",
+                    "rows",
+                    "nonnull_rows",
+                    "updated_utc",
+                ),
+                (
+                    "来源",
+                    "产品",
+                    "秒",
+                    "最早 UTC",
+                    "最晚 UTC",
+                    "记录",
+                    "非空",
+                    "最近更新 UTC",
+                ),
+            ),
+            "coverage": _rows(
+                data.coverage,
+                (
+                    "source",
+                    "product_id",
+                    "parameter",
+                    "start_utc",
+                    "end_utc",
+                    "complete",
+                    "missing_spans",
+                    "stale_spans",
+                    "checked_at_utc",
+                ),
+                (
+                    "来源",
+                    "产品",
+                    "参数",
+                    "开始 UTC",
+                    "结束 UTC",
+                    "无缺口",
+                    "缺口数",
+                    "待更新段",
+                    "检查时间 UTC",
+                ),
+            ),
+            "models": [
+                f"{model.model_name} · {model.status} · 验证 {model.validation_status}\n"
+                f"许可 {model.license_status}"
+                for model in metadata
+            ],
+            "recent": recent,
+        }
+
+    def start_browse(self, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            window = TimeWindow(parse_utc(str(payload["start"])), parse_utc(str(payload["end"])))
+        except (KeyError, ValueError) as error:
+            raise ApiError(f"UTC 区间无效：{error}") from error
+        filters: dict[str, Any] = {}
+        if payload.get("source"):
+            filters["source"] = str(payload["source"])
+        if payload.get("product_id"):
+            filters["product_id"] = str(payload["product_id"])
+        if payload.get("cadence_seconds"):
+            filters["cadence_seconds"] = int(payload["cadence_seconds"])
+        parameters = payload.get("parameters")
+        if isinstance(parameters, list) and parameters:
+            filters["parameters"] = [str(item) for item in parameters]
+        workspace = self.workspace
+
+        def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
+            result = workspace.data.browse(window, filters)  # type: ignore[arg-type]
+            self.browse_result = result
+            return self._browse_payload(result)
+
+        return self._start("browse", operation).view()
+
+    def _browse_payload(self, result: BrowseResult) -> dict[str, Any]:
+        count = len(result.records)
+        columns = (
+            "time_utc",
+            "parameter",
+            "value",
+            "unit",
+            "quality_flag",
+            "processing_level",
+            "source",
+            "product_id",
+            "cadence_seconds",
+            "version_code",
+            "source_url",
+            "raw_path",
+        )
+        names = (
+            "UTC",
+            "参数",
+            "值",
+            "单位",
+            "质量",
+            "处理级别",
+            "来源",
+            "产品",
+            "秒",
+            "版本",
+            "来源 URL",
+            "原始文件",
+        )
+        message = (
+            f"共 {count:,} 条 · 图中前 {result.plotted:,} 条，表格前 {min(1000, count):,} 条"
+            " · CSV 可导出本次查询全部记录。缺测处断线。"
+            if count
+            else "该区间或筛选条件没有本地记录。可在数据同步页检查缺口。"
+        )
+        payload = _rows(result.records.head(1000).fillna(""), columns, names)
+        payload.update(message=message, count=count, plotted=result.plotted)
+        payload.update(browse_view(result))
+        return payload
+
+    def start_browse_export(self, payload: dict[str, Any]) -> dict[str, Any]:
+        result = self.browse_result
+        if result is None or result.records.empty:
+            raise ApiError("请先查询本地记录")
+        value = payload.get("path")
+        if isinstance(value, str) and value.strip():
+            path = Path(value).expanduser()
+            if not path.is_absolute():
+                raise ApiError("导出路径必须是绝对路径")
+            if path.suffix.lower() != ".csv":
+                raise ApiError("导出文件须以 .csv 结尾")
+        else:
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            path = self.settings.data_root / "exports" / f"observations-{stamp}.csv"
+        workspace = self.workspace
+
+        def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
+            return {"path": str(workspace.data.export_csv(path, result))}
+
+        return self._start("browse_export", operation).view()
+
+    def start_sync(self, payload: dict[str, Any]) -> dict[str, Any]:
+        product = self._product(payload)
+        try:
+            window = TimeWindow(parse_utc(str(payload["start"])), parse_utc(str(payload["end"])))
+        except (KeyError, ValueError) as error:
+            raise ApiError(f"UTC 区间无效：{error}") from error
+        try:
+            mode = SyncMode(str(payload.get("mode", "offline")))
+        except ValueError as error:
+            raise ApiError("未知同步模式") from error
+        workspace = self.workspace
+        disabled = self.preferences.disabled("sources")
+        if mode != SyncMode.OFFLINE and product.source in disabled:
+            raise ApiError(f"数据源 {product.source} 已停用，请启用后再发送请求")
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            with operation_context(report, cancelled):
+                result = workspace.data.sync(product, window, mode, disabled)
+            return self._sync_payload(result, workspace.data.jobs())
+
+        return self._start("sync", operation).view()
+
+    def _product(self, payload: dict[str, Any]) -> Product:
+        source = str(payload.get("source", ""))
+        product_id = str(payload.get("product_id", ""))
+        for product in self.workspace.data.products:
+            if (product.source, product.product_id) == (source, product_id):
+                return product
+        raise ApiError(f"找不到产品 {source}/{product_id}")
+
+    @staticmethod
+    def _sync_payload(result: SyncResult, jobs: Any) -> dict[str, Any]:
+        report = result.after
+        lines = [
+            f"{report.product.source}/{report.product.product_id} · "
+            + (
+                "指定采样点覆盖完整"
+                if report.complete and report.spans
+                else "含缺口"
+                if report.spans
+                else "区间内没有该分辨率的采样边界"
+            )
+        ]
+        lines.extend(
+            f"{job.job_id} · {job.error or f'写入 {job.rows:,} 条'}" for job in result.jobs
+        )
+        lines.extend(
+            f"{span.parameter} · {span.state} · [{span.window.start}, {span.window.end})"
+            for span in report.spans
+        )
+        names = (
+            "来源",
+            "产品",
+            "开始 UTC",
+            "结束 UTC",
+            "状态",
+            "尝试",
+            "记录",
+            "错误",
+            "原始文件",
+        )
+        columns = (
+            "source",
+            "product_id",
+            "requested_start_utc",
+            "requested_end_utc",
+            "status",
+            "attempts",
+            "row_count",
+            "error_message",
+            "relative_path",
+        )
+        return {
+            "lines": lines,
+            "failed": [job.error for job in result.jobs if job.error],
+            "complete": bool(result.after.complete),
+            "jobs": _rows(jobs, columns, names),
+            **coverage_view(result),
+        }
+
+    def sync_jobs(self) -> dict[str, Any]:
+        jobs = self.workspace.data.jobs()
+        names = (
+            "来源",
+            "产品",
+            "开始 UTC",
+            "结束 UTC",
+            "状态",
+            "尝试",
+            "记录",
+            "错误",
+            "原始文件",
+        )
+        columns = (
+            "source",
+            "product_id",
+            "requested_start_utc",
+            "requested_end_utc",
+            "status",
+            "attempts",
+            "row_count",
+            "error_message",
+            "relative_path",
+        )
+        return _rows(jobs, columns, names)
+
+    def set_windows(self, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            moment = parse_utc(str(payload.get("time", "")))
+        except ValueError as error:
+            raise ApiError(f"UTC 时刻无效：{error}") from error
+        windows = self.workspace.data.set_windows(moment)
+        return {
+            "windows": [
+                {
+                    "source": product.source,
+                    "product_id": product.product_id,
+                    "start": window.start.isoformat(),
+                    "end": window.end.isoformat(),
+                }
+                for product, window in windows.items()
+            ]
+        }
+
+    # ----------------------------------------------------------------- settings
+
+    def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if "model" in payload:
+            self.preferences.set_enabled(
+                "models", str(payload["model"]), bool(payload.get("enabled", True))
+            )
+        if "source" in payload:
+            self.preferences.set_enabled(
+                "sources", str(payload["source"]), bool(payload.get("enabled", True))
+            )
+        if "auto_sync" in payload:
+            self.preferences.set_auto_sync(bool(payload["auto_sync"]))
+        return self.bootstrap()
+
+    def set_root(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.preferences.root_pinned:
+            raise ApiError("此会话由 THERMODENSITY_DATA_ROOT 指定数据根，不能切换")
+        value = payload.get("data_root")
+        if not isinstance(value, str) or not value.strip():
+            raise ApiError("请填写数据根目录")
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ApiError("数据根必须是绝对路径")
+        with self._lock:
+            if self._job is not None and self._job.active:
+                raise ApiError("请等待后台任务结束后再切换数据根", 409)
+            settings = AppSettings.model_validate({**self.settings.model_dump(), "data_root": path})
+            try:
+                workspace = DesktopWorkspace.open(settings)
+            except Exception as error:
+                raise ApiError(f"无法打开数据根：{error}", 500) from error
+            previous = self.workspace
+            self.workspace = workspace
+            self.settings = workspace.settings
+            self.grid = None
+            self.series = None
+            self.browse_result = None
+            self._map_request = None
+            self._map_fields = ()
+        try:
+            previous.close()
+        except Exception:
+            logger.exception("Failed to close the previous workspace")
+        self.preferences.set_data_root(self.settings.data_root)
+        return self.bootstrap()
+
+    def close(self) -> None:
+        with self._lock:
+            job = self._job
+        if job is not None and job.active:
+            job.cancel()
+        self.workspace.close()
+
+
+def _rows(frame: Any, columns: Sequence[str], names: Sequence[str]) -> dict[str, Any]:
+    selected = frame.loc[:, list(columns)]
+    return {
+        "columns": list(names),
+        "rows": [list(row) for row in selected.itertuples(index=False, name=None)],
+    }

@@ -286,33 +286,43 @@ def test_011_logging(tmp_path):
     assert field.run_id in (tmp_path / "B/logs/model.log").read_text()
 
 
-def test_012_legacy_selection(monkeypatch):
-    from PySide6.QtWidgets import QApplication
+def test_012_history_open_guard(tmp_path):
+    from thermodensity.models.base import ModelMetadata, ModelStatus, ValidationReport
 
-    from thermodensity.gui.pages.history import HistoryPage
+    class Broken:
+        def get_metadata(self):
+            return ModelMetadata(
+                "broken",
+                "Broken",
+                "1",
+                None,
+                "",
+                "",
+                (0, 1000),
+                (),
+                frozenset({DriverMode.MANUAL}),
+                status=ModelStatus.EXPERIMENTAL,
+            )
 
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    app = QApplication.instance() or QApplication([])
-    page = HistoryPage()
-    rows = [
-        dict(
-            model_name="fixture",
-            time_utc=STAMP,
-            altitude_km=400,
-            driver_mode="manual",
-            status="success",
-            task_id=None,
-            run_id=str(i),
-            started_at_utc=start,
-        )
-        for i, start in enumerate((None, STAMP))
-    ]
-    page.show_runs(rows)
-    page.table.selectAll()
-    with pytest.raises(TypeError):
-        page.selection()
-    page.close()
-    app.processEvents()
+        def validate_inputs(self, request, drivers):
+            return ValidationReport()
+
+        def calculate(self, request, drivers):
+            raise RuntimeError("synthetic failure")
+
+    root = tmp_path / "root"
+    database = root / "db" / "thermodensity.duckdb"
+    initialize_database(database)
+    repository = ModelRunRepository(database)
+    models = ModelService(ModelRegistry([Broken()]), DriverResolver({}), repository)
+    simulation = SimulationService(models, root)
+    with pytest.raises(RuntimeError):
+        models.run(sampling("broken"))
+    (row,) = repository.list_runs()
+    assert row["status"] == "failed"
+    history = HistoryService(repository, simulation.cache)
+    with pytest.raises(ValueError, match="没有可打开或重跑的全球网格"):
+        history.open_result(row["run_id"])
 
 
 def test_013_cli_retry(tmp_path, monkeypatch, capsys):

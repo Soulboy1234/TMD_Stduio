@@ -140,7 +140,7 @@
 ## 2026-11-21 · Phase 4 桌面验收
 
 - macOS Cocoa 使用独立 Phase 3 驱动副本和空结果缓存。2025-01-01 12:00 UTC、400 km、2° 下，两模型都得到 91×180 场，数值 SHA-256 完全匹配 Phase 3。验证双模型地图、点击查值、14 份导出制品、历史重跑的缓存命中和进程重启后的离线重开。
-- 独立空库验证缺驱动、受控 HTTP 连接失败、原区间重试与取消。首次目录选择及下载恢复由 offscreen 测试覆盖。Cocoa 截图、运行 ID 与 SHA-256 见 [Phase 4 验收](ACCEPTANCE.md#phase-4-原生桌面)。
+- 独立空库验证缺驱动、受控 HTTP 连接失败、原区间重试与取消。首次目录选择及下载恢复由 offscreen 测试覆盖。Cocoa 截图、运行 ID 与 SHA-256 见 [Phase 4 验收](ACCEPTANCE.md#phase-4-原生桌面已退役)。
 - 锁定环境 113 项测试通过，0 失败、0 跳过，语句覆盖率 91%。锁文件、Ruff、mypy、pre-commit、sdist 与 wheel 构建、独立 wheel 环境的入口检查通过。
 - Phase 5 优先验证数据库备份与恢复、缓存档案、长时间运行及跨平台安装测试。模型许可事项继续追踪。
 
@@ -446,3 +446,58 @@ D.7 与两个模型的 `experimental` 状态未因本次工程复验而改变。
 迁移保留，也不需要恢复，README 已改为如实说明该目录不受当前基线依赖。D.7 与
 S6.1 的模型使用依据核查按负责人决定暂时搁置，两个后端继续保持 `experimental`，
 D.7 不勾选；本次工程复验不改变其状态。
+
+## 2026-11-24 · Windows 迁移与浏览器控制台
+
+需求：现有启动方式依赖 macOS 的 `ThermoDensity Studio.app`，项目要迁到 Windows，
+界面不再由原生 App 呈现，改为启动后自动打开网页，并保持原有功能与体验。
+
+移除与新增：
+
+- 删除 `ThermoDensity Studio.app/`（`Contents/MacOS/launch-thermodensity` 与
+  `Info.plist`）、`src/thermodensity/gui/`（13 个文件）、`workers/qt_worker.py`、
+  `tests/gui/`（5 个文件）和 `scripts/acceptance/verify_phase4.py`。`.app` 在删除前
+  打包备份到 `.workbuddy/backup/legacy-macos-launcher/`（受 Git 忽略）。
+- `pyproject.toml` 去掉 `PySide6>=6.8,<7`，版本升到 1.2.0，sdist/wheel 白名单加入
+  `src/thermodensity/web/static/*`，因此静态页面随包分发。
+- 新增 `src/thermodensity/web/`：`state.py`（`StudioState`，参数校验、任务编排与响应
+  整形）、`jobs.py`（`Job`：线程、阶段、进度、日志环形缓冲、取消）、`render.py`
+  （Agg 渲染 PNG data URL、`GeoAxes` 像素包围盒）、`server.py`（路由、Host/Origin
+  校验、8 MiB 体上限、静态资源防穿越）、`preferences.py`（JSON 偏好）、
+  `static/{index.html,app.css,app.js}`。
+- 新增 `services/manual_preview.py`，把 Manual 预览从原 GUI 模块抽成框架无关函数，
+  供接口与测试共用。
+- 新增 `launcher/ThermoDensity Studio.cmd`（纯 ASCII，优先 `pythonw.exe -m thermodensity`，
+  缺 venv 时提示 `uv sync --locked --python 3.11`）与 `scripts/create_windows_shortcut.py`
+  （PowerShell `WScript.Shell` 写桌面/开始菜单 `.lnk`，工作目录指向仓库根，窗口样式最小化，
+  非 Windows 直接中文报错，`--dry-run` 只打印规格）。
+- `app/main.py` 重写为启动器：`--version/--host/--port/--no-browser/--data-root`，
+  端口 8765 占用时回退随机端口，打印地址后用 `webbrowser.open` 打开，Windows 下致命
+  错误经 `MessageBoxW` 呈现（`pythonw` 没有控制台）。
+
+过程问题与处理：
+
+- `Job._finish` 在持有 `RLock` 时调用内部再加锁的 `_append`，导致 HTTP 请求挂起；改为
+  在锁外写日志。
+- `/api/sample` 漏注册路由，补 `POST /api/sample`。
+- 合成 Provider 直接以显式模式解析驱动会触发 `Explicit drivers require manual mode`；
+  改为先按 MANUAL 解析再 `replace(mode=...)`。Manual 时间标签须覆盖整个请求时轴，
+  否则报 `flux time tags disagree with the model time window`。
+- 配置加载失败原先打印完整 Traceback；改为只输出一行中文信息，并按平台决定是否弹窗。
+
+复验（macOS arm64、CPython 3.11.18、清空注入 `PYTHONPATH`）：
+
+- `pytest -q -m "not native_model"` **164 通过、0 失败、22 取消选择**，40.04 s；
+  其中 `tests/web` 19 项（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性）。
+- `scripts/acceptance/verify_web_console.py` 10 项检查全部通过：文档与静态资源、
+  恶意 Host 与路径穿越、bootstrap、双模型网格与并列图、点选采样、三种差值图、
+  时间序列、导出、历史打开与重跑、偏好落盘、跨实例重开、`/api/shutdown` 停服；
+  追加 `--data-root` 时另核对真实注册表五个模型与只读页面。
+- `ruff check .` 与 154 文件格式检查通过；`mypy src/thermodensity scripts` 98 个
+  源文件通过；`pre-commit run --all-files` 三个钩子通过。
+- `python -m build --no-isolation` 生成 1.2.0 sdist 与 wheel；wheel 元数据不含
+  PySide6，含 `web/static/{index.html,app.css,app.js}` 与三个命令入口。
+
+文档同步：README、需求、架构、用户指南、验收、决策、发布权利、交接报告已按浏览器
+控制台与 Windows 入口改写；原“Phase 4 原生桌面”证据标注为已退役并由新的
+[Phase 4 浏览器控制台](ACCEPTANCE.md#phase-4-浏览器控制台) 取代。

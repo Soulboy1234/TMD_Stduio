@@ -54,19 +54,20 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 模型回归测试未通过时，模型状态不能标记为正式可用。
 
-### GUI 测试
+### 界面测试
 
-至少核对以下行为。
+至少核对以下行为。自动化部分由 `tests/web`（真实回环服务 + HTTP）与 `scripts/acceptance/verify_web_console.py` 覆盖，人工部分在浏览器里复核。
 
-- 主窗口正常启动。
-- 参数输入和校验。
-- 后台任务不阻塞主界面。
-- 进度显示。
-- 任务取消。
-- 计算成功后地图更新。
+- 启动后本地服务可用，浏览器能打开控制台，页面标题与版本正确。
+- 参数输入和校验（非法 UTC、超范围高度、网格分辨率、Manual 文件）。
+- 后台任务运行期间页面仍可操作，只有再次提交被拒绝（409）。
+- 进度、阶段与日志实时更新。
+- 任务取消后状态为 `cancelled`，已有成功模型仍可打开和导出。
+- 计算成功后地图、并列图与差值图更新。
 - 固定经纬度和高度的 UTC 时间序列在后台计算，且以 kg/m³ 更新图表。
 - 数据缺失和网络失败时显示明确提示。
-- 导出功能可用。
+- 导出功能可用，历史可按任务或运行 ID 重新打开与重跑。
+- 退出后服务停止，页面显示“本地服务已停止”。
 
 ## MVP 验收清单
 
@@ -133,7 +134,7 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 - [x] **F.1** 所有自动化测试通过。
 - [x] **F.2** Ruff 检查通过。
 - [x] **F.3** mypy 检查通过，或明确记录无法静态检查的第三方边界。
-- [x] **F.4** GUI 后台任务不会冻结主窗口。
+- [x] **F.4** 后台任务不会冻结界面：计算在 `Job` 线程中进行，页面轮询状态，期间仍可切换页面与调整显示选项。
 - [x] **F.5** 网络异常不会导致应用崩溃。
 - [x] **F.6** 数据库损坏或写入失败时有明确错误提示。
 - [x] **F.7** 用户取消任务后资源得到释放。
@@ -158,6 +159,31 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 只有全部必需项通过，才可以打正式版本标签（如 `v0.1.0`）。出现未通过项时必须标记为未完成，严禁声称已全部验收。正式发布还需 [MVP 清单](#mvp-验收清单) 全部通过、确认项目及第三方发布权利，并实测目标平台。 [发布权利核查](RELEASE_RIGHTS.md)
 
 ## 实测证据
+
+### 2026-11-24 · v1.2.0 Windows 迁移与浏览器控制台
+
+界面层从 PySide6 桌面窗口改为本地回环 HTTP 服务加随包分发的静态页面：`src/thermodensity/web/` 提供 `StudioState`、`Job`、`render`、`Preferences` 与路由，`thermodensity` 启动后自动打开浏览器。macOS `.app` 与 `thermodensity.gui` 已删除，Windows 启动入口改为 `launcher/ThermoDensity Studio.cmd` 与 `scripts/create_windows_shortcut.py`（PowerShell `WScript.Shell` 写 `.lnk`，工作目录指向仓库根，窗口样式最小化）。
+
+| 核验 | 结果 |
+| --- | --- |
+| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 164 通过、0 失败、22 取消选择（其中 `tests/web` 19 项） |
+| `scripts/acceptance/verify_web_console.py` | 10 项检查全部通过：文档与静态资源、Host 与路径守卫、bootstrap、双模型网格、点选采样、三种差值图、时间序列、导出、历史打开与重跑、偏好落盘、跨实例重开、退出停服 |
+| `ruff check .`、`ruff format --check .` | 通过，153 个文件格式正确 |
+| `mypy src/thermodensity scripts` | 通过，97 个源文件 |
+| `pre-commit run --all-files` | 三个钩子（Ruff lint、Ruff format check、mypy）通过 |
+
+#### Phase 4 浏览器控制台
+
+控制台验收不再依赖窗口、屏幕或 Qt 平台插件。在仓库根执行：
+
+```bash
+uv run --locked python scripts/acceptance/verify_web_console.py --json acceptance-web.json
+uv run --locked python scripts/acceptance/verify_web_console.py --data-root "$ISOLATED_ROOT"
+```
+
+第一条以合成内核在临时数据根上走完全部接口，覆盖两模型同色标并列图、三种差值、最近格点采样、时间序列渲染、导出制品、历史打开与重跑（`cache_hit`）、偏好 JSON 落盘及 `/api/shutdown` 停服，逐项打印 JSON 结论；退出码非零表示有失败项。第二条在合成用例之后追加一次真实数据根的只读检查，确认真实注册表的五个模型、总览告警和运行历史可读。脚本默认保留临时数据根以便核对导出物，`--clean` 在结束时删除。
+
+人工复核在同一服务上进行：浏览器打开打印出的地址，确认顶栏版本、七个页面导航、地图控件、表格与日志区可用，并验证退出后页面显示“本地服务已停止”。Windows 上还须确认双击快捷方式不残留控制台窗口。
 
 ### 2026-11-24 · D.7 本机研究核查
 
@@ -252,7 +278,7 @@ cd "$OUTSIDE_SOURCE"
 
 #### 复现入口
 
-先用 `uv sync --locked --python 3.11`。在已知历史数据的临时副本上运行，保留 DuckDB、GFZ 原始文件、SET 快照清单及目录结构。科学和桌面场景使用独立副本，Cocoa 的 `compute` 需要空的结果缓存。GUI 的 `empty` 模式使用空数据根，本身注入 HTTP 错误。本机有 Natural Earth 1:110m 时，用 `CARTOPY_DATA_DIR` 指向包含标准 Cartopy 目录结构的地图资源根。
+先用 `uv sync --locked --python 3.11`。在已知历史数据的临时副本上运行，保留 DuckDB、GFZ 原始文件、SET 快照清单及目录结构。科学和数据根场景使用独立副本。控制台的导出检查需要空的结果缓存。空库场景使用空数据根，脚本本身注入 HTTP 错误。本机有 Natural Earth 1:110m 时，用 `CARTOPY_DATA_DIR` 指向包含标准 Cartopy 目录结构的地图资源根。
 
 ```bash
 uv run --locked python scripts/check_environment.py
@@ -260,9 +286,8 @@ THERMODENSITY_DATA_ROOT="$EMPTY_INIT_ROOT" uv run --locked python scripts/init_d
 uv run --locked python scripts/smoke_test_models.py \
   --data-root "$SCIENCE_ROOT" --nrlmsis-mode database --local-only --batch 2048
 uv run --locked python scripts/acceptance/verify_phase3.py --data-root "$SCIENCE_ROOT"
-QT_QPA_PLATFORM=cocoa uv run --locked python scripts/acceptance/verify_phase4.py compute --data-root "$DESKTOP_ROOT"
-QT_QPA_PLATFORM=cocoa uv run --locked python scripts/acceptance/verify_phase4.py reopen --data-root "$DESKTOP_ROOT"
-QT_QPA_PLATFORM=cocoa uv run --locked python scripts/acceptance/verify_phase4.py empty --data-root "$EMPTY_DESKTOP_ROOT"
+uv run --locked python scripts/acceptance/verify_web_console.py --json "$REPORT_ROOT/acceptance-web.json"
+uv run --locked python scripts/acceptance/verify_web_console.py --data-root "$CONSOLE_ROOT"
 uv run --locked python scripts/acceptance/verify_phase5_stability.py --root "$CYCLE_A" "$CYCLE_B" --cycles 24
 uv run --locked python scripts/acceptance/verify_phase5_restore.py --data-root "$RESTORED_PHASE4_ROOT"
 ```
@@ -325,9 +350,9 @@ member="./data/jet-maps.jFqO8k/evidence/density-plate-carree.png"
 
 `ca0052f` 记录 GFZ 与 SET 驱动的真实 2° 同场计算、分块与点值一致性、三种差异、科学文件回读、缓存及可取消后台任务。初次科学运行代码为 `8c090d4`。历史工程测试 99 通过，覆盖率 94%。 [科学文件与运行追溯](DATA_DICTIONARY.md#模型运行追溯)
 
-#### Phase 4 原生桌面
+#### Phase 4 原生桌面（已退役）
 
-`fa79dc9` 记录 Cocoa 计算、同色标地图、经纬度点查、空库和网络失败恢复、跨进程打开原运行及 14 项导出。历史工程测试 115 通过。 [用户指南](USER_GUIDE.md)
+`fa79dc9` 记录 Cocoa 计算、同色标地图、经纬度点查、空库和网络失败恢复、跨进程打开原运行及 14 项导出。历史工程测试 115 通过。该阶段的 PySide6 窗口、`thermodensity.gui` 与 macOS `.app` 已在 v1.2.0 移除，等价检查改由本页顶部的 [Phase 4 浏览器控制台](#phase-4-浏览器控制台) 与 `tests/web` 覆盖。 [用户指南](USER_GUIDE.md)
 
 #### Phase 5 稳定性和原 MVP 审计
 

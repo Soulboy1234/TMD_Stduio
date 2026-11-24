@@ -1,0 +1,234 @@
+"""Loopback HTTP server for the local ThermoDensity Studio console."""
+
+import json
+import logging
+import math
+import mimetypes
+import threading
+from collections.abc import Mapping
+from dataclasses import asdict, is_dataclass
+from datetime import datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+from uuid import UUID
+
+import numpy as np
+
+from thermodensity.core.exceptions import ThermoDensityError
+from thermodensity.web.state import ApiError, StudioState
+
+logger = logging.getLogger(__name__)
+STATIC_ROOT = Path(__file__).resolve().parent / "static"
+MAX_BODY_BYTES = 8 * 1024 * 1024
+
+
+def json_ready(value: Any) -> Any:
+    """Convert scientific payloads into strict JSON without NaN or numpy scalars."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (str, int, bool)) or value is None:
+        return value
+    if isinstance(value, np.ndarray):
+        return json_ready(value.tolist())
+    if isinstance(value, np.generic):
+        return json_ready(value.item())
+    if isinstance(value, Mapping):
+        return {str(key): json_ready(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [json_ready(item) for item in value]
+    if isinstance(value, (datetime, UUID, Path)):
+        return str(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return json_ready(asdict(value))
+    return str(value)
+
+
+class StudioServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address: tuple[str, int], state: StudioState) -> None:
+        self.state = state
+        super().__init__(address, StudioHandler)
+
+
+class StudioHandler(BaseHTTPRequestHandler):
+    server: StudioServer
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        logger.debug("%s - %s", self.address_string(), format % args)
+
+    # -------------------------------------------------------------- transport
+
+    def do_GET(self) -> None:
+        self._dispatch("GET")
+
+    def do_POST(self) -> None:
+        self._dispatch("POST")
+
+    def _dispatch(self, method: str) -> None:
+        if not self._host_allowed():
+            self._send_json({"error": "Host 不被允许"}, HTTPStatus.FORBIDDEN)
+            return
+        parsed = urlparse(self.path)
+        query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
+        try:
+            payload = self._read_json() if method == "POST" else {}
+            self._route(method, parsed.path, query, payload)
+        except ApiError as error:
+            self._send_json({"error": str(error)}, error.status)
+        except (ThermoDensityError, ValueError, KeyError, TypeError, OSError) as error:
+            logger.warning("Console request failed: %s", error)
+            self._send_json({"error": str(error) or type(error).__name__}, HTTPStatus.BAD_REQUEST)
+        except Exception as error:
+            logger.exception("Console request crashed")
+            self._send_json(
+                {"error": f"{type(error).__name__}: {error}"},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
+
+    def _host_allowed(self) -> bool:
+        host = (self.headers.get("Host") or "").lower()
+        port = self.server.server_port
+        allowed = {
+            f"127.0.0.1:{port}",
+            f"localhost:{port}",
+            f"[::1]:{port}",
+            "127.0.0.1",
+            "localhost",
+            "[::1]",
+        }
+        if host not in allowed:
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or origin.lower().startswith(
+            (f"http://127.0.0.1:{port}", f"http://localhost:{port}", f"http://[::1]:{port}")
+        )
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY_BYTES:
+            raise ApiError("请求体过大", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        if length == 0:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ApiError(f"JSON 请求体无效：{error}") from error
+        if not isinstance(data, dict):
+            raise ApiError("JSON 请求体必须是对象")
+        return data
+
+    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+        body = json.dumps(json_ready(payload), ensure_ascii=False, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(self, body: bytes, content_type: str, status: int = HTTPStatus.OK) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    # ----------------------------------------------------------------- routes
+
+    def _route(
+        self, method: str, path: str, query: dict[str, str], payload: dict[str, Any]
+    ) -> None:
+        state = self.server.state
+        if method == "GET" and path in {"/", "/index.html"}:
+            self._serve_static("index.html")
+            return
+        if method == "GET" and path.startswith("/static/"):
+            self._serve_static(path.removeprefix("/static/"))
+            return
+        if method == "GET" and path == "/favicon.ico":
+            self._send_bytes(b"", "image/x-icon", HTTPStatus.NO_CONTENT)
+            return
+
+        if method == "GET" and path == "/api/bootstrap":
+            self._send_json(state.bootstrap())
+        elif method == "GET" and path == "/api/job":
+            view = state.job_view(query.get("id"))
+            self._send_json({"job": view})
+        elif method == "GET" and path == "/api/results":
+            self._send_json(state.results(query.get("page", "simulation")))
+        elif method == "GET" and path == "/api/map":
+            self._send_json(state.map_payload(query))
+        elif method == "GET" and path == "/api/series":
+            self._send_json(state.series_payload(query))
+        elif method == "GET" and path == "/api/overview":
+            self._send_json(state.overview())
+        elif method == "GET" and path == "/api/history":
+            state.ensure_idle()
+            self._send_json(state.history(query))
+        elif method == "GET" and path == "/api/sync/jobs":
+            state.ensure_idle()
+            self._send_json(state.sync_jobs())
+        elif method == "POST" and path == "/api/simulation":
+            self._send_json(state.start_simulation(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/manual/preview":
+            self._send_json(state.preview_manual(payload))
+        elif method == "POST" and path == "/api/job/cancel":
+            self._send_json(state.cancel_job(str(payload.get("id", ""))))
+        elif method == "POST" and path == "/api/sample":
+            self._send_json(state.sample(payload))
+        elif method == "POST" and path == "/api/export":
+            self._send_json(state.start_export(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/history/details":
+            state.ensure_idle()
+            self._send_json(state.history_details(payload.get("run_ids")))
+        elif method == "POST" and path == "/api/history/open":
+            self._send_json(state.start_history_open(payload.get("run_ids")), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/history/rerun":
+            self._send_json(state.start_history_rerun(payload.get("run_ids")), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/browse":
+            self._send_json(state.start_browse(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/browse/export":
+            self._send_json(state.start_browse_export(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/sync":
+            self._send_json(state.start_sync(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/sync/windows":
+            self._send_json(state.set_windows(payload))
+        elif method == "POST" and path == "/api/settings":
+            self._send_json(state.update_settings(payload))
+        elif method == "POST" and path == "/api/workspace":
+            self._send_json(state.set_root(payload))
+        elif method == "POST" and path == "/api/shutdown":
+            self._send_json({"ok": True})
+            logger.info("Console shutdown requested")
+            state.shutdown()
+        else:
+            self._send_json({"error": "接口不存在"}, HTTPStatus.NOT_FOUND)
+
+    def _serve_static(self, name: str) -> None:
+        relative = Path(name)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ApiError("非法静态资源路径", HTTPStatus.NOT_FOUND)
+        path = STATIC_ROOT / relative
+        if not path.is_file():
+            raise ApiError("静态资源不存在", HTTPStatus.NOT_FOUND)
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if content_type.startswith("text/") or content_type == "application/javascript":
+            content_type += "; charset=utf-8"
+        self._send_bytes(path.read_bytes(), content_type)
+
+
+def create_server(state: StudioState, host: str = "127.0.0.1", port: int = 0) -> StudioServer:
+    server = StudioServer((host, port), state)
+
+    def shutdown() -> None:
+        threading.Thread(target=server.shutdown, name="thermodensity-shutdown").start()
+
+    state.bind_shutdown(shutdown)
+    return server

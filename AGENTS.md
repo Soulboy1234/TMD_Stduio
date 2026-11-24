@@ -14,8 +14,9 @@ ThermoDensity Studio 是本地优先的热层中性大气质量密度模拟与�
   及质量。禁止静默外推、静默混用模式，禁止静默以零、前值或插值填补缺测。
 - Dst 与 SYM-H、日 Ap 与 3 小时 ap 分别处理。历史太阳风和 IMF 观测只有在
   模型确实使用时才能列为直接驱动。记录实际值、时标、来源、版本和质量。
-- 保持数据库、下载、模型计算、绘图和 GUI 分层。GUI 通过 Service 操作，
-  禁止直接读表、直接调用模型内核或在主线程执行长时间网络及全球网格计算。
+- 保持数据库、下载、模型计算、绘图和界面层分层。控制台的 HTTP 接口只经 Service
+  操作，禁止直接读表、直接调用模型内核，禁止在请求线程或页面里执行长时间网络及
+  全球网格计算；耗时操作放进 `Job` 线程并保留取消令牌。
 - 自动化测试只使用离线 fixture 或 mock。实时数据源只用于手动 smoke test。
   禁止为获得通过而移除、跳过失败测试或降低验收标准。
 - 保全用户已有修改、配置、原始数据、数据库、历史缓存、导出及归档。
@@ -31,7 +32,7 @@ ThermoDensity Studio 是本地优先的热层中性大气质量密度模拟与�
    `git status`、`git branch --show-current`、`git log -5 --oneline` 检查。
    新项目目录若还未初始化 Git，则先初始化。
 2. 识别已有修改的归属并保护其内容。工作区干净且无指定分支时，为独立任务创建
-   功能或修复分支，保持主分支可运行。分支主题应能辨识数据、模型、GUI 或缺陷修复等任务。
+   功能或修复分支，保持主分支可运行。分支主题应能辨识数据、模型、界面或缺陷修复等任务。
 3. 读取与任务有关的文档小节，列出文件计划、验收条件及最小可验证增量。
    遇到阻塞任务的关键歧义时询问。可按规范默认值推进，记录有关假设。
 4. 未核实的许可、数据接口和模型输入列入 [未决问题](docs/OPEN_ISSUES.md)。
@@ -54,7 +55,7 @@ ThermoDensity Studio 是本地优先的热层中性大气质量密度模拟与�
 | --- | --- | --- |
 | 模型与驱动 | [统一模型接口](docs/ARCHITECTURE.md#统一模型接口与注册表)、[模式与解析](docs/ARCHITECTURE.md#驱动模式与解析)、[JB2008 时标与 dTc](docs/MODEL_VALIDATION.md#jb2008-驱动)、[NRLMSIS 驱动](docs/MODEL_VALIDATION.md#nrlmsis-21-驱动) 或 [DTM 验证](docs/MODEL_VALIDATION.md#dtm-验证) | [驱动模式测试](docs/ACCEPTANCE.md#驱动模式测试)、[模型回归](docs/ACCEPTANCE.md#模型回归测试) |
 | 数据同步与数据库 | [产品与字段](docs/DATA_DICTIONARY.md#产品采样与来源)、[历史同步](docs/DATA_DICTIONARY.md#历史同步与覆盖)、[DuckDB 结构](docs/DATA_DICTIONARY.md#duckdb-结构) | [单元及集成测试](docs/ACCEPTANCE.md#单元测试)、[数据库迁移测试](tests/integration/test_database.py) |
-| GUI、网格、比较与导出 | 按需读[全球网格](docs/REQUIREMENTS.md#全球网格)、[桌面页面](docs/REQUIREMENTS.md#桌面页面)、[多模型对比公式](docs/REQUIREMENTS.md#多模型对比)、[地图](docs/REQUIREMENTS.md#地图)或[科学文件](docs/DATA_DICTIONARY.md#全球网格与科学文件) | [GUI 测试](docs/ACCEPTANCE.md#gui-测试)、[网格与导出证据](docs/ACCEPTANCE.md#phase-3-全球网格与导出) |
+| 界面、网格、比较与导出 | 按需读[全球网格](docs/REQUIREMENTS.md#全球网格)、[浏览器页面](docs/REQUIREMENTS.md#浏览器页面)、[多模型对比公式](docs/REQUIREMENTS.md#多模型对比)、[地图](docs/REQUIREMENTS.md#地图)或[科学文件](docs/DATA_DICTIONARY.md#全球网格与科学文件) | [界面测试](docs/ACCEPTANCE.md#界面测试)、[网格与导出证据](docs/ACCEPTANCE.md#phase-3-全球网格与导出) |
 | 测试与发布 | [测试策略](docs/ACCEPTANCE.md#测试策略)、[MVP 清单](docs/ACCEPTANCE.md#mvp-验收清单)、[正式标签条件](docs/ACCEPTANCE.md#正式发布门槛)、[发布权利](docs/RELEASE_RIGHTS.md#权利与分发要求) | [检查命令](README.md#测试与构建)、[实测证据](docs/ACCEPTANCE.md#实测证据) |
 | 纯文档 | 下方维护约定、[README 文档入口](README.md#文档)及受影响主题 | 检查相对链接、标题锚点、文字引用、`git diff --check`，记录适用的离线质量检查 |
 

@@ -3,6 +3,12 @@
 日期：2026-11-24
 依据：[项目接管报告](PROJECT_HANDOVER.md)、[产品需求](REQUIREMENTS.md)、[验收与实测](ACCEPTANCE.md)、[未决事项](OPEN_ISSUES.md)
 
+> **进度更新（2026-11-24，v1.2.0）**：界面层已从 PySide6 桌面窗口迁移到本地回环
+> HTTP 服务加浏览器控制台，Windows 启动入口为 `launcher/ThermoDensity Studio.cmd`
+> 与 `scripts/create_windows_shortcut.py`。因此本计划中涉及“桌面/GUI/Qt/窗口生命周期”
+> 的任务按“控制台/HTTP 接口/Job 生命周期”理解。真实 Windows 实机验证与打包分发仍
+> 未完成，应并入 T6.6（生命周期）与 T6.10（验收与交接证据）。 [验收记录](ACCEPTANCE.md#2026-11-24--v120-windows-迁移与浏览器控制台)
+
 > **进度更新（2026-11-24）**：T6.1 已完成——权威 `.git` 从用户备份恢复，全量
 > 178 项测试及质量检查通过。T6.2 原生缺口（无 Git 时 NetCDF 修订属性）在 Git
 > 恢复后不再触发当前失败；是否需要为无 Git/sdist 场景补充契约仍未关闭，可在

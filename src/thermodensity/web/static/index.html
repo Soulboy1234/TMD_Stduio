@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ThermoDensity Studio</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">TD</span>
+    <span class="name">ThermoDensity Studio</span>
+    <span id="version" class="muted"></span>
+  </div>
+  <div class="paths">
+    <span class="muted">数据根</span>
+    <code id="data-root">…</code>
+    <button id="change-root" class="link" type="button">更改</button>
+    <span class="muted">日志</span>
+    <code id="log-dir" title=""></code>
+  </div>
+  <button id="quit" class="ghost" type="button">退出</button>
+</header>
+
+<div class="shell">
+  <nav class="nav" id="nav">
+    <button type="button" data-page="simulation" class="active">密度模拟</button>
+    <button type="button" data-page="comparison">多模型比较</button>
+    <button type="button" data-page="models">模型管理</button>
+    <button type="button" data-page="history">运行历史</button>
+    <button type="button" data-page="overview">总览</button>
+    <button type="button" data-page="browse">环境数据浏览</button>
+    <button type="button" data-page="sync">数据源与同步</button>
+    <p class="nav-note">本地回环服务 · 仅本机可访问</p>
+  </nav>
+
+  <main class="main">
+    <section id="page-simulation" class="page active">
+      <div class="split">
+        <form id="sim-form" class="panel form" autocomplete="off">
+          <h2>模拟输入</h2>
+          <label>模拟输出
+            <select id="output">
+              <option value="global_grid">全球经纬度图</option>
+              <option value="time_series">定点密度时间序列</option>
+            </select>
+          </label>
+          <label><span id="time-label">模拟时刻 (UTC)</span>
+            <input id="time" type="text" spellcheck="false" placeholder="2025-01-01T12:00:00Z">
+          </label>
+          <label>几何高度 (km)
+            <input id="altitude" type="number" step="0.001" min="0" max="10000">
+          </label>
+          <label class="grid-only">全球网格
+            <select id="resolution">
+              <option value="5">5°</option>
+              <option value="2" selected>2°</option>
+              <option value="1">1°</option>
+            </select>
+          </label>
+          <div class="series-only" hidden>
+            <label>结束时刻 (UTC)
+              <input id="series-end" type="text" spellcheck="false" placeholder="2025-01-02T12:00:00Z">
+            </label>
+            <label>时间步长 (h)
+              <input id="series-step" type="number" min="1" max="8760" step="1">
+            </label>
+            <label>地理纬度 (°)
+              <input id="latitude" type="number" min="-90" max="90" step="0.0001">
+            </label>
+            <label>地理经度 (°)
+              <input id="longitude" type="number" min="-180" max="180" step="0.0001">
+            </label>
+          </div>
+
+          <fieldset>
+            <legend>模型与驱动模式</legend>
+            <div id="model-rows" class="model-rows"></div>
+          </fieldset>
+
+          <label class="checkbox"><input id="sync" type="checkbox" checked> 允许 Database 自动补齐</label>
+          <p class="hint">仅本地只限制 Database。Automatic 仍可使用模型提供方网络。</p>
+
+          <details id="quality-box">
+            <summary>数据质量策略</summary>
+            <label class="checkbox"><input id="q-provisional" type="checkbox" checked> 接受临时数据</label>
+            <label class="checkbox"><input id="q-unknown" type="checkbox" checked> 接受未发布质量或预测状态的来源</label>
+            <label class="checkbox"><input id="q-interpolated" type="checkbox"> 接受标为插值的驱动</label>
+            <label class="checkbox"><input id="q-predicted" type="checkbox"> 接受预报驱动</label>
+          </details>
+
+          <div id="manual-box" class="manual" hidden>
+            <label>Manual 驱动 JSON
+              <input id="manual-file" type="file" accept=".json,application/json">
+            </label>
+            <p id="manual-name" class="muted">未选择驱动文件</p>
+            <button id="manual-preview" class="secondary" type="button">预览并校验 Manual 驱动</button>
+            <pre id="manual-preview-text" class="code small" hidden></pre>
+          </div>
+
+          <button id="set-link" class="link" type="button">准备 JB2008 的 SET 历史数据</button>
+          <button id="start" class="primary" type="button">开始计算</button>
+        </form>
+
+        <section class="panel results">
+          <div class="toolbar" id="map-toolbar">
+            <label>色标
+              <select id="map-scale">
+                <option value="log10">log₁₀ 密度</option>
+                <option value="linear">线性密度</option>
+              </select>
+            </label>
+            <label>投影
+              <select id="map-projection">
+                <option value="plate_carree">Plate Carrée</option>
+                <option value="robinson">Robinson</option>
+              </select>
+            </label>
+            <label class="checkbox"><input id="manual-limits" type="checkbox"> 手动色标</label>
+            <input id="limit-min" class="narrow" placeholder="下限" disabled>
+            <input id="limit-max" class="narrow" placeholder="上限" disabled>
+            <button id="apply-style" type="button">应用地图设置</button>
+          </div>
+          <div class="toolbar" id="series-toolbar" hidden>
+            <label>纵轴
+              <select id="series-scale">
+                <option value="log">对数</option>
+                <option value="linear">线性</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="view-bar" class="toolbar">
+            <label>视图 <select id="view-select"></select></label>
+            <span id="view-note" class="muted"></span>
+          </div>
+          <p id="map-diagnostics" class="diagnostics">运行全球模拟或从历史打开结果</p>
+          <div class="figure-frame">
+            <img id="map-image" alt="全球密度图" hidden>
+            <img id="series-image" alt="密度时间序列" hidden>
+            <p id="empty-figure" class="empty">尚无结果</p>
+          </div>
+
+          <div id="sample-area">
+            <div class="toolbar">
+              <label>纬度 <input id="sample-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
+              <label>经度 <input id="sample-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
+              <button id="sample-query" type="button">查询最近网格点</button>
+              <span class="hint">Plate Carrée 视图可直接点击地图</span>
+            </div>
+            <p id="sample-message" class="muted">点击地图或输入坐标查值</p>
+            <table id="sample-table" class="table compact" hidden>
+              <thead><tr><th>模型</th><th>密度 kg/m³</th><th>驱动来源</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <details id="provenance" class="provenance">
+            <summary>查看模型实际驱动、来源与质量</summary>
+            <pre id="provenance-text" class="code small"></pre>
+          </details>
+
+          <div class="toolbar">
+            <button id="export" class="secondary" type="button" disabled>导出当前结果…</button>
+            <span id="export-status" class="muted"></span>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="page-comparison" class="page">
+      <div class="panel">
+        <div class="toolbar">
+          <label>视图 <select id="comparison-view"></select></label>
+          <label>色标
+            <select id="comparison-scale">
+              <option value="log10">log₁₀ 密度</option>
+              <option value="linear">线性密度</option>
+            </select>
+          </label>
+          <label>投影
+            <select id="comparison-projection">
+              <option value="plate_carree">Plate Carrée</option>
+              <option value="robinson">Robinson</option>
+            </select>
+          </label>
+          <button id="comparison-apply" type="button">应用</button>
+        </div>
+        <p class="hint">同条件、同网格的两份结果可查看并列图、绝对差、相对差与对数比。A 为第一个模型，B 为第二个模型。</p>
+        <p id="comparison-diagnostics" class="diagnostics">比较需要同一网格、时刻和高度下的两份结果</p>
+        <div class="figure-frame">
+          <img id="comparison-image" alt="多模型比较图" hidden>
+          <p id="comparison-empty" class="empty">暂无比较结果</p>
+        </div>
+        <div class="toolbar">
+          <label>纬度 <input id="comparison-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
+          <label>经度 <input id="comparison-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
+          <button id="comparison-sample" type="button">查询最近网格点</button>
+        </div>
+        <p id="comparison-sample-message" class="muted">点击地图或输入坐标查值</p>
+        <table id="comparison-table" class="table compact" hidden>
+          <thead><tr><th>模型</th><th>密度 kg/m³</th><th>驱动来源</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="page-models" class="page">
+      <div class="panel">
+        <h2>模型管理</h2>
+        <p class="hint">勾选模型以加入模拟选择。使用范围见各模型的许可说明；实验状态不代表可业务部署。</p>
+        <div class="split even">
+          <ul id="model-list" class="list"></ul>
+          <pre id="model-details" class="code"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="page-history" class="page">
+      <div class="panel">
+        <h2>运行历史</h2>
+        <p class="hint">按模型和任务筛选。选择同一任务下的两个模型可恢复并列比较。</p>
+        <div class="toolbar">
+          <label>模型 <select id="history-model"><option value="">全部模型</option></select></label>
+          <label>任务 UUID <input id="history-task" placeholder="可选" spellcheck="false"></label>
+          <button id="history-refresh" type="button">刷新</button>
+          <button id="history-details" type="button">运行详情</button>
+          <button id="history-open" type="button">打开结果</button>
+          <button id="history-rerun" type="button">按原设置重跑</button>
+        </div>
+        <div class="table-scroll">
+          <table id="history-table" class="table">
+            <thead><tr>
+              <th class="pick">选择</th><th>模型</th><th>UTC 模拟时刻</th><th>km</th>
+              <th>驱动</th><th>状态</th><th>任务 ID</th><th>运行 ID</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <pre id="history-details-text" class="code small">选择一至两条运行查看详情</pre>
+      </div>
+    </section>
+
+    <section id="page-overview" class="page">
+      <div class="panel">
+        <h2>总览</h2>
+        <div class="toolbar"><button id="overview-refresh" type="button">刷新总览</button></div>
+        <p id="overview-message" class="diagnostics">正在打开本地库</p>
+        <h3>本地记录</h3>
+        <div class="table-scroll"><table id="overview-stored" class="table"></table></div>
+        <h3>最近区间检查</h3>
+        <div class="table-scroll"><table id="overview-coverage" class="table"></table></div>
+        <h3>模型状态</h3>
+        <pre id="overview-models" class="code small"></pre>
+        <h3>最近运行、警告与错误</h3>
+        <pre id="overview-recent" class="code small"></pre>
+      </div>
+    </section>
+
+    <section id="page-browse" class="page">
+      <div class="panel">
+        <h2>环境数据浏览</h2>
+        <div class="toolbar wrap">
+          <label>开始 UTC <input id="browse-start" type="text" spellcheck="false"></label>
+          <label>结束 UTC <input id="browse-end" type="text" spellcheck="false"></label>
+          <label>来源 <select id="browse-source"><option value="">全部来源</option></select></label>
+          <label>产品 <select id="browse-product"><option value="">全部产品</option></select></label>
+          <label>原始采样 <select id="browse-cadence"><option value="">全部分辨率</option></select></label>
+          <button id="browse-query" type="button">查询本地记录</button>
+          <button id="browse-export" class="secondary" type="button" disabled>导出本次查询 CSV</button>
+        </div>
+        <label class="block">参数（可多选，空选查询全部）
+          <select id="browse-parameters" multiple size="8"></select>
+        </label>
+        <p id="browse-message" class="diagnostics">请选择 UTC 区间并查询本地记录</p>
+        <div class="figure-frame short"><img id="browse-image" alt="环境数据时间序列" hidden></div>
+        <div class="table-scroll"><table id="browse-table" class="table"></table></div>
+      </div>
+    </section>
+
+    <section id="page-sync" class="page">
+      <div class="panel">
+        <h2>数据源与同步</h2>
+        <p class="hint">历史同步开关只控制项目 DuckDB。模型原生 Automatic 使用自己的缓存与下载策略。SET 专用产品可显式写入项目库，供 JB2008 Database 使用。</p>
+        <div class="toolbar wrap">
+          <label>产品 <select id="sync-product"></select></label>
+          <label class="checkbox"><input id="sync-source-enabled" type="checkbox"> 启用此来源的历史下载</label>
+          <label class="checkbox"><input id="sync-auto" type="checkbox"> 允许 Database 按需下载</label>
+        </div>
+        <p id="sync-detail" class="muted"></p>
+        <div class="toolbar wrap">
+          <label>开始 UTC <input id="sync-start" type="text" spellcheck="false"></label>
+          <label>结束 UTC <input id="sync-end" type="text" spellcheck="false"></label>
+        </div>
+        <div class="toolbar wrap">
+          <button id="sync-check" type="button">检查本地覆盖</button>
+          <button id="sync-backfill" type="button">补齐缺口</button>
+          <button id="sync-update" type="button">更新整个区间</button>
+          <button id="sync-retry" class="secondary" type="button">重试所选任务</button>
+          <button id="sync-refresh" class="secondary" type="button">刷新任务记录</button>
+        </div>
+        <pre id="sync-result" class="code small"></pre>
+        <div class="figure-frame short"><img id="sync-image" alt="数据覆盖图" hidden></div>
+        <div class="toolbar">
+          <label>任务状态 <select id="sync-status"><option value="">全部</option></select></label>
+        </div>
+        <div class="table-scroll"><table id="sync-jobs" class="table"></table></div>
+        <pre id="sync-job-details" class="code small"></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer class="statusbar">
+  <span id="status">正在连接本地服务</span>
+  <div class="progress" aria-hidden="true"><div id="progress-bar"></div></div>
+  <button id="cancel" class="danger" type="button" disabled>取消当前任务</button>
+  <button id="toggle-log" class="link" type="button">日志</button>
+</footer>
+<pre id="log" class="log" hidden></pre>
+<div id="toast" class="toast" hidden></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
