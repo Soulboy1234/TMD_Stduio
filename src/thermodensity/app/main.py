@@ -1,46 +1,127 @@
-"""Console and desktop entry point."""
+"""Launch the local console, open the default browser, and keep serving until exit."""
 
 import argparse
+import logging
 import sys
+import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from thermodensity import APP_NAME, __version__
 from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ThermoDensityError
+from thermodensity.core.logging import configure_logging
+from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.web.preferences import Preferences
+from thermodensity.web.server import create_server
+from thermodensity.web.state import ApiError, StudioState
+
+logger = logging.getLogger(__name__)
+DEFAULT_PORT = 8765
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="thermodensity", description=APP_NAME)
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
-    parser.parse_args(argv)
+    parser.add_argument("--host", default="127.0.0.1", help="Loopback address for the console")
+    parser.add_argument(
+        "--port", type=int, default=DEFAULT_PORT, help="0 selects a free port (default: 8765)"
+    )
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser")
+    parser.add_argument("--data-root", type=Path, help="Explicit data root for this session")
+    args = parser.parse_args(argv)
 
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QFileDialog
-
-    from thermodensity.gui.main_window import MainWindow
-    from thermodensity.gui.preferences import DesktopPreferences
-
-    app = QApplication.instance() or QApplication([APP_NAME])
-    app.setApplicationName(APP_NAME)
-    preferences = DesktopPreferences()
+    preferences = Preferences()
+    state: StudioState | None = None
+    server: Any = None
     try:
-        settings = load_settings()
-        if not preferences.root_pinned:
-            root = preferences.data_root
-            if root is None:
-                folder = QFileDialog.getExistingDirectory(
-                    None, "首次启动 · 选择数据根目录", str(settings.data_root.parent)
-                )
-                if not folder:
-                    return 0
-                root = Path(folder)
-            settings = AppSettings.model_validate({**settings.model_dump(), "data_root": root})
-    except ThermoDensityError as error:
-        print(f"{APP_NAME}: {error}", file=sys.stderr)
+        settings = _session_settings(args, preferences)
+    except (ThermoDensityError, OSError) as error:
+        # Settings failures happen before logging is configured; keep stderr readable.
+        _fail(error)
         return 1
+    try:
+        configure_logging(settings.log_dir, settings.log_level)
+        workspace = DesktopWorkspace.open(settings)
+        if not preferences.root_pinned:
+            preferences.set_data_root(workspace.settings.data_root)
+        state = StudioState(workspace.settings, preferences, workspace)
+        server = _bind(state, args.host, args.port)
+        url = f"http://{args.host}:{server.server_port}/"
+        _write(f"{APP_NAME} {__version__}\n")
+        _write(f"本地控制台: {url}\n")
+        _write("关闭此进程或点击页面右上角“退出”即可停止服务。\n")
+        logger.info("Console opened (%s) at %s", __version__, url)
+        if not args.no_browser:
+            try:
+                webbrowser.open(url)
+            except OSError as error:
+                logger.warning("Could not open the default browser: %s", error)
+                _write(f"无法自动打开浏览器，请手动访问 {url}\n")
+        server.serve_forever(poll_interval=0.2)
+        return 0
+    except KeyboardInterrupt:
+        _write("已停止本地控制台。\n")
+        return 0
+    except (ThermoDensityError, ApiError, OSError, ValueError, RuntimeError) as error:
+        logger.exception("Console startup failed")
+        _fail(error)
+        return 1
+    finally:
+        if server is not None:
+            server.server_close()
+        if state is not None:
+            try:
+                state.close()
+            except Exception:
+                logger.exception("Failed to close the console workspace")
 
-    window = MainWindow(settings, preferences)
-    window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    window.show()
-    return app.exec()
+
+def _fail(error: BaseException) -> None:
+    message = f"{APP_NAME} 无法启动：{error}"
+    print(message, file=sys.stderr)
+    _fatal_dialog(message)
+
+
+def _session_settings(args: argparse.Namespace, preferences: Preferences) -> AppSettings:
+    settings = load_settings()
+    root = args.data_root
+    if root is None and not preferences.root_pinned:
+        root = preferences.data_root
+    if root is not None:
+        settings = AppSettings.model_validate({**settings.model_dump(), "data_root": root})
+    return settings
+
+
+def _bind(state: StudioState, host: str, port: int) -> Any:
+    try:
+        return create_server(state, host, port)
+    except OSError:
+        if port != DEFAULT_PORT:
+            raise
+        logger.warning("Port %s is busy; selecting a free loopback port", port)
+        return create_server(state, host, 0)
+
+
+def _write(text: str) -> None:
+    stream = sys.stdout
+    if stream is None:
+        return
+    try:
+        stream.write(text)
+        stream.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _fatal_dialog(message: str) -> None:
+    """A shortcut starts pythonw without a console, so surface fatal errors visibly."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)
+    except Exception:
+        logger.exception("Could not show the Windows error dialog")
