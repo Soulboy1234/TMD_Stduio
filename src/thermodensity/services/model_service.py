@@ -206,6 +206,7 @@ class ModelService:
                         "software_version": __version__,
                         "git_commit": revision,
                         "warnings": warnings,
+                        "model_status": metadata.status,
                         "validation_status": metadata.validation_status,
                         "license_status": metadata.license_status,
                         "provider_id": drivers.provider_id,

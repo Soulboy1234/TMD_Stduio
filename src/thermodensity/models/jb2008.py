@@ -113,7 +113,7 @@ class Jb2008:
             JB_REQUIREMENTS,
             frozenset(DriverMode),
             available_outputs=("density", "temperature", "exospheric_temperature"),
-            license_status="pyatmos MIT; SET software/data subject to SpaceWx license",
+            license_status="本机非商业学术研究：Bowman 源码移植及其使用 SET 历史驱动的依据待核查",
             validation_status="Orekit point and SET grid references checked",
             package_version=version("pyatmos"),
             native_automatic_supported=True,

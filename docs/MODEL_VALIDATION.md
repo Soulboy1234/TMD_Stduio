@@ -1,6 +1,6 @@
 # 模型验证
 
-固定输入与独立参考用于验证各 Adapter 的接口、单位和数值。v1.0.0 中 NRLMSIS 2.1 和 JB2008 已通过固定基准回归，注册状态仍为 `experimental`。正式可用须同时满足数值、输入、许可和发布要求。适用高度、驱动及未决问题分别见 [模型输入](#模型驱动单位与时间) 和 [待核查事项](OPEN_ISSUES.md)。
+固定输入与独立参考用于验证各 Adapter 的接口、单位和数值。v1.0.0 中 NRLMSIS 2.1 和 JB2008 已通过固定基准回归，2026-11-24 复核后注册状态仍为 `experimental`。D.7 的本机研究可用性要求具体后端同时满足使用依据、独立基准和同网格实测。适用高度、驱动及未决问题分别见 [模型输入](#模型驱动单位与时间) 和 [待核查事项](OPEN_ISSUES.md)。
 
 ## NRLMSIS 2.1
 
@@ -9,6 +9,8 @@ pymsis 0.13.0 在 macOS arm64 使用 CPython 3.11 wheel，包含原生 Fortran �
 固定基准来自 pymsis 发布包随附的 `msis2.1_test_ref_dp.txt`，为独立于 Python Adapter 的 NRL Fortran 双精度参考。测试沿用上游文本输出精度约束，相对容差 0.2%，并核对 CGS 参考密度及 He 数密度换算和局地温度。见 [NRLMSIS 参考回归](../tests/model_regression/test_nrlmsis21.py)。
 
 原生 Automatic 下载和缓存、Database 精确窗口与补齐、真实 2.1 后端批量计算使用离线测试验证。独立数值基准覆盖 daily-Ap 与 storm-time。Automatic 和 Database 的离线风暴路径亦对照同一独立 Fortran 输出，离线驱动 fixture 为合成值。
+
+2026-11-24 在隔离目录用 GNU Fortran 16.2.0（conda-forge 16.2.0-7）以 `-O3 -cpp -DDBLE` 编译 NRL 2022 原版。官方日 Ap 验证程序的 200 行结果与随附参考逐字节一致，SHA-256 为 `59210a442f175b6b3f9e15034856989eea46d54ddb4fe3057a289a77512b7ce3`。既有独立风暴测试程序复现历史参考密度 `6.3331367061749892E-12 kg/m³`、温度 `1.1201148632452912E+03 K`、He 数密度 `5.7512686676921602E+12 m⁻³`。对原版 Fortran 和参数文件进行编译前后 SHA-256 对照，均一致。pymsis 修改版的 Adapter 回归继续引用 v1.0.0/v1.1.0 历史证据。 [现有后端的条款](RELEASE_RIGHTS.md#nrlmsis-21-本机研究核查) · [风暴测试程序](../tests/model_regression/nrlmsis_storm_reference.f90)
 
 ## JB2008
 

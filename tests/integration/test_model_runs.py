@@ -50,6 +50,7 @@ def test_history_is_queryable_across_connections(tmp_path: Path):
     assert row["request"]["latitude_deg"] == 2
     assert row["driver_mode"] == "manual"
     assert row["status"] == "success"
+    assert row["calculation_metadata"]["model_status"] == "experimental"
     assert row["input_hash"] and row["result_hash"]
     with pytest.raises(DriverError) as error:
         service.calculate(**point)

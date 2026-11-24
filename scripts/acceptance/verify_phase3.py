@@ -7,8 +7,9 @@ import resource
 import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import replace
-from importlib.metadata import version
+from dataclasses import dataclass, replace
+from importlib.metadata import PackageNotFoundError, distribution, version
+from importlib.util import find_spec
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -22,9 +23,13 @@ from PIL import Image
 from thermodensity.compute.comparison import compare_fields
 from thermodensity.compute.grid_runner import run_grid
 from thermodensity.core.files import file_sha256
-from thermodensity.core.grid import GridRequest
+from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.result import encode_json, field_outputs
 from thermodensity.core.schemas import DensityField
+from thermodensity.models.base import DensityModel, ModelStatus
+from thermodensity.models.jb2008 import Jb2008
+from thermodensity.models.nrlmsis21 import Nrlmsis21
+from thermodensity.models.registry import ModelRegistry
 from thermodensity.services.export_service import GridExportService
 from thermodensity.services.simulation_service import SimulationService
 from thermodensity.workers.compute_worker import Progress
@@ -32,6 +37,115 @@ from thermodensity.workers.compute_worker import Progress
 STAMP = "2025-01-01T12:00:00Z"
 CHUNK_SIZE = 997
 DIMENSIONS = ("time", "altitude", "latitude", "longitude")
+
+
+@dataclass(frozen=True)
+class D7Implementation:
+    model_id: str
+    name: str
+    adapter_type: type[DensityModel]
+    model_version: str
+    package: str
+    package_version: str
+    backend_files: tuple[tuple[str, str], ...]
+    outstanding_rights: str
+    research_use_basis: str | None = None
+
+
+# Observed artifacts and rights findings, with sources in docs/RELEASE_RIGHTS.md.
+# Record a research use basis here only after reviewing the rights for these exact files.
+D7_IMPLEMENTATIONS = (
+    D7Implementation(
+        "nrlmsis21",
+        "NRLMSIS 2.1",
+        Nrlmsis21,
+        "2.1",
+        "pymsis",
+        "0.13.0",
+        (
+            (
+                "pymsis/msis.py",
+                "4c1cdb01459d374f13bf0ed7edfb3062e7e9e50f18f39858850000c8e647bdbb",
+            ),
+            (
+                "pymsis/msis21f.cpython-311-darwin.so",
+                "650349be62f46b32f4dbdfd5b9eebc660576377408a03ab1fa754d8df4759929",
+            ),
+            (
+                "pymsis/msis21.parm",
+                "a322a749f368e73117dd20f3fdcf7389dabc5509f4c27073cc5580999381b508",
+            ),
+        ),
+        "packaged Fortran changes and NRL license obligations need confirmation",
+    ),
+    D7Implementation(
+        "jb2008",
+        "JB2008",
+        Jb2008,
+        "2008",
+        "pyatmos",
+        "1.2.7",
+        (
+            (
+                "pyatmos/jb2008/JB2008_subfunc.py",
+                "8c51440ceb0fc8ec5ca97108ac75baafec17ccee7dc98b34ef975db641b1f816",
+            ),
+            (
+                "pyatmos/utils/Const.py",
+                "1d9b7c67fccb3bf49091b55ccef3e69be7c037ca8ab53a54e55bb23767ea2923",
+            ),
+        ),
+        "authorization for the Bowman translation and use with SET drivers needs confirmation",
+    ),
+)
+
+
+def d7_blockers(registry: ModelRegistry) -> list[str]:
+    blockers = []
+    for implementation in D7_IMPLEMENTATIONS:
+        name = implementation.name
+        try:
+            adapter = registry.get(implementation.model_id)
+        except ValueError:
+            blockers.append(f"{name}: missing from ModelRegistry")
+            continue
+        metadata = adapter.get_metadata()
+        if metadata.status != ModelStatus.AVAILABLE:
+            blockers.append(f"{name}: status is {metadata.status}; D.7 requires available")
+        if (
+            type(adapter) is not implementation.adapter_type
+            or metadata.model_version != implementation.model_version
+            or metadata.package_name != implementation.package
+            or metadata.package_version != implementation.package_version
+        ):
+            blockers.append(
+                f"{name}: unreviewed implementation {type(adapter).__name__} "
+                f"{metadata.model_version} via {metadata.package_name} {metadata.package_version}; "
+                f"expected {implementation.adapter_type.__name__} {implementation.model_version} "
+                f"via {implementation.package} {implementation.package_version}"
+            )
+        try:
+            installed = distribution(implementation.package)
+            package_init = Path(str(installed.locate_file(f"{implementation.package}/__init__.py")))
+            imported = find_spec(implementation.package)
+            if (
+                imported is None
+                or imported.origin is None
+                or Path(imported.origin).resolve() != package_init.resolve()
+            ):
+                blockers.append(f"{name}: import does not resolve to the reviewed distribution")
+            for relative_path, expected in implementation.backend_files:
+                path = Path(str(installed.locate_file(relative_path)))
+                if not path.is_file() or file_sha256(path) != expected:
+                    blockers.append(f"{name}: backend fingerprint mismatch for {relative_path}")
+        except (PackageNotFoundError, OSError) as error:
+            blockers.append(f"{name}: cannot verify installed backend ({error})")
+        if not implementation.research_use_basis:
+            blockers.append(
+                f"{name}: missing local academic non-commercial research basis; "
+                f"{implementation.outstanding_rights} (see docs/RELEASE_RIGHTS.md)"
+            )
+    return blockers
 
 
 def rss_bytes() -> int:
@@ -214,23 +328,30 @@ def hardware() -> dict[str, Any]:
     return result
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", required=True, type=Path)
     parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("--d7", action="store_true", help="Require both reviewed, available models")
+    args = parser.parse_args(argv)
+    if args.d7 and not __debug__:
+        parser.error("D.7 requires Python assertions to be enabled")
     root = args.data_root.resolve()
     service = SimulationService.from_config(data_root=root)
+    if args.d7 and (blockers := d7_blockers(service.models.registry)):
+        parser.error("D.7 blocked:\n  " + "\n  ".join(blockers))
+    grid = GlobalGrid(resolution_deg=2)
     jobs = (
         GridRequest(
             "nrlmsis21",
             STAMP,
             400,
+            grid,
             driver_mode="database",
             synchronize=False,
             chunk_size=CHUNK_SIZE,
         ),
-        GridRequest("jb2008", STAMP, 400, driver_mode="automatic", chunk_size=CHUNK_SIZE),
+        GridRequest("jb2008", STAMP, 400, grid, driver_mode="automatic", chunk_size=CHUNK_SIZE),
     )
     before = rss_bytes()
     # These providers use existing DuckDB observations and a local SET manifest.
@@ -245,6 +366,9 @@ def main() -> None:
             source = service.history.get(first.run_id)
             hit = service.history.get(second.run_id)
             assert source is not None and hit is not None and hit["status"] == "cache_hit"
+            if args.d7:
+                assert source["status"] == "success", f"{job.model}: D.7 requires a cold run"
+                assert source["calculation_metadata"]["model_status"] == ModelStatus.AVAILABLE
             assert source["result_hash"] == hit["result_hash"]
             assert source["output_sha256"] == hit["output_sha256"]
             owner = source["cached_from_run_id"] or source["run_id"]
@@ -260,6 +384,18 @@ def main() -> None:
                 "cached_from_run_id": owner,
                 **verify_points(service, job, first),
             }
+            if args.d7:
+                checks[job.model].update(
+                    {
+                        "model_status": source["calculation_metadata"]["model_status"],
+                        "model_version": source["model_version"],
+                        "package_version": source["package_version"],
+                        "git_commit": source["git_commit"],
+                        "result_hash": source["result_hash"],
+                        "output_sha256": source["output_sha256"],
+                        "inputs": source["inputs"],
+                    }
+                )
         bundle = GridExportService(service.history).export(fields, args.output or root / "exports")
 
     for job, field in zip(jobs, fields, strict=True):

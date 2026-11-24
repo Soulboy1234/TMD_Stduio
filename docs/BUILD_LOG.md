@@ -285,3 +285,36 @@ macOS 27 arm64，项目 Python 3.11.18、uv 0.13.9。锁定环境以禁止同步
 - 新行为先用旧库迁移、离线 CelesTrak CSV 和双模型 Qt 总览三种用例复现（3 项失败）。完成实现后，针对模型记录、NRLMSIS 驱动和总览的检查 8 项通过。
 - 隔离数据根、断网沙箱运行 `pytest -q --cov=thermodensity`。首轮 137 项通过、1 项失败：测试期间修订类型标注，两次计算的代码哈希不同，未命中缓存。固定源码后全量重跑，138 项通过、0 失败、0 跳过，语句覆盖率 91%。另跑 `pytest -q tests/model_regression`，10 项通过，仍有 pyatmos 弃用告警。
 - `uv lock --check`、`pre-commit run --all-files`（Ruff、格式、mypy）、隔离 sdist 和 wheel 构建通过。现行文档链接和清单复核通过。MVP 累计 45/46；下一项可核验长请求期间的取消等待。 [未决事项](OPEN_ISSUES.md)
+
+## 2026-11-24 · D.7 本机研究核查
+
+从干净的 `df3087a` 建立 `codex/model-d7-acceptance`。在 macOS 27.0 arm64、Python 3.11.18、uv 0.13.9 核对锁定 wheel 与实际安装。为 Phase 3 增加 `--d7`，使用真实 ModelRegistry、核对具体安装文件和研究使用依据。两个后端仍为 `experimental`，MVP 为 45/46。模型管理页展示本次许可结论，网格运行和导出摘要沿用模型元数据，新点运行保存当时的模型状态。 [验收状态](ACCEPTANCE.md#2026-11-24--d7-本机研究核查) · [权利核查](RELEASE_RIGHTS.md)
+
+本次测试在隔离数据根执行，macOS 沙箱禁止网络及读取、写入现有数据根与归档。自动化用例共收集 143 项。运行范围包含软件、数据、合成 GUI 与导出测试。调用待核查后端的 22 项未执行，其中独立 Adapter 回归 10 项、其他集成用例 12 项。
+
+| 实际核验 | 本次结果 |
+| --- | --- |
+| `sandbox-exec` 下 `uv run --locked --no-sync python scripts/acceptance/verify_phase3.py --d7 --data-root "$ISOLATED_ROOT"` | 真实注册表拒绝，退出码 2。两个后端的安装文件校验一致，分别报告 `experimental` 和缺少本机研究使用依据 |
+| `uv run --locked --no-sync pytest --collect-only -q` 与下方断网 pytest 命令 | 121 通过、0 失败、0 跳过，含全部 5 项 D.7 测试。成功用例以合成后端执行实际比较代码和 NetCDF 回读 |
+| GNU Fortran 16.2.0 编译 NRL 原版 `-O3 -cpp -DDBLE`，断网运行官方日 Ap 程序和项目风暴参考程序 | 日 Ap 200 行与官方参考逐字节相同。风暴参考的密度、温度、He 数密度一致。9 个原版 Fortran 文件及参数文件的编译前后哈希一致。 [数值记录](MODEL_VALIDATION.md#nrlmsis-21) |
+| `uv lock --check`、`ruff check .`、`ruff format --check .`、`mypy src/thermodensity scripts` | 通过，81 个锁定包、148 个格式检查文件、99 个类型检查源文件 |
+| `pre-commit run --all-files`、`git diff --check`、相对链接及标题锚点核验 | 通过 |
+| `python -m build --installer uv --outdir "$DIST"`，另用 `--wheel` 直接构建 | 离线通过，生成 sdist、从 sdist 构建的 wheel 和直接 wheel，版本 1.1.0 |
+
+定向测试涵盖候选后端都为实验状态、仅一个为正式状态、实现不符、依据缺失以及合成成功比较。测试先于实现运行并因入口尚不存在而失败。合成成功用例初次以 2:1 的密度比比较两个等价的对数公式，两种计算相差一个浮点末位，随后选用 1:10 的合成密度比并精确检查负差方向。
+
+```bash
+uv run --locked --no-sync pytest -q --basetemp "$TEST_ROOT" tests/unit tests/gui tests/integration \
+  --ignore=tests/integration/test_jb2008_modes.py \
+  --ignore=tests/integration/test_model_comparison.py \
+  --ignore=tests/integration/test_grid_exports.py \
+  --deselect=tests/integration/test_global_grid.py::test_nrlmsis_grid_to_netcdf \
+  --deselect=tests/integration/test_global_grid.py::test_jb2008_grid_blocks_match_point_and_preserve_temperature \
+  --deselect=tests/integration/test_backup.py::test_restore_reopens_history_with_external_manual_file_missing \
+  --deselect=tests/integration/test_nrlmsis_drivers.py::test_automatic_calls_native_download_then_uses_cache \
+  --deselect=tests/integration/test_nrlmsis_drivers.py::test_overview_reports_only_flagged_native_drivers \
+  --deselect=tests/integration/test_nrlmsis_drivers.py::test_database_fills_exact_windows_and_offline_reuses_rows \
+  --deselect=tests/integration/test_nrlmsis_drivers.py::test_explicit_model_option_selects_daily_ap
+```
+
+真实 Phase 3/4 双模型、原生窗口与独立 Adapter 回归为历史证据。本次未启动真实双模型计算，也没有运行 ID 或新的结果哈希。下一步向上游或权利人补齐当前后端的使用依据，再在独立历史数据副本上完成实测。 [历史基线](ACCEPTANCE.md#v100-本地开发基线) · [未决事项](OPEN_ISSUES.md)

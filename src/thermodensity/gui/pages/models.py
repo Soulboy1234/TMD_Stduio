@@ -14,7 +14,7 @@ class ModelsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.addWidget(label("勾选模型以加入模拟选择。experimental 模型供本地研究使用。"))
+        layout.addWidget(label("勾选模型以加入模拟选择。使用范围见各模型的许可说明。"))
         splitter = QSplitter()
         self.catalog = QListWidget()
         self.info = text_box()

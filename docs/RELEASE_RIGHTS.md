@@ -1,15 +1,14 @@
 # 发布权利核查
 
-2026-11-22 复核仓库、锁定软件分发件和权利人公开条款。v1.1.0 本地开发基线沿用此次权利核查结论。NRLMSIS 2.1 与 JB2008 均登记为 experimental。
+2026-11-24 复核当前安装、锁定分发件和权利人公开条款。D.7 核查范围为项目所有者在自己电脑上进行个人、非商业的学术研究。两个现有后端均登记为 `experimental`。各自的具体依据见下文。
 
 ## 权利与分发要求
 
 | 对象 | 已核对条款与需确认事项 |
 | --- | --- |
 | ThermoDensity Studio | 当前仓库没有独立的项目 LICENSE，包元数据也没有正式许可声明。项目所有者需确认项目许可、权利归属和拟发布介质。 |
-| pymsis 0.13.0 与 NRLMSIS 2.1 | 包的 Python 部分使用 MIT，底层 MSIS2 使用 NRL 学术非商业许可。需保留规定的声明及原条款。业务、商业使用与对应的复制和传播条件需向 NRL 确认。 [Python MIT](https://raw.githubusercontent.com/SWxTREC/pymsis/main/LICENSE) · [MSIS2 许可](https://raw.githubusercontent.com/SWxTREC/pymsis/main/MSIS2_LICENSE) |
-| pyatmos 1.2.7 与 SET JB2008 | 锁定 wheel 的元数据及 LICENSE.txt 标记 MIT。SpaceWx 的协议第 3–6 条另管理其模型、官方驱动和文档。官方驱动包括 SOLFSMY.TXT 和 DTCFILE.TXT。独立数据产品、商业产品或服务的驱动再分发需 SpaceWx 书面许可。需确认具体拟交付的实现、衍生代码和发行形态适用条款。 [pyatmos](https://pypi.org/project/pyatmos/1.2.7/) · [SpaceWx 协议](https://spacewx.com/wp-content/uploads/2026/10/JB2008_License_Agreement.pdf) |
-| JB2008 输出 | SpaceWx 公开协议第 7 条允许在科研、工程出版物、报告和演示中使用并分享输出，须采用随软件提供的 Publication Acknowledgement 及引用。商业数据产品、服务或用输出系统性替代软件需要单独许可。包括密度、温度、图表和衍生分析。 [SpaceWx 协议](https://spacewx.com/wp-content/uploads/2026/10/JB2008_License_Agreement.pdf) |
+| pymsis 0.13.0 与 NRLMSIS 2.1 | NRL 原版许可覆盖本机非商业学术研究。当前 pymsis 修改版 wheel 的权利链仍需确认。 [NRLMSIS 2.1 本机研究核查](#nrlmsis-21-本机研究核查) |
+| pyatmos 1.2.7 与 SET JB2008 | 官方 Fortran、Python 移植、驱动和输出各有适用条件。当前 Python 移植的本机研究依据仍需确认。 [JB2008 本机研究核查](#jb2008-本机研究核查) |
 | NASA OMNI、GFZ 与 Kyoto WDC | 按实际产品注明来源、版本及引用。GFZ Kp/ap/Ap 产品已有 CC BY 4.0 和 DOI 记录。Kyoto 允许科学使用，通常需在发布 quicklook 前联系 WDC，已发布的实时 AE 数字值及 provisional 适用其公开例外。出版和演示须注明数据供应方、Kyoto WDC 及相应 DOI。Kyoto 声明地磁指数禁止商业应用。OMNI 的汇编产品及贡献数据按相应产品元数据核对发行条件。 [数据字典](DATA_DICTIONARY.md) · [OMNI](https://omniweb.gsfc.nasa.gov/html/ow_data.html) · [GFZ](https://kp.gfz.de/en/data) · [Kyoto](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html) |
 | CelesTrak SW-All.csv | 已核对来源、格式说明入口和引用。主动发布整份上游 CSV 或含该文件的备份前，需确认 CelesTrak 与数据贡献方的再分发条件。 [Space Data](https://celestrak.org/SpaceData/) |
 | Natural Earth 1:110m 海岸线 | 权利人将站上发布的栅格及矢量地图数据标明为公有领域。本轮底图从工作站本地加载，构建白名单只包括项目源码和发行所需文件。 [Natural Earth 使用条款](https://www.naturalearthdata.com/about/terms-of-use/) |
@@ -19,6 +18,25 @@
 备份和结果可包含原始驱动、实际输入、模型输出和图表。对外共享前，项目所有者应按涉及的模型、数据和拟发布形式核对各自条款并取得所需授权。正式发布还要求两种模型可正式比较及目标平台实际验证。[正式发布门槛](ACCEPTANCE.md#正式发布门槛)
 
 模型接入前须核对并记录底层代码、包装包及驱动数据的适用许可。许可未确认时可进行接口设计和 mock 测试。按已核实条款允许的模型仅限相应场景的本地测试，未经确认不得宣称获准业务部署。OMNI、GFZ、Kyoto 等数据按发布方要求署名，注明实际产品、数据版本和 DOI 或产品引用。
+
+## NRLMSIS 2.1 本机研究核查
+
+以下来源均于 2026-11-24 核查。
+
+- **实际实现。** 锁定 `pymsis 0.13.0`，对应 tag 提交 `d8170cbde127aa802fc48b9deaf328f25ce32eb5`。CPython 3.11 macOS arm64 wheel 与 `uv.lock` 的 SHA-256 `ec4c3a20aab38edcf24d293c5a471a65642347c02b24a1839e6c73f875aae48c` 一致。已安装的 `msis.py`、`msis21f.cpython-311-darwin.so` 和 `msis21.parm` 与 wheel 对应文件逐字节一致。Adapter 显式指定 `version="2.1"`，包装层调用 `msis21f`，Meson 将 NRL 2022-04-04 的 2.1 Fortran 与独立 F2PY 包装层编译为该扩展。其参数文件与 NRL 原版的 SHA-256 相同。ThermoDensity Studio 通过包装 API 调用现成后端，项目源码、wheel 和 sdist 以依赖方式使用 pymsis。 [Adapter](../src/thermodensity/models/nrlmsis21.py) · [pymsis 0.13.0 发布](https://github.com/SWxTREC/pymsis/releases/tag/v0.13.0) · [Meson 构建](https://github.com/SWxTREC/pymsis/blob/v0.13.0/src/meson.build) · [NRL 原版 tarball](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/nrlmsis2.1.tar.gz)
+- **条款明确覆盖。** Python 包的 MIT 许可要求在副本或实质部分中保留版权和许可声明。NRL 原版 tarball（SHA-256 `41e47b29f795d36a5cc252b2858aa2a384c4a7323ace3d48d3ea2f2b37a1a6a8`）内的 `nrlmsis2.1_license..txt` 是《Open Source Academic Research License Agreement》。第 2 条允许研究、学术及非营利的使用、复制、修改，禁止商业使用。第 4(b) 条要求改动者注明所改内容和日期、公开源码并交付给作者或 NRL Code 7630，第 4(c) 条要求每份副本随附协议并在包含 MSIS 或衍生软件的包中保留规定的声明。第 4(a) 条对收费转让软件、衍生物或模型数据产品要求 NRL 知识产权法律顾问书面同意。原版在本机非商业学术使用有公开许可依据。 [Python MIT](https://github.com/SWxTREC/pymsis/blob/v0.13.0/LICENSE) · [NRL 原版 tarball](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/nrlmsis2.1.tar.gz)
+- **当前 wheel 仍需确认。** pymsis 的 `MSIS2_LICENSE` 文本要求事先取得 NRL 法律顾问书面同意才可修改，和 2.1 原版协议不同。v0.13.0 的构建步骤对 2.1 源码执行编码清理，修改 `msis_init.F90` 的参数路径长度，并修改 `msis_calc.F90` 的质量密度求和以避开未初始化输出位。锁定 wheel 的随附许可文件只有 Python MIT，sdist 的 `MSIS2_LICENSE` 也与原版 2.1 协议不同。公开构建脚本和 PR 可核对补丁内容，但当前证据缺少 wheel 所依据的 NRL 条款说明及改动交付、规定声明的证据，或覆盖该变更的单独授权。向 pymsis 维护者查询具体构建和授权来源，由 NRL Code 7630 或 IP Counsel 确认适用条款。取得依据前保持当前适配器为 `experimental`。另一条可行路径是独立接入未经修改的 2022 原版 Fortran，保留原许可和规定声明，并以同样的驱动及数值基准验证新后端。 [固定版 MSIS2_LICENSE](https://cdn.jsdelivr.net/gh/SWxTREC/pymsis@v0.13.0/MSIS2_LICENSE) · [构建脚本](https://github.com/SWxTREC/pymsis/blob/v0.13.0/tools/download_source.py) · [求和 PR](https://github.com/SWxTREC/pymsis/pull/102) · [路径 PR](https://github.com/SWxTREC/pymsis/pull/106) · [NRL Code 7630](https://www.nrl.navy.mil/ssd/branches/7630/)
+- **历史驱动。** D.7 的 NRLMSIS 路径使用 GFZ Potsdam JSON API 已存档的观测 F10.7（`Fobs`）、日 `Ap` 和 3 小时 `ap`。以 81 个 Fobs 日值计算中心均值，地磁数据分别取 definitive 的日值和三小时值。GFZ 对这些量注明 CC BY 4.0。保留 GFZ Potsdam、实际产品、下载时间、版本或状态、来源哈希，引用 DOI 10.5880/Kp.0001 及 Matzka 等人论文。CelesTrak 属于另一驱动路径。 [GFZ 数据与 API](https://kp.gfz.de/en/data) · [GFZ 格式、许可和引用](https://kp.gfz.de/app/format/Kp_ap_Ap_SN_F107_format.txt) · [数据 DOI](https://doi.org/10.5880/Kp.0001) · [论文 DOI](https://doi.org/10.1029/2020SW002641) · [实际驱动](MODEL_VALIDATION.md#nrlmsis-21-驱动)
+
+## JB2008 本机研究核查
+
+以下来源均于 2026-11-24 核查。
+
+- **实际实现。** 锁定 PyPI `pyatmos 1.2.7` 的 2024-11-05 wheel，SHA-256 `e9a81a7dd754770c0c8c7f3c32c4799ac8cd306abc5ca41443ec353c30029ac6` 与 `uv.lock` 一致。Adapter 直接导入 `pyatmos.jb2008.JB2008_subfunc.JB2008`，通过 Numba/llvmlite JIT，显式传入时空参数及 SET 指数。已安装核心与 wheel、ATMOS 提交 `ac957e7aa9732ba7786163599974275a9e5fe8cd` 的对应文件逐字节一致，文件最早引入于 2021-06-07，自述翻译自 Bruce R. Bowman 2008 年 Fortran。Python 包声明 MIT，需保留版权及许可文本。 [Adapter](../src/thermodensity/models/jb2008.py) · [PyPI 1.2.7](https://pypi.org/project/pyatmos/1.2.7/#files) · [实际核心源码](https://github.com/lcx366/ATMOS/blob/ac957e7aa9732ba7786163599974275a9e5fe8cd/pyatmos/jb2008/JB2008_subfunc.py) · [最早引入提交](https://github.com/lcx366/ATMOS/commit/7145ef616d77e8ded32cbd0b9faad6911d3098a0)
+- **历史来源与条款。** 2017-10-22 存档的 SET 页面公开了 `JB2008.for.txt`，并链接同日存档的 JB2006/JB2008 License。该许可允许免费使用和符合鸣谢条件的分发，同时明确禁止修改、适配和翻译源码及驱动。旧代码链接返回的可读源文件存档时间为 2023-06-29（SHA-256 `177a98e99e5fed1a95f7eea60d1b834688a5ea3e390bd025a171fa90c657caca`）。现官网链接的 `jb2008.zip`（SHA-256 `0b310c9e259b5ca9285d570610d52afa5964d82506ea4fb43e995a8332535d6a`）含 2023 年 Fortran 与 SET README，README 标注 2008 SET 版权保留及官网许可。可读源码的存档时间与现行 ZIP 内的构建材料日期均晚于移植首次提交。旧版条款的翻译限制已有直接证据，移植实际使用的是哪份发布件、下载时适用条款及有无单独授权仍未知。 [2017 SET 代码页面](https://web.archive.org/web/20171022181251id_/http://sol.spacenvironment.net/~JB2008/code.html) · [2017 SET 许可](https://web.archive.org/web/20171022181245id_/http://sol.spacenvironment.net/~JB2008/License.html) · [2023 旧址源码存档](https://web.archive.org/web/20230629035610id_/https://sol.spacenvironment.net/~JB2008/code/JB2008.for.txt) · [现行官方资源](https://spacewx.com/jb2008/) · [现行官方 ZIP](https://sol.spacenvironment.net/JB2008/downloadables/jb2008.zip)
+- **现行官方模型。** 2026-10 路径下的 SpaceWx 协议（PDF SHA-256 `71cd2c6c31f2f86ac7925c4918b4a69f202acbae168c3bb4c62c439e9a8953b4`）第 3 条允许为自身研究、教育、工程及内部用途安装、编译、使用及从自有程序调用官方软件。第 5 条只允许为编译和与自有程序接口所必需的修改、适配或翻译，禁止分发修改版及将修改版的结果表示为 JB2008 结果。现行条款确认了官方发布件的研究调用范围。早期移植授权须由其来源发布件、当时的条款或单独许可确定。 [SpaceWx 协议](https://spacewx.com/wp-content/uploads/2026/10/JB2008_License_Agreement.pdf)
+- **驱动与输出。** 第 6 条将 `SOLFSMY.TXT` 和 `DTCFILE.TXT` 及更新文件提供给该协议定义的 Software 使用。未经 SpaceWx 书面同意，禁止作为独立数据产品或作为商业产品、服务的一部分再分发。对本项目的具体移植使用这些历史文件是否适用，仍需确认。第 7 条允许使用和分享计算得出的密度、温度及衍生图表和分析于科研、工程出版物、报告、论文及演示，须采用 SpaceWx 的 Publication Acknowledgement 与引用。商业数据产品、服务及系统性替代软件需另获许可。对外使用前应取得对应版本的鸣谢文本。 [SOLFSMY.TXT 源](https://sol.spacenvironment.net/JB2008/indices/SOLFSMY.TXT) · [DTCFILE.TXT 源](https://sol.spacenvironment.net/JB2008/indices/DTCFILE.TXT) · [SpaceWx 协议](https://spacewx.com/wp-content/uploads/2026/10/JB2008_License_Agreement.pdf)
+- **未决事项。** 由 ATMOS/pyatmos 维护者 Chunxiao Li 提供原 Fortran 发布件、取得时间与条款，由 SpaceWx/SET 确认翻译和分发依据、终端研究使用及历史驱动和输出条件。当前 `pyatmos 1.2.7` 保持 `experimental`。若证据排除该后端，另行评估官方 Fortran 77 `JB2008.f` 与独立包装接口。官方示例使用 GNU Fortran legacy 模式和固定字段 I/O。需验证目标平台工具链、保留原版源码及声明、沿用已归档 SET 指数，并在注册前重跑 Orekit、SET 及同网格验收。 [SpaceWx 联系方式](https://spacewx.com/contact-us/) · [ATMOS 项目](https://github.com/lcx366/ATMOS) · [独立数值基准](MODEL_VALIDATION.md#jb2008)
 
 ## DTM 版本评估
 

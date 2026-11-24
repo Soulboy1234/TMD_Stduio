@@ -92,7 +92,7 @@ class Nrlmsis21:
             frozenset(DriverMode),
             optional_drivers=MSIS_REQUIREMENTS[3:],
             available_outputs=("density", "temperature", *SPECIES),
-            license_status="NRL academic non-commercial only; pymsis MIT wrapper",
+            license_status="本机非商业学术研究：NRL 原版许可明确，pymsis 修改版轮子待核查",
             validation_status="NRL Fortran daily-Ap and storm-time references verified",
             package_version=version("pymsis"),
             native_automatic_supported=True,
