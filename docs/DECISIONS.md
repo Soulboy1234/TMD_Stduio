@@ -1,8 +1,8 @@
 # 工程决策
 
-- Phase 0 使用 `uv`、Python 3.11、PySide6、DuckDB 和 pydantic-settings。依赖随功能按阶段引入，构建后端采用 Hatchling。
+- Phase 0 使用 `uv`、Python 3.11、DuckDB 和 pydantic-settings。依赖随功能按阶段引入，构建后端采用 Hatchling。当时的桌面界面选用 PySide6，该选择已在 Phase 6 由浏览器控制台取代。
 - 数据根目录默认是启动目录下的 `data/`，可通过 `THERMODENSITY_DATA_ROOT` 指定。数据库初始化是显式操作。Phase 0 只建立 DuckDB 的 `thermodensity` 命名空间，业务迁移与 Repository 在 Phase 1 实现。
-- 依赖检查由仓库本地 pre-commit 钩子调用锁定环境。GUI 自动化测试使用 Qt offscreen 平台。
+- 依赖检查由仓库本地 pre-commit 钩子调用锁定环境。界面自动化测试不依赖显示服务器：Phase 6 起直接对回环 HTTP 服务断言。
 - Phase 0 在 Ruff 格式化配置中排除旧 `AGENTS.md`，以保留当时的代码示例。
 - 仓库初始技术版本使用 `0.1.0.dev0`，正式版本标签须满足 [正式发布门槛](ACCEPTANCE.md#正式发布门槛)。
 
@@ -30,7 +30,7 @@
 - NetCDF 采用 xarray 和 h5netcdf/h5py，在 Apple Silicon 直接安装 wheel，并保存带字符串元数据的四维科学变量。Parquet 用 PyArrow。Matplotlib 以 Agg 写 PNG，Cartopy 只读本机海岸线。
 - 缓存为可校验的 NumPy 容器，由临时文件和原子更名发布。记录保存原始缓存运行及文件 SHA-256。成套导出先完成全部文件，再发布目录并在一个 DuckDB 事务中登记。进程被强制中止后，下次缓存查询校验历史和内容，缺少成功记录的缓存重新计算。
 
-## Phase 4
+## Phase 4（界面已由 Phase 6 取代）
 
 - Qt 一次调度一个工作区操作，切换页面可继续查看界面。目录切换期间保留上一有效工作区，只有新工作区成功加载才保存路径。
 - QSettings 保存桌面偏好。DuckDB 历史库仍管理驱动、任务和制品。重跑父 ID 与驱动比较保存在既有请求 JSON，沿用 Phase 3 schema。
@@ -43,6 +43,16 @@
 - 备份采用静止窗口中的 DuckDB CHECKPOINT 和完整文件清单，降低跨存储复制的复杂度。备份期间同根任务等待或收到占用错误。恢复前原盘和目标盘需各容纳相应内容。历史绝对路径通过恢复后的数据根映射解读，数据库内保留历史来源与文件哈希。
 - 缓存继续依赖成功记录校验。登记过的网格持续保留；当前自动回收仅覆盖项目可辨识的网格暂存文件。导出目录中待登记的摘要带 `.pending` 后缀，正常完成发布后保有既有的 14 件制品。根内已登记的摘要可在打开工作区时继续发布。
 - 发布版号准备使用 `0.1.0.dev5`。分发包采用来源路径和文件类型白名单，保留 build hook 与 Git 修订。打包阶段不依赖清理工作区。正式发布须通过科学与权益门槛。
+
+## Phase 6 · Windows 迁移与浏览器控制台
+
+- 图形层放弃 PySide6，改由本地回环 HTTP 服务（`http.server.ThreadingHTTPServer`）加随包分发的静态页面承担。理由：目标平台改为 Windows，Qt 轮子与平台插件带来额外分发和许可负担，而界面本身是一次表单加图像展示；浏览器方案在两个平台上行为一致，测试可直接对 HTTP 断言，无需离屏平台插件。
+- 服务只绑定 `127.0.0.1`，校验 `Host` 与请求来源，静态资源限定在包内目录并拒绝 `..`，写入体上限 8 MiB。页面不含任何跨源请求，因此不需要放宽 CORS。
+- 计算、同步与导出仍走既有 Service 与 Repository，`StudioState` 只做参数校验、任务编排和响应整形；`Job` 用线程加取消令牌，同一时刻只允许一个后台任务，重复提交返回 409。前端不做科学计算，只把点击坐标映射回经纬度。
+- 图形用 Agg 后端在服务端渲染并被编码为 PNG data URL 返回，避免在浏览器侧重写绘图逻辑。点选采样由后端返回 `GeoAxes` 像素包围盒，前端据此反算经纬度，仅 `plate_carree` 投影支持点选。
+- 偏好从 `QSettings` 改为用户级 JSON 文件（Windows `%APPDATA%\ThermoDensity Studio\preferences.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），`THERMODENSITY_PREFERENCES` 可覆盖。这样启动器与测试都能显式指定偏好路径，也不引入额外的桌面依赖。损坏文件只告警并回退默认值。
+- Windows 启动入口是仓库内 `.cmd` 与 `scripts/create_windows_shortcut.py` 生成的 `.lnk`，两者都指向 `.venv\Scripts\pythonw.exe -m thermodensity`；快捷方式只记录目标、参数和工作目录，移动仓库后重新生成即可。
+- 原 Phase 4 的 `verify_phase4.py` 由 `scripts/acceptance/verify_web_console.py` 取代：同样的计算、地图、采样、导出与历史重开检查改由 HTTP 覆盖，并新增 Host 守卫、偏好落盘与停服检查。
 
 ## 代理指引与技术文档
 

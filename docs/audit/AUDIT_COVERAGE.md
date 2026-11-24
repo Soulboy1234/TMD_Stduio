@@ -2,6 +2,8 @@
 
 2026-11-24，Git `e3cd45e`，分支 `codex/project-bug-audit`。本文件是本次执行记录。缺陷影响与修复标准分别见[审计报告](BUG_AUDIT_REPORT.md)和[修复计划](BUG_FIX_PLAN.md)。
 
+> 历史记录：本次审计针对使用 PySide6 的 v1.1.0 界面。v1.2.0 已删除 `src/thermodensity/gui/`、`workers/qt_worker.py` 与 macOS `.app`，界面改为本地回环服务加浏览器页面（`src/thermodensity/web/`），对应测试为 `tests/web/`。文中 `gui/*`、`tests/gui`、Qt offscreen 与 `PySide6 6.12.0` 等条目描述的是审计当日状态；`probe_audit.py` 中的历史选择探针已改写为控制台的历史打开守卫检查，其余探针保留原文。
+
 ## 环境与基线
 
 | 项目 | 本次核对 |

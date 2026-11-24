@@ -12,7 +12,7 @@
 | NASA OMNI、GFZ 与 Kyoto WDC | 按实际产品注明来源、版本及引用。GFZ Kp/ap/Ap 产品已有 CC BY 4.0 和 DOI 记录。Kyoto 允许科学使用，通常需在发布 quicklook 前联系 WDC，已发布的实时 AE 数字值及 provisional 适用其公开例外。出版和演示须注明数据供应方、Kyoto WDC 及相应 DOI。Kyoto 声明地磁指数禁止商业应用。OMNI 的汇编产品及贡献数据按相应产品元数据核对发行条件。 [数据字典](DATA_DICTIONARY.md) · [OMNI](https://omniweb.gsfc.nasa.gov/html/ow_data.html) · [GFZ](https://kp.gfz.de/en/data) · [Kyoto](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html) |
 | CelesTrak SW-All.csv | 已核对来源、格式说明入口和引用。主动发布整份上游 CSV 或含该文件的备份前，需确认 CelesTrak 与数据贡献方的再分发条件。 [Space Data](https://celestrak.org/SpaceData/) |
 | Natural Earth 1:110m 海岸线 | 权利人将站上发布的栅格及矢量地图数据标明为公有领域。本轮底图从工作站本地加载，构建白名单只包括项目源码和发行所需文件。 [Natural Earth 使用条款](https://www.naturalearthdata.com/about/terms-of-use/) |
-| Qt 与原生依赖 | 本轮通过 Python 包依赖安装 PySide6 和科学库。若另行制作包含 Qt 的独立桌面安装包，须按拟分发组合复核 LGPL/GPL 或商业条款与第三方声明。现有 `.app` 属于本机启动器。 [Qt for Python 许可清单](https://doc.qt.io/qtforpython-6/licenses.html) |
+| Qt 与原生依赖 | v1.2.0 起界面层不再使用 Qt，锁定依赖中已无 PySide6，分发包只含 Python 源码、静态页面与科学库。若日后重新引入 Qt 或制作独立桌面安装包，须按拟分发组合复核 LGPL/GPL 或商业条款与第三方声明。 [Qt for Python 许可清单](https://doc.qt.io/qtforpython-6/licenses.html) |
 | DTM2013、DTM2020 | DTM 模型和驱动的具体许可、独立验证和 Fortran 构建状态继续由独立条目跟踪。 [DTM 评估](#dtm-版本评估) |
 
 备份和结果可包含原始驱动、实际输入、模型输出和图表。对外共享前，项目所有者应按涉及的模型、数据和拟发布形式核对各自条款并取得所需授权。正式发布还要求两种模型可正式比较及目标平台实际验证。[正式发布门槛](ACCEPTANCE.md#正式发布门槛)

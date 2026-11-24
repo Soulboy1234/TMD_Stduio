@@ -2,8 +2,17 @@
 
 日期：2026-11-24
 接管范围：当前工作区全部源码、测试、现行文档及现有本地数据的只读核验
-当前包版本：1.1.0
+当时包版本：1.1.0（现行版本 1.2.0）
 后续任务建议：见 [下一阶段开发计划](NEXT_PHASE_PLAN.md)
+
+> **后续状态更新（2026-11-24，v1.2.0）**：界面层已从 PySide6 桌面窗口迁移为本地回环
+> HTTP 服务加随包分发的浏览器控制台，`ThermoDensity Studio.app`、`src/thermodensity/gui/`、
+> `workers/qt_worker.py` 与 `tests/gui/` 已删除，依赖中不再有 PySide6，Windows 启动入口
+> 改为 `launcher/ThermoDensity Studio.cmd` 与 `scripts/create_windows_shortcut.py`。因此本报告
+> 中所有涉及 GUI、Qt、离屏窗口、Cocoa 与 `.app` 的描述仅代表 v1.1.0 快照；当前分层、入口、
+> 测试与验收见 [架构](ARCHITECTURE.md)、[验收记录](ACCEPTANCE.md#2026-11-24--v120-windows-迁移与浏览器控制台)
+> 与 [构建日志](BUILD_LOG.md#2026-11-24--windows-迁移与浏览器控制台)。R-11 的模型数量约束
+> 仍成立，只是约束方从 GUI 变为控制台。
 
 > **后续状态更新（2026-11-24）**：本报告记录的是接管当时的快照。用户随后提供
 > `前项目隐藏文件/` 备份，其中 `.git` 经只读核验为权威来源并恢复到项目根目录；
@@ -42,7 +51,7 @@ ThermoDensity Studio 已不是基础界面 Demo，而是具备数据中心、两
 
 当前定位是：
 
-1. 本地单机、单用户、Python 3.11/PySide6 桌面应用及两个 CLI。
+1. 本地单机、单用户、Python 3.11 应用：一个只监听回环地址的浏览器控制台与两个 CLI。
 2. 历史重建和离线研究优先，不是实时预报或对外服务。
 3. 主计算对象为固定 UTC/高度的全球规则网格，以及固定位置的一维 UTC 密度时间序列。
 4. 结果强调实际驱动、时标、来源、修订、质量、软件版本和文件哈希追溯。
@@ -52,7 +61,7 @@ ThermoDensity Studio 已不是基础界面 Demo，而是具备数据中心、两
 
 | 路径 | 实际职责 |
 | --- | --- |
-| `src/thermodensity/app/` | 桌面、数据 CLI、网格 CLI 入口及初始化 |
+| `src/thermodensity/app/` | 控制台启动器、数据 CLI、网格 CLI 入口及初始化 |
 | `core/` | 配置、UTC/广播契约、网格、结果、异常、日志、工作区锁 |
 | `data/providers/` | OMNI、GFZ、Kyoto、SET 的 HTTP/HAPI/快照解析 |
 | `data/ingestion/` | 原始响应的 SHA-256 内容寻址归档和原子发布 |
@@ -60,13 +69,14 @@ ThermoDensity Studio 已不是基础界面 Demo，而是具备数据中心、两
 | `data/repositories/` | 观测修订、覆盖、下载任务、模型运行和制品查询 |
 | `models/` | NRLMSIS 2.1、JB2008 Adapter，DTM 受控目录项 |
 | `models/drivers/` | Automatic、Database、Manual 的严格分派和模型专属时窗 |
-| `services/` | GUI/CLI 共享的数据、模型、网格、历史、导出和备份业务边界 |
+| `services/` | 控制台/CLI 共享的数据、模型、网格、历史、导出和备份业务边界 |
 | `compute/` | 分块网格、不可变 NPZ 缓存、同坐标密度比较 |
-| `workers/` | 纯 Python 任务和 Qt QThread 包装，进度与协作取消 |
+| `workers/` | 纯 Python 任务、进度回调与协作取消，无界面依赖 |
 | `visualization/`、`export/` | 地图/时间序列及 NetCDF、CSV、Parquet、PNG、JSON |
-| `gui/` | 总览、模拟、比较、数据浏览/同步、模型和历史页面 |
-| `tests/` | 单元、离屏 GUI、集成、独立模型回归及合成 fixture |
-| `scripts/acceptance/` | Phase 3–5 和 D.7 专项验收脚本 |
+| `web/` | 回环 HTTP 服务与 JSON 接口、后台任务对象、Agg 渲染、JSON 偏好 |
+| `web/static/` | 随包分发的控制台页面（模拟、比较、模型、历史、总览、浏览、同步） |
+| `tests/` | 单元、HTTP 级控制台、启动器、集成、独立模型回归及合成 fixture |
+| `scripts/acceptance/` | Phase 3–5、D.7 专项与浏览器控制台验收脚本 |
 | `data/` | CLI 默认数据根；当前库仅见 Phase 0 初始结构 |
 | `appData/` | 现有桌面数据根；含真实历史运行、SET 快照、NPZ 和导出 |
 
@@ -74,7 +84,7 @@ ThermoDensity Studio 已不是基础界面 Demo，而是具备数据中心、两
 
 ```mermaid
 flowchart LR
-    User[用户 / CLI] --> GUI[PySide6 GUI / argparse]
+    User[浏览器 / CLI] --> GUI[控制台 HTTP 接口 / argparse]
     GUI --> Services[Services 应用边界]
     Services --> Sync[DataSynchronizationService]
     Sync --> Providers[OMNI / GFZ / Kyoto / SET Providers]
@@ -98,7 +108,7 @@ flowchart LR
     Lock -.串行保护.-> Cache
 ```
 
-架构的关键优点是 GUI 不直接读表或调用科学内核，Adapter 不查询数据库；全球网格和时间序列复用同一模型及驱动契约。数据根锁同时保护数据库与关联文件发布窗口。
+架构的关键优点是界面层不直接读表或调用科学内核，Adapter 不查询数据库；全球网格和时间序列复用同一模型及驱动契约。数据根锁同时保护数据库与关联文件发布窗口。
 
 ## 6. 核心数据流与执行流程
 
@@ -162,6 +172,8 @@ flowchart LR
 
 ## 9. 本次运行与测试验证
 
+> 本节记录 v1.1.0 交接轮次的实测结果，保留原样以便对照。界面在该轮次仍为 PySide6 离屏窗口。v1.2.0 起界面改为浏览器控制台，依赖清单不再含 PySide6，新的实测结果见 [验收记录](ACCEPTANCE.md#2026-11-24--v120-windows-迁移与浏览器控制台) 与 [构建日志](BUILD_LOG.md#2026-11-24--windows-迁移与浏览器控制台)。
+
 ### 9.1 环境和入口
 
 - macOS arm64；系统 `python3` 为 3.13.12，uv 为 0.13.9。
@@ -201,9 +213,9 @@ flowchart LR
 ## 10. 开发规范与不可随意变更的决策
 
 - 科学正确性、来源可追溯和稳定性优先于界面与功能数量。
-- `DensityModel`、`SimulationRequest`、`ResolvedDrivers`、`DensityField` 是核心公共契约；变更须评估 GUI、CLI、缓存、历史和导出。
+- `DensityModel`、`SimulationRequest`、`ResolvedDrivers`、`DensityField` 是核心公共契约；变更须评估控制台、CLI、缓存、历史和导出。
 - Automatic/Database/Manual 不得静默切换或混用；模型专属驱动时窗不能为统一接口而统一物理算法。
-- GUI 只能经 Service 使用业务能力；SQL 归 Repository，模型内核归 Adapter。
+- 控制台只能经 Service 使用业务能力；SQL 归 Repository，模型内核归 Adapter。
 - 网格轴序、UTC、SI 单位、质量策略、缓存 owner 和不可变制品路径是兼容性边界。
 - 自动化使用离线 fixture/mock；实时源仅用于单独手动 smoke test。
 - 数据根锁、迁移、备份和恢复须保留用户历史，不允许以重算结果冒充丢失旧制品。
@@ -217,7 +229,7 @@ flowchart LR
 
 | 方面 | 评估 |
 | --- | --- |
-| 系统架构 | 分层清晰、GUI/CLI 复用服务，能支撑后续局部扩展；时间序列持久化尚未与网格对齐 |
+| 系统架构 | 分层清晰、控制台与 CLI 复用服务，能支撑后续局部扩展；时间序列持久化尚未与网格对齐 |
 | 空间环境数据 | 有真实归档、修订、覆盖和同步实现；上游发布状态、部分高分辨率解析测试和离线新鲜度语义需补强 |
 | 模型集成 | 两个真实 Adapter 和严格驱动分派；DTM 未接入，权利与后端身份仍是发布阻塞 |
 | 科学计算 | 有限独立基准和全球实测证据较强；全域、多组分和跨平台验证不足 |
@@ -225,7 +237,7 @@ flowchart LR
 | 结果与文件管理 | 缓存、历史、科学导出、备份恢复较完整；无 Git 副本和时间序列历史存在契约缺口 |
 | 测试与质量 | 测试面广且包含真实回归；当前副本并非全绿，部分上游/平台/长时场景未覆盖 |
 | 文档 | 主题归口清晰、历史证据丰富；少数字段、离线语义和时间序列历史描述不一致 |
-| 可维护性/扩展性 | 统一接口、注册表和 Provider 适合增量开发；公共 API 与 GUI 的模型数量约束需统一 |
+| 可维护性/扩展性 | 统一接口、注册表和 Provider 适合增量开发；公共 API 与界面的模型数量约束需统一 |
 | 部署运行 | macOS 锁定环境、构建和离屏启动可复现；当前副本 Git 元数据缺失，Windows/Linux 和独立安装器未验收 |
 
 ## 12. 问题与风险清单
@@ -244,7 +256,7 @@ flowchart LR
 | R-08 | P2 | 代码确认 | `TimeSeriesService` 未把 task_id 传入 ModelService；历史只有详情，不能按任务关联、打开或重跑时间序列 | 明确时间序列持久化 schema 和制品策略，扩展现有历史而非建立平行体系 |
 | R-09 | P2 | 代码确认 | `core/logging.py:93-148` 首次并发注册有竞争，重复打开可能泄漏 handler；DEBUG 重配置受 logger 旧 level 限制 | 锁内复核/创建，统一 logger level 规则并做并发首次配置测试 |
 | R-10 | P2 | 代码确认 | 桌面在目录/数据库初始化后才配置目标根日志；早期失败可能没有新根堆栈。打开期间关闭窗口也未关闭尚未接管的 workspace | 提前建立初始化日志边界，补齐打开/关闭时序资源所有权测试 |
-| R-11 | P2 | 代码确认 | Service 允许超过两个唯一模型，GUI/地图/导出仅支持一至两个；直接 API 可生成后续无法展示/导出的结果 | 在公共 Service 统一数量契约或先扩展下游，不允许隐式截断 |
+| R-11 | P2 | 代码确认 | Service 允许超过两个唯一模型，界面/地图/导出仅支持一至两个；直接 API 可生成后续无法展示/导出的结果 | 在公共 Service 统一数量契约或先扩展下游，不允许隐式截断 |
 | R-12 | P2 | 条件性风险 | 同步只捕获 ThermoDensityError/取消，Provider 非预期异常可使任务暂留 running，重开才转 interrupted | 增加兜底失败登记并保留原异常，注入 RuntimeError 验证 |
 | R-13 | P2 | 覆盖缺口 | 普通缓存键记录包版本/源码哈希，不核验原生 `.so`、参数文件指纹；同版本后端被替换时普通运行不识别 | 将经验证的后端指纹纳入受控运行/验收策略，避免仅凭 D.7 历史核查 |
 | R-14 | P2 | 历史+覆盖缺口 | 长时 RSS 仍增长、跨平台锁/Numba/wheel、部分 OMNI/Kyoto/GFZ 产品解析未充分覆盖 | 在目标平台做长时和高分辨率测试，补齐真实样本对应的离线 fixture |
@@ -256,8 +268,8 @@ flowchart LR
 
 现有架构能够支撑后续开发，建议**继承而非重构**：
 
-- 数据、模型、Service、GUI 和文件输出边界已经存在，并有较多故障注入与集成测试。
-- 当前问题主要是局部语义、资源生命周期、持久化契约和权利证据，不需要替换 Python、PySide6、DuckDB、pymsis/pyatmos 或整体目录结构。
+- 数据、模型、Service、界面和文件输出边界已经存在，并有较多故障注入与集成测试。
+- 当前问题主要是局部语义、资源生命周期、持久化契约和权利证据，不需要替换 Python、DuckDB、pymsis/pyatmos 或整体目录结构。
 - DTM、轨道应用和观测评估可以沿用 Registry/Provider/Service 增量接入。
 - 只有在取得后端权利证据后仍无法验证数值或后端无法满足目标平台时，才单独评估替换模型实现；这属于核心科学和关键依赖决策。
 
