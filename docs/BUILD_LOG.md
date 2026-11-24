@@ -389,3 +389,59 @@ index：HEAD 为 `6bc4bc6`（`codex/feature-density-time-series`），保留 Pha
 
 D.7 与两个模型的 `experimental` 状态未因本次工程复验而改变。
 [接管报告](PROJECT_HANDOVER.md) · [下一阶段计划](NEXT_PHASE_PLAN.md)
+
+## 2026-11-24 · 基线整理、启动器路径修复与残留清理
+
+迁移后的副本完成一次全量体检：测试、质量检查、构建、三个 CLI 入口和离屏桌面
+启动均实际复跑，并逐项核查 `前项目隐藏文件/` 的可迁移性与 `.handover-*` 残留。
+
+发现并处理：
+
+- **桌面启动器硬编码旧路径（缺陷）**：`ThermoDensity Studio.app/Contents/MacOS/launch-thermodensity`
+  固定指向迁移前的 `$HOME/SynologyDrive/AI/ThermoDensityStudio`，迁移后双击只会弹出
+  “无法启动”告警，而 README 声称该入口可用。改为由 `.app` 包自身位置推导项目根
+  （`${0:A:h}` 上溯三级），保留 `THERMODENSITY_PROJECT` 显式覆盖，告警文案带出实际
+  查找路径。以 `--version` 经该启动器调用返回 `ThermoDensity Studio 1.1.0`。该 `.app`
+  受 `.gitignore` 覆盖，属本机启动器，不入库。
+- **环境注入导致的大批 `EEXIST`（工具环境，非产品缺陷）**：宿主通过 `PYTHONPATH`
+  注入 `sitecustomize`，替换 `pathlib.Path.mkdir`，对已存在目录且 `exist_ok=True`
+  仍抛 `FileExistsError`，pytest 因此无法建立 `pytest-of-<user>` 基准临时目录，
+  全量出现 100 项 setup 错误；`uv run --locked pytest` 同样受影响。已在
+  `scripts/check_environment.py` 增加 `PYTHONPATH` 与 `Path.mkdir` 来源报告，
+  README 常见故障补充判别与 `env -u PYTHONPATH` 复核方式。未在产品代码中为
+  该注入做兜底，也未降低任何测试要求。
+- **数据字典字段名（文档缺陷）**：`DATA_DICTIONARY.md` 将来源对象哈希写作
+  `source_hash`，代码为 `file_hash`（`core/schemas.py`）。已按 R-15 修正为
+  `file_hash`（文件 SHA-256），代码与运行 JSON 未变。
+- **临时目录残留**：根目录 7 个 `.handover-*` 隔离目录共 426 MiB，内容为上次
+  验收产生的 pytest 临时数据根、mypy 缓存、wheel/sdist 与演示数据根，均非用户
+  数据。已全部删除；`appData/` 与 `data/` 两个真实数据根未改动。
+
+迁移判定（`前项目隐藏文件/`，共 21,640 个文件、约 2.1 GiB）：
+
+- `.git`：53 个提交、26 条分支与 turn-diff 引用集与当前仓库完全一致，当前仓库
+  54 个提交是其超集；无 stash、无 notes，暂存区为空。`git diff 6bc4bc6 HEAD`
+  确认迁移提交只新增 5 份文档，173 个受跟踪文件零改动。无需迁移。
+- `.gitignore`、`.pre-commit-config.yaml`、`.python-version`：与当前副本逐字节一致。
+  无需迁移。
+- `.venv`（2.0 GiB）：`pyvenv.cfg` 与当前环境一致，`site-packages` 各 80 个
+  发行包集合完全相同，可由 `uv sync --locked` 复现。无需迁移。
+- 缓存（`.pytest_cache`、`.ruff_cache`、`.mypy_cache`、`.coverage`）与 `.DS_Store`：
+  可再生，无保留价值。
+
+复验（macOS arm64、CPython 3.11.18、清空注入 `PYTHONPATH`）：
+
+- `uv lock --check` 通过（81 个包）；`pytest -q` **178 通过、0 失败、1 条
+  `pkg_resources` 弃用告警**，49.48 s；含 `native_model` 标记用例。
+- `pytest --cov=thermodensity`：5,801 条语句、512 条未覆盖，**91%**，178 通过。
+- `ruff check .`、161 文件格式检查、`mypy src/thermodensity scripts`（104 个源文件）
+  全部通过；文档 24 个 Markdown 的相对链接与锚点 0 处失效。
+- `python -m build` 生成 1.1.0 sdist 与 wheel，wheel 内 `_build_revision.txt`
+  为 `02f0f3a91399e0fd79aab660c00b239404390508`，与 HEAD 一致，构建后工作区无
+  新增改动。
+- `thermodensity`、`thermodensity-data`、`thermodensity-grid` 均报告 1.1.0；
+  `QT_QPA_PLATFORM=offscreen` 下 `MainWindow` 可在临时数据根构建成功。
+
+未关闭事项：`appVersion/v0`、`appVersion/v1.1.0` 两个 README 声明的本机快照目录
+在当前工作区不存在（见 [未决问题](OPEN_ISSUES.md)）。D.7 与两个模型的
+`experimental` 状态未因本次工程复验而改变。
