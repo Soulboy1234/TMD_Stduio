@@ -1,0 +1,108 @@
+"""Framework-free console preferences shared by the launcher and the web API.
+
+The desktop build stored these values in Qt's platform settings. The web
+console keeps them in a single JSON file so the same state survives restarts
+without depending on a GUI toolkit.
+"""
+
+import json
+import logging
+import os
+import sys
+from pathlib import Path
+from threading import RLock
+from typing import Any
+
+from thermodensity.core.files import atomic_output
+
+logger = logging.getLogger(__name__)
+
+KINDS = ("models", "sources")
+
+
+def default_preferences_path() -> Path:
+    """Return the per-user preference file, honouring an explicit override."""
+    override = os.environ.get("THERMODENSITY_PREFERENCES")
+    if override:
+        return Path(override).expanduser().resolve()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        return base / "ThermoDensity Studio" / "preferences.json"
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "thermodensity-studio" / "preferences.json"
+
+
+class Preferences:
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path if path is not None else default_preferences_path()
+        self._lock = RLock()
+        self._values = self._read()
+
+    @property
+    def root_pinned(self) -> bool:
+        return bool(os.environ.get("THERMODENSITY_DATA_ROOT"))
+
+    @property
+    def data_root(self) -> Path | None:
+        value = self._values.get("data_root")
+        return Path(value) if isinstance(value, str) and value else None
+
+    def set_data_root(self, path: Path) -> None:
+        self._update({"data_root": str(path)})
+
+    def disabled(self, kind: str) -> set[str]:
+        if kind not in KINDS:
+            raise ValueError(f"Unknown preference kind: {kind}")
+        value = self._values.get(f"disabled_{kind}", [])
+        if not isinstance(value, list):
+            return set()
+        return {str(item) for item in value}
+
+    def set_enabled(self, kind: str, name: str, enabled: bool) -> None:
+        if kind not in KINDS:
+            raise ValueError(f"Unknown preference kind: {kind}")
+        disabled = self.disabled(kind)
+        if enabled:
+            disabled.discard(name)
+        else:
+            disabled.add(name)
+        self._update({f"disabled_{kind}": sorted(disabled)})
+
+    @property
+    def auto_sync(self) -> bool:
+        value = self._values.get("database_auto_sync", True)
+        return value if isinstance(value, bool) else True
+
+    def set_auto_sync(self, enabled: bool) -> None:
+        self._update({"database_auto_sync": bool(enabled)})
+
+    def as_dict(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "data_root": str(self.data_root) if self.data_root else None,
+                "disabled_models": sorted(self.disabled("models")),
+                "disabled_sources": sorted(self.disabled("sources")),
+                "database_auto_sync": self.auto_sync,
+                "root_pinned": self.root_pinned,
+                "path": str(self.path),
+            }
+
+    def _update(self, changes: dict[str, Any]) -> None:
+        with self._lock:
+            self._values.update(changes)
+            self._write()
+
+    def _read(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            logger.warning("Ignoring unreadable preferences at %s: %s", self.path, error)
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _write(self) -> None:
+        payload = json.dumps(self._values, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        with atomic_output(self.path, prefix="preferences-") as temporary:
+            temporary.write_text(payload, encoding="utf-8")
