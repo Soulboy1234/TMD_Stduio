@@ -37,6 +37,7 @@ class QualityPolicy:
     allow_unknown: bool = True
     allow_interpolated: bool = False
     allow_predicted: bool = False
+    allow_stale: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,10 @@ class SourceRecord:
     prediction_status: str = "unknown"
     source_time_tags: tuple[datetime, ...] = ()
     observation_revision_ids: tuple[int, ...] = ()
+    refresh_status: str = "not_checked"
+    refresh_error: str | None = None
+    affected_time_windows: tuple[str, ...] = ()
+    last_success_at_utc: datetime | None = None
 
 
 @dataclass(frozen=True)

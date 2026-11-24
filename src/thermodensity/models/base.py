@@ -94,6 +94,7 @@ class ResolvedDrivers(ModelDrivers):
             ("quicklook", "快报"),
             ("interpolated", "插值"),
             ("predicted", "预报"),
+            ("stale", "刷新后仍过期"),
         )
         warnings = []
         for trace in self.provenance:

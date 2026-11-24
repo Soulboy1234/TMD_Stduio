@@ -204,6 +204,13 @@ MIGRATIONS = (
     DROP TABLE saved_job_files;
     DROP TABLE saved_revisions;
     """,
+    """
+    ALTER TABLE model_runs ADD COLUMN output_availability VARCHAR DEFAULT 'available';
+    ALTER TABLE model_runs ADD COLUMN output_missing_at_utc TIMESTAMPTZ;
+    ALTER TABLE model_runs ADD COLUMN output_missing_reason VARCHAR;
+    UPDATE model_runs SET output_availability = 'not_applicable'
+    WHERE output_path IS NULL;
+    """,
 )
 
 assert {field.name for field in OMNI_PHYSICAL_FIELDS} <= OMNI_COLUMNS.keys()

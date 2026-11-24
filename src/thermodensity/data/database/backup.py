@@ -46,9 +46,11 @@ def file_references(connection: duckdb.DuckDBPyConnection, version: int) -> Iter
                 if path := record.get("source_file"):
                     yield StoredFile(path, record.get("file_hash"), "model_driver")
     if version >= 3:
-        for path, digest in connection.execute("""
+        availability = "AND output_availability = 'available'" if version >= 5 else ""
+        for path, digest in connection.execute(f"""
             SELECT DISTINCT output_path, output_sha256 FROM model_runs
             WHERE output_path IS NOT NULL AND status IN ('success', 'cache_hit')
+            {availability}
         """).fetchall():
             yield StoredFile(path, digest, "grid_cache")
         for path, digest in connection.execute("""

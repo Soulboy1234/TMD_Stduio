@@ -76,43 +76,61 @@ class GridCache:
         model_version: str,
         drivers: ResolvedDrivers,
         run_id: str,
+        artifact_path: Path | None = None,
     ) -> CacheEntry | None:
-        path = self.directory / f"{key}.npz"
-        try:
-            with path.open("rb") as stream, np.load(stream, allow_pickle=False) as loaded:
-                manifest = json.loads(loaded["manifest"].item())
-                if manifest["schema"] != _CACHE_SCHEMA or manifest["key"] != key:
-                    raise ValueError("cache identity does not match")
-                owner = str(UUID(manifest["run_id"]))
-                outputs = {
-                    name.removeprefix("field_"): loaded[name]
-                    for name in loaded.files
-                    if name.startswith("field_")
-                }
-                field = assemble_field(request, model_version, outputs, drivers)
-                digest = result_hash(field)
-                if digest != manifest["result_hash"]:
-                    raise ValueError("numeric result checksum does not match")
-                field = replace(field, calculation_metadata=manifest["calculation_metadata"])
-                return CacheEntry(field, owner, path, file_sha256(path), digest)
-        except FileNotFoundError:
-            return None
-        except (
-            AttributeError,
-            KeyError,
-            OSError,
-            ValueError,
-            EOFError,
-            TypeError,
-            BadZipFile,
-        ) as error:
-            logger.warning("Ignoring invalid grid cache: %s", error, extra={"task_id": run_id})
-            return None
+        paths: tuple[Path, ...]
+        if artifact_path is not None:
+            candidate = artifact_path.resolve()
+            if candidate.parent != self.directory:
+                logger.warning(
+                    "Ignoring grid cache outside its directory", extra={"task_id": run_id}
+                )
+                return None
+            paths = (candidate,)
+        else:
+            legacy = self.directory / f"{key}.npz"
+            immutable = sorted(
+                self.directory.glob(f"{key}-*.npz"),
+                key=lambda path: path.stat().st_mtime_ns,
+                reverse=True,
+            )
+            paths = (*immutable, legacy)
+        for path in paths:
+            try:
+                with path.open("rb") as stream, np.load(stream, allow_pickle=False) as loaded:
+                    manifest = json.loads(loaded["manifest"].item())
+                    if manifest["schema"] != _CACHE_SCHEMA or manifest["key"] != key:
+                        raise ValueError("cache identity does not match")
+                    owner = str(UUID(manifest["run_id"]))
+                    outputs = {
+                        name.removeprefix("field_"): loaded[name]
+                        for name in loaded.files
+                        if name.startswith("field_")
+                    }
+                    field = assemble_field(request, model_version, outputs, drivers)
+                    digest = result_hash(field)
+                    if digest != manifest["result_hash"]:
+                        raise ValueError("numeric result checksum does not match")
+                    field = replace(field, calculation_metadata=manifest["calculation_metadata"])
+                    return CacheEntry(field, owner, path, file_sha256(path), digest)
+            except FileNotFoundError:
+                continue
+            except (
+                AttributeError,
+                KeyError,
+                OSError,
+                ValueError,
+                EOFError,
+                TypeError,
+                BadZipFile,
+            ) as error:
+                logger.warning("Ignoring invalid grid cache: %s", error, extra={"task_id": run_id})
+        return None
 
     def publish(
         self, key: str, run_id: str, field: DensityField, check_cancelled: Callable[[], None]
     ) -> CacheEntry:
-        path = self.directory / f"{key}.npz"
+        path = self.directory / f"{key}-{run_id}.npz"
         digest = result_hash(field)
         manifest = encode_json(
             {

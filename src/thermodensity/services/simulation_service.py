@@ -22,7 +22,7 @@ from thermodensity.core.schemas import DensityField, DriverMode, SimulationReque
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import GridRunRecord
 from thermodensity.models.base import DensityModel, ModelMetadata, ResolvedDrivers
-from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.manual import ManualValue, snapshot_manual_value
 from thermodensity.services.model_service import ModelService, _git_commit
 from thermodensity.workers.compute_worker import Progress, SimulationTask, Stage
 
@@ -92,7 +92,10 @@ class SimulationService:
         jobs = tuple(requests)
         if not jobs or len({job.model for job in jobs}) != len(jobs):
             raise ValueError("A task requires at least one request and unique model IDs")
-        supplied = {model: dict(inputs) for model, inputs in (manual_drivers or {}).items()}
+        supplied = {
+            model: {name: snapshot_manual_value(value) for name, value in inputs.items()}
+            for model, inputs in (manual_drivers or {}).items()
+        }
         if supplied.keys() - {job.model for job in jobs}:
             raise ValueError("Manual driver inputs include a model outside this task")
 
@@ -183,6 +186,8 @@ class SimulationService:
                     extra={"task_id": run_id},
                 )
                 entry = None
+            if entry is None:
+                self.history.mark_missing_outputs(key)
             task.check_cancelled()
             hit = entry is not None
             field = (
@@ -203,7 +208,16 @@ class SimulationService:
                     "runtime_seconds": perf_counter() - start,
                 },
             )
-            self._record_completed(point, metadata, result, drivers, entry, hit, record, started)
+            self._record_completed(
+                point,
+                metadata,
+                result,
+                drivers,
+                entry,
+                hit,
+                replace(record, cache_key=key),
+                started,
+            )
             if hit:
                 report("cache_hit", request.grid.size)
         except (Exception, KeyboardInterrupt) as error:
@@ -271,7 +285,7 @@ class SimulationService:
                 grid_run=replace(
                     record,
                     status="cache_hit" if hit else "success",
-                    cache_key=entry.path.stem,
+                    cache_key=record.cache_key,
                     cached_from_run_id=entry.owner_id if hit else None,
                     output_path=entry.path,
                     output_sha256=entry.sha256,

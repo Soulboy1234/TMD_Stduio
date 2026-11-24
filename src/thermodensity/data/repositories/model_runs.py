@@ -265,6 +265,34 @@ class ModelRunRepository:
             ).fetchone()
         return (str(row[0]), str(row[1]), str(row[2])) if row else None
 
+    def mark_missing_outputs(self, cache_key: str) -> tuple[str, ...]:
+        """Record unavailable immutable artifacts without rewriting their identity."""
+        with connect(self.database_path) as connection:
+            rows = connection.execute(
+                """
+                SELECT run_id, output_path FROM model_runs
+                WHERE cache_key = ? AND output_path IS NOT NULL
+                  AND status IN ('success', 'cache_hit')
+                  AND output_availability = 'available'
+                """,
+                [cache_key],
+            ).fetchall()
+        paths = WorkspacePaths.open(database_root(self.database_path))
+        missing = tuple(str(run_id) for run_id, path in rows if not paths.local(path).is_file())
+        if missing:
+            with transaction(self.database_path) as connection:
+                connection.executemany(
+                    """
+                    UPDATE model_runs
+                    SET output_availability = 'missing',
+                        output_missing_at_utc = current_timestamp,
+                        output_missing_reason = 'Recorded artifact was absent before recomputation'
+                    WHERE run_id = ? AND output_availability = 'available'
+                    """,
+                    [(run_id,) for run_id in missing],
+                )
+        return missing
+
     def list_runs(
         self, *, model: str | None = None, task: str | None = None, limit: int = 200
     ) -> list[dict[str, Any]]:

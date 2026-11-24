@@ -3,6 +3,7 @@
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,12 +29,15 @@ from thermodensity.services.manual_drivers import load_manual_drivers
 
 
 def _source_record(source: dict[str, Any]) -> SourceRecord:
+    last_success = source.get("last_success_at_utc")
     return SourceRecord(
         **{
             **source,
             "quality_flags": tuple(source["quality_flags"]),
             "source_time_tags": tuple(parse_utc(tag) for tag in source["source_time_tags"]),
             "observation_revision_ids": tuple(source["observation_revision_ids"]),
+            "affected_time_windows": tuple(source.get("affected_time_windows", ())),
+            "last_success_at_utc": parse_utc(last_success) if last_success else None,
         }
     )
 
@@ -83,7 +87,11 @@ class HistoryService:
                 raise ValueError(f"运行状态为 {run['status']}，没有完整网格")
             if not re.fullmatch(r"[0-9a-f]{64}", key):
                 raise ValueError("运行缓存键校验失败")
-            path = self.cache.directory / f"{key}.npz"
+            path = Path(run["output_path"])
+            if run.get("output_availability") == "missing":
+                raise ValueError(
+                    f"原结果制品已丢失且字节无法恢复：{path}；可打开后续重算结果或从旧备份恢复"
+                )
             if not path.is_file():
                 raise ValueError(f"结果缓存缺失或已移动，请恢复到 {path} 或重新运行")
             sources = tuple(
@@ -106,7 +114,14 @@ class HistoryService:
                 sources,
                 ProvenanceStatus(run["provenance_status"]),
             )
-            entry = self.cache.load(key, request, run["model_version"], drivers, run_id)
+            entry = self.cache.load(
+                key,
+                request,
+                run["model_version"],
+                drivers,
+                run_id,
+                artifact_path=path,
+            )
             if (
                 entry is None
                 or entry.sha256 != run["output_sha256"]

@@ -14,7 +14,7 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DriverError
 from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.core.schemas import SourceRecord
-from thermodensity.data.coverage import merge_windows
+from thermodensity.data.coverage import CoverageState, merge_windows
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncPolicy
@@ -72,6 +72,7 @@ class DatabaseDriverReader:
         expected = set(times)
         windows = merge_windows(TimeWindow(time, time + product.step) for time in expected)
         failures: list[str] = []
+        refresh_issues: dict[datetime, tuple[str, str]] = {}
         if synchronize and self.synchronize is not None:
             with self.synchronize() as sync:
                 for window in windows:
@@ -79,8 +80,27 @@ class DatabaseDriverReader:
                         product, window, parameters=(parameter,), mode=SyncMode.ONLINE
                     )
                     failures.extend(job.error for job in report.jobs if job.error)
+                    affected = tuple(
+                        span.window
+                        for span in report.after.spans
+                        if span.state != CoverageState.AVAILABLE
+                    )
+                    if affected:
+                        error = next(
+                            (job.error for job in report.jobs if job.error),
+                            "refresh completed but required samples remain stale or missing",
+                        )
+                        for stamp in expected:
+                            for span in affected:
+                                if span.start <= stamp < span.end:
+                                    label = f"[{span.start.isoformat()}, {span.end.isoformat()})"
+                                    refresh_issues[stamp] = (label, error)
+                                    break
         values: dict[datetime, float] = {}
-        grouped: dict[tuple[str, str, str | None, str, str], list[tuple[datetime, int]]]
+        grouped: dict[
+            tuple[str, str, str | None, str, str],
+            list[tuple[datetime, int, datetime]],
+        ]
         grouped = defaultdict(list)
         for window in windows:
             checkpoint()
@@ -103,7 +123,13 @@ class DatabaseDriverReader:
                     str(row.sha256),
                     f"{row.quality_flag},{row.processing_level}",
                 )
-                grouped[key].append((time, int(row.revision_id)))
+                grouped[key].append(
+                    (
+                        time,
+                        int(row.revision_id),
+                        pd.Timestamp(row.last_seen_at_utc).to_pydatetime(),
+                    )
+                )
         if missing := sorted(expected - values.keys()):
             gaps = merge_windows(TimeWindow(time, time + product.step) for time in missing)
             hints = ", ".join(f"[{gap.start.isoformat()}, {gap.end.isoformat()})" for gap in gaps)
@@ -112,20 +138,29 @@ class DatabaseDriverReader:
                 f"Database {product.source}/{product.product_id}: missing {len(missing)} "
                 f"{parameter} sample(s) UTC {hints}{detail}"
             )
-        sources = tuple(
-            SourceRecord(
-                product.source,
-                product.product_id,
-                url,
-                path,
-                release,
-                digest,
-                tuple(flags.split(",")),
-                "filled" if flags.startswith("interpolated,") else "none",
-                "not_predicted" if product.source == "gfz" and "definitive" in flags else "unknown",
-                tuple(time for time, _ in rows),
-                tuple(revision for _, revision in rows),
+        sources = []
+        for (url, path, release, digest, flags), rows in grouped.items():
+            issues = {refresh_issues[time] for time, _, _ in rows if time in refresh_issues}
+            quality = tuple(flags.split(",")) + (("stale",) if issues else ())
+            sources.append(
+                SourceRecord(
+                    product.source,
+                    product.product_id,
+                    url,
+                    path,
+                    release,
+                    digest,
+                    quality,
+                    "filled" if flags.startswith("interpolated,") else "none",
+                    "not_predicted"
+                    if product.source == "gfz" and "definitive" in flags
+                    else "unknown",
+                    tuple(time for time, _, _ in rows),
+                    tuple(revision for _, revision, _ in rows),
+                    "stale_after_refresh" if issues else "fresh",
+                    "; ".join(sorted({error for _, error in issues})) or None,
+                    tuple(sorted({window for window, _ in issues})),
+                    max(seen for _, _, seen in rows),
+                )
             )
-            for (url, path, release, digest, flags), rows in grouped.items()
-        )
-        return IndexedValues(values, sources)
+        return IndexedValues(values, tuple(sources))

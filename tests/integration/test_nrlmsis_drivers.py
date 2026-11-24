@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.error import URLError
@@ -8,16 +9,28 @@ import httpx
 import numpy as np
 import pymsis
 import pytest
+import xarray as xr
 from pymsis import utils
 
 from thermodensity.core.exceptions import DriverError, ModelError
-from thermodensity.core.schemas import QualityPolicy
+from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
 from thermodensity.data.providers.gfz import GfzProvider
+from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncPolicy
 from thermodensity.data.types import TimeWindow, parse_utc
+from thermodensity.export.netcdf import write_netcdf
+from thermodensity.models.drivers.database import DatabaseDriverReader
+from thermodensity.models.drivers.nrlmsis_database import NrlmsisDatabaseProvider
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.nrlmsis21 import Nrlmsis21
+from thermodensity.models.registry import ModelRegistry
 from thermodensity.services import model_service
 from thermodensity.services.data_service import DataService
+from thermodensity.services.export_service import GridExportService
 from thermodensity.services.model_service import ModelService
+from thermodensity.services.simulation_service import SimulationService
 
 POINT = dict(
     model="nrlmsis21", time="2025-01-01T12:00:00Z", altitude_km=400, latitude=53.5, longitude=122.3
@@ -202,3 +215,135 @@ def test_explicit_model_option_selects_daily_ap(monkeypatch, tmp_path):
     }
     with pytest.raises(ModelError, match="geomagnetic_activity"):
         service.calculate(**POINT, model_options={"geomagnetic_activity": "other"})
+
+
+@pytest.mark.parametrize("refresh_result", ["http_503", "empty_200"])
+def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_result):
+    stamp = parse_utc("2025-01-01T12:00:00Z")
+    clock = [stamp]
+    phase = ["seed"]
+    requests = []
+
+    def fetch(request):
+        requests.append(str(request.url))
+        key = request.url.params["index"]
+        if phase[0] == "refresh" and refresh_result == "http_503":
+            return httpx.Response(503)
+        if phase[0] == "refresh" and refresh_result == "empty_200":
+            return httpx.Response(200, json={"datetime": [], key: [], "status": []})
+        start, end = map(parse_utc, (request.url.params["start"], request.url.params["end"]))
+        step = timedelta(hours=3) if key == "ap" else timedelta(days=1)
+        times = [start + i * step for i in range((end - start) // step + 1)]
+        return httpx.Response(
+            200,
+            json={
+                "datetime": [time.isoformat() for time in times],
+                key: [120 if key == "Fobs" else 8 for _ in times],
+                "status": ["pre" if time.date() == stamp.date() else "def" for time in times],
+            },
+        )
+
+    root = tmp_path / refresh_result
+    repository = ObservationRepository(root / "db" / "thermodensity.duckdb")
+
+    @contextmanager
+    def sync():
+        with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
+            yield DataSynchronizationService(
+                repository,
+                root,
+                client,
+                (GfzProvider(),),
+                now=lambda: clock[0],
+                policy=SyncPolicy(max_attempts=1, min_request_interval=0),
+            )
+
+    provider = NrlmsisDatabaseProvider(DatabaseDriverReader(DataService(repository), sync))
+    resolver = DriverResolver({("nrlmsis21", DriverMode.DATABASE): provider})
+    metadata = Nrlmsis21().get_metadata()
+
+    def sampling(**changes):
+        return SimulationRequest(
+            model="nrlmsis21",
+            time=stamp,
+            altitude_km=400,
+            latitude=0,
+            longitude=0,
+            driver_mode="database",
+            model_options={"geomagnetic_activity": "daily"},
+            **changes,
+        )
+
+    resolver.resolve(metadata, sampling())
+    phase[0] = "refresh"
+    clock[0] += timedelta(days=2)
+    with pytest.raises(DriverError, match=r"stale F10.7.*2025-01-01.*刷新错误"):
+        resolver.resolve(metadata, sampling())
+
+    allowed = resolver.resolve(metadata, sampling(quality_policy=QualityPolicy(allow_stale=True)))
+    stale = [
+        source
+        for trace in allowed.provenance
+        for source in trace.sources
+        if "stale" in source.quality_flags
+    ]
+    assert stale and all(source.affected_time_windows for source in stale)
+    assert all(source.last_success_at_utc is not None for source in stale)
+    assert all(source.refresh_error for source in stale)
+    assert any("刷新后仍过期" in warning for warning in allowed.quality_warnings())
+
+    before = len(requests)
+    offline = resolver.resolve(metadata, sampling(synchronize=False))
+    assert len(requests) == before
+    assert all(
+        "stale" not in source.quality_flags
+        for trace in offline.provenance
+        for source in trace.sources
+    )
+
+    class SyntheticNrlmsis:
+        def get_metadata(self):
+            return metadata
+
+        def validate_inputs(self, request, drivers):
+            return Nrlmsis21().validate_inputs(request, drivers)
+
+        def calculate(self, request, drivers):
+            return DensityField(request, metadata.model_version, np.full(request.shape, 1e-12))
+
+    models = ModelService(
+        ModelRegistry([SyntheticNrlmsis()]),
+        resolver,
+        ModelRunRepository(repository.database_path),
+    )
+    simulation = SimulationService(models, root)
+    grid = GridRequest(
+        "nrlmsis21",
+        stamp,
+        400,
+        GlobalGrid(5),
+        driver_mode="database",
+        quality_policy=QualityPolicy(allow_stale=True),
+        model_options={"geomagnetic_activity": "daily"},
+    )
+    (field,) = simulation.run([grid])
+    record = simulation.history.get(field.run_id)
+    persisted = [
+        source
+        for item in record["inputs"]
+        for source in item["source_records"]
+        if "stale" in source["quality_flags"]
+    ]
+    assert persisted and all(source["refresh_error"] for source in persisted)
+    export_request, export_metadata = GridExportService(simulation.history)._checked_run(field)
+    netcdf = tmp_path / f"{refresh_result}.nc"
+    write_netcdf(netcdf, export_request, field, export_metadata)
+    with xr.open_dataset(netcdf, engine="h5netcdf") as dataset:
+        exported = json.loads(dataset.source_metadata.item())
+    exported_sources = [
+        source
+        for item in exported
+        for source in item["source_records"]
+        if "stale" in source["quality_flags"]
+    ]
+    assert exported_sources and all(source["affected_time_windows"] for source in exported_sources)

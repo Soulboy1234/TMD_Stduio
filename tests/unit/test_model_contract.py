@@ -8,6 +8,7 @@ from thermodensity.core.schemas import DensityField, QualityPolicy, SimulationRe
 from thermodensity.models.base import DriverMode, DriverRequirement, ModelMetadata
 from thermodensity.models.drivers.manual import ManualDriverProvider, ManualValue
 from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.nrlmsis21 import MSIS_REQUIREMENTS, Nrlmsis21
 from thermodensity.models.registry import ModelRegistry
 
 
@@ -157,3 +158,57 @@ def test_prediction_rejection_explains_why():
     param = {"flux": ManualValue(100, "sfu", request().time_utc, source)}
     with pytest.raises(DriverError, match=r"quality policy rejected flux from forecast.*predicted"):
         resolver.resolve(metadata(), request(), param)
+
+
+@pytest.mark.parametrize("bad", [8, [8]])
+def test_storm_history_requires_six_explicit_physical_components(bad):
+    sampling = request(model="nrlmsis21", model_options={"geomagnetic_activity": "storm"})
+    values = {
+        rule.name: ManualValue(
+            [8, 8, 8, 8, 8, 8] if rule.width == 6 else 100,
+            rule.unit,
+            rule.time_tags(sampling.time_utc.item())
+            if rule.tag_count > 1
+            else rule.time_tags(sampling.time_utc.item())[0],
+        )
+        for rule in MSIS_REQUIREMENTS
+    }
+    values["ap_history"] = ManualValue(
+        bad, "index", MSIS_REQUIREMENTS[3].time_tags(sampling.time_utc.item())
+    )
+    with pytest.raises(DriverError, match="trailing axis of width 6"):
+        DriverResolver({}).resolve(Nrlmsis21().get_metadata(), sampling, values)
+
+
+@pytest.mark.parametrize("history", [[8] * 6, [1, 2, 3, 4, 5, 6]])
+def test_storm_history_preserves_explicit_components(monkeypatch, history):
+    sampling = request(
+        model="nrlmsis21",
+        longitude=[122.3, 123.3],
+        model_options={"geomagnetic_activity": "storm"},
+    )
+    values = {
+        rule.name: ManualValue(
+            history if rule.width == 6 else 100,
+            rule.unit,
+            rule.time_tags(sampling.time_utc.flat[0])
+            if rule.tag_count > 1
+            else rule.time_tags(sampling.time_utc.flat[0])[0],
+        )
+        for rule in MSIS_REQUIREMENTS
+    }
+    adapter = Nrlmsis21()
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), sampling, values)
+    calls = []
+
+    def kernel(*args, **kwargs):
+        calls.append(kwargs["aps"].copy())
+        result = np.ones((2, 11), dtype=float)
+        result[:, 0] = 1e-12
+        return result
+
+    monkeypatch.setattr("thermodensity.models.nrlmsis21.pymsis.calculate", kernel)
+    assert adapter.validate_inputs(sampling, drivers).allowed
+    adapter.calculate(sampling, drivers)
+    expected = np.array([[100, *history], [100, *history]])
+    np.testing.assert_array_equal(calls[0], expected)

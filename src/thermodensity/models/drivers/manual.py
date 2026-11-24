@@ -28,6 +28,13 @@ class ManualValue:
     source: SourceRecord = SourceRecord("user", "manual")
 
 
+def snapshot_manual_value(value: ManualValue) -> ManualValue:
+    """Detach caller-owned arrays at the request boundary."""
+    values = np.array(value.values, copy=True)
+    tags = np.array(value.time_tags, copy=True) if np.ndim(value.time_tags) else value.time_tags
+    return ManualValue(values, value.unit, tags, value.source)
+
+
 class ManualDriverProvider:
     def resolve(
         self,
@@ -51,16 +58,28 @@ class ManualDriverProvider:
                 raise DriverError(f"Manual {name} unit must be {requirement.unit}")
             expected = requirement.expected_tags(request)
             try:
-                tags = np.broadcast_to(utc_array(value.time_tags), expected.shape)
+                tags = np.array(
+                    np.broadcast_to(utc_array(value.time_tags), expected.shape), copy=True
+                )
             except ValueError as error:
                 raise DriverError(f"Manual {name} time tag shape or format is invalid") from error
             if not np.array_equal(expected, tags):
                 raise DriverError(f"Manual {name} time tags disagree with the model time window")
             shape = request.shape + ((requirement.width,) if requirement.width > 1 else ())
+            values = np.array(value.values, dtype=float, copy=True)
+            if requirement.width > 1 and (
+                values.ndim == 0 or values.shape[-1] != requirement.width
+            ):
+                raise DriverError(
+                    f"Manual {name} requires an explicit trailing axis of width {requirement.width}"
+                )
             try:
-                actual[name] = np.broadcast_to(np.asarray(value.values, dtype=float), shape)
+                resolved = np.array(np.broadcast_to(values, shape), dtype=float, copy=True)
             except (TypeError, ValueError) as error:
                 raise DriverError(f"Manual {name} values must broadcast to {shape}") from error
+            resolved.setflags(write=False)
+            tags.setflags(write=False)
+            actual[name] = resolved
             provenance.append(DriverProvenance(name, value.unit, tags, (value.source,)))
         return ResolvedDrivers(
             actual, DriverMode.MANUAL, "manual", tuple(provenance), ProvenanceStatus.PARTIAL

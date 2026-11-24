@@ -5,16 +5,22 @@ import json
 from pathlib import Path
 
 import pytest
+from test_grid_tasks import SampleAdapter
 
 from thermodensity.core.exceptions import StorageError
 from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.result import result_hash
 from thermodensity.data.database.migrations import MIGRATIONS
-from thermodensity.data.database.schema import connect
+from thermodensity.data.database.schema import connect, initialize_database
+from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.registry import ModelRegistry
 from thermodensity.services.backup_service import create_backup, restore_backup, verify_backup
 from thermodensity.services.history_service import HistoryService
 from thermodensity.services.manual_drivers import load_manual_drivers
+from thermodensity.services.model_service import ModelService
 from thermodensity.services.simulation_service import SimulationService
 
 
@@ -196,3 +202,61 @@ backup_service.create_backup(Path(sys.argv[1]), Path(sys.argv[2]))
         assert conn.execute(
             "SELECT value FROM app_settings WHERE key = 'wal-fixture'"
         ).fetchone() == ("true",)
+
+
+@pytest.mark.parametrize("old_artifact", ["present", "missing"])
+def test_recomputed_cache_keeps_old_identity_and_restores_new_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_artifact: str
+) -> None:
+    root = tmp_path / "source"
+    database = root / "db" / "thermodensity.duckdb"
+    initialize_database(database)
+    service = SimulationService(
+        ModelService(
+            ModelRegistry([SampleAdapter()]),
+            DriverResolver({}),
+            ModelRunRepository(database),
+        ),
+        root,
+    )
+    request = GridRequest(
+        "sample", "2025-01-01T12:00:00Z", 400, GlobalGrid(5), driver_mode="manual"
+    )
+    manual = {"sample": {"flux": ManualValue(10, "sfu", "2025-01-01T12:00:00Z")}}
+    (original,) = service.run([request], manual)
+    before = service.history.get(original.run_id)
+    old_path = Path(before["output_path"])
+    assert old_path.is_file()
+
+    if old_artifact == "missing":
+        old_path.unlink()
+    else:
+        monkeypatch.setattr(service.history, "cache_origin", lambda run_id: None)
+
+    (replacement,) = service.run([request], manual)
+    old = service.history.get(original.run_id)
+    new = service.history.get(replacement.run_id)
+    new_path = Path(new["output_path"])
+    assert new_path != old_path and new_path.is_file()
+    assert old["output_path"] == before["output_path"]
+    assert old["output_sha256"] == before["output_sha256"]
+    assert old["run_id"] == before["run_id"]
+    assert new["status"] == "success" and new["output_availability"] == "available"
+    history = HistoryService(service.history, service.cache)
+    if old_artifact == "present":
+        assert old_path.is_file() and old["output_availability"] == "available"
+        history.open_result(original.run_id)
+    else:
+        assert old["output_availability"] == "missing"
+        assert old["output_missing_at_utc"] is not None
+        with pytest.raises(ValueError, match="字节无法恢复"):
+            history.open_result(original.run_id)
+
+    backup = tmp_path / f"backup-{old_artifact}"
+    restored = tmp_path / f"restored-{old_artifact}"
+    create_backup(root, backup)
+    restore_backup(backup, restored)
+    reopened = SimulationService.from_config(data_root=restored)
+    restored_new = reopened.history.get(replacement.run_id)
+    assert Path(restored_new["output_path"]).is_relative_to(restored)
+    HistoryService(reopened.history, reopened.cache).open_result(replacement.run_id)

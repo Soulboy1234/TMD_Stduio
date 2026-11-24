@@ -74,6 +74,13 @@ class DriverResolver:
             for source in trace.sources:
                 flags = set(source.quality_flags)
                 policy = request.quality_policy
+                if not policy.allow_stale and "stale" in flags:
+                    windows = "、".join(source.affected_time_windows) or "未知时段"
+                    detail = f"；刷新错误：{source.refresh_error}" if source.refresh_error else ""
+                    raise DriverError(
+                        f"Data quality policy rejected stale {name} from {source.product_id}; "
+                        f"affected UTC windows: {windows}{detail}"
+                    )
                 if not policy.allow_predicted and source.prediction_status == "predicted":
                     raise DriverError(
                         f"Data quality policy rejected {name} from {source.product_id}. "

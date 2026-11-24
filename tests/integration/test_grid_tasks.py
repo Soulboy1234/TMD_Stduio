@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 from threading import Barrier
 from uuid import UUID
 
@@ -121,6 +122,48 @@ def test_cache_keys_and_compact_history(setup):
         assert row["cache_key"] != source["cache_key"]
 
 
+@pytest.mark.parametrize("mutation", ["checking_cache", "between_blocks"])
+def test_manual_array_snapshot_keeps_cache_and_cold_calculation_equal(setup, tmp_path, mutation):
+    service, _, request, _, _ = setup
+    owner = np.array(10.0)
+    supplied = {"sample": {"flux": ManualValue(owner, "sfu", TIME)}}
+
+    def mutate(update):
+        if update.stage == "checking_cache" and mutation == "checking_cache":
+            owner[...] = 99
+        if (
+            update.stage == "computing"
+            and update.completed == 1000
+            and mutation == "between_blocks"
+        ):
+            owner[...] = 99
+
+    (first,) = service.run([request], supplied, progress=mutate)
+    owner[...] = 10
+    (hit,) = service.run([request], supplied)
+
+    control_root = tmp_path / f"control-{mutation}"
+    control_db = control_root / "db" / "thermodensity.duckdb"
+    initialize_database(control_db)
+    control = SimulationService(
+        ModelService(
+            ModelRegistry([SampleAdapter()]), DriverResolver({}), ModelRunRepository(control_db)
+        ),
+        control_root,
+    )
+    (cold,) = control.run([request], supplied)
+
+    np.testing.assert_array_equal(first.density_kg_m3, cold.density_kg_m3)
+    np.testing.assert_array_equal(hit.density_kg_m3, cold.density_kg_m3)
+    first_row = service.history.get(first.run_id)
+    hit_row = service.history.get(hit.run_id)
+    assert first_row["inputs"][0]["actual_driver_values"] == 10
+    assert hit_row["inputs"][0]["actual_driver_values"] == 10
+    assert hit_row["status"] == "cache_hit"
+    assert first_row["cache_key"] == hit_row["cache_key"]
+    assert first_row["result_hash"] == hit_row["result_hash"]
+
+
 @pytest.mark.parametrize("when", [0, 1000])
 def test_worker_cancels_before_or_between_kernel_blocks(setup, when):
     service, adapter, request, manual, _ = setup
@@ -167,8 +210,6 @@ def test_kernel_error_and_corrupt_cache_can_be_retried(setup):
     assert row["result_hash"] is None
     assert not list(service.cache.directory.glob("*"))
     (first,) = service.run([request], manual)
-    from pathlib import Path
-
     record = service.history.get(first.run_id)
     Path(record["output_path"]).write_bytes(b"broken zip")
     (second,) = service.run([request], manual)
@@ -297,6 +338,6 @@ def test_history_reopens_offline_and_links_rerun(setup, tmp_path, monkeypatch):
     reopened = history.open_result(first.run_id)
     assert reopened.run_id == first.run_id
     np.testing.assert_array_equal(reopened.density_kg_m3, first.density_kg_m3)
-    (service.cache.directory / f"{record['cache_key']}.npz").write_bytes(b"broken")
+    Path(record["output_path"]).write_bytes(b"broken")
     with pytest.raises(ValueError, match="校验"):
         history.open_result(first.run_id)

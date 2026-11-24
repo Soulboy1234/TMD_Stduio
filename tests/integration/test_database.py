@@ -4,6 +4,7 @@ import duckdb
 import pytest
 
 from thermodensity.core.exceptions import StorageError
+from thermodensity.data.database.migrations import MIGRATIONS
 from thermodensity.data.database.schema import initialize_database
 
 
@@ -26,7 +27,7 @@ def test_migration_from_phase_zero_persists_and_is_repeatable(tmp_path: Path) ->
         ).fetchall() == [("thermodensity",)]
         assert connection.execute(
             "SELECT version FROM thermodensity.thermodensity.schema_migrations"
-        ).fetchall() == [(1,), (2,), (3,), (4,)]
+        ).fetchall() == [(version,) for version in range(1, len(MIGRATIONS) + 1)]
         assert connection.execute(
             "SELECT value FROM thermodensity.thermodensity.user_data"
         ).fetchall() == [(42,)]
