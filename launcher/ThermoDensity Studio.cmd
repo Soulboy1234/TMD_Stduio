@@ -1,27 +1,29 @@
 @echo off
 rem ThermoDensity Studio launcher for Windows.
-rem Starts the local console with the virtual environment python and opens the browser.
-setlocal enabledelayedexpansion
-set "ROOT=%~dp0.."
-for %%I in ("%ROOT%") do set "ROOT=%%~fI"
-set "PYW=%ROOT%\.venv\Scripts\pythonw.exe"
-set "PY=%ROOT%\.venv\Scripts\python.exe"
+rem Starts the local console in the background and opens the browser.
+rem Stop it with stop-windows.cmd in the project folder or "thermodensity --stop".
+setlocal
+cd /d "%~dp0.."
 
-if exist "%PYW%" (
-    start "" /D "%ROOT%" "%PYW%" -m thermodensity %*
-    exit /b 0
-)
-if exist "%PY%" (
-    "%PY%" -m thermodensity %*
-    exit /b !errorlevel!
-)
+if not exist ".venv\Scripts\python.exe" goto missing
 
+".venv\Scripts\python.exe" -m thermodensity --start %*
+if errorlevel 1 goto failed
+exit /b 0
+
+:missing
 echo.
 echo ThermoDensity Studio cannot start.
-echo Virtual environment not found: "%ROOT%\.venv"
+echo Virtual environment not found: "%~dp0..\.venv"
 echo.
 echo Install it from the project folder with:
 echo     uv sync --locked --python 3.11
 echo.
+pause
+exit /b 1
+
+:failed
+echo.
+echo ThermoDensity Studio could not start. See the message above.
 pause
 exit /b 1
