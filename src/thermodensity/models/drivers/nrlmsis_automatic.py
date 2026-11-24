@@ -118,15 +118,31 @@ class NrlmsisAutomaticProvider:
         names = ("F10.7", "F10.7_81d", "Ap") + (("ap_history",) if storm else ())
         samples: dict[str, dict[datetime, float | tuple[float, ...]]] = {name: {} for name in names}
         tags: dict[str, set[datetime]] = {name: set() for name in samples}
+        substituted: dict[datetime, tuple[float, float]] = {}
         for index, time in enumerate(times):
             day = midnight(time)
             previous = flux_day(time)[0]
             raw = float(rows[previous]["F10.7_OBS"])
-            if not 0 < raw <= 400:
-                raise DriverError(f"Rejected native F10.7 substitution on {previous.date()}")
+            if not np.isfinite(raw) or raw <= 0:
+                raise DriverError(
+                    f"Rejected native F10.7 substitution on {previous.date()}: no observed flux"
+                )
             centered = float(rows[day]["F10.7_OBS_CENTER81"])
             daily_ap = float(rows[day]["AP_AVG"])
-            expected: tuple[float, ...] = (raw, centered, daily_ap)
+            driver_flux = raw
+            if raw > 400:
+                # pymsis 0.13.0 replaces a radio-burst observation above 400 sfu with the
+                # previous day's published centered 81-day mean and flags it INT. Accept
+                # only that documented value and mark it interpolated so the quality
+                # policy decides whether the run may use it.
+                replacement = float(rows[previous]["F10.7_OBS_CENTER81"])
+                if not np.isclose(flux[index], replacement, rtol=0, atol=1e-10):
+                    raise DriverError(
+                        f"Native F10.7 substitution disagrees with the cache at {previous.date()}"
+                    )
+                substituted[previous] = (raw, replacement)
+                driver_flux = replacement
+            expected: tuple[float, ...] = (driver_flux, centered, daily_ap)
             actual = (flux[index], average[index], ap[index, 0])
             if storm:
                 bins = ap_bins(time)
@@ -144,17 +160,34 @@ class NrlmsisAutomaticProvider:
                 raise DriverError(
                     f"Native drivers disagree with exact UTC rows at {time.isoformat()}"
                 )
-            samples["F10.7"][time] = raw
+            samples["F10.7"][time] = driver_flux
             samples["F10.7_81d"][time] = centered
             samples["Ap"][time] = daily_ap
             tags["F10.7"].add(previous)
             tags["F10.7_81d"].update(flux_window(time))
             tags["Ap"].add(day)
+        if substituted and not request.quality_policy.allow_interpolated:
+            raise DriverError(
+                "Rejected native F10.7 substitution on "
+                f"{_substitution_days(substituted)}: pymsis replaces >400 sfu radio-burst "
+                "values with the previous day's published F10.7_OBS_CENTER81; allow "
+                "interpolated drivers to accept the substituted value"
+            )
         sources = {}
         for name, stamps in tags.items():
             codes = {rows.get(midnight(tag), {}).get("F10.7_DATA_TYPE") for tag in stamps}
-            interpolation = "filled" if "INT" in codes and name.startswith("F10.7") else "unknown"
-            if name == "F10.7" and native_flagged and not codes & {"INT", "PRD"}:
+            interpolation = (
+                "filled"
+                if name.startswith("F10.7")
+                and ("INT" in codes or (name == "F10.7" and substituted))
+                else "unknown"
+            )
+            if (
+                name == "F10.7"
+                and native_flagged
+                and not codes & {"INT", "PRD"}
+                and not substituted
+            ):
                 raise DriverError("Native data quality warning is inconsistent with the cache")
             prediction = "predicted" if "PRD" in codes else "unknown"
             sources[name] = (
@@ -170,15 +203,30 @@ class NrlmsisAutomaticProvider:
                     source_time_tags=tuple(sorted(stamps)),
                 ),
             )
+        methods = {
+            "F10.7_81d": "published F10.7_OBS_CENTER81; contributing quality is partial",
+            "ap_history": "native pymsis noninterpolated 3 h sampling and history means",
+        }
+        if substituted:
+            methods["F10.7"] = (
+                "previous-day observed; >400 sfu radio-burst values use the published "
+                "F10.7_OBS_CENTER81 substitution flagged as interpolated"
+            )
         return resolve_timed(
             request,
             metadata,
             "pymsis-native",
             samples,
             sources,
-            {
-                "F10.7_81d": "published F10.7_OBS_CENTER81; contributing quality is partial",
-                "ap_history": "native pymsis noninterpolated 3 h sampling and history means",
-            },
+            methods,
             ProvenanceStatus.PARTIAL,
         )
+
+
+def _substitution_days(substituted: Mapping[datetime, tuple[float, float]]) -> str:
+    items = sorted(substituted.items())
+    shown = ", ".join(
+        f"{day.date()} ({observed:g}->{replacement:g} sfu)"
+        for day, (observed, replacement) in items[:3]
+    )
+    return shown if len(items) <= 3 else f"{shown}, +{len(items) - 3} more"

@@ -37,7 +37,7 @@ POINT = dict(
 )
 
 
-def celestrak_csv(*, bad_flux=False):
+def celestrak_csv(*, bad_flux=False, missing_flux=False):
     stream = io.StringIO()
     writer = csv.writer(stream)
     columns = [
@@ -56,7 +56,12 @@ def celestrak_csv(*, bad_flux=False):
     writer.writerow(columns)
     for i in range(81):
         day = datetime(2024, 11, 22, tzinfo=UTC) + timedelta(days=i)
-        flux = 500 if bad_flux and i == 39 else 120 + i
+        if i == 39 and missing_flux:
+            flux = -1
+        elif i == 39 and bad_flux:
+            flux = 500
+        else:
+            flux = 120 + i
         writer.writerow([day.date(), *[1] * 11, *range(1, 9), 5, 0, 0, 0, flux, 1, "OBS", 160])
     return stream.getvalue().encode()
 
@@ -132,8 +137,38 @@ def test_automatic_network_and_native_substitution_fail_closed(monkeypatch, tmp_
     cache.write_bytes(celestrak_csv(bad_flux=True))
     with pytest.raises(DriverError, match="substitution"):
         service.calculate(**POINT)
+    accepted = service.calculate(**POINT, quality_policy=QualityPolicy(allow_interpolated=True))
+    record = service.history.get(accepted.run_id)
+    inputs = {row["parameter"]: row for row in record["inputs"]}
+    assert inputs["F10.7"]["actual_driver_values"] == 160
+    assert "F10.7 驱动：插值" in record["calculation_metadata"]["warnings"]
+    assert inputs["F10.7"]["source_records"][0]["interpolation_status"] == "filled"
     with pytest.raises(ModelError, match="requires"):
         service.calculate(**(POINT | {"altitude_km": 1100}))
+
+
+@pytest.mark.native_model
+def test_automatic_series_advances_through_a_substituted_day(monkeypatch, tmp_path):
+    cache = native_cache(monkeypatch, tmp_path)
+    cache.write_bytes(celestrak_csv(bad_flux=True))
+    service = ModelService.from_config(data_root=tmp_path / "data")
+    times = ["2024-12-30T12:00:00Z", "2024-12-31T12:00:00Z", "2025-01-01T00:00:00Z"]
+    result = service.calculate(
+        **(POINT | {"time": times}), quality_policy=QualityPolicy(allow_interpolated=True)
+    )
+    assert result.density_kg_m3.shape == (3,)
+    row = service.history.get(result.run_id)
+    values = {item["parameter"]: item["actual_driver_values"] for item in row["inputs"]}
+    assert values["F10.7"] == [157, 158, 160]
+
+
+@pytest.mark.native_model
+def test_automatic_missing_flux_stays_closed_when_interpolation_is_allowed(monkeypatch, tmp_path):
+    cache = native_cache(monkeypatch, tmp_path)
+    cache.write_bytes(celestrak_csv(missing_flux=True))
+    service = ModelService.from_config(data_root=tmp_path / "data")
+    with pytest.raises(DriverError, match="no observed flux"):
+        service.calculate(**POINT, quality_policy=QualityPolicy(allow_interpolated=True))
 
 
 @pytest.mark.native_model
