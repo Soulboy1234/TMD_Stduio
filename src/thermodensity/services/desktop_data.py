@@ -13,10 +13,7 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.files import atomic_output
 from thermodensity.core.schemas import SimulationRequest
 from thermodensity.data.providers.base import Provider
-from thermodensity.data.providers.gfz import GfzProvider
-from thermodensity.data.providers.jb2008_drivers import JB2008DriverProvider
-from thermodensity.data.providers.kyoto_hapi import KyotoHapiProvider
-from thermodensity.data.providers.omni import OmniProvider
+from thermodensity.data.providers.catalog import supported_providers
 from thermodensity.data.repositories.coverage import CoverageRepository
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncResult
@@ -56,12 +53,7 @@ class DesktopDataService:
         self.settings = settings
         self.repository = ObservationRepository(settings.database_path)
         self.data = DataService(self.repository)
-        self.providers: tuple[Provider, ...] = (
-            OmniProvider(),
-            GfzProvider(),
-            KyotoHapiProvider(),
-            JB2008DriverProvider(),
-        )
+        self.providers: tuple[Provider, ...] = supported_providers()
 
     @property
     def products(self) -> tuple[Product, ...]:

@@ -4,6 +4,7 @@ import json
 import time
 from pathlib import Path
 
+import cartopy
 import numpy as np
 import pytest
 from matplotlib.backend_bases import MouseEvent
@@ -11,10 +12,8 @@ from PySide6.QtCore import QCoreApplication, QDateTime, QEvent, QSettings, Qt, Q
 from PySide6.QtWidgets import QApplication
 
 from thermodensity.core.config import AppSettings
-from thermodensity.core.schemas import (
-    DensityField,
-    DriverMode,
-)
+from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.schemas import DensityField, DriverMode
 from thermodensity.data.types import TimeWindow, parse_utc
 from thermodensity.gui.main_window import MainWindow
 from thermodensity.gui.preferences import DesktopPreferences
@@ -23,6 +22,7 @@ from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.drivers.resolver import DriverResolver
 from thermodensity.models.registry import ModelRegistry
 from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.visualization.density_map import draw_map, nearest_grid_point, write_png
 
 TIME = "2025-01-01T12:00:00Z"
 
@@ -312,3 +312,64 @@ def test_initial_utc_leaves_observation_window_for_nrlmsis():
     assert stamp.hour == 12
     assert today - timedelta(days=3) <= max(flux_window(stamp)) < today
     assert not inputs.allow_predicted.isChecked()
+
+
+def test_corrupt_coastline_degrades_to_graticule_and_png(tmp_path, monkeypatch):
+    relative = Path("shapefiles/natural_earth/physical")
+    for option in ("pre_existing_data_dir", "data_dir", "repo_data_dir"):
+        root = tmp_path / option
+        directory = root / relative
+        directory.mkdir(parents=True)
+        for suffix in (".shp", ".shx", ".dbf"):
+            (directory / f"ne_110m_coastline{suffix}").write_bytes(b"corrupt map fixture")
+        monkeypatch.setitem(cartopy.config, option, root)
+
+    request = GridRequest("fixture", TIME, 400, GlobalGrid(5), driver_mode="manual")
+    field = DensityField(request.field_request(), "1", np.full(request.grid.shape, 1e-12))
+    figure, warnings = draw_map(request, [field])
+    assert len(figure.axes) == 2
+    assert any("unreadable" in warning for warning in warnings)
+    assert any("Graticule shown offline" in warning for warning in warnings)
+    assert nearest_grid_point(request.grid, 0, 0) is not None
+    output = tmp_path / "degraded.png"
+    written = write_png(output, request, [field], {"fixture": "synthetic"})
+    assert output.is_file() and written == warnings
+
+
+def test_history_selection_validates_legacy_rows_before_sorting(desktop):
+    from thermodensity.gui.pages.history import HistoryPage
+
+    page = HistoryPage()
+
+    def row(run_id, task_id, started):
+        return {
+            "model_name": "fixture",
+            "time_utc": parse_utc(TIME),
+            "altitude_km": 400,
+            "driver_mode": "manual",
+            "status": "success",
+            "task_id": task_id,
+            "run_id": run_id,
+            "started_at_utc": started,
+        }
+
+    page.show_runs([row("old-a", None, None), row("old-b", None, None)])
+    page.table.selectAll()
+    with pytest.raises(ValueError, match="同一任务"):
+        page.selection()
+    page.show_runs([row("old", None, None), row("new", None, parse_utc(TIME))])
+    page.table.selectAll()
+    with pytest.raises(ValueError, match="同一任务"):
+        page.selection()
+    page.table.clearSelection()
+    page.table.selectRow(0)
+    assert page.selection() == ("old",)
+    page.show_runs(
+        [
+            row("later", "task", parse_utc("2025-01-01T12:00:01Z")),
+            row("earlier", "task", parse_utc(TIME)),
+        ]
+    )
+    page.table.selectAll()
+    assert page.selection() == ("earlier", "later")
+    page.close()

@@ -1,10 +1,16 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from thermodensity.core.exceptions import StorageError
 from thermodensity.core.logging import configure_logging
+from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
+from thermodensity.models.base import ModelMetadata, ValidationReport
+from thermodensity.models.registry import ModelRegistry
+from thermodensity.services.model_service import ModelService
 
 
 def test_log_open_failure_leaves_existing_logger_configuration(tmp_path: Path) -> None:
@@ -26,8 +32,8 @@ def test_logs_route_with_utc_context_and_no_duplicates(
     monkeypatch.setattr(package_logger, "level", logging.NOTSET)
     monkeypatch.setattr(package_logger, "propagate", True)
     try:
-        configure_logging(tmp_path, "INFO")
-        configure_logging(tmp_path, "INFO")
+        first = configure_logging(tmp_path, "INFO")
+        second = configure_logging(tmp_path, "INFO")
         logger = logging.getLogger("thermodensity.app.main")
         logger.debug("filtered debug")
         logger.info("startup check")
@@ -54,6 +60,72 @@ def test_logs_route_with_utc_context_and_no_duplicates(
         assert "RuntimeError: local test failure" in error_log
         assert "startup check" not in error_log
     finally:
-        for handler in package_logger.handlers[:]:
-            package_logger.removeHandler(handler)
-            handler.close()
+        second.close()
+        first.close()
+
+
+class _LogAdapter:
+    def get_metadata(self):
+        return ModelMetadata(
+            "fixture",
+            "Fixture",
+            "1",
+            None,
+            "synthetic",
+            "synthetic",
+            (0, 1000),
+            (),
+            frozenset({DriverMode.MANUAL}),
+        )
+
+    def validate_inputs(self, request, drivers):
+        return ValidationReport()
+
+    def calculate(self, request, drivers):
+        return DensityField(request, "1", 1e-12)
+
+
+def test_model_services_keep_logs_in_their_own_workspace(tmp_path: Path) -> None:
+    request = SimulationRequest(
+        model="fixture",
+        time=datetime(2025, 1, 1, tzinfo=UTC),
+        altitude_km=400,
+        latitude=0,
+        longitude=0,
+        driver_mode="manual",
+    )
+    a = ModelService.from_config(data_root=tmp_path / "A")
+    b = ModelService.from_config(data_root=tmp_path / "B")
+    a.registry = ModelRegistry([_LogAdapter()])
+    b.registry = ModelRegistry([_LogAdapter()])
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            a_field, b_field = [
+                future.result()
+                for future in (
+                    executor.submit(a.run, request, {}),
+                    executor.submit(b.run, request, {}),
+                )
+            ]
+        a_log = (tmp_path / "A/logs/model.log").read_text()
+        b_log = (tmp_path / "B/logs/model.log").read_text()
+        assert a_field.run_id in a_log and b_field.run_id not in a_log
+        assert b_field.run_id in b_log and a_field.run_id not in b_log
+
+        broken = tmp_path / "broken/logs/download.log"
+        broken.mkdir(parents=True)
+        with pytest.raises(StorageError, match="Cannot open application logs"):
+            ModelService.from_config(data_root=tmp_path / "broken")
+        after_failure = a.run(request, {})
+        assert after_failure.run_id in (tmp_path / "A/logs/model.log").read_text()
+
+        repeated = ModelService.from_config(data_root=tmp_path / "A")
+        repeated.registry = ModelRegistry([_LogAdapter()])
+        a.close()
+        final = repeated.run(request, {})
+        assert final.run_id in (tmp_path / "A/logs/model.log").read_text()
+        repeated.close()
+        a = repeated
+    finally:
+        a.close()
+        b.close()

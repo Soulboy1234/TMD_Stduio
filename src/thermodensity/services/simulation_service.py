@@ -100,8 +100,11 @@ class SimulationService:
             raise ValueError("Manual driver inputs include a model outside this task")
 
         def execute(task: SimulationTask) -> tuple[DensityField, ...]:
-            with workspace_lock(
-                database_root(self.history.database_path), waiting=task.check_cancelled
+            with (
+                self.models.logging_context(),
+                workspace_lock(
+                    database_root(self.history.database_path), waiting=task.check_cancelled
+                ),
             ):
                 self.cache.discard_staging()
                 completed = 0

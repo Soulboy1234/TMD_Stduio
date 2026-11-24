@@ -55,11 +55,59 @@ def test_data_cli_catalog_and_offline_missing(tmp_path: Path, monkeypatch, capsy
     assert main(["catalog"]) == 0
     catalog = capsys.readouterr().out
     assert "omni2_daily" in catalog and "min_asysym" in catalog
-    assert "SOLFSMY" not in catalog
+    assert "SOLFSMY.TXT" in catalog and "DTCFILE.TXT" in catalog
     assert main(["sync", "gfz", "Ap", "2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z"]) == 1
     capture = capsys.readouterr()
     assert "missing Ap" in capture.out and "Coverage incomplete" in capture.out
     assert (tmp_path / "db" / "thermodensity.duckdb").exists()
+
+
+def test_data_cli_retries_both_set_products_with_original_window(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    import httpx
+
+    from thermodensity.app.data_cli import main
+    from thermodensity.data.providers.jb2008_drivers import JB2008DriverProvider
+
+    fixtures = Path(__file__).parents[1] / "fixtures" / "space_weather"
+    bodies = {
+        "SOLFSMY.TXT": (fixtures / "solfsmy_sample.txt").read_bytes(),
+        "DTCFILE.TXT": (fixtures / "dtcfile_sample.txt").read_bytes(),
+    }
+    calls = []
+
+    def fetch(request):
+        product = next(name for name in bodies if request.url.path.endswith(name))
+        calls.append(product)
+        return httpx.Response(200, content=bodies[product])
+
+    real_client = httpx.Client
+
+    def client(**kwargs):
+        return real_client(transport=httpx.MockTransport(fetch), **kwargs)
+
+    monkeypatch.setenv("THERMODENSITY_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr("thermodensity.app.data_cli.httpx.Client", client)
+    repository = ObservationRepository(tmp_path / "db" / "thermodensity.duckdb")
+    window = TimeWindow(T0, T0 + DAY)
+    old_jobs = []
+    for product in JB2008DriverProvider().products:
+        job = repository.start_job(product, window, T0)
+        repository.fail_job(job, T0, 1, "synthetic failed SET task")
+        old_jobs.append((job, product))
+
+    for job, product in old_jobs:
+        assert main(["retry", str(job)]) == 0
+        output = capsys.readouterr().out
+        assert "Coverage complete" in output
+        assert repository.download_jobs(job_id=job).iloc[0].status == "failed"
+        rows = repository.query(window, source=product.source, product_id=product.product_id)
+        assert not rows.empty
+        assert rows.time_utc.min().to_pydatetime() >= window.start
+        assert rows.time_utc.max().to_pydatetime() < window.end
+
+    assert calls == ["SOLFSMY.TXT", "DTCFILE.TXT"]
 
 
 def test_desktop_series_breaks_at_missing_bin(tmp_path, monkeypatch):

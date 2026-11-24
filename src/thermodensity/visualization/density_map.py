@@ -1,5 +1,6 @@
 """Global figures using offline Cartopy resources and a 300 dpi Agg writer."""
 
+import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from threading import Lock
@@ -25,20 +26,30 @@ ColorLimits = tuple[float, float]
 MAP_COLORMAP = "jet"
 COASTLINE_WARNING = "Natural Earth 1:110m coastline unavailable. Graticule shown offline."
 _plot_lock = Lock()
+logger = logging.getLogger(__name__)
 
 
-def _coastline() -> tuple[object, ...]:
+def _coastline() -> tuple[tuple[object, ...], tuple[str, ...]]:
     relative = Path("shapefiles/natural_earth/physical/ne_110m_coastline.shp")
+    diagnostics: list[str] = []
     for option in ("pre_existing_data_dir", "data_dir", "repo_data_dir"):
         path = Path(cartopy.config[option]) / relative
         if not all(path.with_suffix(suffix).is_file() for suffix in (".shp", ".shx", ".dbf")):
             continue
-        reader = shapereader.Reader(path)
+        reader = None
         try:
-            return tuple(reader.geometries())
+            reader = shapereader.Reader(path)
+            return tuple(reader.geometries()), tuple(diagnostics)
+        except Exception as error:
+            diagnostic = (
+                f"Natural Earth coastline unreadable at {path}: {type(error).__name__}: {error}"
+            )
+            diagnostics.append(diagnostic)
+            logger.warning(diagnostic)
         finally:
-            reader.close()
-    return ()
+            if reader is not None:
+                reader.close()
+    return (), (*diagnostics, COASTLINE_WARNING)
 
 
 def _edges(axis: FloatArray, first: float, last: float) -> FloatArray:
@@ -77,8 +88,7 @@ def draw_map(
         raise ValueError("Unsupported map projection or density scale")
     plates = ccrs.PlateCarree()
     map_crs = plates if projection == "plate_carree" else ccrs.Robinson()
-    coastlines = _coastline()
-    warnings = () if coastlines else (COASTLINE_WARNING,)
+    coastlines, warnings = _coastline()
     names = [field.calculation_metadata.get("model_name", field.model_id) for field in fields]
     timestamp = request.time_utc.isoformat().replace("+00:00", "Z")
 

@@ -2,11 +2,75 @@
 
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from threading import RLock
 
 from thermodensity.core.config import LogLevel
 from thermodensity.core.exceptions import StorageError
+
+_active_workspace: ContextVar[Path | None] = ContextVar("thermodensity_log_workspace", default=None)
+_registry_lock = RLock()
+_default_workspace: Path | None = None
+
+
+@dataclass
+class _HandlerSet:
+    handlers: tuple[RotatingFileHandler, ...]
+    references: int = 1
+
+
+_handler_sets: dict[Path, _HandlerSet] = {}
+
+
+class _WorkspaceFilter(logging.Filter):
+    def __init__(self, workspace: Path) -> None:
+        super().__init__()
+        self.workspace = workspace
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        selected = _active_workspace.get()
+        return selected == self.workspace or (
+            selected is None and self.workspace == _default_workspace
+        )
+
+
+@dataclass
+class WorkspaceLogging:
+    log_dir: Path
+    _closed: bool = False
+
+    @contextmanager
+    def activate(self) -> Iterator[None]:
+        token = _active_workspace.set(self.log_dir)
+        try:
+            yield
+        finally:
+            _active_workspace.reset(token)
+
+    def close(self) -> None:
+        global _default_workspace
+        with _registry_lock:
+            if self._closed:
+                return
+            self._closed = True
+            registered = _handler_sets.get(self.log_dir)
+            if registered is None:
+                return
+            registered.references -= 1
+            if registered.references:
+                return
+            package_logger = logging.getLogger("thermodensity")
+            for handler in registered.handlers:
+                package_logger.removeHandler(handler)
+                handler.close()
+            del _handler_sets[self.log_dir]
+            if _default_workspace == self.log_dir:
+                _default_workspace = next(reversed(_handler_sets), None)
 
 
 def _is_download_record(record: logging.LogRecord) -> bool:
@@ -26,7 +90,17 @@ def _is_model_record(record: logging.LogRecord) -> bool:
     )
 
 
-def configure_logging(log_dir: Path, level: LogLevel) -> None:
+def configure_logging(log_dir: Path, level: LogLevel) -> WorkspaceLogging:
+    global _default_workspace
+    log_dir = log_dir.resolve()
+    with _registry_lock:
+        if registered := _handler_sets.get(log_dir):
+            registered.references += 1
+            for handler in registered.handlers:
+                threshold = "ERROR" if Path(handler.baseFilename).name == "error.log" else level
+                handler.setLevel(threshold)
+            _default_workspace = log_dir
+            return WorkspaceLogging(log_dir)
     formatter = logging.Formatter(
         "%(asctime)sZ %(levelname)s %(name)s task_id=%(task_id)s %(message)s",
         datefmt="%Y-%m-%dT%H:%M:%S",
@@ -49,6 +123,7 @@ def configure_logging(log_dir: Path, level: LogLevel) -> None:
             handlers.append(handler)
             handler.setLevel(threshold)
             handler.setFormatter(formatter)
+            handler.addFilter(_WorkspaceFilter(log_dir))
             if filename == "download.log":
                 handler.addFilter(_is_download_record)
             if filename == "model.log":
@@ -60,11 +135,14 @@ def configure_logging(log_dir: Path, level: LogLevel) -> None:
             "Cannot open application logs. Check the data root permissions."
         ) from error
 
-    package_logger = logging.getLogger("thermodensity")
-    for previous_handler in package_logger.handlers[:]:
-        package_logger.removeHandler(previous_handler)
-        previous_handler.close()
-    for handler in handlers:
-        package_logger.addHandler(handler)
-    package_logger.setLevel(level)
-    package_logger.propagate = False
+    with _registry_lock:
+        package_logger = logging.getLogger("thermodensity")
+        for handler in handlers:
+            package_logger.addHandler(handler)
+        _handler_sets[log_dir] = _HandlerSet(tuple(handlers))
+        _default_workspace = log_dir
+        package_logger.setLevel(
+            min(package_logger.level or logging.CRITICAL, logging._nameToLevel[level])
+        )
+        package_logger.propagate = False
+    return WorkspaceLogging(log_dir)

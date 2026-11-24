@@ -3,6 +3,7 @@
 import logging
 import subprocess
 from collections.abc import Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -16,7 +17,7 @@ from numpy.typing import ArrayLike
 from thermodensity import __version__
 from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ModelError
-from thermodensity.core.logging import configure_logging
+from thermodensity.core.logging import WorkspaceLogging, configure_logging
 from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import ModelRunRepository
@@ -74,11 +75,16 @@ class PreparedModel:
 
 class ModelService:
     def __init__(
-        self, registry: ModelRegistry, resolver: DriverResolver, history: ModelRunRepository
+        self,
+        registry: ModelRegistry,
+        resolver: DriverResolver,
+        history: ModelRunRepository,
+        logging_scope: WorkspaceLogging | None = None,
     ) -> None:
         self.registry = registry
         self.resolver = resolver
         self.history = history
+        self._logging_scope = logging_scope
 
     @classmethod
     def from_config(cls, *, data_root: Path | None = None) -> "ModelService":
@@ -91,25 +97,38 @@ class ModelService:
 
     @classmethod
     def from_settings(cls, settings: AppSettings) -> "ModelService":
-        configure_logging(settings.log_dir, settings.log_level)
-        observations = ObservationRepository(settings.database_path)
-        reader = DatabaseDriverReader(
-            DataService(observations), partial(gfz_sync, settings, observations)
-        )
-        history = ModelRunRepository(settings.database_path)
-        history.recover_exports(settings.data_root / "exports")
-        return cls(
-            ModelRegistry([Nrlmsis21(), Jb2008(), DTM2013, DTM2020, DTM2020_RESEARCH]),
-            DriverResolver(
-                {
-                    ("nrlmsis21", DriverMode.AUTOMATIC): NrlmsisAutomaticProvider(),
-                    ("nrlmsis21", DriverMode.DATABASE): NrlmsisDatabaseProvider(reader),
-                    ("jb2008", DriverMode.AUTOMATIC): Jb2008AutomaticProvider(settings),
-                    ("jb2008", DriverMode.DATABASE): Jb2008DatabaseProvider(reader),
-                }
-            ),
-            history,
-        )
+        logging_scope = configure_logging(settings.log_dir, settings.log_level)
+        try:
+            observations = ObservationRepository(settings.database_path)
+            reader = DatabaseDriverReader(
+                DataService(observations), partial(gfz_sync, settings, observations)
+            )
+            history = ModelRunRepository(settings.database_path)
+            history.recover_exports(settings.data_root / "exports")
+            return cls(
+                ModelRegistry([Nrlmsis21(), Jb2008(), DTM2013, DTM2020, DTM2020_RESEARCH]),
+                DriverResolver(
+                    {
+                        ("nrlmsis21", DriverMode.AUTOMATIC): NrlmsisAutomaticProvider(),
+                        ("nrlmsis21", DriverMode.DATABASE): NrlmsisDatabaseProvider(reader),
+                        ("jb2008", DriverMode.AUTOMATIC): Jb2008AutomaticProvider(settings),
+                        ("jb2008", DriverMode.DATABASE): Jb2008DatabaseProvider(reader),
+                    }
+                ),
+                history,
+                logging_scope,
+            )
+        except BaseException:
+            logging_scope.close()
+            raise
+
+    def logging_context(self) -> AbstractContextManager[None]:
+        return self._logging_scope.activate() if self._logging_scope else nullcontext()
+
+    def close(self) -> None:
+        if self._logging_scope is not None:
+            self._logging_scope.close()
+            self._logging_scope = None
 
     def calculate(
         self,
@@ -176,6 +195,14 @@ class ModelService:
         return PreparedModel(adapter, drivers, self.validate_resolved(adapter, request, drivers))
 
     def run(
+        self,
+        request: SimulationRequest,
+        manual_drivers: Mapping[str, ManualValue] | None = None,
+    ) -> DensityField:
+        with self.logging_context():
+            return self._run(request, manual_drivers)
+
+    def _run(
         self,
         request: SimulationRequest,
         manual_drivers: Mapping[str, ManualValue] | None = None,

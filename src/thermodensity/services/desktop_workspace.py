@@ -32,3 +32,6 @@ class DesktopWorkspace:
             GridExportService(simulation.history),
             DesktopDataService(settings),
         )
+
+    def close(self) -> None:
+        self.simulation.models.close()

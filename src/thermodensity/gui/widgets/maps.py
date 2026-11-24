@@ -289,7 +289,7 @@ class MapPane(QWidget):
                     f" · 均值（按网格点） {np.mean(values):.6g} · 中位数 {np.median(values):.6g}"
                 )
         if warnings:
-            lines.append("本地海岸线不可用，使用离线经纬网")
+            lines.extend(warnings)
         self.diagnostics.setText("\n".join(lines))
         self._use_figure(figure)
         if self._last_coordinate is not None:

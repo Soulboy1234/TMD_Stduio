@@ -213,7 +213,10 @@ class MainWindow(QMainWindow):
 
     def _workspace_ready(self, workspace: DesktopWorkspace) -> None:
         logger.info("Desktop window opened (%s)", __version__)
+        previous = self.workspace
         self.workspace = workspace
+        if previous is not None:
+            previous.close()
         self.settings = workspace.settings
         self.root_label.setText(str(self.settings.data_root))
         self.log_label.setText(str(self.settings.log_dir))
@@ -369,6 +372,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.worker is None:
+            if self.workspace is not None:
+                self.workspace.close()
+                self.workspace = None
             event.accept()
             return
         self._closing = True

@@ -14,9 +14,7 @@ from thermodensity import __version__
 from thermodensity.app.bootstrap import initialize_application
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ThermoDensityError
-from thermodensity.data.providers.gfz import GfzProvider
-from thermodensity.data.providers.kyoto_hapi import KyotoHapiProvider
-from thermodensity.data.providers.omni import OmniProvider
+from thermodensity.data.providers.catalog import supported_providers
 from thermodensity.data.repositories.observations import DownloadStatus, ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncPolicy
 from thermodensity.data.types import TimeWindow, parse_utc
@@ -57,7 +55,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sync.add_argument("--mode", choices=[mode.value for mode in SyncMode], default="offline")
     args = parser.parse_args(argv)
 
-    providers = (OmniProvider(), GfzProvider(), KyotoHapiProvider())
+    providers = supported_providers()
     if args.command == "catalog":
         for provider in providers:
             for product in provider.products:
