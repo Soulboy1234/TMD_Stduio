@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import sys
 import webbrowser
 from collections.abc import Sequence
@@ -9,10 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from thermodensity import APP_NAME, __version__
+from thermodensity.app import lifecycle
 from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.core.logging import configure_logging
 from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.web import runtime
 from thermodensity.web.preferences import Preferences
 from thermodensity.web.server import create_server
 from thermodensity.web.state import ApiError, StudioState
@@ -30,7 +33,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--no-browser", action="store_true", help="Do not open a browser")
     parser.add_argument("--data-root", type=Path, help="Explicit data root for this session")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--start",
+        action="store_true",
+        help="Serve in the background, then return (reuses a running console)",
+    )
+    mode.add_argument("--stop", action="store_true", help="Stop the recorded console")
+    mode.add_argument("--status", action="store_true", help="Print the console state as JSON")
     args = parser.parse_args(argv)
+
+    if args.stop:
+        return lifecycle.stop()
+    if args.status:
+        return lifecycle.status()
 
     preferences = Preferences()
     state: StudioState | None = None
@@ -41,6 +57,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Settings failures happen before logging is configured; keep stderr readable.
         _fail(error)
         return 1
+    if args.start:
+        try:
+            return lifecycle.start(args, settings, open_browser=not args.no_browser)
+        except (OSError, ValueError, RuntimeError) as error:
+            _fail(error)
+            return 1
     try:
         configure_logging(settings.log_dir, settings.log_level)
         workspace = DesktopWorkspace.open(settings)
@@ -50,9 +72,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         state = StudioState(workspace.settings, preferences, workspace)
         server = _bind(state, args.host, args.port)
         url = f"http://{args.host}:{server.server_port}/"
+        runtime.write(
+            runtime.RuntimeState.create(
+                os.getpid(), url, server.server_port, workspace.settings.data_root
+            )
+        )
         _write(f"{APP_NAME} {__version__}\n")
         _write(f"本地控制台: {url}\n")
-        _write("关闭此进程或点击页面右上角“退出”即可停止服务。\n")
+        _write("关闭此进程、点击页面右上角“退出”，或执行 thermodensity --stop 即可停止服务。\n")
         logger.info("Console opened (%s) at %s", __version__, url)
         if not args.no_browser:
             try:
@@ -77,6 +104,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 state.close()
             except Exception:
                 logger.exception("Failed to close the console workspace")
+        _clear_runtime()
+
+
+def _clear_runtime() -> None:
+    """Drop the record only when it still points at this process."""
+    try:
+        record = runtime.read()
+        if record is None or record.pid == os.getpid():
+            runtime.clear()
+    except OSError:
+        logger.exception("Could not clear the runtime record")
 
 
 def _fail(error: BaseException) -> None:

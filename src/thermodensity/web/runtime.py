@@ -1,0 +1,216 @@
+"""Runtime record of the running console, shared by the launcher and stop scripts.
+
+The console writes ``runtime.json`` next to the preferences file once it is
+listening and removes it on exit. The start/stop commands read that record to
+reuse a live instance or ask it to shut down, so a double-click script only has
+to call ``thermodensity --start`` or ``--stop``.
+"""
+
+import json
+import os
+import signal
+import sys
+import time
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import RLock
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+RUNTIME_ENV = "THERMODENSITY_RUNTIME"
+PROBE_TIMEOUT = 2.0
+_lock = RLock()
+
+
+def default_runtime_path() -> Path:
+    """Return the per-user runtime record, honouring an explicit override."""
+    override = os.environ.get(RUNTIME_ENV)
+    if override:
+        return Path(override).expanduser().resolve()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        return base / "ThermoDensity Studio" / "runtime.json"
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "thermodensity-studio" / "runtime.json"
+
+
+@dataclass(frozen=True)
+class RuntimeState:
+    pid: int
+    url: str
+    port: int
+    data_root: str
+    started_at: str
+
+    @classmethod
+    def create(cls, pid: int, url: str, port: int, data_root: Path) -> "RuntimeState":
+        return cls(pid, url, port, str(data_root), datetime.now(UTC).isoformat())
+
+    def healthy(self, timeout: float = PROBE_TIMEOUT) -> bool:
+        return probe(self.url, timeout) is not None
+
+
+def read(path: Path | None = None) -> RuntimeState | None:
+    target = path or default_runtime_path()
+    with _lock:
+        try:
+            payload = json.loads(target.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+    if not isinstance(payload, dict):
+        return None
+    try:
+        return RuntimeState(
+            pid=int(payload["pid"]),
+            url=str(payload["url"]),
+            port=int(payload["port"]),
+            data_root=str(payload["data_root"]),
+            started_at=str(payload.get("started_at", "")),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def write(state: RuntimeState, path: Path | None = None) -> None:
+    target = path or default_runtime_path()
+    with _lock:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(asdict(state), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
+
+def clear(path: Path | None = None) -> None:
+    target = path or default_runtime_path()
+    with _lock:
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            return
+
+
+def probe(url: str, timeout: float = PROBE_TIMEOUT) -> dict[str, Any] | None:
+    """Return the bootstrap payload when a console answers at ``url``."""
+    try:
+        with urlopen(url.rstrip("/") + "/api/bootstrap", timeout=timeout) as response:
+            payload = json.loads(response.read() or b"null")
+    except (OSError, URLError, HTTPError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def request_shutdown(url: str, timeout: float = PROBE_TIMEOUT) -> bool:
+    request = Request(
+        url.rstrip("/") + "/api/shutdown",
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return int(response.status) == 200
+    except (OSError, URLError, HTTPError, ValueError):
+        return False
+
+
+def process_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        return _windows_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def terminate(pid: int, grace: float = 5.0) -> bool:
+    """Ask ``pid`` to exit, then force it. Returns True when it is gone."""
+    if not process_alive(pid):
+        return True
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return not process_alive(pid)
+    if _wait_gone(pid, grace):
+        return True
+    if os.name == "nt":
+        return _windows_kill(pid)
+    try:
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    except OSError:
+        pass
+    return _wait_gone(pid, 2.0)
+
+
+def wait_until_ready(pid: int | None, timeout: float = 30.0) -> RuntimeState | None:
+    """Poll the runtime record written by the child console process."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = read()
+        if state is not None and (pid is None or state.pid == pid) and state.healthy():
+            return state
+        if pid is not None and not process_alive(pid):
+            # The child died before publishing a usable record.
+            return None
+        time.sleep(0.1)
+    return None
+
+
+def wait_until_stopped(pid: int, timeout: float = 20.0) -> bool:
+    """Wait for ``pid`` to disappear; True means it is gone."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not process_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not process_alive(pid)
+
+
+def _wait_gone(pid: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not process_alive(pid):
+            return True
+        time.sleep(0.05)
+    return not process_alive(pid)
+
+
+def _windows_alive(pid: int) -> bool:
+    import ctypes
+
+    # windll only exists on Windows, so the lookup stays indirect on purpose.
+    kernel32: Any = getattr(ctypes, "windll").kernel32  # noqa: B009
+    synchronize = 0x00100000
+    handle = kernel32.OpenProcess(synchronize, False, pid)
+    if not handle:
+        return False
+    try:
+        # WAIT_TIMEOUT (0x102) means the process object is still signalled.
+        return bool(kernel32.WaitForSingleObject(handle, 0) == 0x102)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _windows_kill(pid: int) -> bool:
+    import subprocess
+
+    try:
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return not process_alive(pid)
+    return _wait_gone(pid, 5.0)
