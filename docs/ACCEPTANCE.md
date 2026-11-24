@@ -162,14 +162,15 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 ### 2026-11-24 · v1.2.0 Windows 迁移与浏览器控制台
 
-界面层从 PySide6 桌面窗口改为本地回环 HTTP 服务加随包分发的静态页面：`src/thermodensity/web/` 提供 `StudioState`、`Job`、`render`、`Preferences` 与路由，`thermodensity` 启动后自动打开浏览器。macOS `.app` 与 `thermodensity.gui` 已删除，Windows 启动入口改为 `launcher/ThermoDensity Studio.cmd` 与 `scripts/create_windows_shortcut.py`（PowerShell `WScript.Shell` 写 `.lnk`，工作目录指向仓库根，窗口样式最小化）。
+界面层从 PySide6 桌面窗口改为本地回环 HTTP 服务加随包分发的静态页面：`src/thermodensity/web/` 提供 `StudioState`、`Job`、`render`、`Preferences` 与路由，`thermodensity` 启动后自动打开浏览器。macOS `.app` 与 `thermodensity.gui` 已删除。仓库根新增四个双击脚本（`start-macos.command`、`stop-macos.command`、`start-windows.cmd`、`stop-windows.cmd`），分别在后台拉起服务和停止服务；`thermodensity --start/--stop/--status` 是它们的实现，运行状态记录在被 `THERMODENSITY_RUNTIME` 指向的 `runtime.json`。Windows 还可由 `scripts/create_windows_shortcut.py` 生成桌面与开始菜单 `.lnk`（PowerShell `WScript.Shell`，工作目录指向仓库根，窗口样式最小化）。
 
 | 核验 | 结果 |
 | --- | --- |
-| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 165 通过、0 失败、22 取消选择（其中 `tests/web` 20 项） |
+| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 169 通过、0 失败、22 取消选择（其中 `tests/web` 24 项） |
 | `scripts/acceptance/verify_web_console.py` | 10 项检查全部通过：文档与静态资源、Host 与路径守卫、bootstrap、双模型网格、点选采样、三种差值图、时间序列、导出、历史打开与重跑、偏好落盘、跨实例重开、退出停服 |
-| `ruff check .`、`ruff format --check .` | 通过，153 个文件格式正确 |
-| `mypy src/thermodensity scripts` | 通过，97 个源文件 |
+| `thermodensity --start/--status/--stop` 手测 | 后台启动后返回、`--status` 显示 pid 与真实端口、二次 `--start` 复用同一实例、`--stop` 后记录清除且再次 `--status` 退出 1；无实例时 `--stop` 提示并退出 0 |
+| `ruff check .`、`ruff format --check .` | 通过，156 个文件格式正确 |
+| `mypy src/thermodensity scripts` | 通过，100 个源文件 |
 | `pre-commit run --all-files` | 三个钩子（Ruff lint、Ruff format check、mypy）通过 |
 
 #### Phase 4 浏览器控制台
@@ -183,7 +184,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root "$IS
 
 第一条以合成内核在临时数据根上走完全部接口，覆盖两模型同色标并列图、三种差值、最近格点采样、时间序列渲染、导出制品、历史打开与重跑（`cache_hit`）、偏好 JSON 落盘及 `/api/shutdown` 停服，逐项打印 JSON 结论；退出码非零表示有失败项。第二条在合成用例之后追加一次真实数据根的只读检查，确认真实注册表的五个模型、总览告警和运行历史可读。脚本默认保留临时数据根以便核对导出物，`--clean` 在结束时删除。
 
-人工复核在同一服务上进行：浏览器打开打印出的地址，确认顶栏版本、七个页面导航、地图控件、表格与日志区可用，并验证退出后页面显示“本地服务已停止”。Windows 上还须确认双击快捷方式不残留控制台窗口。
+人工复核在同一服务上进行：浏览器打开打印出的地址，确认顶栏版本、七个页面导航、地图控件、表格与日志区可用，并验证退出后页面显示“本地服务已停止”。双击启动脚本还须满足：已在运行时只打开页面、不重复起进程；关闭脚本能停掉在终端里前台启动的实例；脚本失败时窗口保持可读而不是一闪而过。Windows 上另须确认双击快捷方式不残留控制台窗口。
 
 ### 2026-11-24 · D.7 本机研究核查
 

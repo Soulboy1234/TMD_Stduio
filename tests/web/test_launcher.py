@@ -43,6 +43,7 @@ def console_process(tmp_path: Path):
         environment = clean_environment(
             THERMODENSITY_DATA_ROOT=str(tmp_path / "console-root"),
             THERMODENSITY_PREFERENCES=str(prefs or tmp_path / "preferences.json"),
+            THERMODENSITY_RUNTIME=str(tmp_path / "runtime.json"),
         )
         process = subprocess.Popen(
             [sys.executable, "-m", "thermodensity", "--no-browser", *args],
@@ -133,6 +134,7 @@ def test_console_reuses_the_saved_data_root(console_process, tmp_path: Path) -> 
 
     environment = clean_environment(THERMODENSITY_PREFERENCES=str(prefs))
     environment.pop("THERMODENSITY_DATA_ROOT", None)
+    environment["THERMODENSITY_RUNTIME"] = str(tmp_path / "runtime.json")
     process = subprocess.Popen(
         [sys.executable, "-m", "thermodensity", "--no-browser", "--port", "0"],
         cwd=tmp_path,
@@ -209,9 +211,104 @@ def test_windows_launcher_is_ascii_and_targets_the_console() -> None:
     raw = script.read_bytes()
     raw.decode("ascii")
     text = raw.decode("ascii")
-    assert "%ROOT%\\.venv\\Scripts\\pythonw.exe" in text
-    assert "-m thermodensity" in text
+    assert ".venv\\Scripts\\python.exe" in text
+    assert "-m thermodensity --start" in text
     assert "uv sync --locked --python 3.11" in text
+
+
+def test_root_start_and_stop_scripts() -> None:
+    """The repository root carries one start and one stop script per platform."""
+    for name in ("start-macos.command", "stop-macos.command"):
+        path = PROJECT_ROOT / name
+        text = path.read_text(encoding="utf-8")
+        flag = "--start" if name.startswith("start") else "--stop"
+        assert f"-m thermodensity {flag}" in text
+        assert ".venv/bin/python" in text
+        assert os.access(path, os.X_OK), f"{name} is not executable"
+
+    for name in ("start-windows.cmd", "stop-windows.cmd"):
+        raw = (PROJECT_ROOT / name).read_bytes()
+        text = raw.decode("ascii")
+        flag = "--start" if name.startswith("start") else "--stop"
+        assert f"-m thermodensity {flag}" in text
+        assert ".venv\\Scripts\\python.exe" in text
+        assert b"\r\n" in raw and raw.count(b"\n") == raw.count(b"\r\n")
+
+
+def test_status_and_stop_without_a_console(tmp_path: Path) -> None:
+    environment = clean_environment(
+        THERMODENSITY_RUNTIME=str(tmp_path / "runtime.json"),
+        THERMODENSITY_PREFERENCES=str(tmp_path / "preferences.json"),
+    )
+    idle = run_module("--status", env=environment, cwd=tmp_path)
+    assert idle.returncode == 1
+    assert json.loads(idle.stdout)["running"] is False
+
+    stopped = run_module("--stop", env=environment, cwd=tmp_path)
+    assert stopped.returncode == 0
+    assert "未在运行" in stopped.stdout
+
+
+def test_background_start_reuses_then_stops(tmp_path: Path) -> None:
+    environment = clean_environment(
+        THERMODENSITY_DATA_ROOT=str(tmp_path / "bg-root"),
+        THERMODENSITY_PREFERENCES=str(tmp_path / "preferences.json"),
+        THERMODENSITY_RUNTIME=str(tmp_path / "runtime.json"),
+    )
+    first = run_module("--start", "--no-browser", "--port", "0", env=environment, cwd=tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    record = json.loads((tmp_path / "runtime.json").read_text())
+    assert record["pid"] > 0
+    assert record["url"].startswith("http://127.0.0.1:")
+    assert Path(record["data_root"]) == (tmp_path / "bg-root").resolve()
+
+    try:
+        status = run_module("--status", env=environment, cwd=tmp_path)
+        assert status.returncode == 0
+        payload = json.loads(status.stdout)
+        assert payload["running"] is True and payload["pid"] == record["pid"]
+
+        again = run_module("--start", "--no-browser", env=environment, cwd=tmp_path)
+        assert again.returncode == 0
+        assert "已在运行" in again.stdout
+        assert json.loads((tmp_path / "runtime.json").read_text())["pid"] == record["pid"]
+    finally:
+        stopped = run_module("--stop", env=environment, cwd=tmp_path)
+    assert stopped.returncode == 0
+    assert "已停止" in stopped.stdout
+    assert not (tmp_path / "runtime.json").exists()
+    assert run_module("--status", env=environment, cwd=tmp_path).returncode == 1
+
+
+def test_stale_runtime_record_is_replaced(tmp_path: Path) -> None:
+    """A crashed console leaves a record behind; --start must not trust it."""
+    runtime = tmp_path / "runtime.json"
+    runtime.write_text(
+        json.dumps(
+            {
+                "pid": 999_999,
+                "url": "http://127.0.0.1:9/",
+                "port": 9,
+                "data_root": str(tmp_path / "stale-root"),
+                "started_at": "2026-01-01T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    environment = clean_environment(
+        THERMODENSITY_DATA_ROOT=str(tmp_path / "fresh-root"),
+        THERMODENSITY_PREFERENCES=str(tmp_path / "preferences.json"),
+        THERMODENSITY_RUNTIME=str(runtime),
+    )
+    started = run_module("--start", "--no-browser", "--port", "0", env=environment, cwd=tmp_path)
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert "已启动" in started.stdout
+    try:
+        record = json.loads(runtime.read_text())
+        assert record["pid"] != 999_999
+        assert Path(record["data_root"]) == (tmp_path / "fresh-root").resolve()
+    finally:
+        run_module("--stop", env=environment, cwd=tmp_path)
 
 
 def test_explicit_data_root_does_not_replace_the_saved_default(

@@ -9,8 +9,10 @@
 - 地图点选采样改为后端返回 `GeoAxes` 像素包围盒、前端反算经纬度，行为与原画布一致；手动色标、投影与 log₁₀/线性变换沿用共享 `draw_map`。
 - 一次性 `--data-root` 只作用于本次会话，不会覆盖已记住的默认数据根。
 - 偏好从 `QSettings` 改为用户级 JSON（`%APPDATA%\ThermoDensity Studio\preferences.json` 或 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），支持 `THERMODENSITY_PREFERENCES` 覆盖；损坏文件只告警并回退默认值。`THERMODENSITY_DATA_ROOT` 继续锁定数据根。
-- Windows 启动入口：`launcher/ThermoDensity Studio.cmd`（纯 ASCII，`pythonw.exe -m thermodensity`，缺 `.venv` 时提示同步命令）与 `scripts/create_windows_shortcut.py`（PowerShell 写桌面/开始菜单 `.lnk`，工作目录指向仓库根，最小化窗口，`--dry-run` 可预览）。
-- 新增 `tests/web/`（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性共 20 项）与 `scripts/acceptance/verify_web_console.py`（10 项端到端检查，可追加真实数据根只读复验）。全量离线测试 165 通过、22 项原生后端用例按标记跳过。
+- 仓库根新增四个双击脚本：`start-macos.command`、`stop-macos.command`、`start-windows.cmd`、`stop-windows.cmd`。启动脚本以 `thermodensity --start` 在后台拉起服务并打开浏览器，关闭脚本以 `thermodensity --stop` 先请求 `/api/shutdown`、超时再按进程终止；两者都自行 `cd` 到仓库根、只用 `.venv`，缺少环境时给出同步命令，失败时保留窗口显示原因。
+- 新增运行状态记录 `runtime.json`（pid、真实端口、URL、数据根，`THERMODENSITY_RUNTIME` 可覆盖）：`--start` 用它复用已在运行的实例，`--stop` 用它关闭实例（包括在终端里前台启动的那个），`--status` 以 JSON 打印状态并在未运行时返回非零退出码。
+- Windows 启动入口统一为 `--start`：`launcher/ThermoDensity Studio.cmd` 与 `scripts/create_windows_shortcut.py`（PowerShell 写桌面/开始菜单 `.lnk`，工作目录指向仓库根，最小化窗口，`--dry-run` 可预览）都走同一套逻辑。
+- 新增 `tests/web/`（HTTP 级控制台流程、偏好、启停生命周期、快捷方式与静态资源一致性共 24 项）与 `scripts/acceptance/verify_web_console.py`（10 项端到端检查，可追加真实数据根只读复验）。全量离线测试 169 通过、22 项原生后端用例按标记跳过。
 - 文档同步：README、需求、架构、用户指南、验收、决策、发布权利、交接报告均按浏览器控制台与 Windows 入口改写；原“Phase 4 原生桌面”证据标注为已退役。
 
 ## 未发布

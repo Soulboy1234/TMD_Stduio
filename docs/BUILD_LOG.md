@@ -487,8 +487,8 @@ D.7 不勾选；本次工程复验不改变其状态。
 
 复验（macOS arm64、CPython 3.11.18、清空注入 `PYTHONPATH`）：
 
-- `pytest -q -m "not native_model"` **165 通过、0 失败、22 取消选择**，41.66 s；
-  其中 `tests/web` 20 项（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性）。
+- `pytest -q -m "not native_model"` **169 通过、0 失败、22 取消选择**，60.86 s；
+  其中 `tests/web` 24 项（HTTP 级控制台流程、偏好、启停生命周期、快捷方式与静态资源一致性）。
 - 冒烟时发现一次性 `--data-root` 会把临时根写进用户偏好；改为仅在未显式指定时
   记录默认根，并补 `test_explicit_data_root_does_not_replace_the_saved_default`。
 - `scripts/acceptance/verify_web_console.py` 10 项检查全部通过：文档与静态资源、
@@ -503,3 +503,30 @@ D.7 不勾选；本次工程复验不改变其状态。
 文档同步：README、需求、架构、用户指南、验收、决策、发布权利、交接报告已按浏览器
 控制台与 Windows 入口改写；原“Phase 4 原生桌面”证据标注为已退役并由新的
 [Phase 4 浏览器控制台](ACCEPTANCE.md#phase-4-浏览器控制台) 取代。
+
+### 一键启停脚本（同日补充）
+
+需求：在仓库根添加 macOS 与 Windows 各自可用的一键启动与关闭快捷方式。
+
+- 新增 `src/thermodensity/web/runtime.py`：运行状态记录 `runtime.json`（pid、url、port、
+  data_root、started_at），`THERMODENSITY_RUNTIME` 可覆盖；提供 `probe`（探
+  `/api/bootstrap`）、`request_shutdown`、`process_alive`（Windows 走
+  `OpenProcess`/`WaitForSingleObject`）、`terminate`（先 SIGTERM，再 SIGKILL 或 `taskkill /T /F`）、
+  `wait_until_ready` 与 `wait_until_stopped`。
+- 新增 `src/thermodensity/app/lifecycle.py`：`start` 在已有健康实例时只开浏览器而不重复起
+  进程；否则用 `start_new_session`（Windows 用 `DETACHED_PROCESS`)拉起
+  `pythonw.exe -m thermodensity --no-browser`，把输出追加到 `<数据根>/logs/console.out`，
+  轮询状态记录直到就绪；失败时回读日志末尾几行给出原因。`stop` 先请求 `/api/shutdown`，
+  超时后按 pid 终止；`status` 输出 JSON，未运行时退出码为 1。
+- `main.py` 增加互斥的 `--start/--stop/--status`，前台运行时在绑定端口后写状态记录，退出
+  时只在记录仍指向本进程时才删除，避免误删后启动实例的记录。
+- 根目录新增 `start-macos.command`、`stop-macos.command`（zsh，`chmod +x`，缺 `.venv` 与
+  失败时停住等回车）与 `start-windows.cmd`、`stop-windows.cmd`（纯 ASCII、CRLF，失败
+  `pause`）。`launcher/ThermoDensity Studio.cmd` 改为调用 `--start`，与根脚本共用一套逻辑。
+- 过程中修掉两处：zsh 里 `status` 是只读变量，脚本改用 `code`；`ctypes.windll` 在非
+  Windows 上会被 ruff 的 B009 与 mypy 同时盯上，改用带注释的 `getattr` 并在比较处加
+  `bool()`。
+- 复验：`pytest -q -m "not native_model"` **169 通过、0 失败**；`--start` 后 `--status`
+  显示 pid 与真实端口，二次 `--start` 复用同一 pid，`--stop` 后记录清除、`--status` 退出 1；
+  无实例时 `--stop` 提示“未在运行”并退出 0；过期记录（pid 不存在、端口不可达）会被
+  `--start` 清理后重新拉起。ruff、format（156 文件）、mypy（100 源文件）与 pre-commit 通过。

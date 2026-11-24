@@ -51,7 +51,9 @@
 - 计算、同步与导出仍走既有 Service 与 Repository，`StudioState` 只做参数校验、任务编排和响应整形；`Job` 用线程加取消令牌，同一时刻只允许一个后台任务，重复提交返回 409。前端不做科学计算，只把点击坐标映射回经纬度。
 - 图形用 Agg 后端在服务端渲染并被编码为 PNG data URL 返回，避免在浏览器侧重写绘图逻辑。点选采样由后端返回 `GeoAxes` 像素包围盒，前端据此反算经纬度，仅 `plate_carree` 投影支持点选。
 - 偏好从 `QSettings` 改为用户级 JSON 文件（Windows `%APPDATA%\ThermoDensity Studio\preferences.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），`THERMODENSITY_PREFERENCES` 可覆盖。这样启动器与测试都能显式指定偏好路径，也不引入额外的桌面依赖。损坏文件只告警并回退默认值。
-- Windows 启动入口是仓库内 `.cmd` 与 `scripts/create_windows_shortcut.py` 生成的 `.lnk`，两者都指向 `.venv\Scripts\pythonw.exe -m thermodensity`；快捷方式只记录目标、参数和工作目录，移动仓库后重新生成即可。
+- 一键启停做成两个薄脚本加三个入口子命令，而不是在 shell 里解析端口或用 `pkill` 猜进程：控制台自己知道 pid 与真实端口，因此由它在 `runtime.json` 里登记，`--stop` 读取后先走 `/api/shutdown`、再按 pid 兜底。这样 `--stop` 既能关掉后台实例，也能关掉在终端里前台启动的实例，且不需要管理员权限或按名字杀进程。
+- `--start` 复用已有实例而不是再开一个：控制台是单用户单实例的本地服务，重复启动只会换端口并让用户困惑；复用判断同时看记录与 `/api/bootstrap` 探测，避免崩溃留下的过期记录挡住启动。
+- macOS 一侧用 `.command`（Terminal 可直接执行、可加可执行位），Windows 一侧用纯 ASCII + CRLF 的 `.cmd`；平台差异（`pythonw.exe`、`DETACHED_PROCESS`、`taskkill`）全部收在 Python 里，脚本只做 `cd` 加一次调用。
 - 原 Phase 4 的 `verify_phase4.py` 由 `scripts/acceptance/verify_web_console.py` 取代：同样的计算、地图、采样、导出与历史重开检查改由 HTTP 覆盖，并新增 Host 守卫、偏好落盘与停服检查。
 
 ## 代理指引与技术文档

@@ -25,7 +25,9 @@
 
 ## 启动与数据流
 
-`thermodensity` 与 `python -m thermodensity` 启动控制台：先解析参数、读取配置并打开工作区，再在 `127.0.0.1` 上监听（默认 8765，被占用时回退到空闲端口），打印地址并用系统默认浏览器打开，随后进入 `serve_forever`。Windows 快捷方式与 `.cmd` 只是同一命令的包装。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。`thermodensity-grid` 提供无界面模拟和导出。控制台首先采用环境变量指定的数据根，否则回落到持久偏好，最后使用默认目录。
+`thermodensity` 与 `python -m thermodensity` 启动控制台：先解析参数、读取配置并打开工作区，再在 `127.0.0.1` 上监听（默认 8765，被占用时回退到空闲端口），打印地址并用系统默认浏览器打开，随后进入 `serve_forever`。
+
+同一入口有三个生命周期子命令，供仓库根的双击脚本调用：`--start` 检查 `runtime.json`，已有健康实例时只打开它的页面，否则以 `start_new_session`（Windows 为 `DETACHED_PROCESS`）拉起子进程 `--no-browser` 服务，输出追加到 `<数据根>/logs/console.out`，轮询状态记录直到就绪；`--stop` 先请求 `/api/shutdown`，超时后按 pid 终止并清除记录；`--status` 打印记录与实时探测结果，未运行时退出码为 1。前台运行同样会在绑定端口后写记录，进程退出时只删除指向自己的那条。状态记录默认位于用户配置目录（`runtime.json`），可用 `THERMODENSITY_RUNTIME` 覆盖，测试与隔离运行据此互不干扰。Windows 快捷方式、`.cmd` 与 macOS `.command` 都只是这些子命令的包装。`thermodensity-data` 提供产品目录、离线检查和在线同步。数据库脚本与数据 CLI 用相同配置、日志和 schema 迁移。`thermodensity-grid` 提供无界面模拟和导出。控制台首先采用环境变量指定的数据根，否则回落到持久偏好，最后使用默认目录。
 
 DataService 的查询默认返回当前修订，也可请求全部修订。Pandas 时间列含 UTC 时区。Xarray 用单一 `observation` 维度保留多个来源、产品与分辨率，时间用 `datetime64` 并标注 UTC。 [历史同步与覆盖](DATA_DICTIONARY.md#历史同步与覆盖)
 

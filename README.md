@@ -13,13 +13,32 @@ uv run --locked thermodensity
 
 启动器在 `127.0.0.1` 上拉起本地 HTTP 服务（默认端口 8765，被占用时自动退到空闲端口），并把控制台地址打印到终端，随后用系统默认浏览器打开该页面。界面是随包分发的静态页面，不再依赖 Qt 或原生窗口；关闭终端里的进程（或在页面右上角点“退出”）即停止服务。
 
-Windows 双击入口是仓库内的 `launcher/ThermoDensity Studio.cmd`，它用 `.venv\Scripts\pythonw.exe -m thermodensity` 启动，因此不会留下常驻控制台窗口。要生成桌面与开始菜单快捷方式：
+### 一键启动与关闭
+
+仓库根目录有四份双击脚本，按平台选一份即可，脚本会自行 `cd` 到仓库根并使用 `.venv`，不依赖 PATH：
+
+| 平台 | 启动 | 关闭 |
+| --- | --- | --- |
+| macOS | `start-macos.command` | `stop-macos.command` |
+| Windows | `start-windows.cmd` | `stop-windows.cmd` |
+
+启动脚本等价于 `thermodensity --start`：控制台在后台运行并打开浏览器，终端窗口随即退出；若已经有实例在监听，则只打开它的页面，不会重复启动。关闭脚本等价于 `thermodensity --stop`：先请求 `/api/shutdown`，超时后再按进程终止，最后清理运行记录；没有实例时提示“未在运行”并正常退出。
+
+运行状态记录在用户级 `runtime.json`（Windows `%APPDATA%\ThermoDensity Studio\runtime.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/runtime.json`，可用 `THERMODENSITY_RUNTIME` 覆盖），内容含 pid、真实端口、URL 与数据根。因此 `--stop` 也能停掉在终端里前台启动的实例。
+
+```bash
+uv run --locked thermodensity --start   # 后台启动并返回
+uv run --locked thermodensity --status  # 打印 JSON 状态，未运行时退出码 1
+uv run --locked thermodensity --stop    # 停止记录中的实例
+```
+
+Windows 还可以生成桌面与开始菜单快捷方式：
 
 ```powershell
 uv run --locked python scripts/create_windows_shortcut.py
 ```
 
-脚本默认同时写入桌面与开始菜单的 `ThermoDensity Studio.lnk`（`--location desktop|start-menu|both` 可缩小范围），工作目录设为仓库根，窗口样式为最小化，图标默认取解释器自带的图标，可用 `--icon path\to\app.ico` 替换。`--dry-run` 只打印将要执行的 PowerShell 片段，不改动系统。macOS 与 Linux 上等效做法是把 `uv run --locked thermodensity` 放进自选的启动器。
+脚本默认同时写入桌面与开始菜单的 `ThermoDensity Studio.lnk`（`--location desktop|start-menu|both` 可缩小范围），工作目录设为仓库根，窗口样式为最小化，图标默认取解释器自带的图标，可用 `--icon path\to\app.ico` 替换。`--dry-run` 只打印将要执行的 PowerShell 片段，不改动系统。
 
 常用参数：`--host`、`--port`（`0` 表示随机）、`--no-browser`（只起服务）、`--data-root`（只在本次会话生效，不改写已记住的默认数据根）。三个入口从同一包元数据读取版本。
 
@@ -74,8 +93,10 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root /pat
 ## 常见故障
 
 - 找不到 `uv` 或 Python 版本不匹配时，检查 PATH，运行 `uv python install 3.11` 后重新同步锁定环境。
-- 启动后浏览器没有自动打开时，直接访问终端打印的地址（默认 `http://127.0.0.1:8765/`）。端口被占用会自动换端口，所以以打印结果为准；只想自己开浏览器就加 `--no-browser`。页面提示“本地服务已停止”说明进程已退出，重新启动即可。
-- Windows 双击 `.cmd` 后一闪而过时，改用 `uv run --locked thermodensity` 在终端里启动以看到错误信息；`.cmd` 在缺少 `.venv` 时会提示先执行 `uv sync --locked --python 3.11`。快捷方式指向仓库当前路径，移动仓库后需重新运行 `scripts/create_windows_shortcut.py`。
+- 启动后浏览器没有自动打开时，直接访问终端打印的地址（默认 `http://127.0.0.1:8765/`）。端口被占用会自动换端口，所以以打印结果为准；只想自己开浏览器就加 `--no-browser`。页面提示“本地服务已停止”说明进程已退出，重新启动即可。`thermodensity --status` 会给出真实端口与 pid。
+- 双击脚本一闪而过时，在仓库根用 `thermodensity --start` 或 `thermodensity --stop` 复现以获得完整输出；`.cmd` 与 `.command` 在缺少 `.venv` 时会提示先执行 `uv sync --locked --python 3.11`。macOS 上如果系统提示“无法验证开发者”，在 Finder 里右键选择“打开”一次即可。
+- 关闭脚本提示“未在运行”但页面仍可访问时，说明那个实例是用别的 `THERMODENSITY_RUNTIME`/数据根启动的；用 `--status` 核对记录路径，或直接在页面点“退出”。
+- Windows 双击 `.cmd` 后一闪而过时，改用 `uv run --locked thermodensity` 在终端里启动以看到错误信息。快捷方式指向仓库当前路径，移动仓库后需重新运行 `scripts/create_windows_shortcut.py`。
 - 数据根忙碌时，等待同根进程完成操作再重试。缺驱动或覆盖不足时，用数据同步页核对来源和区间。JB2008 的 Database 模式需要两份 SET 专用数据。查看数据根的 `logs/` 获取失败详情。 [用户指南](docs/USER_GUIDE.md)
 - 海岸线缺失时仍可使用有经纬网的地图。可用 `CARTOPY_DATA_DIR` 指向已有的 Natural Earth 1:110m 文件目录。 [地图设置](docs/USER_GUIDE.md#密度模拟)
 - 全量测试出现大批 `FileExistsError: [Errno 17] EEXIST` 且堆栈指向当前环境以外的 `sitecustomize.py` 时，说明有第三方注入模块替换了 `pathlib.Path.mkdir`，pytest 无法建立临时基准目录。用 `python scripts/check_environment.py` 查看 `Path.mkdir` 的来源；确认为注入后以 `env -u PYTHONPATH uv run --locked pytest -q` 复核。这是宿主环境问题，不改变产品行为。
