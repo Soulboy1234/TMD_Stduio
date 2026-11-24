@@ -274,7 +274,15 @@ def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_
             **changes,
         )
 
-    resolver.resolve(metadata, sampling())
+    initial = resolver.resolve(metadata, sampling())
+    daily_flux = next(trace for trace in initial.provenance if trace.parameter == "F10.7")
+    average_flux = next(trace for trace in initial.provenance if trace.parameter == "F10.7_81d")
+    assert {tag for source in daily_flux.sources for tag in source.source_time_tags} == {
+        parse_utc("2024-12-31T00:00:00Z")
+    }
+    assert len({tag for source in average_flux.sources for tag in source.source_time_tags}) == 81
+    assert "F10.7 驱动：临时" not in initial.quality_warnings()
+    assert "F10.7_81d 驱动：临时" in initial.quality_warnings()
     phase[0] = "refresh"
     clock[0] += timedelta(days=2)
     with pytest.raises(DriverError, match=r"stale F10.7.*2025-01-01.*刷新错误"):

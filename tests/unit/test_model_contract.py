@@ -160,6 +160,40 @@ def test_prediction_rejection_explains_why():
         resolver.resolve(metadata(), request(), param)
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        SourceRecord("test", "flag", quality_flags=("predicted",)),
+        SourceRecord("test", "status", quality_flags=("valid",), prediction_status="predicted"),
+        SourceRecord(
+            "test", "aligned", quality_flags=("predicted",), prediction_status="predicted"
+        ),
+    ],
+)
+def test_prediction_quality_has_one_policy_and_warning_interpretation(source):
+    resolver = DriverResolver({})
+    param = {"flux": ManualValue(100, "sfu", request().time_utc, source)}
+    with pytest.raises(DriverError, match="includes predicted data"):
+        resolver.resolve(metadata(), request(), param)
+    accepted = resolver.resolve(
+        metadata(), request(quality_policy=QualityPolicy(allow_predicted=True)), param
+    )
+    assert accepted.provenance[0].sources == (source,)
+    assert accepted.quality_warnings() == ("flux 驱动：预报",)
+
+
+def test_prediction_quality_rejects_conflicting_evidence():
+    source = SourceRecord(
+        "test", "conflict", quality_flags=("predicted",), prediction_status="not_predicted"
+    )
+    with pytest.raises(DriverError, match="Conflicting quality evidence"):
+        DriverResolver({}).resolve(
+            metadata(),
+            request(quality_policy=QualityPolicy(allow_predicted=True)),
+            {"flux": ManualValue(100, "sfu", request().time_utc, source)},
+        )
+
+
 @pytest.mark.parametrize("bad", [8, [8]])
 def test_storm_history_requires_six_explicit_physical_components(bad):
     sampling = request(model="nrlmsis21", model_options={"geomagnetic_activity": "storm"})
@@ -212,3 +246,15 @@ def test_storm_history_preserves_explicit_components(monkeypatch, history):
     adapter.calculate(sampling, drivers)
     expected = np.array([[100, *history], [100, *history]])
     np.testing.assert_array_equal(calls[0], expected)
+
+
+def test_nrlmsis_rejects_microseconds_before_native_call():
+    sampling = request(model="nrlmsis21", time="2025-01-01T00:00:00.000001Z")
+    values = {
+        rule.name: ManualValue(100, rule.unit, rule.time_tags(sampling.time_utc.item())[0])
+        for rule in MSIS_REQUIREMENTS[:3]
+    }
+    adapter = Nrlmsis21()
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), sampling, values)
+    report = adapter.validate_inputs(sampling, drivers)
+    assert not report.allowed and "whole-second UTC" in report.errors[0]

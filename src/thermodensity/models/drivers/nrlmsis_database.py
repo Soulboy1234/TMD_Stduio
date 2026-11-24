@@ -1,5 +1,6 @@
 """Assemble NRLMSIS drivers from GFZ observed flux and official Ap/ap products."""
 
+from dataclasses import replace
 from datetime import datetime
 from statistics import mean
 from typing import cast
@@ -15,6 +16,29 @@ from thermodensity.models.nrlmsis21 import ap_bins, daily, flux_day, flux_window
 
 def history_columns(values: list[float]) -> tuple[float, ...]:
     return (*values[:4], mean(values[4:12]), mean(values[12:20]))
+
+
+def sources_for(
+    sources: tuple[SourceRecord, ...], required: set[datetime]
+) -> tuple[SourceRecord, ...]:
+    selected = []
+    for source in sources:
+        pairs = [
+            (time, revision)
+            for time, revision in zip(
+                source.source_time_tags, source.observation_revision_ids, strict=True
+            )
+            if time in required
+        ]
+        if pairs:
+            selected.append(
+                replace(
+                    source,
+                    source_time_tags=tuple(time for time, _ in pairs),
+                    observation_revision_ids=tuple(revision for _, revision in pairs),
+                )
+            )
+    return tuple(selected)
 
 
 class NrlmsisDatabaseProvider:
@@ -49,10 +73,13 @@ class NrlmsisDatabaseProvider:
             "F10.7_81d": {time: mean(flux.values[tag] for tag in solar[time]) for time in times},
             "Ap": {time: daily_ap.values[daily(time)[0]] for time in times},
         }
+        flux_days = {flux_day(time)[0] for time in times}
+        average_days = {tag for days in solar.values() for tag in days}
+        ap_days = {daily(time)[0] for time in times}
         sources: dict[str, tuple[SourceRecord, ...]] = {
-            "F10.7": flux.sources,
-            "F10.7_81d": flux.sources,
-            "Ap": daily_ap.sources,
+            "F10.7": sources_for(flux.sources, flux_days),
+            "F10.7_81d": sources_for(flux.sources, average_days),
+            "Ap": sources_for(daily_ap.sources, ap_days),
         }
         if use_storm_history(request):
             bins = {time: ap_bins(time) for time in times}
@@ -66,7 +93,9 @@ class NrlmsisDatabaseProvider:
             data["ap_history"] = {
                 time: history_columns([ap.values[tag] for tag in bins[time]]) for time in times
             }
-            sources["ap_history"] = ap.sources
+            sources["ap_history"] = sources_for(
+                ap.sources, {tag for days in bins.values() for tag in days}
+            )
 
         return resolve_timed(
             request,

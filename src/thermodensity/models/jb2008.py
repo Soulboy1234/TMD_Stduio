@@ -131,6 +131,12 @@ class Jb2008:
             for stamp in cast(list[datetime], request.time_utc.ravel().tolist())
         ):
             return ValidationReport(("JB2008 solar geometry supports UTC years 1950–2050",))
+        if request.driver_mode == DriverMode.MANUAL and np.any(
+            drivers.values["dTc"] != np.rint(drivers.values["dTc"])
+        ):
+            return ValidationReport(
+                ("Manual JB2008 dTc must be an integer K; check the selected source hour",)
+            )
         return ValidationReport()
 
     def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:

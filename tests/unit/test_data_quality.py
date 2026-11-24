@@ -1,9 +1,11 @@
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
+import numpy as np
 import pytest
 
 from thermodensity.core.exceptions import DataFormatError
+from thermodensity.core.schemas import utc_array
 from thermodensity.data.quality import normalize
 from thermodensity.data.types import Quality, TimeWindow, parse_utc
 
@@ -44,3 +46,14 @@ def test_utc_offsets_and_half_open_alignment() -> None:
         T0 + timedelta(hours=1), T0 + timedelta(hours=3)
     )
     assert TimeWindow(T0 + timedelta(seconds=1), T0 + timedelta(seconds=2)).aligned(60) is None
+
+
+def test_utc_precision_is_checked_before_datetime_truncation() -> None:
+    with pytest.raises(ValueError, match="microsecond"):
+        parse_utc("2025-01-01T12:00:00.0000001Z")
+    with pytest.raises(ValueError, match="microsecond"):
+        utc_array(np.datetime64("2025-01-01T12:00:00.0000001"))
+    expected = datetime(2025, 1, 1, 12, 0, 0, 1, tzinfo=UTC)
+    assert parse_utc("2025-01-01T20:00:00.000001+08:00") == expected
+    assert utc_array(np.datetime64("2025-01-01T12:00:00.000001")).item() == expected
+    assert parse_utc("2025-01-01T12:00:00.000001000Z") == expected

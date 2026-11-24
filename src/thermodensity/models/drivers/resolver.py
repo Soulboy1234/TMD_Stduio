@@ -72,7 +72,12 @@ class DriverResolver:
             ):
                 raise DriverError(f"Invalid driver units, sources or time tags for {name}")
             for source in trace.sources:
-                flags = set(source.quality_flags)
+                try:
+                    flags = set(source.quality_conditions())
+                except ValueError as error:
+                    raise DriverError(
+                        f"Conflicting quality evidence for {name} from {source.product_id}: {error}"
+                    ) from error
                 policy = request.quality_policy
                 if not policy.allow_stale and "stale" in flags:
                     windows = "、".join(source.affected_time_windows) or "未知时段"
@@ -81,7 +86,7 @@ class DriverResolver:
                         f"Data quality policy rejected stale {name} from {source.product_id}; "
                         f"affected UTC windows: {windows}{detail}"
                     )
-                if not policy.allow_predicted and source.prediction_status == "predicted":
+                if not policy.allow_predicted and "predicted" in flags:
                     raise DriverError(
                         f"Data quality policy rejected {name} from {source.product_id}. "
                         "The driver includes predicted data. Choose an earlier UTC date "
@@ -92,14 +97,13 @@ class DriverResolver:
                     or (
                         not policy.allow_unknown
                         and (
-                            "unknown" in flags or not flags or source.prediction_status == "unknown"
+                            "unknown" in flags
+                            or not flags
+                            or (source.prediction_status == "unknown" and "predicted" not in flags)
                         )
                     )
                     or (not policy.allow_provisional and flags & {"quicklook", "provisional"})
-                    or (
-                        not policy.allow_interpolated
-                        and ("interpolated" in flags or source.interpolation_status == "filled")
-                    )
+                    or (not policy.allow_interpolated and "interpolated" in flags)
                 ):
                     raise DriverError(
                         f"Data quality policy rejected {name} from {source.product_id}"

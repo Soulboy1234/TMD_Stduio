@@ -100,11 +100,7 @@ class ResolvedDrivers(ModelDrivers):
         for trace in self.provenance:
             flags: set[str] = set()
             for source in trace.sources:
-                flags.update(source.quality_flags)
-                if source.interpolation_status == "filled":
-                    flags.add("interpolated")
-                if source.prediction_status == "predicted":
-                    flags.add("predicted")
+                flags.update(source.quality_conditions())
             conditions = "、".join(label for flag, label in labels if flag in flags)
             if conditions:
                 warnings.append(f"{trace.parameter} 驱动：{conditions}")

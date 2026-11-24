@@ -3,10 +3,17 @@ from pathlib import Path
 
 import pytest
 
-from thermodensity.core.exceptions import DataFormatError
+from thermodensity.core.exceptions import DataFormatError, ModelError
+from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
 from thermodensity.data.providers.base import Payload
 from thermodensity.data.providers.jb2008_drivers import JB2008DriverProvider
 from thermodensity.data.types import ProcessingLevel, TimeWindow
+from thermodensity.models.drivers.database import IndexedValues
+from thermodensity.models.drivers.jb2008 import assemble, dtc_hours, wanted_samples
+from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.jb2008 import JB_REQUIREMENTS, Jb2008
+from thermodensity.services.model_service import ModelService
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "space_weather"
 T0 = datetime(2024, 1, 1, tzinfo=UTC)
@@ -62,3 +69,55 @@ def test_solf_marks_explicit_source_interpolation_without_filling_values() -> No
     flags = {row.parameter: row.quality_flag for row in rows}
     assert flags["F10.7"] == flags["M10.7"] == Quality.INTERPOLATED
     assert flags["F10.7_81d"] == Quality.VALID
+
+
+@pytest.mark.parametrize(("correction", "allowed"), [(10, True), (10.0, True), (10.5, False)])
+def test_manual_dtc_requires_final_integer_kelvin(correction, allowed) -> None:
+    request = SimulationRequest(
+        model="jb2008",
+        time="2025-01-01T12:00:00Z",
+        altitude_km=400,
+        latitude=0,
+        longitude=0,
+        driver_mode="manual",
+    )
+    values = {
+        rule.name: ManualValue(
+            correction if rule.name == "dTc" else 100,
+            rule.unit,
+            rule.time_tags(request.time_utc.item())[0],
+        )
+        for rule in JB_REQUIREMENTS
+    }
+    adapter = Jb2008()
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), request, values)
+    if allowed:
+        assert adapter.validate_inputs(request, drivers).allowed
+    else:
+        with pytest.raises(ModelError, match="integer K.*source hour"):
+            ModelService.validate_resolved(adapter, request, drivers)
+
+
+def test_database_dtc_rounds_adjacent_source_hours_across_year() -> None:
+    request = SimulationRequest(
+        model="jb2008",
+        time="2024-12-31T23:30:00Z",
+        altitude_km=400,
+        latitude=0,
+        longitude=0,
+        driver_mode="database",
+    )
+    wanted = wanted_samples(request)
+    source = SourceRecord("fixture", "synthetic-set", quality_flags=("valid",))
+    data = {
+        name: IndexedValues({stamp: 100 for stamp in stamps}, (source,))
+        for name, stamps in wanted.items()
+    }
+    first, second = dtc_hours(request.time_utc.item())
+    assert (first.year, second.year) == (2024, 2025)
+    data["dTc"] = IndexedValues({first: 10, second: 15}, (source,))
+    resolved = assemble(
+        request, Jb2008().get_metadata(), "fixture", data, ProvenanceStatus.COMPLETE
+    )
+    assert resolved.values["dTc"].item() == 13
+    assert resolved.provenance[-1].time_tags.item() == request.time_utc.item()

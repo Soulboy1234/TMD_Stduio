@@ -58,6 +58,23 @@ class SourceRecord:
     affected_time_windows: tuple[str, ...] = ()
     last_success_at_utc: datetime | None = None
 
+    def quality_conditions(self) -> frozenset[str]:
+        """Return one quality interpretation or reject contradictory evidence."""
+        conditions = set(self.quality_flags)
+        if self.prediction_status == "predicted":
+            if "not_predicted" in conditions:
+                raise ValueError("prediction status conflicts with quality flags")
+            conditions.add("predicted")
+        elif self.prediction_status == "not_predicted" and "predicted" in conditions:
+            raise ValueError("prediction status conflicts with quality flags")
+        if self.interpolation_status == "filled":
+            if "not_interpolated" in conditions:
+                raise ValueError("interpolation status conflicts with quality flags")
+            conditions.add("interpolated")
+        elif self.interpolation_status == "none" and "interpolated" in conditions:
+            raise ValueError("interpolation status conflicts with quality flags")
+        return frozenset(conditions)
+
 
 @dataclass(frozen=True)
 class DriverProvenance:

@@ -7,6 +7,7 @@ from enum import StrEnum
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _PRODUCT_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_FRACTIONAL_SECONDS = re.compile(r"T\d{2}:\d{2}:\d{2}[.,](?P<fraction>\d+)(?:Z|[+-]\d{2}:?\d{2})$")
 
 
 def as_utc(value: datetime) -> datetime:
@@ -16,6 +17,10 @@ def as_utc(value: datetime) -> datetime:
 
 
 def parse_utc(value: str) -> datetime:
+    if match := _FRACTIONAL_SECONDS.search(value):
+        fraction = match.group("fraction")
+        if len(fraction) > 6 and any(digit != "0" for digit in fraction[6:]):
+            raise ValueError("UTC timestamps require microsecond precision or coarser")
     return as_utc(datetime.fromisoformat(value))
 
 
