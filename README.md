@@ -41,6 +41,7 @@ uv run --locked thermodensity-data restore /path/to/new-backup /path/to/new-data
 ```bash
 uv lock --check
 uv run --locked pytest -q
+uv run --locked pytest -q -m "not native_model"  # 不调用待核查的具体模型实现
 uv run --locked pytest --cov=thermodensity --cov-report=term-missing
 uv run --locked pytest -q tests/model_regression
 uv run --locked ruff check .

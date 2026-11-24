@@ -58,26 +58,62 @@ _GRID_ACTOR = """
 import json
 import os
 import sys
+import pymsis
+import numpy as np
 from pathlib import Path
 from threading import Event
 from thermodensity.core.exceptions import StorageError
 from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.schemas import DensityField, DriverMode
+from thermodensity.data.database.schema import initialize_database
+from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.models import jb2008
+from thermodensity.models.base import DriverRequirement, ModelMetadata, ValidationReport
 from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.registry import ModelRegistry
 from thermodensity.services.export_service import GridExportService
+from thermodensity.services.model_service import ModelService
 from thermodensity.services.simulation_service import SimulationService
 
 root, mode = Path(sys.argv[1]), sys.argv[2]
 stamp = "2025-01-01T12:00:00Z"
-date = "2025-01-01T00:00:00Z"
-request = GridRequest("nrlmsis21", stamp, 400, GlobalGrid(5), driver_mode="manual",
-                      model_options={"geomagnetic_activity": "daily"})
-manual = {"nrlmsis21": {
-    "F10.7": ManualValue(150, "sfu", "2024-12-31T00:00:00Z"),
-    "F10.7_81d": ManualValue(150, "sfu", date),
-    "Ap": ManualValue(8, "index", date),
-}}
+native_calls = []
+def forbidden_native(*args, **kwargs):
+    native_calls.append("nrlmsis21")
+    raise RuntimeError("offline process test called a native model")
+pymsis.calculate = forbidden_native
+def forbidden_jb2008():
+    native_calls.append("jb2008")
+    raise RuntimeError("offline process test loaded a native model")
+jb2008._load_kernel = forbidden_jb2008
+
+class ProcessAdapter:
+    def get_metadata(self):
+        return ModelMetadata(
+            "process-fixture", "Process fixture", "1", None, "synthetic", "synthetic",
+            (90, 1000),
+            (DriverRequirement("flux", "sfu", "synthetic process fixture",
+                               lambda value: (value,), 1, 300),),
+            frozenset({DriverMode.MANUAL}),
+        )
+    def validate_inputs(self, request, drivers):
+        return ValidationReport()
+    def calculate(self, request, drivers):
+        density = (1e-12 + 1e-15 * request.latitude_deg
+                   + 1e-16 * request.longitude_deg
+                   + 1e-16 * drivers.values["flux"])
+        return DensityField(request, "1", density)
+
+request = GridRequest("process-fixture", stamp, 400, GlobalGrid(5), driver_mode="manual")
+manual = {"process-fixture": {"flux": ManualValue(150, "sfu", stamp)}}
 try:
-    service = SimulationService.from_config(data_root=root)
+    database = root / "db" / "thermodensity.duckdb"
+    initialize_database(database)
+    models = ModelService(
+        ModelRegistry([ProcessAdapter()]), DriverResolver({}), ModelRunRepository(database)
+    )
+    service = SimulationService(models, root)
 except StorageError as error:
     print(error, file=sys.stderr)
     sys.exit(2)
@@ -109,7 +145,8 @@ def progress(update):
 field, = service.run([request], manual, progress=progress)
 if mode.startswith("export-"):
     GridExportService(service.history).export([field], root / "exports")
-print(json.dumps({"run": field.run_id, "status": service.history.get(field.run_id)["status"]}))
+print(json.dumps({"run": field.run_id, "status": service.history.get(field.run_id)["status"],
+                  "native_calls": native_calls}))
 """
 
 
@@ -136,8 +173,10 @@ def test_same_grid_key_across_processes(tmp_path: Path) -> None:
         (tmp_path / "continue").touch()
         output, _ = first.communicate(timeout=30)
         assert first.returncode == 0 and '"status": "success"' in output
+        assert '"native_calls": []' in output
         repeat = _grid_child(tmp_path, "run")
         assert repeat.returncode == 0 and '"status": "cache_hit"' in repeat.stdout
+        assert '"native_calls": []' in repeat.stdout
         assert len(list((tmp_path / "cache" / "model_results").glob("*.npz"))) == 1
     finally:
         if first.poll() is None:
@@ -157,6 +196,7 @@ def test_recover_unregistered_cache(tmp_path: Path, phase: str, exitcode: int) -
     assert SimulationService.from_config(data_root=tmp_path).history.list_runs() == []
     retry = _grid_child(tmp_path, "run")
     assert retry.returncode == 0 and '"status": "success"' in retry.stdout
+    assert '"native_calls": []' in retry.stdout
     assert not list(cache.glob(".thermodensity-grid-*.tmp"))
     assert user_file.read_text(encoding="utf-8") == "user file"
 

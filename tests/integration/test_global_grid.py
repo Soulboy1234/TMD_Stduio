@@ -27,6 +27,11 @@ def test_global_axes():
         GridRequest("nrlmsis21", "2025-01-01", 400)
 
 
+def test_density_comparison_uses_relative_tolerance_only():
+    assert 1.5e-12 != pytest.approx(2e-12, rel=1e-6, abs=0)
+    assert 2e-12 * (1 + 5e-7) == pytest.approx(2e-12, rel=1e-6, abs=0)
+
+
 def _scenario(service, model, chunk_size):
     request = GridRequest(model, STAMP, 400, driver_mode="manual", chunk_size=chunk_size)
     # Explicit synthetic values for offline software integration, not historical observations.
@@ -42,6 +47,7 @@ def _scenario(service, model, chunk_size):
     return request, values
 
 
+@pytest.mark.native_model
 def test_nrlmsis_grid_to_netcdf(tmp_path, monkeypatch):
     service = ModelService.from_config(data_root=tmp_path)
     request, manual = _scenario(service, "nrlmsis21", 997)
@@ -69,7 +75,7 @@ def test_nrlmsis_grid_to_netcdf(tmp_path, monkeypatch):
             driver_mode="manual",
             manual_drivers=manual,
         )
-        assert point.density_kg_m3 == pytest.approx(field.density_kg_m3[i, j], rel=1e-6)
+        assert point.density_kg_m3 == pytest.approx(field.density_kg_m3[i, j], rel=1e-6, abs=0)
     dataset_path = tmp_path / "density.nc"
     write_netcdf(dataset_path, request, field, {"inputs": [], "quality_flags": ["unknown"]})
     with xr.open_dataset(dataset_path, engine="h5netcdf") as data:
@@ -84,6 +90,7 @@ def test_nrlmsis_grid_to_netcdf(tmp_path, monkeypatch):
         np.testing.assert_array_equal(data.NO.values[0, 0], field.species_number_density["NO"])
 
 
+@pytest.mark.native_model
 def test_jb2008_grid_blocks_match_point_and_preserve_temperature(tmp_path):
     service = ModelService.from_config(data_root=tmp_path)
     request, manual = _scenario(service, "jb2008", 997)

@@ -10,6 +10,8 @@ from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.jb2008 import JB_REQUIREMENTS
 from thermodensity.services.model_service import ModelService
 
+pytestmark = pytest.mark.native_model
+
 # Orekit bdf730121dae7f63db84bcbe6d9bf342d18d7a20, JB2008Test LegacyInputParams.
 # This is the source test's unrounded driver precision and its own tolerance.
 LEGACY = [

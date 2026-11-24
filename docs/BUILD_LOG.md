@@ -292,6 +292,12 @@ macOS 27 arm64，项目 Python 3.11.18、uv 0.13.9。锁定环境以禁止同步
 
 本次测试在隔离数据根执行，macOS 沙箱禁止网络及读取、写入现有数据根与归档。自动化用例共收集 143 项。运行范围包含软件、数据、合成 GUI 与导出测试。调用待核查后端的 22 项未执行，其中独立 Adapter 回归 10 项、其他集成用例 12 项。
 
+> 后续缺陷修复核对：上述范围说明遗漏了
+> `test_workspace_processes.py` 的 5 个参数化子进程实例；当时这些实例仍通过
+> NRLMSIS 包装入口，实际应为 27 项未隔离用例。修复后，这 5 项改用确定性合成
+> Adapter，并在子进程内为 NRLMSIS 与 JB2008 原生入口设置零调用哨兵。其余 22 项
+> 统一标记为 `native_model`，普通离线作业用 `-m "not native_model"` 选择。
+
 | 实际核验 | 本次结果 |
 | --- | --- |
 | `sandbox-exec` 下 `uv run --locked --no-sync python scripts/acceptance/verify_phase3.py --d7 --data-root "$ISOLATED_ROOT"` | 真实注册表拒绝，退出码 2。两个后端的安装文件校验一致，分别报告 `experimental` 和缺少本机研究使用依据 |

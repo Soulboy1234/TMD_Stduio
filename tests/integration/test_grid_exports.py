@@ -15,6 +15,8 @@ from thermodensity.services import export_service
 from thermodensity.services.export_service import GridExportService
 from thermodensity.services.simulation_service import SimulationService
 
+pytestmark = pytest.mark.native_model
+
 
 def test_bundle_readback_and_atomic_failure(tmp_path, monkeypatch):
     # Cartopy must only access local resources. Downloads fail even if a URL is configured.

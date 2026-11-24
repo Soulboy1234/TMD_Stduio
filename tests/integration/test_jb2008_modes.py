@@ -13,6 +13,8 @@ from thermodensity.models.drivers.jb2008_automatic import Jb2008AutomaticProvide
 from thermodensity.services import model_service
 from thermodensity.services.model_service import ModelService
 
+pytestmark = pytest.mark.native_model
+
 POINT = dict(
     model="jb2008", time="2025-01-01T23:30:00Z", altitude_km=400, latitude=53.5, longitude=122.3
 )

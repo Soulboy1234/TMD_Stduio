@@ -57,6 +57,7 @@ def native_cache(monkeypatch, tmp_path):
     return cache
 
 
+@pytest.mark.native_model
 def test_automatic_calls_native_download_then_uses_cache(monkeypatch, tmp_path):
     cache = native_cache(monkeypatch, tmp_path)
     requests = []
@@ -83,6 +84,7 @@ def test_automatic_calls_native_download_then_uses_cache(monkeypatch, tmp_path):
     assert source["source_url"] == requests[0] and len(source["file_hash"]) == 64
 
 
+@pytest.mark.native_model
 def test_overview_reports_only_flagged_native_drivers(monkeypatch, tmp_path):
     cache = native_cache(monkeypatch, tmp_path)
     rows = celestrak_csv().splitlines()
@@ -121,6 +123,7 @@ def test_automatic_network_and_native_substitution_fail_closed(monkeypatch, tmp_
         service.calculate(**(POINT | {"altitude_km": 1100}))
 
 
+@pytest.mark.native_model
 def test_database_fills_exact_windows_and_offline_reuses_rows(monkeypatch, tmp_path):
     requests = []
     mode = {"fail": False}
@@ -183,6 +186,7 @@ def test_database_fills_exact_windows_and_offline_reuses_rows(monkeypatch, tmp_p
     assert len(data) == 102
 
 
+@pytest.mark.native_model
 def test_explicit_model_option_selects_daily_ap(monkeypatch, tmp_path):
     cache = native_cache(monkeypatch, tmp_path)
     cache.write_bytes(celestrak_csv())

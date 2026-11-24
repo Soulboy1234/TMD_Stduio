@@ -8,6 +8,8 @@ from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.nrlmsis21 import MSIS_REQUIREMENTS
 from thermodensity.services.model_service import ModelService
 
+pytestmark = pytest.mark.native_model
+
 
 @pytest.mark.parametrize(
     "day,seconds,alt,lat,lon,f107,f107a,ap,rho_cgs,temp,he_cgs",

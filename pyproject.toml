@@ -70,6 +70,9 @@ sources = ["src"]
 minversion = "8.3"
 testpaths = ["tests"]
 addopts = "--strict-config --strict-markers"
+markers = [
+    "native_model: calls a specific third-party atmospheric model implementation",
+]
 
 [tool.coverage.run]
 patch = ["subprocess"]

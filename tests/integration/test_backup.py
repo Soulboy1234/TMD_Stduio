@@ -18,6 +18,7 @@ from thermodensity.services.manual_drivers import load_manual_drivers
 from thermodensity.services.simulation_service import SimulationService
 
 
+@pytest.mark.native_model
 def test_restore_reopens_history_with_external_manual_file_missing(tmp_path: Path) -> None:
     original = tmp_path / "source"
     manual_file = tmp_path / "manual.json"

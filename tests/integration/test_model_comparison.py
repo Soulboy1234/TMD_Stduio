@@ -1,12 +1,15 @@
 from datetime import datetime
 
 import numpy as np
+import pytest
 from pymsis import utils
 
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.jb2008 import JB_REQUIREMENTS
 from thermodensity.models.nrlmsis21 import MSIS_REQUIREMENTS
 from thermodensity.services.model_service import ModelService
+
+pytestmark = pytest.mark.native_model
 
 
 def test_two_models_share_sampling_with_distinct_driver_inputs(tmp_path, monkeypatch):
