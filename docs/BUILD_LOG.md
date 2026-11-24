@@ -362,3 +362,30 @@ Qt 使用 offscreen。普通离线全量和覆盖率各为 146 通过、0 失败
 - 定向领域、Service 和 Qt 流程：16 通过、0 失败。
 - macOS `sandbox-exec` 禁止远端出站，`.venv/bin/pytest -q -m 'not native_model' --cov=thermodensity`：156 通过、0 失败、22 取消选择，5,801 条语句覆盖率 87%。取消选择的用例仍是现有待核实原生模型路径。
 - `.venv/bin/ruff check .`、159 个文件格式检查、`.venv/bin/mypy src/thermodensity scripts`（104 个源文件）和 `git diff --check` 通过。`.venv/bin/python -m build --no-isolation` 生成 1.1.0 sdist 及 wheel，wheel 已核对包含四个时间序列模块。本机继续没有 `uv`，未执行锁文件检查。
+
+## 2026-11-24 · 迁移后 Git 基线恢复与全量复验
+
+迁移副本原先缺少 `.git`、`.gitignore`、`.pre-commit-config.yaml` 与 `.python-version`。
+项目负责人提供 `前项目隐藏文件/` 备份后，先只读核验 HEAD、分支、提交历史与
+index：HEAD 为 `6bc4bc6`（`codex/feature-density-time-series`），保留 Phase 0–5
+及时间序列全部分支；以备份 `.git` 加当前根目录运行时，173 个受跟踪文件与产物
+零差异，仅三个隐藏配置文件因搬迁显示为删除。据此确认是权威来源并原样恢复到
+根目录，未重新初始化仓库，未覆盖源码或业务数据。
+
+备份目录、`.handover-*` 隔离目录和 `.workbuddy/` 通过 `.git/info/exclude` 本地
+排除，不进入版本库；`appData/`、`data/` 仍由既有 `.gitignore` 覆盖，`git ls-files`
+确认无业务数据被跟踪。`_build_revision.txt` 由构建钩子从 HEAD 生成，无需手工恢复。
+
+在 macOS arm64、CPython 3.11.18、`uv` 锁定环境复验：
+
+- 全量 `pytest -q` **178 通过、0 失败、1 条弃用告警**，51.69 s，含 22 项 `native_model` 用例。
+- `uv lock --check`、Ruff lint、161 文件格式检查、mypy strict（104 个源文件）通过。
+- `python -m build` 生成 1.1.0 sdist 与 wheel；两者均包含 `_build_revision.txt`，
+  内容为 `6bc4bc629a40715f04c52437bdceb6fc86abd507`，与 HEAD 一致。
+
+首次全量曾出现 100 项 setup `EEXIST`：宿主注入的 `sitecustomize.py` 劫持
+`Path.mkdir`，对已存在目录且 `exist_ok=True` 仍抛错，属工具环境问题而非产品缺陷。
+清空 `PYTHONPATH` 使该 shim 不加载后即全绿，与接管报告对同类失败的判断一致。
+
+D.7 与两个模型的 `experimental` 状态未因本次工程复验而改变。
+[接管报告](PROJECT_HANDOVER.md) · [下一阶段计划](NEXT_PHASE_PLAN.md)
