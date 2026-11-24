@@ -1,0 +1,214 @@
+"""Launcher, version command and Windows shortcut generation."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+import pytest
+
+from thermodensity import APP_NAME, __version__
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+URL_PATTERN = re.compile(r"http://127\.0\.0\.1:\d+/")
+
+
+def run_module(*args: str, env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "thermodensity", *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def clean_environment(**overrides: str) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if key != "THERMODENSITY_DATA_ROOT"}
+    env.update(overrides)
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+@pytest.fixture
+def console_process(tmp_path: Path):
+    processes: list[subprocess.Popen[str]] = []
+
+    def start(*args: str, prefs: Path | None = None) -> tuple[subprocess.Popen[str], str]:
+        environment = clean_environment(
+            THERMODENSITY_DATA_ROOT=str(tmp_path / "console-root"),
+            THERMODENSITY_PREFERENCES=str(prefs or tmp_path / "preferences.json"),
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-m", "thermodensity", "--no-browser", *args],
+            cwd=tmp_path,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        processes.append(process)
+        assert process.stdout is not None
+        url = ""
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not url:
+            line = process.stdout.readline()
+            if not line:
+                break
+            match = URL_PATTERN.search(line)
+            if match:
+                url = match.group(0)
+        assert url, "console did not print a URL"
+        return process, url
+
+    yield start
+    for process in processes:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+
+
+def stop(url: str) -> None:
+    request = Request(
+        url + "api/shutdown",
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=15) as response:
+        assert response.status == 200
+
+
+def test_version_command_prints_without_touching_storage(tmp_path: Path) -> None:
+    data_root = tmp_path / "unused"
+    result = run_module(
+        "--version",
+        env=clean_environment(THERMODENSITY_DATA_ROOT=str(data_root)),
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0
+    assert result.stdout.strip() == f"{APP_NAME} {__version__}"
+    assert not data_root.exists()
+
+
+def test_invalid_settings_block_startup(tmp_path: Path) -> None:
+    result = run_module(
+        env=clean_environment(
+            THERMODENSITY_DATA_ROOT=str(tmp_path / "unused"),
+            THERMODENSITY_LOG_LEVEL="INVALID",
+        ),
+        cwd=tmp_path,
+    )
+    assert result.returncode == 1
+    assert "THERMODENSITY_LOG_LEVEL" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not (tmp_path / "unused").exists()
+
+
+def test_console_starts_serves_and_stops(console_process, tmp_path: Path) -> None:
+    process, url = console_process("--port", "0")
+    with urlopen(url + "api/bootstrap", timeout=15) as response:
+        bootstrap = json.loads(response.read())
+    assert bootstrap["version"] == __version__
+    assert bootstrap["app_name"] == APP_NAME
+    assert bootstrap["data_root"] == str((tmp_path / "console-root").resolve())
+
+    stop(url)
+    assert process.wait(timeout=20) == 0
+    log = (tmp_path / "console-root" / "logs" / "app.log").read_text()
+    assert "Console opened" in log
+
+
+def test_console_reuses_the_saved_data_root(console_process, tmp_path: Path) -> None:
+    saved = tmp_path / "saved-root"
+    saved.mkdir()
+    prefs = tmp_path / "saved-preferences.json"
+    prefs.write_text(json.dumps({"data_root": str(saved)}), encoding="utf-8")
+
+    environment = clean_environment(THERMODENSITY_PREFERENCES=str(prefs))
+    environment.pop("THERMODENSITY_DATA_ROOT", None)
+    process = subprocess.Popen(
+        [sys.executable, "-m", "thermodensity", "--no-browser", "--port", "0"],
+        cwd=tmp_path,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        assert process.stdout is not None
+        url = ""
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not url:
+            line = process.stdout.readline()
+            if not line:
+                break
+            match = URL_PATTERN.search(line)
+            if match:
+                url = match.group(0)
+        assert url
+        with urlopen(url + "api/bootstrap", timeout=15) as response:
+            bootstrap = json.loads(response.read())
+        assert bootstrap["data_root"] == str(saved.resolve())
+        assert bootstrap["pinned"] is False
+        assert json.loads(prefs.read_text())["data_root"] == str(saved.resolve())
+        stop(url)
+        assert process.wait(timeout=20) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+
+
+def test_windows_shortcut_dry_run_and_platform_guard(tmp_path: Path) -> None:
+    script = PROJECT_ROOT / "scripts" / "create_windows_shortcut.py"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--dry-run",
+            "--project-root",
+            str(tmp_path),
+            "--location",
+            "desktop",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    spec = json.loads(result.stdout)
+    target = Path(spec["target"])
+    assert target.name == "pythonw.exe"
+    assert target.parent.name == "Scripts"
+    assert spec["arguments"] == "-m thermodensity"
+    assert Path(spec["working_directory"]) == tmp_path
+    assert spec["location"] == "desktop"
+
+    if sys.platform == "win32":
+        pytest.skip("The platform guard only applies outside Windows")
+    blocked = subprocess.run(
+        [sys.executable, str(script), "--project-root", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert blocked.returncode != 0
+    assert "Windows" in blocked.stderr
+
+
+def test_windows_launcher_is_ascii_and_targets_the_console() -> None:
+    script = PROJECT_ROOT / "launcher" / "ThermoDensity Studio.cmd"
+    raw = script.read_bytes()
+    raw.decode("ascii")
+    text = raw.decode("ascii")
+    assert "%ROOT%\\.venv\\Scripts\\pythonw.exe" in text
+    assert "-m thermodensity" in text
+    assert "uv sync --locked --python 3.11" in text

@@ -1,0 +1,557 @@
+"""Verify the browser console end to end over the loopback HTTP service.
+
+This replaces the retired Phase 4 ``verify_phase4.py`` probe, which drove the
+PySide6 window directly. Everything here goes through ``127.0.0.1`` exactly as
+the browser front end does: no Qt import, no App bundle, no desktop session.
+
+The synthetic kernel keeps the run fully offline, so the script is safe on a
+machine without archived drivers. Pass ``--data-root`` (plus ``--live``) to also
+exercise the real workspace read-only surface, such as the model registry,
+overview warnings, and run history.
+"""
+
+import argparse
+import base64
+import json
+import platform
+import shutil
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from threading import Thread
+from typing import Any
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from thermodensity.core.config import AppSettings
+from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
+from thermodensity.models.base import DriverRequirement, ModelMetadata, ValidationReport
+from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.registry import ModelRegistry
+from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.web.preferences import Preferences
+from thermodensity.web.server import create_server
+from thermodensity.web.state import StudioState
+
+TIME = "2025-01-01T12:00:00Z"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+POLL_SECONDS = 60
+
+
+# --------------------------------------------------------------------------- fixtures
+# Mirrors tests/web/conftest.py so the script stays independent of pytest.
+
+
+class SyntheticModel:
+    """Deterministic kernel with a latitude/longitude gradient and a flux term."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.metadata = ModelMetadata(
+            name,
+            name,
+            "1",
+            None,
+            "synthetic fixture",
+            "synthetic fixture",
+            (90, 700),
+            (DriverRequirement("flux", "sfu", "fixture", lambda stamp: (stamp,), 1, 500),),
+            frozenset(DriverMode),
+        )
+
+    def get_metadata(self) -> ModelMetadata:
+        return self.metadata
+
+    def validate_inputs(self, request: SimulationRequest, drivers: Any) -> ValidationReport:
+        return ValidationReport()
+
+    def calculate(self, request: SimulationRequest, drivers: Any) -> DensityField:
+        return DensityField(
+            request,
+            "1",
+            1.0e-12
+            + request.latitude_deg * 1.0e-15
+            + request.longitude_deg * 1.0e-16
+            + drivers.values["flux"] * 1.0e-16,
+        )
+
+
+class SyntheticProvider:
+    """Resolves the flux driver for both database and automatic modes."""
+
+    def __init__(self, flux: float) -> None:
+        self.flux = flux
+
+    def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> Any:
+        from dataclasses import replace
+
+        manual = SimulationRequest(
+            model=request.model,
+            time=request.time_utc,
+            altitude_km=request.altitude_km,
+            latitude=request.latitude_deg,
+            longitude=request.longitude_deg,
+            driver_mode=DriverMode.MANUAL,
+        )
+        resolved = DriverResolver({}).resolve(
+            metadata, manual, {"flux": ManualValue(self.flux, "sfu", request.time_utc)}
+        )
+        return replace(resolved, mode=request.driver_mode, provider_id=str(request.driver_mode))
+
+
+@dataclass
+class Console:
+    client: "Client"
+    state: StudioState
+    server: Any
+    thread: Thread
+
+    def stop(self) -> None:
+        if not self.thread.is_alive():
+            return
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=10)
+        self.state.close()
+
+
+class Client:
+    def __init__(self, base: str) -> None:
+        self.base = base
+
+    def get(self, path: str, headers: dict[str, str] | None = None) -> tuple[int, Any]:
+        return self._request("GET", path, None, headers)
+
+    def raw(self, path: str) -> tuple[int, str, str]:
+        with urlopen(self.base + path, timeout=30) as response:
+            return response.status, response.headers.get_content_type(), response.read().decode()
+
+    def post(self, path: str, payload: Any = None) -> tuple[int, Any]:
+        return self._request("POST", path, payload)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: Any,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, Any]:
+        body = None if payload is None else json.dumps(payload).encode()
+        request = Request(
+            self.base + path,
+            data=body,
+            method=method,
+            headers={"Content-Type": "application/json", **(headers or {})},
+        )
+        try:
+            with urlopen(request, timeout=30) as response:
+                return response.status, json.loads(response.read() or b"null")
+        except HTTPError as error:
+            raw = error.read()
+            try:
+                return error.code, json.loads(raw)
+            except json.JSONDecodeError:
+                return error.code, raw.decode("utf-8", "replace")
+
+
+def open_console(root: Path, preferences: Path, *, synthetic: bool = True) -> Console:
+    settings = AppSettings(data_root=root)
+    workspace = DesktopWorkspace.open(settings)
+    if synthetic:
+        workspace.simulation.models.registry = ModelRegistry(
+            [SyntheticModel("synthetic-a"), SyntheticModel("synthetic-b")]
+        )
+        workspace.simulation.models.resolver = DriverResolver(
+            {
+                ("synthetic-a", DriverMode.DATABASE): SyntheticProvider(10),
+                ("synthetic-b", DriverMode.AUTOMATIC): SyntheticProvider(20),
+            }
+        )
+    state = StudioState(settings, Preferences(preferences), workspace)
+    server = create_server(state, "127.0.0.1", 0)
+    thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    return Console(Client(f"http://127.0.0.1:{server.server_port}"), state, server, thread)
+
+
+def wait_job(client: Client, job_id: str, timeout: float = POLL_SECONDS) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status, body = client.get(f"/api/job?id={job_id}")
+        assert status == 200, body
+        job = body["job"]
+        assert job is not None, "job disappeared"
+        if job["status"] != "running":
+            return dict(job)
+        time.sleep(0.05)
+    raise AssertionError(f"job {job_id} did not finish within {timeout:.0f}s")
+
+
+def grid_payload(**extra: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "output": "global_grid",
+        "time": TIME,
+        "altitude_km": 400,
+        "resolution_deg": 5,
+        "models": [
+            {"model": "synthetic-a", "mode": "database", "options": {}},
+            {"model": "synthetic-b", "mode": "automatic", "options": {}},
+        ],
+        "synchronize": False,
+        "quality": {
+            "allow_provisional": True,
+            "allow_unknown": True,
+            "allow_interpolated": False,
+            "allow_predicted": False,
+        },
+        "manual": None,
+    }
+    payload.update(extra)
+    return payload
+
+
+def image_bytes(payload: dict[str, Any]) -> bytes:
+    return base64.b64decode(payload["image"].split(",", 1)[1])
+
+
+# --------------------------------------------------------------------------- checks
+
+
+def check_document(client: Client) -> dict[str, Any]:
+    status, content_type, body = client.raw("/")
+    assert status == 200, status
+    assert content_type == "text/html", content_type
+    assert "ThermoDensity Studio" in body
+    assert "/static/app.js" in body and "/static/app.css" in body
+    assert "PySide" not in body and "QApplication" not in body
+
+    status, content_type, script = client.raw("/static/app.js")
+    assert status == 200 and "javascript" in content_type, content_type
+    assert "fetch(" in script
+    status, content_type, style = client.raw("/static/app.css")
+    assert status == 200 and "text/css" in content_type, content_type
+    return {"html_bytes": len(body), "js_bytes": len(script), "css_bytes": len(style)}
+
+
+def check_host_guard(client: Client) -> dict[str, Any]:
+    status, _ = client.get("/api/bootstrap", headers={"Host": "console.example"})
+    assert status == 403, f"foreign Host returned {status}"
+    status, _ = client.get("/static/%2e%2e/state.py")
+    assert status == 404, f"traversal returned {status}"
+    status, body = client.get("/api/missing")
+    assert status == 404 and isinstance(body, dict) and "error" in body
+    return {"foreign_host": 403, "traversal": 404, "unknown_route": 404}
+
+
+def check_bootstrap(client: Client, root: Path) -> dict[str, Any]:
+    status, bootstrap = client.get("/api/bootstrap")
+    assert status == 200, bootstrap
+    assert bootstrap["app_name"] == "ThermoDensity Studio"
+    assert Path(bootstrap["data_root"]) == root.resolve(), bootstrap["data_root"]
+    assert [model["id"] for model in bootstrap["models"]] == ["synthetic-a", "synthetic-b"]
+    assert bootstrap["modes"] and bootstrap["fields"]
+    assert bootstrap["defaults"]["resolution_deg"] == 2
+    assert bootstrap["auto_sync"] is True
+    assert bootstrap["preferences"]["database_auto_sync"] is True
+    return {
+        "version": bootstrap["version"],
+        "models": len(bootstrap["models"]),
+        "fields": len(bootstrap["fields"]),
+        "modes": len(bootstrap["modes"]),
+    }
+
+
+def check_grid_workflow(client: Client, root: Path) -> dict[str, Any]:
+    status, job = client.post("/api/simulation", grid_payload())
+    assert status == 202, job
+    finished = wait_job(client, job["id"])
+    assert finished["status"] == "completed", finished
+    result = finished["result"]
+    assert result["kind"] == "grid"
+    assert [item["shape"] for item in result["fields"]] == [[37, 72], [37, 72]]
+    assert [record["driver_mode"] for record in result["records"]] == ["database", "automatic"]
+
+    status, view = client.get("/api/map?page=grid&view=both")
+    assert status == 200, view
+    assert [axis["title"] for axis in view["axes"]] == ["synthetic-a", "synthetic-b"]
+    assert image_bytes(view).startswith(PNG_SIGNATURE), "map payload is not a PNG"
+
+    status, sample = client.post("/api/sample", {"latitude": -15, "longitude": 60})
+    assert status == 200, sample
+    assert (sample["row"], sample["column"]) == (15, 48)
+    assert len(sample["rows"]) == 2
+
+    status, comparison = client.get("/api/results?page=comparison")
+    assert status == 200, comparison
+    assert [item["key"] for item in comparison["views"]][0] == "both"
+    differences = [item["key"] for item in comparison["views"] if item["key"].startswith("diff:")]
+    assert differences == ["diff:absolute", "diff:relative", "diff:log10"], differences
+    for key in ("absolute", "relative", "log10"):
+        status, view = client.get(f"/api/map?page=comparison&view=diff:{key}")
+        assert status == 200, view
+        assert view["axes"] and image_bytes(view).startswith(PNG_SIGNATURE)
+
+    status, body = client.get("/api/map?page=grid&view=0&min=1&max=0")
+    assert status == 400 and "色标" in str(body.get("error", "")), body
+
+    run_ids = [item["run_id"] for item in result["fields"]]
+    task_id = str(result["records"][0]["task_id"])
+    return {
+        "cells_per_model": result["fields"][0]["shape"],
+        "sample": [sample["row"], sample["column"]],
+        "difference_views": differences,
+        "run_ids": run_ids,
+        "task_id": task_id,
+    }
+
+
+def check_series_workflow(client: Client) -> dict[str, Any]:
+    payload = grid_payload(
+        models=[{"model": "synthetic-a", "mode": "database", "options": {}}],
+        output="time_series",
+        series={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "latitude": 31.2304,
+            "longitude": 121.4737,
+        },
+    )
+    status, job = client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(client, job["id"])
+    assert finished["status"] == "completed", finished
+    assert finished["result"]["kind"] == "series"
+    assert finished["result"]["fields"][0]["shape"] == [4]
+
+    status, view = client.get("/api/series?scale=log")
+    assert status == 200, view
+    assert image_bytes(view).startswith(PNG_SIGNATURE)
+    assert "4 个 UTC 采样点" in "\n".join(view["diagnostics"])
+    return {"samples": 4, "scale": "log"}
+
+
+def check_export(client: Client, directory: Path) -> dict[str, Any]:
+    status, job = client.post("/api/simulation", grid_payload())
+    assert status == 202, job
+    assert wait_job(client, job["id"])["status"] == "completed"
+    status, job = client.post("/api/export", {"directory": str(directory)})
+    assert status == 202, job
+    exported = wait_job(client, job["id"])
+    assert exported["status"] == "completed", exported
+    bundle = Path(exported["result"]["path"])
+    assert bundle.is_dir(), bundle
+    on_disk = sorted(path.name for path in bundle.iterdir())
+    assert "summary.json" in on_disk
+    assert exported["result"]["count"] == len(on_disk) - 1, exported["result"]
+    return {"bundle": str(bundle), "files": len(on_disk)}
+
+
+def check_history(client: Client, grid: dict[str, Any]) -> dict[str, Any]:
+    status, history = client.get(f"/api/history?task={grid['task_id']}")
+    assert status == 200, history
+    assert {row["run_id"] for row in history["runs"]} == set(grid["run_ids"])
+
+    status, details = client.post("/api/history/details", {"run_ids": grid["run_ids"]})
+    assert status == 200 and len(details["details"]) == 2, details
+
+    status, job = client.post("/api/history/open", {"run_ids": grid["run_ids"]})
+    assert status == 202, job
+    opened = wait_job(client, job["id"])
+    assert opened["status"] == "completed", opened
+    assert [item["run_id"] for item in opened["result"]["fields"]] == grid["run_ids"]
+
+    status, job = client.post("/api/history/rerun", {"run_ids": grid["run_ids"]})
+    assert status == 202, job
+    replayed = wait_job(client, job["id"])
+    assert replayed["status"] == "completed", replayed
+    assert [record["status"] for record in replayed["result"]["records"]] == [
+        "cache_hit",
+        "cache_hit",
+    ], replayed["result"]["records"]
+    return {"runs": len(history["runs"]), "rerun": "cache_hit"}
+
+
+def check_preferences(client: Client, preferences: Path) -> dict[str, Any]:
+    status, updated = client.post(
+        "/api/settings", {"auto_sync": True, "model": "synthetic-b", "enabled": False}
+    )
+    assert status == 200, updated
+    assert updated["auto_sync"] is True
+    assert "synthetic-b" in updated["disabled_models"]
+    stored = json.loads(preferences.read_text())
+    assert stored["database_auto_sync"] is True
+    assert "synthetic-b" in stored["disabled_models"]
+    status, restored = client.post(
+        "/api/settings", {"auto_sync": False, "model": "synthetic-b", "enabled": True}
+    )
+    assert status == 200 and "synthetic-b" not in restored["disabled_models"], restored
+    return {"file": str(preferences), "disabled_after_toggle": ["synthetic-b"]}
+
+
+def check_reopen(root: Path, preferences: Path, run_ids: list[str]) -> dict[str, Any]:
+    """A fresh process-equivalent console must rebuild the maps from the cache."""
+    console = open_console(root, preferences)
+    try:
+        status, job = console.client.post("/api/history/open", {"run_ids": run_ids})
+        assert status == 202, job
+        opened = wait_job(console.client, job["id"])
+        assert opened["status"] == "completed", opened
+        status, view = console.client.get("/api/map?page=grid&view=both")
+        assert status == 200 and len(view["axes"]) == 2, view
+    finally:
+        console.stop()
+    return {"reopened": len(run_ids)}
+
+
+def check_live_workspace(root: Path) -> dict[str, Any]:
+    """Read-only smoke test of a real configured data root."""
+    console = open_console(
+        root, Path(tempfile.mkdtemp()) / "live-preferences.json", synthetic=False
+    )
+    try:
+        status, bootstrap = console.client.get("/api/bootstrap")
+        assert status == 200, bootstrap
+        status, overview = console.client.get("/api/overview")
+        assert status == 200, overview
+        status, history = console.client.get("/api/history")
+        assert status == 200, history
+        return {
+            "models": [model["id"] for model in bootstrap["models"]],
+            "runs": len(history["runs"]),
+            "warnings": len(overview.get("warnings", [])),
+        }
+    finally:
+        console.stop()
+
+
+# --------------------------------------------------------------------------- driver
+
+
+@dataclass
+class Report:
+    checks: dict[str, Any] = field(default_factory=dict)
+    failures: dict[str, str] = field(default_factory=dict)
+
+    def run(self, name: str, action: Callable[[], Any]) -> None:
+        started = time.perf_counter()
+        try:
+            payload = action()
+        except Exception as error:  # noqa: BLE001 - acceptance must report, not crash
+            self.failures[name] = f"{type(error).__name__}: {error}"
+            print(f"FAIL {name}: {type(error).__name__}: {error}", file=sys.stderr)
+            return
+        self.checks[name] = {
+            "seconds": round(time.perf_counter() - started, 3),
+            "result": payload,
+        }
+        print(f"ok   {name}")
+
+
+def environment() -> dict[str, Any]:
+    try:
+        package = version("thermodensity-studio")
+    except PackageNotFoundError:
+        package = "unknown"
+    return {
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "package_version": package,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--workdir",
+        type=Path,
+        default=None,
+        help="scratch directory for the synthetic data root (defaults to a temp dir)",
+    )
+    parser.add_argument("--json", type=Path, default=None, help="write the report here")
+    parser.add_argument(
+        "--data-root",
+        type=Path,
+        default=None,
+        help="real data root to smoke-test read-only after the synthetic pass",
+    )
+    parser.add_argument(
+        "--clean", action="store_true", help="remove the scratch directory when finished"
+    )
+    arguments = parser.parse_args()
+
+    scratch = arguments.workdir or Path(tempfile.mkdtemp(prefix="thermodensity-acceptance-"))
+    root = scratch / "data"
+    preferences = scratch / "preferences.json"
+    console = open_console(root, preferences)
+    report = Report()
+    grid: dict[str, Any] = {}
+    try:
+        report.run("document", lambda: check_document(console.client))
+        report.run("host_guard", lambda: check_host_guard(console.client))
+        report.run("bootstrap", lambda: check_bootstrap(console.client, root))
+
+        def grid_step() -> Any:
+            grid.update(check_grid_workflow(console.client, root))
+            return {
+                "cells_per_model": grid["cells_per_model"],
+                "sample": grid["sample"],
+                "difference_views": grid["difference_views"],
+            }
+
+        report.run("grid_workflow", grid_step)
+        report.run("series_workflow", lambda: check_series_workflow(console.client))
+        report.run("export", lambda: check_export(console.client, scratch / "exports"))
+        if grid:
+            report.run("history", lambda: check_history(console.client, grid))
+        report.run("preferences", lambda: check_preferences(console.client, preferences))
+        if grid:
+            report.run(
+                "reopen",
+                lambda: check_reopen(root, preferences, grid["run_ids"]),
+            )
+        report.run("shutdown", lambda: shutdown(console))
+    finally:
+        console.stop()
+        if arguments.clean:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    if arguments.data_root is not None:
+        report.run("live_workspace", lambda: check_live_workspace(arguments.data_root))
+
+    summary = {
+        "environment": environment(),
+        "synthetic_root": str(root),
+        "checks": report.checks,
+        "failures": report.failures,
+        "status": "failed" if report.failures else "passed",
+    }
+    rendered = json.dumps(summary, indent=2, ensure_ascii=False)
+    if arguments.json is not None:
+        arguments.json.parent.mkdir(parents=True, exist_ok=True)
+        arguments.json.write_text(rendered + "\n")
+    print(rendered)
+    return 1 if report.failures else 0
+
+
+def shutdown(console: Console) -> dict[str, Any]:
+    """The console must stop its own server when the user closes the page."""
+    status, body = console.client.post("/api/shutdown")
+    assert status == 200 and body["ok"] is True, body
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not console.thread.is_alive():
+            console.server.server_close()
+            console.state.close()
+            return {"thread_alive": False}
+        time.sleep(0.05)
+    raise AssertionError("server thread still alive after /api/shutdown")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
