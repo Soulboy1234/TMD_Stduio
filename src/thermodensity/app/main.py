@@ -44,7 +44,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         configure_logging(settings.log_dir, settings.log_level)
         workspace = DesktopWorkspace.open(settings)
-        if not preferences.root_pinned:
+        if not preferences.root_pinned and args.data_root is None:
+            # A one-off --data-root must not overwrite the remembered default.
             preferences.set_data_root(workspace.settings.data_root)
         state = StudioState(workspace.settings, preferences, workspace)
         server = _bind(state, args.host, args.port)

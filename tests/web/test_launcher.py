@@ -212,3 +212,18 @@ def test_windows_launcher_is_ascii_and_targets_the_console() -> None:
     assert "%ROOT%\\.venv\\Scripts\\pythonw.exe" in text
     assert "-m thermodensity" in text
     assert "uv sync --locked --python 3.11" in text
+
+
+def test_explicit_data_root_does_not_replace_the_saved_default(
+    console_process, tmp_path: Path
+) -> None:
+    """A one-off --data-root keeps the remembered root intact for the next run."""
+    prefs = tmp_path / "kept-preferences.json"
+    scratch = tmp_path / "scratch-root"
+    process, url = console_process("--port", "0", "--data-root", str(scratch), prefs=prefs)
+    with urlopen(url + "api/bootstrap", timeout=15) as response:
+        bootstrap = json.loads(response.read())
+    assert bootstrap["data_root"] == str(scratch.resolve())
+    stop(url)
+    assert process.wait(timeout=20) == 0
+    assert not prefs.exists() or "scratch-root" not in prefs.read_text()

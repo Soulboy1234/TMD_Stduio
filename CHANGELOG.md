@@ -7,9 +7,10 @@
 - 新增 `src/thermodensity/web/`：`StudioState` 承接原七个页面的全部业务调用，`Job` 在独立线程执行并对外暴露阶段、进度、日志与终态，`server` 提供 `/api/*` 路由与 Host/Origin 校验，`render` 以 Agg 后端把地图与时间序列渲染成 PNG data URL。
 - 七个功能页在浏览器中等价可用：密度模拟（网格与定点时间序列）、多模型比较（并列图与绝对/相对/对数差值）、模型管理、运行历史（详情、打开、重跑）、总览、环境数据浏览（含 CSV 导出）、数据源与同步（检查、补齐、更新、重试、SET 准备窗）。
 - 地图点选采样改为后端返回 `GeoAxes` 像素包围盒、前端反算经纬度，行为与原画布一致；手动色标、投影与 log₁₀/线性变换沿用共享 `draw_map`。
+- 一次性 `--data-root` 只作用于本次会话，不会覆盖已记住的默认数据根。
 - 偏好从 `QSettings` 改为用户级 JSON（`%APPDATA%\ThermoDensity Studio\preferences.json` 或 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），支持 `THERMODENSITY_PREFERENCES` 覆盖；损坏文件只告警并回退默认值。`THERMODENSITY_DATA_ROOT` 继续锁定数据根。
 - Windows 启动入口：`launcher/ThermoDensity Studio.cmd`（纯 ASCII，`pythonw.exe -m thermodensity`，缺 `.venv` 时提示同步命令）与 `scripts/create_windows_shortcut.py`（PowerShell 写桌面/开始菜单 `.lnk`，工作目录指向仓库根，最小化窗口，`--dry-run` 可预览）。
-- 新增 `tests/web/`（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性共 19 项）与 `scripts/acceptance/verify_web_console.py`（10 项端到端检查，可追加真实数据根只读复验）。全量离线测试 164 通过、22 项原生后端用例按标记跳过。
+- 新增 `tests/web/`（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性共 20 项）与 `scripts/acceptance/verify_web_console.py`（10 项端到端检查，可追加真实数据根只读复验）。全量离线测试 165 通过、22 项原生后端用例按标记跳过。
 - 文档同步：README、需求、架构、用户指南、验收、决策、发布权利、交接报告均按浏览器控制台与 Windows 入口改写；原“Phase 4 原生桌面”证据标注为已退役。
 
 ## 未发布

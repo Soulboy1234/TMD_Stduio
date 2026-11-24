@@ -487,8 +487,10 @@ D.7 不勾选；本次工程复验不改变其状态。
 
 复验（macOS arm64、CPython 3.11.18、清空注入 `PYTHONPATH`）：
 
-- `pytest -q -m "not native_model"` **164 通过、0 失败、22 取消选择**，40.04 s；
-  其中 `tests/web` 19 项（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性）。
+- `pytest -q -m "not native_model"` **165 通过、0 失败、22 取消选择**，41.66 s；
+  其中 `tests/web` 20 项（HTTP 级控制台流程、偏好、启动器、快捷方式与静态资源一致性）。
+- 冒烟时发现一次性 `--data-root` 会把临时根写进用户偏好；改为仅在未显式指定时
+  记录默认根，并补 `test_explicit_data_root_does_not_replace_the_saved_default`。
 - `scripts/acceptance/verify_web_console.py` 10 项检查全部通过：文档与静态资源、
   恶意 Host 与路径穿越、bootstrap、双模型网格与并列图、点选采样、三种差值图、
   时间序列、导出、历史打开与重跑、偏好落盘、跨实例重开、`/api/shutdown` 停服；

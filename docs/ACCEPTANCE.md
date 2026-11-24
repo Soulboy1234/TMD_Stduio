@@ -166,7 +166,7 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 | 核验 | 结果 |
 | --- | --- |
-| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 164 通过、0 失败、22 取消选择（其中 `tests/web` 19 项） |
+| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 165 通过、0 失败、22 取消选择（其中 `tests/web` 20 项） |
 | `scripts/acceptance/verify_web_console.py` | 10 项检查全部通过：文档与静态资源、Host 与路径守卫、bootstrap、双模型网格、点选采样、三种差值图、时间序列、导出、历史打开与重跑、偏好落盘、跨实例重开、退出停服 |
 | `ruff check .`、`ruff format --check .` | 通过，153 个文件格式正确 |
 | `mypy src/thermodensity scripts` | 通过，97 个源文件 |
