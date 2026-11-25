@@ -93,6 +93,7 @@ class ResolvedDrivers(ModelDrivers):
             ("provisional", "临时"),
             ("quicklook", "快报"),
             ("interpolated", "插值"),
+            ("substituted", "射电暴替换"),
             ("predicted", "预报"),
             ("stale", "刷新后仍过期"),
         )

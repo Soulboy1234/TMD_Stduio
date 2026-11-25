@@ -116,6 +116,17 @@ def test_driver_warning_summary_preserves_quality_distinctions(flags, expected):
     assert drivers.quality_warnings() == expected
 
 
+def test_substituted_drivers_are_not_treated_as_interpolation():
+    source = SourceRecord(
+        "fixture", "sample", quality_flags=("substituted",), interpolation_status="substituted"
+    )
+    assert source.quality_conditions() == frozenset({"substituted"})
+    drivers = DriverResolver({}).resolve(
+        metadata(), request(), {"flux": ManualValue(100, "sfu", request().time_utc, source)}
+    )
+    assert drivers.quality_warnings() == ("flux 驱动：射电暴替换",)
+
+
 def test_registry_rejects_duplicate_and_unknown():
     class Sample:
         def get_metadata(self):

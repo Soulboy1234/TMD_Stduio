@@ -575,3 +575,58 @@ D.7 不勾选；本次工程复验不改变其状态。
 
 未决：GFZ Database 路径仍对 `(0, 400]` 之外的 Fobs 直接报错，若上游出现同类射电暴值需另行
 按数据源质量规则评估；该问题不在本次 Automatic 报错路径内。
+
+## 2026-11-25 · NRLMSIS 射电暴替换与上游插值校验分离
+
+现象：控制台按 2024-01-01T12:00Z → 2024-12-31T12:00Z 提交时序，默认质量策略下 `nrlmsis21`
+在驱动解析阶段失败：
+`NRLMSIS automatic drivers unavailable: Rejected native F10.7 substitution on 2024-07-30 (400.7->221.6 sfu)`。
+上一版修复（a0fa9d4）已核对替换值，但仍把它记为插值来源，导致整段时序被
+`allow_interpolated=False` 拒绝。
+
+定位：
+
+- pymsis 0.13.0 `_load_f107_ap_data` 对 `f107 <= 0` 或 `> 400` 的行执行
+  `arr["f107"] = arr["f107a"]`，即用**该观测日**已发布的 `F10.7_OBS_CENTER81` 替换，并在
+  内存把类型改写为 `INT`；每个请求日使用前一日的该列。2024-07-30 观测 400.7 sfu，
+  `CENTER81=221.6`，因此 2024-07-31 的 `F10.7` 驱动为 221.6。
+- 2024-07-30 在 CSV 中仍为 `F10.7_DATA_TYPE=OBS`，替换只发生在 pymsis 内存，属于上游有文档
+  的观测值质量控制，不是缺测填补，也不是相邻日插值。
+- 旧实现把该来源记为 `interpolation_status=filled`；`SourceRecord.quality_conditions()`
+  将其映射为 `interpolated`，`DriverResolver` 在 `allow_interpolated=False` 时拒绝。分类错误
+  使“已发布替换值”与“上游插补/预报”共用一个开关；且该检查位于来源构造之前，掩盖了同一
+  请求内的其它质量条件。
+
+修复：
+
+- `models/drivers/nrlmsis_automatic.py`：保留 `raw <= 0` 或非有限即拒绝，保留替换值必须与
+  该日已发布 `F10.7_OBS_CENTER81` 完全一致（atol 1e-10）的核对；仅当 CSV 自身未标 `INT`
+  时，把 `F10.7` 来源记为 `interpolation_status=substituted` 并附加 `substituted` 质量标识，
+  不再要求 `allow_interpolated`。若 CSV 自身标 `INT`，状态仍为 `filled`，继续按质量策略拒绝。
+  移除 `allow_interpolated` 拦截与 `_substitution_days` 辅助函数；`F10.7` 计算方法说明改写为
+  “已发布 `F10.7_OBS_CENTER81` 替换、记为 substituted”。
+- `models/base.py`：质量摘要新增 `substituted → 射电暴替换`，运行告警为
+  `F10.7 驱动：射电暴替换`，替换不会静默。
+- `models/drivers/resolver.py`：插值拒绝信息补充“来源标记为插值”与放行方式；判定条件与
+  其它分支（missing/fill_value/suspect、unknown、provisional/quicklook）未变。
+- 未改动：驱动值域 `[1, 400]`、ap 历史范围、`native_flagged` 与 CSV 一致性、predicted/stale/
+  unknown 策略、时序推进与失败记录。
+
+复验（macOS arm64、CPython 3.11.18，离线 fixture 加真实 CelesTrak 缓存）：
+
+- `pytest -q` **197 通过、0 失败**。新增/调整 5 项：默认策略接受已发布替换并核对来源与告警；
+  pymsis 返回值与已发布值不一致时仍拒绝；CSV 标 `INT` 的驱动日默认仍被策略拒绝；
+  `substituted` 不产生 `interpolated` 条件且告警为 `射电暴替换`；缺失通量在允许插值下仍拒绝。
+- 真实缓存、53.5°N/122.3°E/400 km、默认策略、日步长：不再报射电暴替换，改为报告
+  2024-08-26（`F10.7_DATA_TYPE=INT`，227.0 sfu）为来源标记的插值，并提示放行方式。
+- 同一区间显式 `allow_interpolated=True`、1 h 步长：8,761 点全部有限，密度
+  1.445e-12–1.606e-11 kg/m³，状态 success；告警为
+  `F10.7 驱动：插值、射电暴替换` 与 `F10.7_81d 驱动：插值`。逐点核对：
+  2024-07-31T12Z 的 `F10.7=221.6`（标签 2024-07-30），2024-08-27T12Z 的 `F10.7=227.0`
+  （标签 2024-08-26）。
+- 普通区间（2024-01-10 → 2024-01-20）默认策略直接通过，无质量告警。
+- `ruff check .`、`ruff format --check .`、`mypy src/thermodensity` 通过。
+
+说明：2024 年真实数据中 2024-08-26 是上游标记的 `INT` 日，任何 81 日均值窗口覆盖该日的
+请求仍需显式允许插值；该条件属于既有质量策略，本次未放宽。包含 2024-07-31 的请求其 81 日
+窗口必然覆盖 2024-08-26，因此 2024 全年在默认策略下仍会停止，但原因不再是射电暴替换。

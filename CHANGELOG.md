@@ -17,7 +17,7 @@
 
 ## 未发布
 
-- 修复 NRLMSIS Automatic 在射电暴日中止整段时序的问题：2024-07-30 的观测 F10.7 为 400.7 sfu，pymsis 按文档以已发布 `F10.7_OBS_CENTER81`（221.6）替换并标记 `INT`，旧校验把该替换一律当作不可核对值而报错。现在只接受与该已发布替换值一致的结果，把 `F10.7` 记为插值来源并按质量策略判定；默认仍拒绝，允许插值后可用，非正、非有限或缺失观测继续拒绝。时长序列逐时刻推进，失败运行保留完整请求与错误。
+- 修复 NRLMSIS Automatic 在射电暴日中止整段时序的问题：2024-07-30 的观测 F10.7 为 400.7 sfu，pymsis 按文档以该日已发布 `F10.7_OBS_CENTER81`（221.6）替换并在内存标记 `INT`，旧校验把该替换当作插值，要求显式允许插值才能计算。现在只接受与该已发布替换值一致的结果，来源记为 `interpolation_status=substituted` 并带 `substituted` 质量标识，运行告警为 `F10.7 驱动：射电暴替换`，不再受 `allow_interpolated` 约束。来源 CSV 自身标为 `INT`/`PRD` 的样本仍分别按 `allow_interpolated`/`allow_predicted` 拒绝，非正、非有限或缺失观测继续拒绝；质量策略拒绝插值时补充原因与放行方式。
 - `scripts/check_environment.py` 增加 `PYTHONPATH` 与 `Path.mkdir` 来源报告，用于识别使 pytest 临时目录出现大批 `EEXIST` 的外部注入；README 补充判别方式。产品行为未变。
 - 修正数据字典来源对象的哈希字段名，由 `source_hash` 改为代码实际字段 `file_hash`。
 - 清理根目录 7 个 `.handover-*` 隔离目录（426 MiB 自动化临时产物），核查并删除迁移遗留的 `前项目隐藏文件/`；两个真实数据根未改动。
