@@ -702,3 +702,37 @@ D.7 不勾选；本次工程复验不改变其状态。
   与重试提示，恢复网络后刷新自动还原；汇总行为“已覆盖 1/2 个产品 · 274 天有记录 · 274 个
   采样点 · 2025-01-01 → 2025-10-01”。
 - 文档：架构文档补充“按 UTC 日的覆盖日历”；CHANGELOG 未发布段补充本次修复。
+
+## 2026-12-03 · 停止脚本关不掉残留控制台实例
+
+- 现象：双击 `stop-macos.command` 无法关闭正在运行的面板，窗口只打印“ThermoDensity Studio
+  未在运行。”后退出；实际有两个控制台仍在服务（`127.0.0.1:8765`、`127.0.0.1:51439`），
+  `/api/bootstrap` 均返回 200，而 `thermodensity --status` 报 `{"running": false}`。
+- 根因：`--stop` 只认 `runtime.json` 这一条记录。记录会被下一次 `--start` 覆盖，也会在
+  `healthy()` 探测超时（`PROBE_TIMEOUT = 2.0`，控制台忙于网格计算时可能超时）后被
+  `lifecycle.start()` 当作过期记录 `runtime.clear()` 清掉，随后又在新端口起一个子进程；
+  原进程继续服务，却已没有任何指向它的记录，于是 `--stop` 无从关闭，`--start` 每次都可能再
+  叠一个实例。
+- 修复（`src/thermodensity/web/runtime.py`）：新增 `instances/<pid>.json` 登记，`publish()`
+  同时写当前记录与该进程的登记，`retire()` 在进程退出时删除自己的登记并只在记录指向自己时
+  清记录，`instances()` 枚举存活登记并顺手清理已退出进程的残留文件。记录改为经
+  `atomic_output` 原子写入，避免部分写入读成“没有实例”。
+- 修复（`src/thermodensity/app/lifecycle.py`）：`--stop` 以“当前记录 + 全部登记”为目标逐个
+  关闭并报告数量，全部关闭才返回 0；`--start` 先复用健康实例并补写丢失的记录，再关闭多余的
+  或端口无响应的旧实例，最后才拉起子进程；`--status` 增加 `instances` 计数。
+  `_close()` 以 `/api/bootstrap` 是否仍应答判断是否关闭：已退出但未被父进程回收的进程仍会让
+  `os.kill(pid, 0)` 成功，按 pid 判断会误报“无法停止”（新增测试首次运行即踩到这一点）。
+- 修复（`src/thermodensity/app/main.py`）：绑定端口后调用 `runtime.publish()`，退出时调用
+  `runtime.retire(os.getpid())`，前台运行与后台运行同一路径。
+- 测试：`tests/web/test_launcher.py` 新增 3 项——删除 `runtime.json` 后 `--stop` 仍关闭实例并
+  清空登记；两个实例并存时 `--stop` 输出“2 个控制台实例”并全部关闭；记录丢失后 `--status`
+  仍报该实例、`--start` 接管它（记录 pid 恢复为原进程、登记仍为 1 条）。新增共享
+  `launcher_environment()` 辅助函数。
+- 复验（macOS arm64、本机）：`env -u PYTHONPATH .venv/bin/python -m pytest tests/web -q`
+  **33 通过、0 失败**（其中启动器 14 项）；`ruff check`、`ruff format --check`、
+  `mypy src/thermodensity`（92 个文件）通过。实测把本机两个孤儿实例经 `/api/shutdown` 关闭后
+  `lsof` 已无监听进程，`--status` 返回 `{"running": false, "instances": 0}`，
+  `stop-macos.command` 打印“未在运行。”并退出 0。
+- 文档：README、用户指南、架构文档的生命周期段落改为“记录 + 实例登记”口径，决策文档补记
+  本次替换的原因与判定依据，验收手测行补充记录丢失与多实例两种情形，CHANGELOG 未发布段
+  补充本次修复。

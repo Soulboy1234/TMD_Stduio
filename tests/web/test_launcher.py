@@ -280,6 +280,67 @@ def test_background_start_reuses_then_stops(tmp_path: Path) -> None:
     assert run_module("--status", env=environment, cwd=tmp_path).returncode == 1
 
 
+def launcher_environment(tmp_path: Path) -> dict[str, str]:
+    """Environment shared by a console and the launcher that must find it."""
+    return clean_environment(
+        THERMODENSITY_DATA_ROOT=str(tmp_path / "console-root"),
+        THERMODENSITY_PREFERENCES=str(tmp_path / "preferences.json"),
+        THERMODENSITY_RUNTIME=str(tmp_path / "runtime.json"),
+    )
+
+
+def test_stop_closes_instances_after_the_record_is_lost(console_process, tmp_path: Path) -> None:
+    """A console stays addressable through its instance entry when runtime.json is gone."""
+    process, _ = console_process("--port", "0")
+    runtime = tmp_path / "runtime.json"
+    assert runtime.exists()
+    assert list((tmp_path / "instances").glob("*.json"))
+    runtime.unlink()  # overwritten by another start, or deleted by hand
+
+    stopped = run_module("--stop", env=launcher_environment(tmp_path), cwd=tmp_path)
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert "已停止" in stopped.stdout
+    assert process.wait(timeout=20) == 0
+    assert not list((tmp_path / "instances").glob("*.json"))
+
+
+def test_stop_closes_every_instance_and_reports_the_count(console_process, tmp_path: Path) -> None:
+    """Two consoles (a second one started before the first was closed) both stop."""
+    first, _ = console_process("--port", "0")
+    second, _ = console_process("--port", "0")
+    assert len(list((tmp_path / "instances").glob("*.json"))) == 2
+
+    stopped = run_module("--stop", env=launcher_environment(tmp_path), cwd=tmp_path)
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert "2 个控制台实例" in stopped.stdout
+    assert first.wait(timeout=20) == 0
+    assert second.wait(timeout=20) == 0
+    assert not (tmp_path / "runtime.json").exists()
+
+
+def test_start_adopts_a_console_whose_record_was_lost(console_process, tmp_path: Path) -> None:
+    """--start reuses the running console instead of leaving it orphaned by a new one."""
+    process, url = console_process("--port", "0")
+    runtime = tmp_path / "runtime.json"
+    runtime.unlink()
+    environment = launcher_environment(tmp_path)
+    try:
+        status = run_module("--status", env=environment, cwd=tmp_path)
+        assert status.returncode == 0, status.stdout + status.stderr
+        payload = json.loads(status.stdout)
+        assert payload["running"] is True and payload["pid"] == process.pid
+
+        started = run_module("--start", "--no-browser", env=environment, cwd=tmp_path)
+        assert started.returncode == 0, started.stdout + started.stderr
+        assert "已在运行" in started.stdout
+        assert url in started.stdout
+        assert json.loads(runtime.read_text())["pid"] == process.pid
+        assert len(list((tmp_path / "instances").glob("*.json"))) == 1
+    finally:
+        run_module("--stop", env=environment, cwd=tmp_path)
+    assert process.wait(timeout=20) == 0
+
+
 def test_stale_runtime_record_is_replaced(tmp_path: Path) -> None:
     """A crashed console leaves a record behind; --start must not trust it."""
     runtime = tmp_path / "runtime.json"

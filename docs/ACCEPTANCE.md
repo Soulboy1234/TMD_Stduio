@@ -168,7 +168,7 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 | --- | --- |
 | `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 169 通过、0 失败、22 取消选择（其中 `tests/web` 24 项） |
 | `scripts/acceptance/verify_web_console.py` | 10 项检查全部通过：文档与静态资源、Host 与路径守卫、bootstrap、双模型网格、点选采样、三种差值图、时间序列、导出、历史打开与重跑、偏好落盘、跨实例重开、退出停服 |
-| `thermodensity --start/--status/--stop` 手测 | 后台启动后返回、`--status` 显示 pid 与真实端口、二次 `--start` 复用同一实例、`--stop` 后记录清除且再次 `--status` 退出 1；无实例时 `--stop` 提示并退出 0 |
+| `thermodensity --start/--status/--stop` 手测 | 后台启动后返回、`--status` 显示 pid、真实端口与实例数、二次 `--start` 复用同一实例、`--stop` 后记录清除且再次 `--status` 退出 1；无实例时 `--stop` 提示并退出 0；删除 `runtime.json` 后 `--status` 仍报该实例、`--start` 接管它而不新开、`--stop` 仍能关闭；同时存在两个实例时 `--stop` 逐个关闭并报告数量 |
 | `ruff check .`、`ruff format --check .` | 通过，156 个文件格式正确 |
 | `mypy src/thermodensity scripts` | 通过，100 个源文件 |
 | `pre-commit run --all-files` | 三个钩子（Ruff lint、Ruff format check、mypy）通过 |

@@ -4,7 +4,7 @@
 
 按 [README](../README.md) 安装后启动 ThermoDensity Studio。最省事的方式是双击仓库根目录的启动脚本：macOS 用 `start-macos.command`，Windows 用 `start-windows.cmd`。它们在后台拉起只供本机访问的本地服务，随即用系统默认浏览器打开页面，终端窗口不在前台常驻；要停止时双击同目录的 `stop-macos.command` 或 `stop-windows.cmd`。
 
-启动器也可在终端里直接调用：`thermodensity` 前台运行并打印控制台地址（`Ctrl-C` 结束），`thermodensity --start` 后台运行后立即返回，`thermodensity --stop` 停止记录中的实例，`thermodensity --status` 打印 pid、真实端口、URL 与数据根。工作区会自行初始化，空库可从总览进入数据同步。顶栏显示当前数据根、日志目录和「退出」。
+启动器也可在终端里直接调用：`thermodensity` 前台运行并打印控制台地址（`Ctrl-C` 结束），`thermodensity --start` 后台运行后立即返回，`thermodensity --stop` 停止全部已登记的控制台实例（包括记录丢失后仍在服务的那一个），`thermodensity --status` 打印 pid、真实端口、URL、数据根与实例数。工作区会自行初始化，空库可从总览进入数据同步。顶栏显示当前数据根、日志目录和「退出」。
 
 > 一键脚本只负责开和关，不隐藏诊断信息：启动失败时会提醒查看数据根下的 `logs/console.out`，重复双击启动只会打开已有实例的页面。
 

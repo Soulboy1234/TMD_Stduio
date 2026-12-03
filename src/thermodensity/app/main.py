@@ -72,7 +72,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         state = StudioState(workspace.settings, preferences, workspace)
         server = _bind(state, args.host, args.port)
         url = f"http://{args.host}:{server.server_port}/"
-        runtime.write(
+        runtime.publish(
             runtime.RuntimeState.create(
                 os.getpid(), url, server.server_port, workspace.settings.data_root
             )
@@ -108,11 +108,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _clear_runtime() -> None:
-    """Drop the record only when it still points at this process."""
+    """Drop this process' instance entry, and the record only when it owns it."""
     try:
-        record = runtime.read()
-        if record is None or record.pid == os.getpid():
-            runtime.clear()
+        runtime.retire(os.getpid())
     except OSError:
         logger.exception("Could not clear the runtime record")
 
