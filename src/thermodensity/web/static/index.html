@@ -282,26 +282,111 @@
     <section id="page-sync" class="page">
       <div class="panel">
         <h2>数据源与同步</h2>
-        <p class="hint">历史同步开关只控制项目 DuckDB。模型原生 Automatic 使用自己的缓存与下载策略。SET 专用产品可显式写入项目库，供 JB2008 Database 使用。</p>
-        <div class="toolbar wrap">
-          <label>产品 <select id="sync-product"></select></label>
-          <label class="checkbox"><input id="sync-source-enabled" type="checkbox"> 启用此来源的历史下载</label>
-          <label class="checkbox"><input id="sync-auto" type="checkbox"> 允许 Database 按需下载</label>
+        <p class="hint">全部操作只写入项目 DuckDB。全量下载与补全都按同一个下载时间段执行：前者重新请求整段数据，后者只请求其中本地缺失或需要刷新的区间。模型原生 Automatic 使用自己的缓存与下载策略，不受此页影响。</p>
+
+        <div class="section-head">
+          <h3>数据概览</h3>
+          <span id="sync-overview-message" class="hint">正在读取本地覆盖</span>
+          <button id="sync-overview-refresh" class="secondary" type="button">刷新概览</button>
         </div>
-        <p id="sync-detail" class="muted"></p>
-        <div class="toolbar wrap">
-          <label>开始 UTC <input id="sync-start" type="text" spellcheck="false"></label>
-          <label>结束 UTC <input id="sync-end" type="text" spellcheck="false"></label>
+        <div id="sync-source-cards" class="source-cards"></div>
+        <details class="sync-periods" open>
+          <summary>各数据源在不同时段内包含的物理量</summary>
+          <div class="table-scroll">
+            <table id="sync-periods" class="table compact"></table>
+          </div>
+        </details>
+
+        <div class="sync-config">
+          <fieldset class="sync-group">
+            <legend>下载时间段（UTC，左闭右开）</legend>
+            <div class="field-row">
+              <label>开始 <input id="sync-window-start" type="text" spellcheck="false" placeholder="2025-01-01T00:00:00Z"></label>
+              <label>结束 <input id="sync-window-end" type="text" spellcheck="false" placeholder="2025-02-01T00:00:00Z"></label>
+            </div>
+            <p class="hint">全量下载、补全缺失和覆盖检查共用这一段时间。全量按整段重新请求并覆盖同键记录；补全与检查只取其中缺失或近期需刷新的区间，已有可用样本不重复下载。</p>
+          </fieldset>
         </div>
+
+        <fieldset class="sync-group sync-source-group">
+          <legend>单数据源操作目标</legend>
+          <div class="field-row">
+            <label>数据源 <select id="sync-source"></select></label>
+            <div class="source-summary">
+              <p id="sync-source-detail" class="hint"></p>
+              <button id="sync-use-coverage" class="link" type="button">用所选数据源的本地覆盖区间填充下载时间段</button>
+              <div class="checks">
+                <label class="checkbox"><input id="sync-source-enabled" type="checkbox"> 启用此数据源的历史下载</label>
+                <label class="checkbox"><input id="sync-auto" type="checkbox"> 允许 Database 按需下载</label>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
+        <h3>下载与补全</h3>
+        <div class="sync-actions">
+          <button id="sync-source-full" class="action" type="button">
+            <span class="action-title">全量下载 · 所选数据源</span>
+            <span class="action-note">按下载时间段重新下载所选数据源的全部产品，覆盖同键记录</span>
+            <span class="action-scope" id="sync-source-full-scope"></span>
+          </button>
+          <button id="sync-source-fill" class="action" type="button">
+            <span class="action-title">补全缺失 · 所选数据源</span>
+            <span class="action-note">在下载时间段内只下载所选数据源的全部产品中缺失或需刷新的区间</span>
+            <span class="action-scope" id="sync-source-fill-scope"></span>
+          </button>
+          <button id="sync-all-full" class="action" type="button">
+            <span class="action-title">全量下载 · 全部数据源</span>
+            <span class="action-note">按下载时间段重新下载所有已启用数据源的全部数据</span>
+            <span class="action-scope" id="sync-all-full-scope"></span>
+          </button>
+          <button id="sync-all-fill" class="action" type="button">
+            <span class="action-title">补全缺失 · 全部数据源</span>
+            <span class="action-note">在下载时间段内只下载所有已启用数据源的缺失或需刷新区间</span>
+            <span class="action-scope" id="sync-all-fill-scope"></span>
+          </button>
+        </div>
+        <p id="sync-action-hint" class="hint"></p>
+
         <div class="toolbar wrap">
-          <button id="sync-check" type="button">检查本地覆盖</button>
-          <button id="sync-backfill" type="button">补齐缺口</button>
-          <button id="sync-update" type="button">更新整个区间</button>
-          <button id="sync-retry" class="secondary" type="button">重试所选任务</button>
+          <button id="sync-check" class="secondary" type="button">仅检查所选数据源覆盖（不下载）</button>
           <button id="sync-refresh" class="secondary" type="button">刷新任务记录</button>
+          <button id="sync-retry" class="secondary" type="button">重试所选任务</button>
         </div>
+        <p id="sync-run-note" class="diagnostics">选择时间段和数据源后开始下载或补全</p>
         <pre id="sync-result" class="code small"></pre>
-        <div class="figure-frame short"><img id="sync-image" alt="数据覆盖图" hidden></div>
+        <div id="sync-targets-box" class="table-scroll" hidden>
+          <table id="sync-targets" class="table compact"></table>
+        </div>
+        <div class="coverage-panel">
+          <div class="section-head">
+            <h3>数据覆盖图</h3>
+            <span id="sync-coverage-message" class="hint">正在读取本地覆盖…</span>
+            <button id="sync-coverage-refresh" class="secondary" type="button">刷新覆盖图</button>
+          </div>
+          <div id="sync-coverage-body" class="coverage-body" hidden>
+            <div class="coverage-legend">
+              <span class="hint">无数据</span>
+              <span class="cell level-0"></span>
+              <span class="cell level-1"></span>
+              <span class="cell level-2"></span>
+              <span class="cell level-3"></span>
+              <span class="cell level-4"></span>
+              <span class="hint">覆盖完整</span>
+            </div>
+            <div class="coverage-scroll">
+              <div id="sync-coverage-months" class="coverage-months"></div>
+              <div class="coverage-plot">
+                <div class="coverage-weekdays" aria-hidden="true">
+                  <span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span>
+                </div>
+                <div id="sync-coverage-weeks" class="coverage-weeks" role="img" aria-label="按 UTC 日期的数据覆盖密度"></div>
+              </div>
+            </div>
+            <p id="sync-coverage-summary" class="hint"></p>
+          </div>
+          <p id="sync-coverage-empty" class="empty">本地还没有观测记录。选择下载时间段后开始下载。</p>
+        </div>
         <div class="toolbar">
           <label>任务状态 <select id="sync-status"><option value="">全部</option></select></label>
         </div>

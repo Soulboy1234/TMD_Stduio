@@ -3,7 +3,7 @@
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, RLock
@@ -19,10 +19,11 @@ from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.operation import operation_context
 from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy
 from thermodensity.core.time_series import PointTimeSeriesRequest
+from thermodensity.data.coverage import CoverageState
 from thermodensity.data.synchronization import SyncMode, SyncResult
 from thermodensity.data.types import FIELDS, Product, TimeWindow, parse_utc
 from thermodensity.models.base import ModelMetadata, ModelStatus
-from thermodensity.services.desktop_data import BrowseResult
+from thermodensity.services.desktop_data import BrowseResult, SyncOutcome
 from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.manual_preview import prepare_manual
 from thermodensity.services.simulation_service import ManualDriversByModel
@@ -39,7 +40,6 @@ from thermodensity.web.preferences import Preferences
 from thermodensity.web.render import (
     DIFFERENCE_LABELS,
     browse_view,
-    coverage_view,
     map_view,
     series_view,
 )
@@ -51,6 +51,38 @@ MODE_NAMES = {
     DriverMode.DATABASE: "Database · 本地历史库",
     DriverMode.MANUAL: "Manual · 驱动文件",
 }
+SYNC_MODES = {
+    "full": SyncMode.MANUAL,
+    "missing": SyncMode.ONLINE,
+    "check": SyncMode.OFFLINE,
+}
+SYNC_MODE_NAMES = {
+    "full": "全量下载",
+    "missing": "补全缺失",
+    "check": "仅检查覆盖",
+}
+SYNC_JOB_COLUMNS = (
+    "source",
+    "product_id",
+    "requested_start_utc",
+    "requested_end_utc",
+    "status",
+    "attempts",
+    "row_count",
+    "error_message",
+    "relative_path",
+)
+SYNC_JOB_NAMES = (
+    "来源",
+    "产品",
+    "开始 UTC",
+    "结束 UTC",
+    "状态",
+    "尝试",
+    "记录",
+    "错误",
+    "原始文件",
+)
 HISTORY_COLUMNS = (
     "model_name",
     "time_utc",
@@ -985,6 +1017,143 @@ class StudioState:
                 return product
         raise ApiError(f"找不到产品 {source}/{product_id}")
 
+    def sync_overview(self) -> dict[str, Any]:
+        overview = self.workspace.data.sync_overview(self.preferences.disabled("sources"))
+        return asdict(overview)
+
+    def sync_coverage(self, source: str | None = None) -> dict[str, Any]:
+        """Return the per-day coverage calendar, optionally for one source only."""
+        selected = (source or "").strip() or None
+        known = {item.source for item in self.workspace.data.products}
+        if selected is not None and selected not in known:
+            raise ApiError(f"未知数据源 {selected}")
+        calendar = self.workspace.data.coverage_calendar(selected)
+        return {**asdict(calendar), "total_samples": calendar.total_samples}
+
+    def start_sync_batch(self, payload: dict[str, Any]) -> dict[str, Any]:
+        scope = str(payload.get("scope", "source"))
+        if scope not in {"source", "all"}:
+            raise ApiError("未知操作范围")
+        mode_name = str(payload.get("mode", "missing"))
+        mode = SYNC_MODES.get(mode_name)
+        if mode is None:
+            raise ApiError("未知下载方式")
+        try:
+            window = TimeWindow(parse_utc(str(payload["start"])), parse_utc(str(payload["end"])))
+        except (KeyError, ValueError) as error:
+            raise ApiError(f"UTC 区间无效：{error}") from error
+        products = self.workspace.data.products
+        disabled = self.preferences.disabled("sources")
+        if scope == "source":
+            source = str(payload.get("source", ""))
+            selected = tuple(item for item in products if item.source == source)
+            if not selected:
+                raise ApiError(f"未知数据源 {source}")
+            if mode != SyncMode.OFFLINE and source in disabled:
+                raise ApiError(f"数据源 {source} 已停用，请启用后再发送请求")
+        else:
+            selected = tuple(products)
+            if mode != SyncMode.OFFLINE and all(item.source in disabled for item in selected):
+                raise ApiError("全部数据源均已停用，请先启用至少一个数据源")
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            with operation_context(report, cancelled):
+                outcomes = self.workspace.data.sync_products(selected, window, mode, disabled)
+            return self._batch_sync_payload(
+                scope, mode_name, window, outcomes, self.workspace.data.jobs()
+            )
+
+        return self._start("sync", operation).view()
+
+    @staticmethod
+    def _batch_sync_payload(
+        scope: str,
+        mode_name: str,
+        window: TimeWindow,
+        outcomes: Sequence[SyncOutcome],
+        jobs: Any,
+    ) -> dict[str, Any]:
+        lines = [
+            f"{SYNC_MODE_NAMES[mode_name]} · "
+            f"{'所选数据源' if scope == 'source' else '全部数据源'} · "
+            f"{_utc_text(window.start)} → {_utc_text(window.end)}"
+        ]
+        target_rows: list[list[Any]] = []
+        failed: list[str] = []
+        downloaded = failures = skipped = written = 0
+        for outcome in outcomes:
+            product = outcome.product
+            label = f"{product.source}/{product.product_id}"
+            rows = 0
+            if outcome.skipped is not None:
+                skipped += 1
+                state, detail = "已跳过", outcome.skipped
+            elif outcome.error is not None:
+                failures += 1
+                failed.append(f"{label} · {outcome.error}")
+                state, detail = "失败", outcome.error
+            else:
+                result = cast(SyncResult, outcome.result)
+                report = result.after
+                rows = sum(item.rows for item in result.jobs)
+                written += rows
+                errors = [item.error for item in result.jobs if item.error]
+                missing = sorted(
+                    {
+                        span.parameter
+                        for span in report.spans
+                        if span.state != CoverageState.AVAILABLE
+                    }
+                )
+                if errors:
+                    failures += 1
+                    failed.append(f"{label} · {errors[0]}")
+                    state = "失败" if not rows else "部分失败"
+                    detail = f"{len(errors)} 个下载任务失败：{errors[0]}"
+                elif result.jobs:
+                    downloaded += 1
+                    state = "已下载" if report.complete else "已下载 · 含缺口"
+                    detail = "覆盖完整" if report.complete else "仍有缺口：" + "、".join(missing)
+                elif mode_name == "check":
+                    state = "覆盖完整" if report.complete else "含缺口"
+                    detail = "覆盖完整" if report.complete else "仍有缺口：" + "、".join(missing)
+                else:
+                    state = "无需下载" if report.complete else "无需下载 · 含缺口"
+                    detail = "覆盖完整" if report.complete else "仍有缺口：" + "、".join(missing)
+            target_rows.append([product.source, product.product_id, state, rows, detail])
+            lines.append(f"{label} · {state} · 写入 {rows:,} 条 · {detail}")
+        lines.append(
+            f"合计 {len(outcomes)} 个产品 · 写入 {written:,} 条 · "
+            f"下载 {downloaded} 个 · 失败 {failures} 个 · 跳过 {skipped} 个"
+        )
+        payload: dict[str, Any] = {
+            "scope": scope,
+            "mode": mode_name,
+            "mode_label": SYNC_MODE_NAMES[mode_name],
+            "window": {"start": _utc_text(window.start), "end": _utc_text(window.end)},
+            "lines": lines,
+            "failed": failed,
+            "complete": failures == 0
+            and all(
+                item.result is not None and item.result.after.complete
+                for item in outcomes
+                if item.skipped is None
+            ),
+            "targets": {
+                "columns": ["来源", "产品", "状态", "写入记录", "说明"],
+                "rows": target_rows,
+            },
+            "jobs": _rows(jobs, SYNC_JOB_COLUMNS, SYNC_JOB_NAMES),
+            "summary": {
+                "products": len(outcomes),
+                "downloaded": downloaded,
+                "failed": failures,
+                "skipped": skipped,
+                "rows": written,
+            },
+        }
+        return payload
+
     @staticmethod
     def _sync_payload(result: SyncResult, jobs: Any) -> dict[str, Any]:
         report = result.after
@@ -1005,61 +1174,16 @@ class StudioState:
             f"{span.parameter} · {span.state} · [{span.window.start}, {span.window.end})"
             for span in report.spans
         )
-        names = (
-            "来源",
-            "产品",
-            "开始 UTC",
-            "结束 UTC",
-            "状态",
-            "尝试",
-            "记录",
-            "错误",
-            "原始文件",
-        )
-        columns = (
-            "source",
-            "product_id",
-            "requested_start_utc",
-            "requested_end_utc",
-            "status",
-            "attempts",
-            "row_count",
-            "error_message",
-            "relative_path",
-        )
         return {
             "lines": lines,
             "failed": [job.error for job in result.jobs if job.error],
             "complete": bool(result.after.complete),
-            "jobs": _rows(jobs, columns, names),
-            **coverage_view(result),
+            "jobs": _rows(jobs, SYNC_JOB_COLUMNS, SYNC_JOB_NAMES),
         }
 
     def sync_jobs(self) -> dict[str, Any]:
         jobs = self.workspace.data.jobs()
-        names = (
-            "来源",
-            "产品",
-            "开始 UTC",
-            "结束 UTC",
-            "状态",
-            "尝试",
-            "记录",
-            "错误",
-            "原始文件",
-        )
-        columns = (
-            "source",
-            "product_id",
-            "requested_start_utc",
-            "requested_end_utc",
-            "status",
-            "attempts",
-            "row_count",
-            "error_message",
-            "relative_path",
-        )
-        return _rows(jobs, columns, names)
+        return _rows(jobs, SYNC_JOB_COLUMNS, SYNC_JOB_NAMES)
 
     def set_windows(self, payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -1132,6 +1256,10 @@ class StudioState:
         if job is not None and job.active:
             job.cancel()
         self.workspace.close()
+
+
+def _utc_text(moment: datetime) -> str:
+    return moment.isoformat().replace("+00:00", "Z")
 
 
 def _rows(frame: Any, columns: Sequence[str], names: Sequence[str]) -> dict[str, Any]:

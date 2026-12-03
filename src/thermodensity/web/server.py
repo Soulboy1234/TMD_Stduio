@@ -175,6 +175,10 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif method == "GET" and path == "/api/sync/jobs":
             state.ensure_idle()
             self._send_json(state.sync_jobs())
+        elif method == "GET" and path == "/api/sync/overview":
+            self._send_json(state.sync_overview())
+        elif method == "GET" and path == "/api/sync/coverage":
+            self._send_json(state.sync_coverage(query.get("source")))
         elif method == "POST" and path == "/api/simulation":
             self._send_json(state.start_simulation(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/manual/preview":
@@ -198,6 +202,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.start_browse_export(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/sync":
             self._send_json(state.start_sync(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/sync/batch":
+            self._send_json(state.start_sync_batch(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/sync/windows":
             self._send_json(state.set_windows(payload))
         elif method == "POST" and path == "/api/settings":

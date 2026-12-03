@@ -17,6 +17,8 @@
 
 ## 未发布
 
+- 修复同步页“数据覆盖图”不显示：改为按 UTC 日从 DuckDB 聚合的 GitHub 贡献图式小方块网格（周一为行、按周排列，颜色表示当日已存采样点相对应有采样点的比例），打开页面即可看到已有数据的覆盖情况，不再依赖某次同步任务的返回结果。新增 `GET /api/sync/coverage`；下载、补全、检查任务无论成功、失败或取消都会自动重读覆盖图，重复下载不会叠加；无记录、读取失败分别给出空态与可重试的错误提示，GET 请求统一 `no-store` 并丢弃过期响应。移除同步任务载荷里的 PNG 覆盖图。
+- 同步页把“全量下载时间段”和“补全下载时间段”合并为单个“下载时间段（UTC，左闭右开）”，全量、补全、覆盖检查与四个操作按钮共用这一设置。
 - 修复 NRLMSIS Automatic 在射电暴日中止整段时序的问题：2024-07-30 的观测 F10.7 为 400.7 sfu，pymsis 按文档以该日已发布 `F10.7_OBS_CENTER81`（221.6）替换并在内存标记 `INT`，旧校验把该替换当作插值，要求显式允许插值才能计算。现在只接受与该已发布替换值一致的结果，来源记为 `interpolation_status=substituted` 并带 `substituted` 质量标识，运行告警为 `F10.7 驱动：射电暴替换`，不再受 `allow_interpolated` 约束。来源 CSV 自身标为 `INT`/`PRD` 的样本仍分别按 `allow_interpolated`/`allow_predicted` 拒绝，非正、非有限或缺失观测继续拒绝；质量策略拒绝插值时补充原因与放行方式。
 - `scripts/check_environment.py` 增加 `PYTHONPATH` 与 `Path.mkdir` 来源报告，用于识别使 pytest 临时目录出现大批 `EEXIST` 的外部注入；README 补充判别方式。产品行为未变。
 - 修正数据字典来源对象的哈希字段名，由 `source_hash` 改为代码实际字段 `file_hash`。

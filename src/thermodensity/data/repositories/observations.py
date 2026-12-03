@@ -334,6 +334,31 @@ class ObservationRepository:
                 ORDER BY source, product_id, cadence_seconds
             """).fetchdf()
 
+    def yearly_parameters(self) -> pd.DataFrame:
+        """Summarize which parameters a product really stores in each UTC year."""
+        with connect(self.database_path) as connection:
+            return connection.execute("""
+                SELECT source, product_id, cadence_seconds, parameter,
+                       date_trunc('year', time_utc) AS period_start,
+                       min(time_utc) AS first_utc, max(time_utc) AS last_utc,
+                       count(*) AS rows, count(value) AS nonnull_rows
+                FROM current_observations
+                GROUP BY ALL
+                ORDER BY source, product_id, parameter, period_start
+            """).fetchdf()
+
+    def daily_coverage(self) -> pd.DataFrame:
+        """Count stored UTC timestamps per product and day for the coverage calendar."""
+        with connect(self.database_path) as connection:
+            return connection.execute("""
+                SELECT source, product_id, cadence_seconds,
+                       CAST(time_utc AT TIME ZONE 'UTC' AS DATE) AS day_utc,
+                       count(DISTINCT time_utc) AS samples
+                FROM current_observations
+                GROUP BY ALL
+                ORDER BY day_utc, source, product_id
+            """).fetchdf()
+
     def download_jobs(
         self, *, limit: int = 200, status: str | None = None, job_id: UUID | None = None
     ) -> pd.DataFrame:

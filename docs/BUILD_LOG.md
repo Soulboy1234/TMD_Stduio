@@ -630,3 +630,75 @@ D.7 不勾选；本次工程复验不改变其状态。
 说明：2024 年真实数据中 2024-08-26 是上游标记的 `INT` 日，任何 81 日均值窗口覆盖该日的
 请求仍需显式允许插值；该条件属于既有质量策略，本次未放宽。包含 2024-07-31 的请求其 81 日
 窗口必然覆盖 2024-08-26，因此 2024 全年在默认策略下仍会停止，但原因不再是射电暴替换。
+
+## 2026-12-03 · 同步页统一下载时间段
+
+- 背景：`feat/sync-page-redesign` 分支的同步页同时提供“全量下载时间段”和“补全下载时间段”两个
+  子面板，四组状态、校验和提交路径各自读取一方。同一批数据实际只有一个下载意图，双份输入
+  容易让两个区间不一致，也让“补全”误用旧区间。
+- 页面：`index.html` 合并为单个 `下载时间段（UTC，左闭右开）` 面板（`sync-window-start` /
+  `sync-window-end`），说明文字写明全量、补全与覆盖检查共用同一区间及各自语义；四个操作卡片
+  的说明改为“按下载时间段”“在下载时间段内”，覆盖区间填充按钮改为填充这一个区间。
+- 脚本：`syncWindow()` 不再接受元素 id，固定读取该面板；`startBatchSync` 在 `full`、`missing`、
+  `check` 三种方式和 `source`、`all` 两种范围下都只提交这一个区间，空值校验也只提示一次；
+  `updateSyncScopes` 的四个卡片摘要、`fillSyncWindowsFromCoverage`、`prepareSetWindows`
+  与输入监听统一到同一对元素。
+- 样式：`.sync-config` 由两列自适应网格改为单块，说明文字限宽 78ch，避免单面板被拉通整行。
+- 未改：后端 `/api/sync/batch` 只接收一个 `start`/`end`，`TimeWindow` 的左闭右开语义、
+  `SyncMode` 分支和停用数据源校验均未变；`prepareSetWindows` 仍按 JB2008 SET 产品合并区间。
+- 测试：`test_sync_page_exposes_two_windows_and_four_actions` 改为
+  `test_sync_page_exposes_one_window_and_four_actions`，断言单一图例、四个操作卡片，且旧 id
+  不再出现；新增 `test_sync_script_reads_the_shared_window_for_every_mode`，断言脚本无旧 id、
+  批量提交函数内只调用一次 `syncWindow()`。
+- 复验（macOS arm64、CPython 3.13.12 工具环境，离线）：`env -u PYTHONPATH uv run --locked
+  pytest -q -m "not native_model"` **176 通过、25 放弃、0 失败**；`tests/web` 单跑 28 通过。
+  `ruff check .`、`ruff format --check .`、`git diff --check` 通过；`node --check app.js` 通过。
+- 页面核对：隔离数据根 `appData/preview-root` 启动控制台（端口 8791），headless Chrome
+  截图确认只有一个“下载时间段（UTC，左闭右开）”面板，四个操作卡片显示同一区间
+  `2025-12-02T00:00:00Z → 2025-12-03T00:00:00Z`，输入框无错位或截断。临时数据根、截图与
+  浏览器配置随后删除，`thermodensity --stop` 清理了失效的运行时记录。
+- 说明：`src/thermodensity/web/static/__sync-check.html` 是早期用于自动切页截图的静态副本，
+  已按新页面重新生成，未纳入版本控制，可随时删除。
+
+## 2026-12-03 · 数据覆盖图改为按日贡献网格
+
+- 现象：同步页“数据覆盖图”经常不显示。复现（隔离数据根 + 真实 274 天 jb2008 库，Playwright）：
+  页面加载后只有占位文字“同步或检查完成后显示所选产品的覆盖区间”；执行“仅检查覆盖”并等任务
+  完成后 `<img>` 才出现（`hidden=false`，data URL 42,150 字符）。刷新页面又回到占位文字。
+- 原因：覆盖图没有独立数据来源，只存在于同步任务结果里。`coverage_stack_view` 把
+  `SyncResult.after` 画成 42 KB 的 PNG data URL，仅在批量/单产品任务返回时下发；因此
+  1) 打开或刷新页面永远没有图；2) 全部产品被跳过时 `items` 为空，不下发图；3) 报告没有参数时
+  `coverage_stack_view` 抛 `ValueError`，整批任务被判失败；4) 图只描述该次任务的窗口，任务
+  结束前后不再刷新，页面可能长期显示旧结果；5) `afterJob` 对 `failed`/`cancelled` 提前返回，
+  部分写入的数据不会反映到图上。
+- 后端：`ObservationRepository.daily_coverage()` 按 `(source, product_id, UTC 日)` 统计
+  `count(DISTINCT time_utc)`；`DesktopDataService.coverage_calendar()` 聚合为
+  `CoverageCalendar`/`CalendarDay`/`CalendarProduct`，密度 = 当日已存采样点 / 已有记录产品的
+  应有采样点（`86400 / cadence` 之和），0–4 五档；本地没有记录的产品不进入分母，但仍出现在
+  `products` 里供页面报告“已覆盖 1/2 个产品”，避免只下载一个产品时整图永远最浅。
+  `GET /api/sync/coverage?source=` 经 `StudioState.sync_coverage()` 校验数据源后返回；未知
+  数据源返回 400。
+- 前端：删除 `<img id="sync-image">` 与对应 PNG 分支，改为 `#sync-coverage-weeks` 网格：
+  周一为行、按周排列、月份标签按含当月 1 日的那一周定位、每格 `title` 给出日期/采样点/百分比/
+  产品数、五档配色与图例。`loadSyncCoverage()` 带请求序号，过期响应直接丢弃；`api()` 的 GET
+  统一加 `cache: "no-store"`（响应头本来就是 `no-store`）。打开同步页、切换数据源、手动刷新、
+  每次同步任务结束都会重读数据库；`afterJob` 改为对 `sync` 任务不论成功、失败、取消都刷新覆盖
+  图和任务列表，部分写入不会丢。
+- 状态处理：无记录时隐藏网格并提示“本地还没有观测记录”；读取失败（例如库被占用）显示
+  “读取覆盖失败：… 可稍后点击刷新覆盖图重试”，不清空成假数据；成功返回后自动恢复。
+- 移除：`render.coverage_view`、`render.coverage_stack_view` 及 `CoverageReport`/`SyncResult`
+  导入，同步任务载荷不再携带 base64 PNG。
+- 测试：新增 `test_sync_coverage_calendar_tracks_daily_density`（空库、gfz 全量下载后
+  5 个采样点 / 5 个产品 / expected 19 / level 2、全部数据源、未知数据源 400）与
+  `test_sync_script_refreshes_coverage_after_every_job`（脚本只用统一接口、GET 带 no-store、
+  `renderSync` 同时刷新概览和覆盖图、`afterJob` 对失败/取消也刷新）；页面测试改查
+  `sync-coverage-*` 并断言 `sync-image` 已移除；两处旧的同步 PNG 断言改为 `"image" not in result`。
+- 复验（macOS arm64、CPython 3.13.12 工具环境，离线）：`env -u PYTHONPATH uv run --locked
+  pytest -q -m "not native_model"` **178 通过、25 放弃、0 失败**；`ruff check`、
+  `ruff format --check`、`mypy src/thermodensity`（92 个文件）通过；`node --check app.js` 通过。
+- 页面实测（Playwright + 真实 274 天库）：jb2008 网格 280 格、其中 274 格 level-4、6 格边界外，
+  月份标签 `2025年/2月…10月` 与列对齐，无控制台错误；切到无记录的 gfz 显示空态；每次任务只
+  触发一次 `/api/sync/coverage?source=…`，重复执行不叠加列；用路由中断模拟读取失败后显示错误
+  与重试提示，恢复网络后刷新自动还原；汇总行为“已覆盖 1/2 个产品 · 274 天有记录 · 274 个
+  采样点 · 2025-01-01 → 2025-10-01”。
+- 文档：架构文档补充“按 UTC 日的覆盖日历”；CHANGELOG 未发布段补充本次修复。

@@ -16,6 +16,9 @@ const S = {
   syncJobs: [],
   syncTable: null,
   syncSelection: null,
+  syncOverview: null,
+  coverage: null,
+  coverageSeq: 0,
   browseResult: null,
   toastTimer: null,
   pollTimer: null,
@@ -31,7 +34,7 @@ function escapeHtml(value) {
 
 async function api(path, body) {
   const options = body === undefined
-    ? {}
+    ? { cache: "no-store" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(path, options);
   let data = null;
@@ -123,12 +126,7 @@ function applyBootstrap(data) {
   fillProducts();
   fillBrowseParameters();
   fillHistoryModels();
-  const product = $("sync-product").value;
-  fillSyncProducts();
-  if (product && [...$("sync-product").options].some((option) => option.value === product)) {
-    $("sync-product").value = product;
-    syncProductChanged();
-  }
+  fillSyncSources();
   $("sync-auto").checked = data.auto_sync;
   if (!$("browse-start").value) {
     const now = new Date();
@@ -137,12 +135,21 @@ function applyBootstrap(data) {
     $("browse-start").value = previous.toISOString().replace(".000Z", "Z");
     $("browse-end").value = day.toISOString().replace(".000Z", "Z");
   }
-  if (!$("sync-start").value) {
-    $("sync-start").value = $("browse-start").value;
-    $("sync-end").value = $("browse-end").value;
+  if (!$("sync-window-start").value) {
+    $("sync-window-start").value = $("browse-start").value;
+    $("sync-window-end").value = $("browse-end").value;
+  }
+  if (S.syncOverview) {
+    for (const item of S.syncOverview.sources) {
+      item.enabled = !data.disabled_sources.includes(item.source);
+    }
+    renderSyncOverview(S.syncOverview);
+  } else {
+    syncSourceChanged();
   }
   updateOutputVisibility();
   updateBusy();
+  if (S.page === "sync") loadSyncOverview();
 }
 
 /* ------------------------------------------------------------------- models */
@@ -337,8 +344,9 @@ async function startSimulation() {
 function updateBusy() {
   const running = Boolean(S.job && S.job.status === "running");
   for (const id of ["start", "export", "history-open", "history-rerun", "history-details",
-    "browse-query", "browse-export", "sync-check", "sync-backfill", "sync-update",
-    "sync-retry", "overview-refresh", "change-root"]) {
+    "browse-query", "browse-export", "sync-source-full", "sync-source-fill", "sync-all-full",
+    "sync-all-fill", "sync-check", "sync-retry", "sync-overview-refresh", "overview-refresh",
+    "change-root"]) {
     const node = $(id);
     if (!node) continue;
     if (id === "change-root") {
@@ -406,6 +414,15 @@ async function pollJob(id) {
 }
 
 async function afterJob(job) {
+  if (job.kind === "sync") {
+    // A failed or cancelled batch can still have written earlier products, so
+    // always re-read the local coverage instead of keeping the previous chart.
+    if (job.status === "failed") toast(job.error || "同步任务失败", true);
+    else if (job.status === "cancelled") toast("同步任务已取消");
+    await renderSync(job.result || {});
+    await loadSyncJobs();
+    return;
+  }
   if (job.status === "failed") {
     toast(job.error || "任务失败", true);
     return;
@@ -423,9 +440,6 @@ async function afterJob(job) {
   } else if (kind === "browse_export") {
     toast(`已导出 ${job.result.path}`);
     $("browse-message").textContent = `CSV 已导出：${job.result.path}`;
-  } else if (kind === "sync") {
-    renderSync(job.result);
-    await loadSyncJobs();
   }
 }
 
@@ -798,51 +812,352 @@ async function exportBrowse() {
 
 /* ---------------------------------------------------------------------- sync */
 
-function fillSyncProducts() {
-  const select = $("sync-product");
-  select.innerHTML = S.bootstrap.products.map((product) =>
-    `<option value="${escapeHtml(product.source)}|${escapeHtml(product.product_id)}">` +
-    `${escapeHtml(product.source)} / ${escapeHtml(product.product_id)}</option>`).join("");
-  syncProductChanged();
+const SYNC_MODE_LABELS = { full: "全量下载", missing: "补全缺失", check: "仅检查覆盖" };
+
+function syncSources() {
+  return [...new Set(S.bootstrap.products.map((product) => product.source))].sort();
 }
 
-function currentSyncProduct() {
-  const value = $("sync-product").value;
-  const [source, productId] = value.split("|");
-  return S.bootstrap.products.find((product) =>
-    product.source === source && product.product_id === productId);
+function syncSourceProducts(source) {
+  return S.bootstrap.products.filter((product) => product.source === source);
 }
 
-function syncProductChanged() {
-  const product = currentSyncProduct();
-  if (!product) return;
-  $("sync-detail").textContent =
-    `原始分辨率 ${product.cadence_seconds} 秒 · 参数 ${product.parameters.join(", ")}`;
-  $("sync-source-enabled").checked = !S.bootstrap.disabled_sources.includes(product.source);
+function syncSourceDisabled(source) {
+  return (S.bootstrap.disabled_sources || []).includes(source);
+}
+
+function syncEnabledSources() {
+  return syncSources().filter((source) => !syncSourceDisabled(source));
+}
+
+function shownStamp(text) {
+  const value = String(text || "").trim();
+  return value || "未填写";
+}
+
+function shortUtc(value) {
+  const text = String(value || "").trim();
+  const match = text.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  return match ? `${match[1]} ${match[2]}Z` : shownStamp(text);
+}
+
+/* The sync page keeps a single download window shared by every mode and scope. */
+function syncWindow() {
+  return {
+    start: $("sync-window-start").value.trim(),
+    end: $("sync-window-end").value.trim(),
+  };
+}
+
+function fillSyncSources() {
+  const select = $("sync-source");
+  const previous = select.value;
+  select.innerHTML = syncSources().map((source) => {
+    const count = syncSourceProducts(source).length;
+    return `<option value="${escapeHtml(source)}">${escapeHtml(source)}` +
+      `${syncSourceDisabled(source) ? "（已停用）" : ""} · ${count} 个产品</option>`;
+  }).join("");
+  if (previous && [...select.options].some((option) => option.value === previous)) {
+    select.value = previous;
+  }
+}
+
+function syncSourceRows(source) {
+  const card = S.syncOverview && S.syncOverview.sources.find((item) => item.source === source);
+  return card ? card.rows : null;
+}
+
+function syncSourceChanged() {
+  const source = $("sync-source").value;
+  const products = syncSourceProducts(source);
+  $("sync-source-enabled").checked = Boolean(source) && !syncSourceDisabled(source);
+  const card = S.syncOverview && S.syncOverview.sources.find((item) => item.source === source);
+  $("sync-use-coverage").disabled = !(card && card.rows > 0 && card.first_utc);
+  if (!products.length) {
+    $("sync-source-detail").textContent = "没有可用的数据产品";
+    updateSyncScopes();
+    return;
+  }
+  const parameters = [...new Set(products.flatMap((product) => product.parameters))];
+  const cadences = [...new Set(products.map((product) => product.cadence_seconds))]
+    .sort((a, b) => a - b).map((value) => `${value} s`).join(" / ");
+  const rows = syncSourceRows(source);
+  $("sync-source-detail").textContent =
+    `${products.length} 个产品 · ${products.map((product) => product.product_id).join("、")}` +
+    ` · 参数 ${parameters.join("、")} · 原始分辨率 ${cadences}` +
+    (rows === null ? "" : ` · 本地 ${Number(rows).toLocaleString("zh-CN")} 条记录`);
+  updateSyncScopes();
+}
+
+function updateSyncScopes() {
+  if (!S.bootstrap) return;
+  const source = $("sync-source").value;
+  const sourceProducts = syncSourceProducts(source);
+  const enabled = syncEnabledSources();
+  const enabledProducts = S.bootstrap.products.filter(
+    (product) => enabled.includes(product.source));
+  const span = syncWindow();
+  const range = `${shownStamp(span.start)} →\n${shownStamp(span.end)}`;
+  const sourceLabel = source || "未选择数据源";
+  $("sync-source-full-scope").textContent =
+    `${sourceLabel} · ${sourceProducts.length} 个产品\n${range}`;
+  $("sync-source-fill-scope").textContent =
+    `${sourceLabel} · ${sourceProducts.length} 个产品\n${range}`;
+  const allLabel = `全部数据源 ${enabled.length}/${syncSources().length} 个已启用`;
+  $("sync-all-full-scope").textContent =
+    `${allLabel} · ${enabledProducts.length} 个产品\n${range}`;
+  $("sync-all-fill-scope").textContent =
+    `${allLabel} · ${enabledProducts.length} 个产品\n${range}`;
+  $("sync-action-hint").textContent =
+    "标有“全量”的按钮会重新请求整段区间并覆盖同键记录，开始前会确认；" +
+    "补全与检查只读取缺口，不重复下载已有可用样本。" +
+    (syncSourceDisabled(source) ? ` 当前数据源 ${source} 已停用，需先启用才能下载。` : "");
+}
+
+function renderSyncOverview(data) {
+  S.syncOverview = data;
+  const cards = data.sources.map((source) => {
+    const range = source.rows
+      ? `${escapeHtml(shortUtc(source.first_utc))} → ${escapeHtml(shortUtc(source.last_utc))}`
+      : "本地暂无记录";
+    const shown = source.parameters.slice(0, 6);
+    const more = source.parameters.length - shown.length;
+    const chips = shown.map((name) => `<span>${escapeHtml(name)}</span>`).join("") +
+      (more > 0 ? `<span>+${more}</span>` : "");
+    return `<div class="source-card${source.rows ? "" : " empty"}">
+      <div class="head">${escapeHtml(source.source)}
+        <span class="tag${source.enabled ? "" : " off"}">${source.enabled ? "已启用" : "已停用"}</span>
+      </div>
+      <div class="range">${range}</div>
+      <div class="meta">${source.products.length} 个产品 · `
+      + `${Number(source.rows).toLocaleString("zh-CN")} 条记录</div>
+      <div class="params">${chips}</div>
+    </div>`;
+  }).join("");
+  $("sync-source-cards").innerHTML = cards || '<p class="empty">尚未注册数据源</p>';
+
+  const rows = [];
+  for (const source of data.sources) {
+    for (const product of source.products) {
+      for (const period of product.periods) {
+        rows.push([source.source, product.product_id, period.label,
+          period.parameters.join("、"), period.rows]);
+      }
+    }
+  }
+  if (rows.length) {
+    fillTable($("sync-periods"), ["数据源", "产品", "时段", "物理量", "记录数"], rows);
+    $("sync-overview-message").textContent =
+      `已有 ${rows.length} 个产品时段 · 更新于 ${data.generated_at}`;
+  } else {
+    $("sync-periods").innerHTML =
+      '<thead><tr><th>数据源</th><th>产品</th><th>时段</th><th>物理量</th><th>记录数</th></tr></thead>' +
+      '<tbody><tr><td colspan="5">本地库还没有观测记录。选择时间段后用全量下载获取历史数据。</td></tr></tbody>';
+    $("sync-overview-message").textContent = "本地库还没有观测记录";
+  }
+  syncSourceChanged();
+}
+
+async function loadSyncOverview() {
+  if (!S.bootstrap) return;
+  try {
+    renderSyncOverview(await api("/api/sync/overview"));
+  } catch (error) {
+    $("sync-overview-message").textContent = `读取本地覆盖失败：${error.message}`;
+    toast(error.message, true);
+  }
+}
+
+/* ------------------------------------------------------- coverage calendar */
+
+const COVERAGE_CELL_STEP = 14; // 11px cell + 3px gap, keep in sync with app.css
+const COVERAGE_WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+
+function coverageDay(text) {
+  const [year, month, day] = String(text).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function coverageStamp(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+async function loadSyncCoverage() {
+  if (!S.bootstrap) return;
+  const token = ++S.coverageSeq;
+  const source = $("sync-source").value;
+  $("sync-coverage-refresh").disabled = true;
+  $("sync-coverage-message").textContent = "正在读取本地覆盖…";
+  try {
+    const query = source ? `?source=${encodeURIComponent(source)}` : "";
+    const data = await api(`/api/sync/coverage${query}`);
+    if (token !== S.coverageSeq) return; // a newer request already answered
+    S.coverage = data;
+    renderCoverage(data);
+  } catch (error) {
+    if (token !== S.coverageSeq) return;
+    S.coverage = null;
+    renderCoverageFailure(source, error);
+  } finally {
+    if (token === S.coverageSeq) $("sync-coverage-refresh").disabled = false;
+  }
+}
+
+function renderCoverage(data) {
+  const days = (data && data.days) || [];
+  const scope = data && data.source ? `数据源 ${data.source}` : "全部数据源";
+  $("sync-coverage-weeks").innerHTML = "";
+  $("sync-coverage-months").innerHTML = "";
+  if (!days.length) {
+    $("sync-coverage-body").hidden = true;
+    $("sync-coverage-empty").hidden = false;
+    $("sync-coverage-empty").textContent = data && data.source
+      ? `数据源 ${data.source} 本地还没有观测记录。选择下载时间段后开始下载。`
+      : "本地还没有观测记录。选择下载时间段后开始下载。";
+    $("sync-coverage-message").textContent = `${scope} · 暂无本地记录`;
+    return;
+  }
+  const byDate = new Map(days.map((day) => [day.date, day]));
+  const first = coverageDay(days[0].date);
+  const last = coverageDay(days[days.length - 1].date);
+  const start = new Date(first);
+  start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7)); // Monday
+  const end = new Date(last);
+  end.setUTCDate(end.getUTCDate() + (6 - ((end.getUTCDay() + 6) % 7))); // Sunday
+
+  const weeks = $("sync-coverage-weeks");
+  const months = $("sync-coverage-months");
+  let cursor = new Date(start);
+  let column = 0;
+  let labelled = "";
+  let labelledColumn = -99;
+  while (cursor <= end) {
+    const week = document.createElement("div");
+    week.className = "coverage-week";
+    for (let row = 0; row < 7; row += 1) {
+      const stamp = coverageStamp(cursor);
+      const entry = byDate.get(stamp);
+      const cell = document.createElement("span");
+      if (cursor < first || cursor > last) {
+        cell.className = "cell outside";
+      } else if (entry) {
+        const ratio = entry.expected ? Math.round((entry.samples / entry.expected) * 100) : 0;
+        cell.className = `cell level-${entry.level}`;
+        cell.title = `${stamp} ${COVERAGE_WEEKDAYS[row]} · ` +
+          `${Number(entry.samples).toLocaleString("zh-CN")}/` +
+          `${Number(entry.expected).toLocaleString("zh-CN")} 个采样点（${ratio}%）· ` +
+          `${entry.products} 个产品`;
+      } else {
+        cell.className = "cell level-0";
+        cell.title = `${stamp} ${COVERAGE_WEEKDAYS[row]} · 无记录`;
+      }
+      week.appendChild(cell);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    weeks.appendChild(week);
+    // Label the week that contains the 1st of a month, using its Thursday.
+    const thursday = new Date(cursor);
+    thursday.setUTCDate(thursday.getUTCDate() - 4);
+    const month = thursday.getUTCMonth();
+    const monthKey = `${thursday.getUTCFullYear()}-${month}`;
+    if (monthKey !== labelled && column > labelledColumn + 2) {
+      const label = document.createElement("span");
+      label.textContent = month === 0 ? `${thursday.getUTCFullYear()}年` : `${month + 1}月`;
+      label.style.left = `${column * COVERAGE_CELL_STEP}px`;
+      months.appendChild(label);
+      labelled = monthKey;
+      labelledColumn = column;
+    }
+    column += 1;
+  }
+  months.style.width = `${column * COVERAGE_CELL_STEP}px`;
+  const products = data.products || [];
+  const covered = products.filter((item) => item.samples > 0).length;
+  const partial = covered < products.length ? "（密度按已有记录的产品计算）" : "";
+  $("sync-coverage-summary").textContent =
+    `${scope} · 已覆盖 ${covered}/${products.length} 个产品 · ` +
+    `${days.length.toLocaleString("zh-CN")} 天有记录 · ` +
+    `${Number(data.total_samples || 0).toLocaleString("zh-CN")} 个采样点 · ` +
+    `${data.first_day} → ${data.last_day} · 每格一天（UTC），颜色越深当日覆盖越完整${partial}`;
+  $("sync-coverage-body").hidden = false;
+  $("sync-coverage-empty").hidden = true;
+  $("sync-coverage-message").textContent = `${scope} · 更新于 ${shortUtc(data.generated_at)}`;
+}
+
+function renderCoverageFailure(source, error) {
+  $("sync-coverage-weeks").innerHTML = "";
+  $("sync-coverage-months").innerHTML = "";
+  $("sync-coverage-body").hidden = true;
+  $("sync-coverage-empty").hidden = false;
+  $("sync-coverage-empty").textContent =
+    `读取覆盖失败：${error.message}。本地库可能正被占用，可稍后点击“刷新覆盖图”重试。`;
+  $("sync-coverage-message").textContent =
+    `${source ? `数据源 ${source}` : "全部数据源"} · 读取失败`;
+}
+
+function fillSyncWindowsFromCoverage() {
+  const source = $("sync-source").value;
+  const card = S.syncOverview && S.syncOverview.sources.find((item) => item.source === source);
+  if (!card || !card.first_utc || !card.rows) {
+    toast("所选数据源没有本地记录，无法填充覆盖区间", true);
+    return;
+  }
+  const cadences = syncSourceProducts(source).map((product) => product.cadence_seconds);
+  const step = Math.max(0, ...cadences) * 1000;
+  const end = new Date(new Date(card.last_utc).getTime() + step)
+    .toISOString().replace(".000Z", "Z");
+  $("sync-window-start").value = card.first_utc;
+  $("sync-window-end").value = end;
+  updateSyncScopes();
+  toast(`已用 ${source} 的本地覆盖 ${shortUtc(card.first_utc)} → ${shortUtc(end)} 填充下载时间段`);
 }
 
 async function toggleSource(enabled) {
-  const product = currentSyncProduct();
-  if (!product) return;
+  const source = $("sync-source").value;
+  if (!source) { toast("请先选择数据源", true); return; }
   try {
-    applyBootstrap(await api("/api/settings", { source: product.source, enabled }));
-    syncProductChanged();
+    applyBootstrap(await api("/api/settings", { source, enabled }));
+    toast(`${enabled ? "已启用" : "已停用"}数据源 ${source} 的历史下载`);
   } catch (error) {
     toast(error.message, true);
   }
 }
 
-async function startSync(mode) {
-  const product = currentSyncProduct();
-  if (!product) { toast("请选择数据产品", true); return; }
+async function startBatchSync(mode, scope) {
+  const source = $("sync-source").value;
+  if (scope === "source" && !source) { toast("请选择数据源", true); return; }
+  const span = syncWindow();
+  if (!span.start || !span.end) {
+    toast("请填写下载时间段的开始和结束 UTC", true);
+    return;
+  }
+  const products = scope === "source"
+    ? syncSourceProducts(source)
+    : S.bootstrap.products.filter((product) => !syncSourceDisabled(product.source));
+  if (!products.length) { toast("没有可下载的数据产品", true); return; }
+  const scopeLabel = scope === "source"
+    ? `数据源 ${source}`
+    : `全部 ${syncEnabledSources().length} 个已启用数据源`;
+  const label = SYNC_MODE_LABELS[mode];
+  if (mode === "full") {
+    const confirmed = window.confirm(
+      `${label}：${scopeLabel}，共 ${products.length} 个产品。\n` +
+      `时间段 ${span.start} → ${span.end}（UTC）。\n\n` +
+      "全量下载会重新请求整段区间并覆盖同键记录，数据量大时耗时较长。确认开始？");
+    if (!confirmed) return;
+  }
   try {
-    const job = await api("/api/sync", {
-      source: product.source,
-      product_id: product.product_id,
-      start: $("sync-start").value.trim(),
-      end: $("sync-end").value.trim(),
+    const job = await api("/api/sync/batch", {
+      scope,
+      source: scope === "source" ? source : null,
       mode,
+      start: span.start,
+      end: span.end,
     });
+    $("sync-run-note").textContent =
+      `${label} · ${scopeLabel} · ${span.start} → ${span.end} · 共 ${products.length} 个产品`;
+    $("sync-result").textContent = "";
+    $("sync-targets-box").hidden = true;
     trackJob(job);
   } catch (error) {
     toast(error.message, true);
@@ -850,33 +1165,45 @@ async function startSync(mode) {
   }
 }
 
-function renderSync(result) {
+async function renderSync(result) {
   $("sync-result").textContent = (result.lines || []).join("\n");
-  if (result.image) {
-    $("sync-image").src = result.image;
-    $("sync-image").hidden = false;
+  if (result.targets) {
+    fillTable($("sync-targets"), result.targets.columns, result.targets.rows);
+    $("sync-targets-box").hidden = false;
   } else {
-    $("sync-image").hidden = true;
+    $("sync-targets-box").hidden = true;
   }
   if (result.jobs) {
     S.syncTable = result.jobs;
     buildSyncStatusFilter(result.jobs);
     fillSyncJobs();
   }
+  if (result.summary) {
+    const summary = result.summary;
+    $("sync-run-note").textContent =
+      `${result.mode_label || "同步"}完成 · ${summary.products} 个产品 · ` +
+      `写入 ${Number(summary.rows).toLocaleString("zh-CN")} 条 · 下载 ${summary.downloaded} 个 · ` +
+      `失败 ${summary.failed} 个 · 跳过 ${summary.skipped} 个`;
+  }
   if (result.failed && result.failed.length) {
-    toast(`${result.failed.length} 个下载任务失败 · ${result.failed[0]}`, true);
+    toast(`${result.failed.length} 个产品失败 · ${result.failed[0]}`, true);
+  } else if (result.summary) {
+    toast(`${result.mode_label || "同步"}完成 · 写入 ` +
+      `${Number(result.summary.rows).toLocaleString("zh-CN")} 条`);
   } else if (result.complete === false) {
     status("仍有缺口 · 见覆盖详情");
   }
+  await Promise.all([loadSyncOverview(), loadSyncCoverage()]);
 }
 
 function buildSyncStatusFilter(table) {
   const select = $("sync-status");
-  if (select.options.length > 1) return;
   const index = table.columns.indexOf("状态");
   const statuses = [...new Set(table.rows.map((row) => row[index]).filter(Boolean))];
+  const previous = select.value;
   select.innerHTML = '<option value="">全部</option>' +
     statuses.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join("");
+  if (statuses.includes(previous)) select.value = previous;
 }
 
 function fillSyncJobs() {
@@ -943,18 +1270,25 @@ async function retrySelectedJob() {
 async function prepareSetWindows() {
   try {
     const data = await api("/api/sync/windows", { time: $("time").value.trim() });
-    const target = data.windows.find((item) =>
-      item.source === "jb2008" && item.product_id === "SOLFSMY.TXT");
-    if (!target) throw new Error("找不到 JB2008 的 SET 产品窗口");
+    const targets = data.windows.filter((item) => item.source === "jb2008");
+    if (!targets.length) throw new Error("找不到 JB2008 的 SET 产品窗口");
+    const start = targets.reduce((min, item) => (item.start < min ? item.start : min), targets[0].start);
+    const end = targets.reduce((max, item) => (item.end > max ? item.end : max), targets[0].end);
     showPage("sync");
-    const option = [...$("sync-product").options].find((item) =>
-      item.value === "jb2008|SOLFSMY.TXT");
-    if (option) { $("sync-product").value = option.value; syncProductChanged(); }
-    $("sync-start").value = target.start;
-    $("sync-end").value = target.end;
+    const option = [...$("sync-source").options].find((item) => item.value === "jb2008");
+    if (option) $("sync-source").value = "jb2008";
+    for (const id of ["sync-window-start", "sync-window-end"]) {
+      $(id).value = id.endsWith("start") ? start : end;
+    }
+    syncSourceChanged();
+    loadSyncCoverage();
+    $("sync-run-note").textContent =
+      `JB2008 SET 数据准备 · SOLFSMY.TXT 与 DTCFILE.TXT · ${start} → ${end} · ` +
+      "点击“全量下载 · 所选数据源”写入本地库";
     $("sync-result").textContent =
-      "分别选择 SOLFSMY.TXT 和 DTCFILE.TXT，点击补齐缺口。各产品的 UTC 区间按当前模拟时刻和模型驱动规则预填。";
-    toast("已切换到 SET 数据准备，请依次补齐两种产品");
+      "SET 各产品所需的 UTC 区间已按当前模拟时刻和驱动规则合并预填。\n" +
+      "点击“全量下载 · 所选数据源”会一次写入 SOLFSMY.TXT 与 DTCFILE.TXT。";
+    toast("已切换到 JB2008 SET 数据准备");
   } catch (error) {
     toast(error.message, true);
   }
@@ -972,7 +1306,7 @@ function showPage(page) {
   }
   if (page === "history") loadHistory();
   if (page === "overview") loadOverview();
-  if (page === "sync") loadSyncJobs();
+  if (page === "sync") { loadSyncJobs(); loadSyncOverview(); loadSyncCoverage(); }
   if (page === "comparison") loadComparison();
   if (page === "simulation") {
     if (S.results && S.results.kind === "grid") loadMap("simulation");
@@ -1097,16 +1431,26 @@ function bindEvents() {
   $("browse-query").addEventListener("click", startBrowse);
   $("browse-export").addEventListener("click", exportBrowse);
 
-  $("sync-product").addEventListener("change", syncProductChanged);
+  $("sync-source").addEventListener("change", syncSourceChanged);
+  $("sync-source").addEventListener("change", loadSyncCoverage);
+  $("sync-coverage-refresh").addEventListener("click", loadSyncCoverage);
+  for (const id of ["sync-window-start", "sync-window-end"]) {
+    $(id).addEventListener("input", updateSyncScopes);
+    $(id).addEventListener("change", updateSyncScopes);
+  }
   $("sync-source-enabled").addEventListener("change", () => toggleSource($("sync-source-enabled").checked));
+  $("sync-use-coverage").addEventListener("click", fillSyncWindowsFromCoverage);
   $("sync-auto").addEventListener("change", async () => {
     try {
       applyBootstrap(await api("/api/settings", { auto_sync: $("sync-auto").checked }));
     } catch (error) { toast(error.message, true); }
   });
-  $("sync-check").addEventListener("click", () => startSync("offline"));
-  $("sync-backfill").addEventListener("click", () => startSync("online"));
-  $("sync-update").addEventListener("click", () => startSync("manual"));
+  $("sync-source-full").addEventListener("click", () => startBatchSync("full", "source"));
+  $("sync-source-fill").addEventListener("click", () => startBatchSync("missing", "source"));
+  $("sync-all-full").addEventListener("click", () => startBatchSync("full", "all"));
+  $("sync-all-fill").addEventListener("click", () => startBatchSync("missing", "all"));
+  $("sync-check").addEventListener("click", () => startBatchSync("check", "source"));
+  $("sync-overview-refresh").addEventListener("click", loadSyncOverview);
   $("sync-retry").addEventListener("click", retrySelectedJob);
   $("sync-refresh").addEventListener("click", loadSyncJobs);
   $("sync-status").addEventListener("change", fillSyncJobs);
@@ -1121,6 +1465,8 @@ function bindEvents() {
     try {
       applyBootstrap(await api("/api/workspace", { data_root: value.trim() }));
       S.results = null;
+      S.syncOverview = null;
+      S.browseResult = null;
       renderSimulation();
       toast("已切换数据根");
     } catch (error) {
