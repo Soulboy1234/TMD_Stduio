@@ -1,5 +1,7 @@
 """Data center operations for the desktop's selected workspace."""
 
+import math
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -44,6 +46,7 @@ class Series:
     label: str
     times: tuple[Any, ...]
     values: tuple[float, ...]
+    cadence_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,31 @@ class BrowseResult:
     records: pd.DataFrame
     series: tuple[Series, ...]
     plotted: int
+
+
+def nearest_observation(series: Series, moment: Any) -> tuple[Any, float] | None:
+    """Closest real sample to ``moment``; gap markers and distant samples are skipped."""
+    times = series.times
+    values = series.values
+    if not times:
+        return None
+    index = bisect_left(times, moment)
+    best: tuple[float, Any, float] | None = None
+    for offset in range(12):
+        for position in (index - 1 - offset, index + offset):
+            if not 0 <= position < len(times):
+                continue
+            value = values[position]
+            if not math.isfinite(value):
+                continue
+            distance = abs((times[position] - moment).total_seconds())
+            if best is None or distance < best[0]:
+                best = (distance, times[position], value)
+    if best is None:
+        return None
+    if best[0] > max(series.cadence_seconds, 60) * 1.5:
+        return None
+    return best[1], best[2]
 
 
 @dataclass(frozen=True)
@@ -398,6 +426,7 @@ class DesktopDataService:
                     label=f"{source}/{product} · {cadence} s",
                     times=tuple(times),
                     values=tuple(values),
+                    cadence_seconds=int(str(cadence)),
                 )
             )
         # Keep the caller's parameter order so chart rows follow the selection.

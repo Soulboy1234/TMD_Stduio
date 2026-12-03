@@ -1,14 +1,18 @@
 """Render console figures as inline PNG data URLs using the Agg backend."""
 
 import base64
+import math
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from io import BytesIO
 from typing import Any, cast
 
 import matplotlib.dates as mdates
 import numpy as np
 from cartopy.mpl.geoaxes import GeoAxes
+from matplotlib import font_manager
+from matplotlib import ticker as mticker
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
@@ -175,6 +179,95 @@ def series_view(fields: Sequence[DensityField], *, scale: TimeSeriesScale) -> di
     return {"image": image, "width": width, "height": height, "diagnostics": diagnostics}
 
 
+_NICE_TIME_STEPS = (
+    300,
+    900,
+    1800,
+    3600,
+    7200,
+    10800,
+    21600,
+    43200,
+    86400,
+    172800,
+    259200,
+    604800,
+    864000,
+    1209600,
+    1296000,
+    2592000,
+    5184000,
+    7776000,
+    15552000,
+    31536000,
+)
+_CJK_FONT_CANDIDATES = (
+    "PingFang SC",
+    "Microsoft YaHei",
+    "Noto Sans CJK SC",
+    "Source Han Sans SC",
+    "Heiti SC",
+    "Arial Unicode MS",
+    "WenQuanYi Zen Hei",
+)
+
+
+@lru_cache(maxsize=1)
+def _cjk_font() -> str | None:
+    available = {font.name for font in font_manager.fontManager.ttflist}
+    return next((name for name in _CJK_FONT_CANDIDATES if name in available), None)
+
+
+class _UniformTimeLocator(mticker.Locator):
+    """Ticks at a fixed real-time step, independent of month and year breaks."""
+
+    def __init__(self, start: datetime, end: datetime) -> None:
+        span = (end - start).total_seconds()
+        self.step_seconds = next(
+            (step for step in _NICE_TIME_STEPS if span / step <= 9), _NICE_TIME_STEPS[-1]
+        )
+        first = mdates.date2num(start)  # type: ignore[no-untyped-call]
+        last = mdates.date2num(end)  # type: ignore[no-untyped-call]
+        if self.step_seconds >= 86400:
+            anchor = math.ceil(first)
+        else:
+            midnight = math.floor(first)
+            offset = (first - midnight) * 86400
+            anchor = midnight + math.ceil(offset / self.step_seconds) * self.step_seconds / 86400
+        self.anchor = first if anchor > last else anchor
+        self.last = last
+
+    def __call__(self) -> list[float]:
+        step = self.step_seconds / 86400
+        count = int(math.floor((self.last - self.anchor) / step)) + 1
+        return [self.anchor + index * step for index in range(max(count, 0))]
+
+
+class _TwoLineDateFormatter(mticker.Formatter):
+    """Month/date on two lines; the year appears at the first tick and each January."""
+
+    def __init__(self, step_seconds: int) -> None:
+        self.step_seconds = step_seconds
+        self.font = _cjk_font()
+
+    def __call__(self, x: float, pos: int | None = None) -> str:
+        moment = mdates.num2date(x, tz=UTC)  # type: ignore[no-untyped-call]
+        if self.step_seconds < 86400:
+            return f"{moment:%m-%d}\n{moment:%H:%M}"
+        if self.step_seconds >= 300 * 86400:
+            head = f"{moment.year}年" if self.font else f"{moment.year}"
+            tail = f"{moment.month}月" if self.font else f"{moment:%b}"
+            return f"{head}\n{tail}"
+        month = f"{moment.month}月" if self.font else f"{moment:%b}"
+        previous = moment - timedelta(seconds=self.step_seconds)
+        if pos == 0 or previous.year != moment.year:
+            month = (
+                f"{moment.year}年{moment.month}月" if self.font else f"{moment:%b} {moment.year}"
+            )
+        day = f"{moment.day:02d}日" if self.font else f"{moment.day:02d}"
+        return f"{month}\n{day}"
+
+
 def _parameter_rows(series: Sequence[Series]) -> list[tuple[str, list[Series]]]:
     """Group plotted lines by parameter, keeping the order they arrived in."""
     rows: dict[str, list[Series]] = {}
@@ -188,10 +281,10 @@ def browse_figure(result: BrowseResult, window: TimeWindow) -> Figure:
     rows = _parameter_rows(result.series)
     count = len(rows)
     row_height = 1.55 if count <= 8 else max(0.95, 12.4 / count)
-    figure = Figure(figsize=(7.6, max(3.0, 0.9 + count * row_height + 0.7)), layout="constrained")
+    figure = Figure(figsize=(7.6, max(3.0, 1.0 + count * row_height + 1.0)), layout="constrained")
     shared: Axes | None = None
-    locator = mdates.AutoDateLocator(tz=UTC)  # type: ignore[no-untyped-call]
-    formatter = mdates.ConciseDateFormatter(locator, tz=UTC)  # type: ignore[no-untyped-call]
+    locator = _UniformTimeLocator(window.start, window.end)
+    formatter = _TwoLineDateFormatter(locator.step_seconds)
     for position, (parameter, items) in enumerate(rows, start=1):
         axis = figure.add_subplot(count, 1, position, sharex=shared)
         if shared is None:
@@ -241,12 +334,37 @@ def browse_figure(result: BrowseResult, window: TimeWindow) -> Figure:
             mdates.date2num(window.start),  # type: ignore[no-untyped-call]
             mdates.date2num(window.end),  # type: ignore[no-untyped-call]
         )
-        figure.supxlabel("UTC", fontsize=8, color="#4a5766")
+        if formatter.font:
+            for axis in figure.axes:
+                for label in axis.get_xticklabels():
+                    label.set_fontfamily(formatter.font)
+        figure.supxlabel(
+            "时间（UTC）" if formatter.font else "Time (UTC)",
+            fontsize=8,
+            color="#4a5766",
+            fontfamily=formatter.font or "sans-serif",
+        )
     return figure
 
 
 def browse_view(result: BrowseResult, window: TimeWindow) -> dict[str, Any]:
     if not result.series:
-        return {"image": None, "width": 0, "height": 0}
-    image, width, height = png_data_url(browse_figure(result, window))
-    return {"image": image, "width": width, "height": height}
+        return {"image": None, "width": 0, "height": 0, "axes": []}
+    figure = browse_figure(result, window)
+    image, width, height = png_data_url(figure)
+    axes: list[dict[str, Any]] = []
+    for axis, (parameter, items) in zip(figure.axes, _parameter_rows(result.series), strict=True):
+        position = axis.get_position()
+        axes.append(
+            {
+                "parameter": parameter,
+                "unit": items[0].unit,
+                "bbox": [
+                    round(float(position.x0 * width), 2),
+                    round(float((1 - position.y1) * height), 2),
+                    round(float(position.width * width), 2),
+                    round(float(position.height * height), 2),
+                ],
+            }
+        )
+    return {"image": image, "width": width, "height": height, "axes": axes}
