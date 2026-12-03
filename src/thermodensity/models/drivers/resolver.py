@@ -103,8 +103,13 @@ class DriverResolver:
                         )
                     )
                     or (not policy.allow_provisional and flags & {"quicklook", "provisional"})
-                    or (not policy.allow_interpolated and "interpolated" in flags)
                 ):
                     raise DriverError(
                         f"Data quality policy rejected {name} from {source.product_id}"
+                    )
+                if not policy.allow_interpolated and "interpolated" in flags:
+                    raise DriverError(
+                        f"Data quality policy rejected {name} from {source.product_id}. "
+                        "The driver includes values the source marks as interpolated. "
+                        "Choose another UTC window or explicitly allow interpolated drivers."
                     )

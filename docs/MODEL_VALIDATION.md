@@ -82,7 +82,7 @@ NRLMSIS Automatic 分开进行了两次上游路径验证。既有 CelesTrak CSV
 | `Ap` | index | 请求日，标签为 00 UTC |
 | `ap_history` | index | 20 个连续 3 h 源采样标签，最新优先。6 个实际值，依次为当前、3/6/9 h 前、12–33 h 平均和 36–57 h 平均 |
 
-Automatic 调用 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=False)`。库从 CelesTrak 下载 SW-All.csv 至包目录，历史请求使用文件及进程内缓存，超出缓存结尾时尝试刷新。pymsis 的公开 `use_space_weather_file()` 可切换本地 CSV。使用本项目时，在启动 Python 前设置 `PYMSIS_SPACE_WEATHER_FILE`，以便 Provider 核对同一文件。应用按公开格式交叉核对精确 UTC 记录，识别缺失、异常通量替换和已标明的预测。发布方的中心平均成分质量、历史 Kp 或 Ap 处理级别存在未知。自订文件来源标记为用户 CSV。
+Automatic 调用 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=False)`。库从 CelesTrak 下载 SW-All.csv 至包目录，历史请求使用文件及进程内缓存，超出缓存结尾时尝试刷新。pymsis 的公开 `use_space_weather_file()` 可切换本地 CSV。使用本项目时，在启动 Python 前设置 `PYMSIS_SPACE_WEATHER_FILE`，以便 Provider 核对同一文件。应用按公开格式交叉核对精确 UTC 记录，识别缺失、异常通量替换和已标明的预测。对大于 400 sfu 的射电暴观测，pymsis 以该日已发布的 `F10.7_OBS_CENTER81` 替换并在内存标记 `INT`；应用只接受与该已发布替换值一致的结果，把 `F10.7` 来源记为 `interpolation_status=substituted` 并给出 `射电暴替换` 告警，不要求允许插值。来源 CSV 自身标为 `INT` 或 `PRD` 的样本仍分别按 `allow_interpolated`、`allow_predicted` 判定；非正、非有限或缺失的观测不因允许插值而放行。发布方的中心平均成分质量、历史 Kp 或 Ap 处理级别存在未知。自订文件来源标记为用户 CSV。
 
 Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ Fobs 日样本，从同一窗口取前一日 F10.7。日 F10.7 的来源只记录该日样本，81 日均值记录全部 81 个实际样本及各自修订。另独立读取 GFZ 日 Ap，风暴模式同时要求连续 20 个 3 h ap 源样本。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错；在线模式补齐和刷新后仍缺失或过期时，默认停止计算并报告错误及 UTC 窗口。
 

@@ -15,8 +15,6 @@ from matplotlib.figure import Figure
 from thermodensity.compute.comparison import Difference, compare_fields
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.schemas import DensityField
-from thermodensity.data.coverage import CoverageState
-from thermodensity.data.synchronization import SyncResult
 from thermodensity.services.desktop_data import BrowseResult
 from thermodensity.visualization.density_map import (
     ColorLimits,
@@ -195,39 +193,5 @@ def browse_view(result: BrowseResult) -> dict[str, Any]:
         axis.legend(fontsize=7, loc="best")
     if axes:
         figure.supxlabel("UTC")
-    image, width, height = png_data_url(figure)
-    return {"image": image, "width": width, "height": height}
-
-
-def coverage_view(result: SyncResult) -> dict[str, Any]:
-    report = result.after
-    figure = Figure(figsize=(9.2, 2.4), layout="constrained")
-    axis = figure.add_subplot(111)
-    colors = {
-        CoverageState.AVAILABLE: "#258377",
-        CoverageState.MISSING: "#c85851",
-        CoverageState.STALE: "#bb842d",
-    }
-    for index, name in enumerate(report.parameters):
-        for state, color in colors.items():
-            ranges = [
-                (
-                    mdates.date2num(span.window.start),  # type: ignore[no-untyped-call]
-                    (span.window.end - span.window.start).total_seconds() / 86400,
-                )
-                for span in report.spans
-                if span.parameter == name and span.state == state
-            ]
-            if ranges:
-                axis.broken_barh(ranges, (index - 0.34, 0.68), facecolors=color)
-    locator = mdates.AutoDateLocator(tz=UTC)  # type: ignore[no-untyped-call]
-    axis.xaxis.set_major_locator(locator)
-    axis.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator, tz=UTC))  # type: ignore[no-untyped-call]
-    axis.set_xlim(
-        mdates.date2num(report.window.start),  # type: ignore[no-untyped-call]
-        mdates.date2num(report.window.end),  # type: ignore[no-untyped-call]
-    )
-    axis.set_yticks(list(range(len(report.parameters))), labels=list(report.parameters), fontsize=7)
-    axis.set_xlabel("UTC · green available / red missing / amber stale")
     image, width, height = png_data_url(figure)
     return {"image": image, "width": width, "height": height}

@@ -275,7 +275,6 @@ def test_sync_retry_browse_and_csv_export(
     assert failed["status"] == "completed"
     assert len(calls) == 1
     assert "fixture offline" in "\n".join(failed["result"]["lines"])
-    assert image_bytes(failed["result"]).startswith(PNG_SIGNATURE)
     assert any("failed" in str(row) for row in failed["result"]["jobs"]["rows"])
 
     state["fail"] = False
@@ -309,6 +308,278 @@ def test_sync_retry_browse_and_csv_export(
     exported = wait_job(console.client, job["id"])
     assert exported["status"] == "completed"
     assert output.is_file() and "gfz" in output.read_text()
+
+
+def gfz_handler(request: httpx.Request) -> httpx.Response:
+    """Answer any GFZ index request with one definitive sample."""
+    index = request.url.params["index"]
+    return httpx.Response(
+        200,
+        json={"datetime": ["2025-01-01T00:00:00Z"], index: [3.0], "status": ["def"]},
+    )
+
+
+def test_sync_overview_lists_sources_and_yearly_parameters(
+    console_factory: Callable[..., Console], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls = mock_http(monkeypatch, gfz_handler)
+    console = console_factory(
+        AppSettings(
+            data_root=tmp_path / "overview-data",
+            sync_max_attempts=1,
+            sync_min_request_interval_seconds=0,
+        )
+    )
+    status, overview = console.client.get("/api/sync/overview")
+    assert status == 200, overview
+    assert [item["source"] for item in overview["sources"]] == [
+        "gfz",
+        "jb2008",
+        "kyoto",
+        "omni",
+    ]
+    assert all(item["first_utc"] is None and item["rows"] == 0 for item in overview["sources"])
+    assert [item["product_id"] for item in overview["sources"][0]["products"]] == [
+        "Kp",
+        "ap",
+        "Ap",
+        "Fobs",
+        "Fadj",
+    ]
+
+    window = {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T03:00:00Z"}
+    status, job = console.client.post(
+        "/api/sync/batch", {"scope": "source", "source": "gfz", "mode": "full", **window}
+    )
+    assert status == 202, job
+    completed = wait_job(console.client, job["id"])
+    assert completed["status"] == "completed", completed
+    assert len(calls) == 5
+    result = completed["result"]
+    assert result["summary"] == {
+        "products": 5,
+        "downloaded": 5,
+        "failed": 0,
+        "skipped": 0,
+        "rows": 5,
+    }
+    assert {row[2] for row in result["targets"]["rows"]} == {"已下载"}
+    assert all(row[4] == "覆盖完整" for row in result["targets"]["rows"])
+    assert result["lines"][0].startswith("全量下载 · 所选数据源")
+    assert "image" not in result
+
+    status, overview = console.client.get("/api/sync/overview")
+    gfz = overview["sources"][0]
+    assert gfz["rows"] == 5
+    assert gfz["first_utc"] == "2025-01-01T00:00:00Z"
+    assert gfz["last_utc"] == "2025-01-01T00:00:00Z"
+    kp = next(item for item in gfz["products"] if item["product_id"] == "Kp")
+    assert kp["parameters"] == ["Kp"]
+    assert [
+        (period["label"], period["parameters"], period["rows"]) for period in kp["periods"]
+    ] == [("2025", ["Kp"], 1)]
+    omni = next(item for item in overview["sources"] if item["source"] == "omni")
+    assert omni["rows"] == 0 and omni["first_utc"] is None
+
+    status, job = console.client.post(
+        "/api/sync/batch", {"scope": "source", "source": "gfz", "mode": "missing", **window}
+    )
+    patched = wait_job(console.client, job["id"])
+    assert patched["status"] == "completed", patched
+    assert len(calls) == 5
+    assert patched["result"]["summary"]["downloaded"] == 0
+    assert {row[2] for row in patched["result"]["targets"]["rows"]} == {"无需下载"}
+
+
+def test_sync_batch_all_sources_skips_disabled_and_isolates_failures(
+    console_factory: Callable[..., Console], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = {"fail": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if state["fail"] and request.url.params["index"] == "Kp":
+            raise httpx.ConnectError("fixture offline")
+        return gfz_handler(request)
+
+    calls = mock_http(monkeypatch, handler)
+    console = console_factory(
+        AppSettings(
+            data_root=tmp_path / "batch-data",
+            sync_max_attempts=1,
+            sync_min_request_interval_seconds=0,
+        )
+    )
+    for source in ("omni", "kyoto", "jb2008"):
+        status, body = console.client.post("/api/settings", {"source": source, "enabled": False})
+        assert status == 200 and source in body["disabled_sources"]
+
+    window = {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T03:00:00Z"}
+    status, job = console.client.post("/api/sync/batch", {"scope": "all", "mode": "full", **window})
+    assert status == 202, job
+    completed = wait_job(console.client, job["id"])
+    assert completed["status"] == "completed", completed
+    result = completed["result"]
+    assert result["summary"] == {
+        "products": 15,
+        "downloaded": 5,
+        "failed": 0,
+        "skipped": 10,
+        "rows": 5,
+    }
+    assert len(calls) == 5
+    skipped = [row for row in result["targets"]["rows"] if row[2] == "已跳过"]
+    assert {row[0] for row in skipped} == {"omni", "kyoto", "jb2008"}
+
+    state["fail"] = True
+    status, job = console.client.post(
+        "/api/sync/batch", {"scope": "source", "source": "gfz", "mode": "full", **window}
+    )
+    patched = wait_job(console.client, job["id"])
+    failed = [row for row in patched["result"]["targets"]["rows"] if row[2] == "失败"]
+    assert [row[1] for row in failed] == ["Kp"]
+    assert patched["result"]["summary"]["failed"] == 1
+    assert patched["result"]["summary"]["downloaded"] == 4
+    assert patched["result"]["complete"] is False
+    assert any("fixture offline" in line for line in patched["result"]["failed"])
+    assert "image" not in patched["result"]
+
+    status, body = console.client.post(
+        "/api/sync/batch", {"scope": "source", "source": "kyoto", "mode": "missing", **window}
+    )
+    assert status == 400 and "已停用" in body["error"]
+    status, body = console.client.post(
+        "/api/sync/batch", {"scope": "source", "source": "unknown", "mode": "missing", **window}
+    )
+    assert status == 400 and "未知数据源" in body["error"]
+    status, body = console.client.post(
+        "/api/sync/batch", {"scope": "region", "source": "gfz", "mode": "full", **window}
+    )
+    assert status == 400 and "范围" in body["error"]
+    status, body = console.client.post(
+        "/api/sync/batch", {"scope": "source", "source": "gfz", "mode": "later", **window}
+    )
+    assert status == 400 and "下载方式" in body["error"]
+    status, body = console.client.post(
+        "/api/sync/batch",
+        {
+            "scope": "source",
+            "source": "gfz",
+            "mode": "missing",
+            "start": "bad",
+            "end": window["end"],
+        },
+    )
+    assert status == 400 and "UTC 区间无效" in body["error"]
+
+
+def test_sync_coverage_calendar_tracks_daily_density(
+    console_factory: Callable[..., Console], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The calendar reports stored timestamps per UTC day, not a rendered image."""
+    mock_http(monkeypatch, gfz_handler)
+    console = console_factory(
+        AppSettings(
+            data_root=tmp_path / "calendar-data",
+            sync_max_attempts=1,
+            sync_min_request_interval_seconds=0,
+        )
+    )
+
+    status, empty = console.client.get("/api/sync/coverage")
+    assert status == 200, empty
+    assert empty["days"] == [] and empty["total_samples"] == 0
+    assert empty["first_day"] is None and empty["last_day"] is None
+    assert empty["expected_per_day"] == 0 and empty["generated_at"]
+
+    window = {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T03:00:00Z"}
+    status, job = console.client.post(
+        "/api/sync/batch", {"scope": "source", "source": "gfz", "mode": "full", **window}
+    )
+    assert status == 202, job
+    assert wait_job(console.client, job["id"])["status"] == "completed"
+
+    status, calendar = console.client.get("/api/sync/coverage?source=gfz")
+    assert status == 200, calendar
+    assert calendar["source"] == "gfz"
+    assert (calendar["first_day"], calendar["last_day"]) == ("2025-01-01", "2025-01-01")
+    assert calendar["total_samples"] == 5
+    day = calendar["days"][0]
+    assert (day["date"], day["samples"], day["products"]) == ("2025-01-01", 5, 5)
+    # Kp/ap store a 3-hour cadence (8 samples a day), Ap/Fobs/Fadj one each.
+    assert day["expected"] == 19
+    assert day["level"] == 2
+    products = {item["product_id"]: item for item in calendar["products"]}
+    assert products["Kp"]["samples"] == 1 and products["Kp"]["days"] == 1
+    assert products["Fadj"]["samples"] == 1
+
+    status, every = console.client.get("/api/sync/coverage")
+    assert status == 200 and every["source"] is None
+    # Only products with local records join the density denominator.
+    assert every["expected_per_day"] == calendar["expected_per_day"]
+    assert len(every["products"]) == 15
+    assert [(item["date"], item["samples"]) for item in every["days"]] == [("2025-01-01", 5)]
+
+    status, body = console.client.get("/api/sync/coverage?source=unknown")
+    assert status == 400 and "未知数据源" in body["error"]
+
+
+def test_sync_page_exposes_one_window_and_four_actions() -> None:
+    """The sync page keeps one shared download window, the source picker and four actions."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+    for identifier in (
+        "sync-window-start",
+        "sync-window-end",
+        "sync-source",
+        "sync-source-full",
+        "sync-source-fill",
+        "sync-all-full",
+        "sync-all-fill",
+        "sync-source-cards",
+        "sync-periods",
+        "sync-coverage-weeks",
+        "sync-coverage-months",
+        "sync-coverage-refresh",
+        "sync-coverage-empty",
+    ):
+        assert f'id="{identifier}"' in markup
+    assert markup.count('class="action"') == 4
+    assert markup.count("下载时间段（UTC，左闭右开）") == 1
+    assert 'id="sync-image"' not in markup
+    for retired in ("sync-full-start", "sync-full-end", "sync-fill-start", "sync-fill-end"):
+        assert retired not in markup
+
+
+def test_sync_script_refreshes_coverage_after_every_job() -> None:
+    """Coverage comes from the database and is re-read after each sync job."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    assert "api(`/api/sync/coverage" in script
+    assert 'cache: "no-store"' in script
+    assert "coverageSeq" in script
+
+    render = script.split("async function renderSync(", 1)[1].split(
+        "function buildSyncStatusFilter", 1
+    )[0]
+    assert "loadSyncOverview" in render and "loadSyncCoverage" in render
+
+    after = script.split("async function afterJob(", 1)[1].split("async function resumeJob", 1)[0]
+    assert 'job.kind === "sync"' in after
+    assert "renderSync" in after
+    assert 'job.status === "failed"' in after and 'job.status === "cancelled"' in after
+
+
+def test_sync_script_reads_the_shared_window_for_every_mode() -> None:
+    """No download mode or scope keeps a private window; all submit the shared one."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    for retired in ("sync-full-start", "sync-full-end", "sync-fill-start", "sync-fill-end"):
+        assert retired not in script
+    assert script.count('$("sync-window-start")') >= 2
+    assert script.count('$("sync-window-end")') >= 2
+    batch = script.split("async function startBatchSync(", 1)[1].split("/api/sync/batch", 1)[0]
+    assert batch.count("syncWindow()") == 1
+    assert 'api("/api/sync/batch", {' in script
 
 
 def test_overview_reports_warnings_errors_and_failed_downloads(
