@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -76,6 +77,17 @@ class Preferences:
     def set_auto_sync(self, enabled: bool) -> None:
         self._update({"database_auto_sync": bool(enabled)})
 
+    @property
+    def parameter_order(self) -> tuple[str, ...]:
+        """User-chosen order of the environmental preview parameter list."""
+        value = self._values.get("parameter_order", [])
+        if not isinstance(value, list):
+            return ()
+        return tuple(str(item) for item in value)
+
+    def set_parameter_order(self, names: Sequence[str]) -> None:
+        self._update({"parameter_order": [str(name) for name in names]})
+
     def as_dict(self) -> dict[str, Any]:
         with self._lock:
             return {
@@ -83,6 +95,7 @@ class Preferences:
                 "disabled_models": sorted(self.disabled("models")),
                 "disabled_sources": sorted(self.disabled("sources")),
                 "database_auto_sync": self.auto_sync,
+                "parameter_order": list(self.parameter_order),
                 "root_pinned": self.root_pinned,
                 "path": str(self.path),
             }

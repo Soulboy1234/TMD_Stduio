@@ -805,20 +805,211 @@ function setBrowseParameters(checked) {
   updateBrowseParameterCount();
 }
 
-function fillBrowseParameters() {
-  const previous = new Set(readBrowseParameters());
+function sortedBrowseFields() {
   const fields = S.bootstrap ? S.bootstrap.fields : [];
-  $("browse-parameters").innerHTML = fields.map((field) => `
-    <label class="param-item" data-name="${escapeHtml(field.name)}" data-unit="${escapeHtml(field.unit)}">
-      <input type="checkbox" value="${escapeHtml(field.name)}" data-parameter${previous.has(field.name) ? " checked" : ""}>
-      <span class="param-name">${escapeHtml(field.name)}</span>
-      <span class="param-unit">${escapeHtml(field.unit)}</span>
-    </label>`).join("");
+  const saved = S.bootstrap && Array.isArray(S.bootstrap.parameter_order)
+    ? S.bootstrap.parameter_order
+    : [];
+  const rank = new Map(saved.map((name, index) => [name, index]));
+  return fields
+    .map((field, index) => ({ field, index }))
+    .sort((a, b) => {
+      const left = rank.has(a.field.name) ? rank.get(a.field.name) : Number.MAX_SAFE_INTEGER;
+      const right = rank.has(b.field.name) ? rank.get(b.field.name) : Number.MAX_SAFE_INTEGER;
+      return left === right ? a.index - b.index : left - right;
+    })
+    .map((entry) => entry.field);
+}
+
+function fillBrowseParameters() {
+  cleanupParameterDrag();
+  const previous = new Set(readBrowseParameters());
+  $("browse-parameters").innerHTML = sortedBrowseFields().map((field) => `
+    <div class="param-item" data-name="${escapeHtml(field.name)}" data-unit="${escapeHtml(field.unit)}">
+      <label class="param-choice">
+        <input type="checkbox" value="${escapeHtml(field.name)}" data-parameter${previous.has(field.name) ? " checked" : ""}>
+        <span class="param-name">${escapeHtml(field.name)}</span>
+        <span class="param-unit">${escapeHtml(field.unit)}</span>
+      </label>
+      <span class="param-grip" role="button" tabindex="0" title="拖动排序"
+        aria-label="拖动排序 ${escapeHtml(field.name)}，也可用上下方向键调整">
+        <svg viewBox="0 0 8 16" aria-hidden="true"><g fill="currentColor">
+          <circle cx="2.4" cy="3" r="1.25"></circle><circle cx="5.6" cy="3" r="1.25"></circle>
+          <circle cx="2.4" cy="8" r="1.25"></circle><circle cx="5.6" cy="8" r="1.25"></circle>
+          <circle cx="2.4" cy="13" r="1.25"></circle><circle cx="5.6" cy="13" r="1.25"></circle>
+        </g></svg>
+      </span>
+    </div>`).join("");
   for (const item of document.querySelectorAll("#browse-parameters .param-item")) {
     item.classList.toggle("checked", item.querySelector("input").checked);
   }
   updateBrowseParameterCount();
   filterBrowseParameters();
+}
+
+function readBrowseOrder() {
+  return [...document.querySelectorAll("#browse-parameters .param-item")]
+    .map((item) => item.dataset.name);
+}
+
+/* Saves are chained so a second drop cannot overwrite a newer order. */
+let parameterOrderSave = Promise.resolve();
+
+function persistBrowseOrder() {
+  const order = readBrowseOrder();
+  if (S.bootstrap) S.bootstrap.parameter_order = order;
+  parameterOrderSave = parameterOrderSave
+    .then(() => api("/api/settings", { parameter_order: order }))
+    .then((data) => {
+      if (S.bootstrap && data && Array.isArray(data.parameter_order)) {
+        S.bootstrap.parameter_order = data.parameter_order;
+      }
+    })
+    .catch((error) => toast(`参数顺序未保存：${error.message}`, true));
+}
+
+let parameterDrag = null;
+
+function startParameterDrag(event, grip) {
+  if (parameterDrag) return;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  const item = grip.closest(".param-item");
+  const list = $("browse-parameters");
+  if (!item || !list || item.hidden) return;
+  event.preventDefault();
+  grip.focus({ preventScroll: true });
+  const rect = item.getBoundingClientRect();
+  const ghost = item.cloneNode(true);
+  ghost.classList.add("param-ghost");
+  ghost.style.width = `${rect.width}px`;
+  ghost.style.height = `${rect.height}px`;
+  ghost.style.left = `${rect.left}px`;
+  ghost.style.top = `${rect.top}px`;
+  document.body.appendChild(ghost);
+  const line = document.createElement("div");
+  line.className = "param-drop-line";
+  line.hidden = true;
+  list.appendChild(line);
+  item.classList.add("dragging");
+  document.body.classList.add("param-dragging");
+  parameterDrag = {
+    item, list, ghost, line,
+    offsetY: event.clientY - rect.top,
+    startY: event.clientY,
+    pointerY: event.clientY,
+    reference: null,
+    hasTarget: false,
+    moved: false,
+    frame: 0,
+  };
+  window.addEventListener("pointermove", moveParameterDrag);
+  window.addEventListener("pointerup", endParameterDrag);
+  window.addEventListener("pointercancel", cancelParameterDrag);
+  window.addEventListener("keydown", parameterDragKey);
+  window.addEventListener("blur", cancelParameterDrag);
+  updateParameterDropTarget(event.clientY);
+  parameterDrag.frame = requestAnimationFrame(autoScrollParameters);
+}
+
+function moveParameterDrag(event) {
+  if (!parameterDrag) return;
+  event.preventDefault();
+  parameterDrag.pointerY = event.clientY;
+  if (Math.abs(event.clientY - parameterDrag.startY) > 4) parameterDrag.moved = true;
+  parameterDrag.ghost.style.top = `${event.clientY - parameterDrag.offsetY}px`;
+  updateParameterDropTarget(event.clientY);
+}
+
+function updateParameterDropTarget(pointerY) {
+  if (!parameterDrag) return;
+  const { list, item, line } = parameterDrag;
+  const candidates = [...list.querySelectorAll(".param-item")]
+    .filter((node) => node !== item && !node.hidden);
+  let reference = null;
+  for (const node of candidates) {
+    const rect = node.getBoundingClientRect();
+    if (pointerY < rect.top + rect.height / 2) { reference = node; break; }
+  }
+  parameterDrag.reference = reference;
+  parameterDrag.hasTarget = candidates.length > 0;
+  line.hidden = candidates.length === 0;
+  if (reference) {
+    line.style.top = `${reference.offsetTop - 2}px`;
+  } else if (candidates.length) {
+    const last = candidates[candidates.length - 1];
+    line.style.top = `${last.offsetTop + last.offsetHeight + 1}px`;
+  }
+}
+
+function autoScrollParameters() {
+  if (!parameterDrag) return;
+  const { list, pointerY } = parameterDrag;
+  const rect = list.getBoundingClientRect();
+  const edge = 26;
+  let delta = 0;
+  if (pointerY < rect.top + edge) {
+    delta = -Math.min(12, Math.ceil((rect.top + edge - pointerY) / 2));
+  } else if (pointerY > rect.bottom - edge) {
+    delta = Math.min(12, Math.ceil((pointerY - (rect.bottom - edge)) / 2));
+  }
+  if (delta) {
+    const before = list.scrollTop;
+    list.scrollTop = before + delta;
+    if (list.scrollTop !== before) updateParameterDropTarget(pointerY);
+  }
+  parameterDrag.frame = requestAnimationFrame(autoScrollParameters);
+}
+
+function cleanupParameterDrag() {
+  const drag = parameterDrag;
+  if (!drag) return;
+  parameterDrag = null;
+  cancelAnimationFrame(drag.frame);
+  drag.ghost.remove();
+  drag.line.remove();
+  drag.item.classList.remove("dragging");
+  document.body.classList.remove("param-dragging");
+  window.removeEventListener("pointermove", moveParameterDrag);
+  window.removeEventListener("pointerup", endParameterDrag);
+  window.removeEventListener("pointercancel", cancelParameterDrag);
+  window.removeEventListener("keydown", parameterDragKey);
+  window.removeEventListener("blur", cancelParameterDrag);
+}
+
+function endParameterDrag() {
+  if (!parameterDrag) return;
+  const drag = parameterDrag;
+  const moved = drag.moved;
+  const reference = drag.reference;
+  const hasTarget = drag.hasTarget;
+  cleanupParameterDrag();
+  if (!moved || !hasTarget) return;
+  drag.list.insertBefore(drag.item, reference);
+  persistBrowseOrder();
+}
+
+function cancelParameterDrag() {
+  cleanupParameterDrag();
+}
+
+function parameterDragKey(event) {
+  if (event.key !== "Escape" || !parameterDrag) return;
+  event.preventDefault();
+  cleanupParameterDrag();
+}
+
+function moveParameterByKeyboard(item, direction) {
+  const list = $("browse-parameters");
+  if (!list || !item) return;
+  const items = [...list.querySelectorAll(".param-item")].filter((node) => !node.hidden);
+  const index = items.indexOf(item);
+  const target = items[index + direction];
+  if (!target) return;
+  if (direction < 0) list.insertBefore(item, target);
+  else list.insertBefore(item, target.nextElementSibling);
+  persistBrowseOrder();
+  const grip = item.querySelector(".param-grip");
+  if (grip) grip.focus();
 }
 
 function browseStamp(date) {
@@ -1520,6 +1711,19 @@ function bindEvents() {
     const item = event.target.closest(".param-item");
     if (item) item.classList.toggle("checked", event.target.checked);
     updateBrowseParameterCount();
+  });
+  $("browse-parameters").addEventListener("pointerdown", (event) => {
+    const grip = event.target.closest(".param-grip");
+    if (grip) startParameterDrag(event, grip);
+  });
+  $("browse-parameters").addEventListener("keydown", (event) => {
+    if (parameterDrag) return;
+    const grip = event.target.closest(".param-grip");
+    if (!grip) return;
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      moveParameterByKeyboard(grip.closest(".param-item"), event.key === "ArrowUp" ? -1 : 1);
+    }
   });
   for (const button of document.querySelectorAll("[data-browse-range]")) {
     button.addEventListener("click", () => applyBrowseRange(Number(button.dataset.browseRange)));

@@ -171,3 +171,33 @@ def test_browse_plots_every_row_of_the_window(tmp_path, monkeypatch):
     assert len(series.values) == len(stamps)
     assert series.times[-1] == stamps[-1]
     assert result.plotted == len(stamps)
+
+
+def test_browse_orders_series_by_requested_parameters(tmp_path, monkeypatch):
+    """Rows follow the user's parameter order, not the query's group order."""
+    from datetime import UTC, datetime
+
+    import pandas as pd
+
+    from thermodensity.core.config import AppSettings
+    from thermodensity.services.desktop_data import DesktopDataService
+
+    service = DesktopDataService(AppSettings(data_root=tmp_path))
+    stamps = pd.to_datetime(["2025-01-01T00:00Z", "2025-01-01T01:00Z"], utc=True)
+    rows = pd.DataFrame(
+        {
+            "time_utc": list(stamps) * 2,
+            "parameter": ["Kp", "Kp", "Dst", "Dst"],
+            "value": [1, 2, -3, -4],
+            "source": ["gfz", "gfz", "kyoto", "kyoto"],
+            "product_id": ["Kp", "Kp", "hour_dst", "hour_dst"],
+            "cadence_seconds": [3600] * 4,
+            "unit": ["index", "index", "nT", "nT"],
+        }
+    )
+    monkeypatch.setattr(service.data, "query_dataframe", lambda *_args, **_kwargs: rows)
+    window = TimeWindow(datetime(2025, 1, 1, tzinfo=UTC), datetime(2025, 1, 2, tzinfo=UTC))
+
+    result = service.browse(window, {"parameters": ["Dst", "Kp"]})
+
+    assert [series.parameter for series in result.series] == ["Dst", "Kp"]

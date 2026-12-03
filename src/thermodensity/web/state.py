@@ -193,6 +193,7 @@ class StudioState:
             ],
             "modes": {mode.value: title for mode, title in MODE_NAMES.items()},
             "auto_sync": self.preferences.auto_sync,
+            "parameter_order": list(self.preferences.parameter_order),
             "disabled_models": sorted(disabled_models),
             "disabled_sources": sorted(disabled_sources),
             "defaults": self._defaults(),
@@ -1217,6 +1218,13 @@ class StudioState:
             )
         if "auto_sync" in payload:
             self.preferences.set_auto_sync(bool(payload["auto_sync"]))
+        if "parameter_order" in payload:
+            order = payload["parameter_order"]
+            if not isinstance(order, list) or not all(isinstance(item, str) for item in order):
+                raise ApiError("参数顺序必须是字符串数组")
+            if len(set(order)) != len(order) or not set(order) <= set(FIELDS):
+                raise ApiError("参数顺序包含未知或重复的参数")
+            self.preferences.set_parameter_order(order)
         return self.bootstrap()
 
     def set_root(self, payload: dict[str, Any]) -> dict[str, Any]:
