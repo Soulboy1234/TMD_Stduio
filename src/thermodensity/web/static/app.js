@@ -363,7 +363,7 @@ function simulationPayload() {
 async function startSimulation() {
   try {
     const payload = simulationPayload();
-    if (!payload.models.length) throw new Error("请选择一至两个模型");
+    if (!payload.models.length) throw new Error("请选择至少一个模型");
     if (!payload.time) throw new Error("请填写 UTC 时刻");
     const job = await api("/api/simulation", payload);
     trackJob(job);

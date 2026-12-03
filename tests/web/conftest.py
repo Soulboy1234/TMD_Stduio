@@ -2,7 +2,7 @@
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Thread
@@ -156,20 +156,23 @@ def console_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable
         settings: AppSettings | None = None,
         *,
         synthetic: bool = True,
-        adapters: tuple[ExampleAdapter, ExampleAdapter] | None = None,
+        adapters: Sequence[ExampleAdapter] | None = None,
     ) -> Console:
         selected = settings or AppSettings(data_root=tmp_path / f"data-{uuid4().hex}")
         workspace = DesktopWorkspace.open(selected)
         if synthetic:
-            left, right = adapters or (ExampleAdapter("first"), ExampleAdapter("second"))
+            items = list(adapters or (ExampleAdapter("first"), ExampleAdapter("second")))
             modes: list[DriverMode] = []
-            workspace.simulation.models.registry = ModelRegistry([left, right])
-            workspace.simulation.models.resolver = DriverResolver(
-                {
-                    ("first", DriverMode.DATABASE): RecordedProvider(10, modes),
-                    ("second", DriverMode.AUTOMATIC): RecordedProvider(20, modes),
-                }
-            )
+            workspace.simulation.models.registry = ModelRegistry(items)
+            providers: dict[tuple[str, DriverMode], RecordedProvider] = {}
+            for index, adapter in enumerate(items):
+                for mode in adapter.metadata.supported_driver_modes:
+                    if mode == DriverMode.MANUAL:
+                        continue
+                    providers[(adapter.metadata.model_id, mode)] = RecordedProvider(
+                        10 * (index + 1), modes
+                    )
+            workspace.simulation.models.resolver = DriverResolver(providers)
             workspace.simulation.models.resolver.modes = modes  # type: ignore[attr-defined]
         preferences = Preferences(tmp_path / f"prefs-{uuid4().hex}.json")
         state = StudioState(workspace.settings, preferences, workspace)

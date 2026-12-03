@@ -310,7 +310,7 @@ class StudioState:
     ) -> list[tuple[str, DriverMode, dict[str, str], float]]:
         entries = payload.get("models")
         if not isinstance(entries, list) or not entries:
-            raise ApiError("请选择一至两个模型")
+            raise ApiError("请选择至少一个模型")
         metadata = self._metadata()
         disabled = self.preferences.disabled("models")
         altitude = float(payload.get("altitude_km", 400.0))
@@ -349,8 +349,8 @@ class StudioState:
                     altitude,
                 )
             )
-        if not 1 <= len(selected) <= 2:
-            raise ApiError("请选择使用 Manual 的模型" if manual_only else "请选择一至两个模型")
+        if not selected:
+            raise ApiError("请选择使用 Manual 的模型" if manual_only else "请选择至少一个模型")
         if len({item[0] for item in selected}) != len(selected):
             raise ApiError("同一模型只能选择一次")
         return selected

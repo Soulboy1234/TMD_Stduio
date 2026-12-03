@@ -96,6 +96,72 @@ def test_grid_run_map_sample_and_comparison(
     assert status == 400 and "色标" in body["error"]
 
 
+def test_simulation_accepts_more_than_two_models(
+    console_factory: Callable[..., Console], tmp_path: Path
+) -> None:
+    """Model selection is not capped at two; views and export cover every selected model."""
+    console = console_factory(
+        adapters=(ExampleAdapter("first"), ExampleAdapter("second"), ExampleAdapter("third"))
+    )
+    payload = grid_payload(
+        models=[
+            {"model": "first", "mode": "database", "options": {}},
+            {"model": "second", "mode": "automatic", "options": {}},
+            {"model": "third", "mode": "automatic", "options": {}},
+        ]
+    )
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    result = finished["result"]
+    assert [field["model_id"] for field in result["fields"]] == ["first", "second", "third"]
+    assert [view["key"] for view in result["views"]] == ["0", "1", "2"]
+
+    status, view = console.client.get("/api/map?page=grid&view=2")
+    assert status == 200 and [axis["title"] for axis in view["axes"]] == ["third"]
+
+    status, job = console.client.post("/api/export", {"directory": str(tmp_path / "exports")})
+    assert status == 202, job
+    exported = wait_job(console.client, job["id"])
+    assert exported["status"] == "completed", exported
+    bundle = Path(exported["result"]["path"])
+    assert exported["result"]["count"] == 12
+    assert len(list(bundle.iterdir())) == 13
+    assert (bundle / "summary.json").is_file()
+    assert (bundle / "first.nc").is_file() and (bundle / "third.nc").is_file()
+    assert not (bundle / "comparison.nc").exists()
+
+    status, body = console.client.post("/api/simulation", {**grid_payload(), "models": []})
+    assert status == 400 and "至少一个模型" in body["error"]
+
+    series = grid_payload(
+        models=[
+            {"model": "first", "mode": "database", "options": {}},
+            {"model": "second", "mode": "automatic", "options": {}},
+            {"model": "third", "mode": "automatic", "options": {}},
+        ],
+        output="time_series",
+        series={
+            "end": "2025-01-01T14:00:00Z",
+            "step_hours": 1,
+            "latitude": 10,
+            "longitude": 20,
+        },
+    )
+    status, job = console.client.post("/api/simulation", series)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    assert [field["model_id"] for field in finished["result"]["fields"]] == [
+        "first",
+        "second",
+        "third",
+    ]
+    status, view = console.client.get("/api/series?scale=log")
+    assert status == 200 and image_bytes(view).startswith(PNG_SIGNATURE)
+
+
 def test_time_series_runs_and_renders(console_factory: Callable[..., Console]) -> None:
     console = console_factory()
     payload = grid_payload(
@@ -747,6 +813,8 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     model_group = markup.split("<legend>模型与驱动模式</legend>", 1)[1].split("</fieldset>", 1)[0]
     assert 'id="model-rows"' in model_group
     assert 'id="manual-box"' in model_group
+    assert "可同时勾选多个模型" in model_group
+    assert "最多两个模型" not in markup
 
     assert 'id="quality-box"' not in markup
     strategy = markup.split('<section class="strategy"', 1)[1].split("</section>", 1)[0]
@@ -782,6 +850,8 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
     ):
         assert f"{key}:" in payload
     assert "payload.series" in payload
+    assert "请选择至少一个模型" in script
+    assert "一至两个模型" not in script
 
 
 def test_static_assets_reference_existing_elements() -> None:

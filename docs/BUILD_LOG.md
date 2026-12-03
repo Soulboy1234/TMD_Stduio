@@ -921,3 +921,35 @@ D.7 不勾选；本次工程复验不改变其状态。
   展开与常驻策略说明；CHANGELOG 未发布段新增本次改动。面板因此变高，1200 px 高窗口下
   需滚动约 60 px 才能看到提交按钮，未改变页面滚动与主区布局。
 
+## 2026-12-03 · 解除模拟模型数量上限
+
+- 背景：模拟输入要求「一次最多两个模型」，但可用模型恰好只有 NRLMSIS 2.1 与 JB2008，
+  上限并非业务约束；接管报告 R-11 也记录了直接 API 可产生超出界面/地图/导出能力的运行。
+  本次把数量契约统一为「至少一个、上不封顶」，双模型的并列、差值与比较能力保持不变。
+- 后端（`src/thermodensity/web/state.py`）：`_selected_models()` 去掉
+  `1 <= len(selected) <= 2`，只保留非空与同模型去重；空选择与 Manual 过滤后为空分别提示
+  「请选择至少一个模型」「请选择使用 Manual 的模型」。模型顺序仍按载荷顺序，逐模型校验
+  高度、模式与选项的逻辑未动。
+- 前端（`static/app.js`、`static/index.html`）：`startSimulation()` 的本地校验改为
+  「请选择至少一个模型」；模型组说明由「一次最多两个模型」改为「可同时勾选多个模型」。
+  勾选展开、Manual JSON、驱动参数策略与提交载荷字段均未改。
+- 导出（`src/thermodensity/services/export_service.py`）：允许一个或多个不同模型的网格
+  结果，逐模型写出 NetCDF、CSV、Parquet、PNG；仍只在恰好两个模型时生成 `comparison.nc`、
+  并列图与差值图，三个及以上模型不生成成对比较制品，避免出现可选却无法导出的运行。
+- 下游边界：`_views()` 与 `map_view()` 本就按模型索引生成单模型视图，`draw_time_series`
+  按字段循环绘制并自动分配颜色，无需改动；并列地图、差值图、比较页与历史打开/重跑仍是
+  双模型语义，属独立功能，本次不放宽。
+- 测试（`tests/web/conftest.py`、`tests/web/test_console.py`）：夹具改为接受任意数量的
+  `ExampleAdapter`，按模型序号提供 10/20/30 sfu 的合成驱动，默认两模型行为不变。新增
+  `test_simulation_accepts_more_than_two_models`：三模型全球模拟按序得到 first/second/
+  third，视图为 `0/1/2` 且无 `both`，`view=2` 只画 third；导出 12 个逐模型文件加
+  `summary.json`，无 `comparison.nc`；三模型时间序列可绘制；空选择返回 400 与「至少一个
+  模型」。面板结构测试补充：「可同时勾选多个模型」存在、「最多两个模型」与
+  「一至两个模型」不再出现在模拟面板/脚本中。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **222 通过、0 失败**；
+  `ruff check`、`ruff format --check`（157 文件）、`mypy src/thermodensity scripts`
+  （100 文件）与 `git diff --check` 通过。未执行真实模型 smoke test，行为验证全部使用
+  离线合成适配器。
+- 文档：`docs/USER_GUIDE.md` 把「一个或两个」「一至两个」改为「一个或多个」，并说明
+  三个及以上模型只有逐模型视图与逐模型文件；`docs/ARCHITECTURE.md` 的时间序列对齐约束
+  改为「一个或多个」；CHANGELOG 未发布段新增本次改动。

@@ -106,10 +106,8 @@ class GridExportService:
         progress: Callable[[str], None] | None = None,
     ) -> Path:
         with workspace_lock(database_root(self.history.database_path)):
-            if len(fields) not in (1, 2) or len({field.model_id for field in fields}) != len(
-                fields
-            ):
-                raise ValueError("Export requires one or two distinct grid models")
+            if not fields or len({field.model_id for field in fields}) != len(fields):
+                raise ValueError("Export requires at least one distinct grid model")
             jobs = [self._checked_run(field) for field in fields]
             differences = compare_fields(fields[0], fields[1]) if len(fields) == 2 else ()
             destination = output_root.expanduser().resolve()
