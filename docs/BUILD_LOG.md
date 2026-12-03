@@ -953,3 +953,23 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 文档：`docs/USER_GUIDE.md` 把「一个或两个」「一至两个」改为「一个或多个」，并说明
   三个及以上模型只有逐模型视图与逐模型文件；`docs/ARCHITECTURE.md` 的时间序列对齐约束
   改为「一个或多个」；CHANGELOG 未发布段新增本次改动。
+
+## 2026-12-03 · 移除模拟页的 SET 快捷入口
+
+- 需求：删除模拟输入面板底部的「准备 JB2008 的 SET 历史数据」按钮；SET 数据准备改由
+  「数据源与同步」页按数据源执行，模拟页不再提供跳转与区间预填。
+- 前端（`static/index.html`、`static/app.js`、`static/app.css`）：删除 `#set-link` 按钮与
+  `prepareSetWindows()` 跳转函数及其事件绑定，面板底部只保留「开始计算」；
+  `.form-actions` 由左右分布改为右对齐，移除 `.form-actions .link` 规则。模型勾选、
+  参数校验、驱动参数策略与提交载荷未变。
+- 后端：`POST /api/sync/windows` 与 `StudioState.set_windows()` 保留，仍返回各产品按
+  模型驱动规则计算的 UTC 区间；当前页面不再调用，脚本或其他调用方可继续使用。
+- 测试：模拟面板结构测试断言 `id="set-link"` 不存在，脚本测试断言
+  `prepareSetWindows` 已移除；其余 222 项离线测试通过。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **222 通过、0 失败**；
+  `node --check static/app.js`、`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）通过。
+- 实测：隔离数据根启动控制台并滚动到面板底部，只显示右对齐的「开始计算」，无残留空缺
+  或错位；提交按钮仍在首屏滚动一屏内可见。
+- 文档：`docs/USER_GUIDE.md` 的 JB2008 SET 段落改为在「数据源与同步」页选择 JB2008、
+  设置 UTC 时间段后执行全量下载或补全；CHANGELOG 未发布段新增本次改动。

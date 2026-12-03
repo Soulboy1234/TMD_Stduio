@@ -48,7 +48,7 @@
 | Database | 读取当前工作区。可勾选按需补齐，也可取消勾选只查询本地。数据同步页的 Database 总开关和 GFZ 源开关也会约束 NRLMSIS 自动补齐 |
 | Manual | 选择 Manual 后导入与 CLI 兼容的 JSON。预览核对单位、UTC 标签、数值和 SHA-256。数据质量策略在模拟页「驱动参数策略」中常驻显示 |
 
-JB2008 Database 需要显式写入 SET 的 `SOLFSMY.TXT` 和 `DTCFILE.TXT`。如果提示缺失，从模拟页打开「准备 JB2008 的 SET 历史数据」，切换两种产品依次检查、补齐。每个产品的 UTC 窗口由模型驱动规则预填。Automatic 的快照与历史 DuckDB 各自管理。
+JB2008 Database 需要显式写入 SET 的 `SOLFSMY.TXT` 和 `DTCFILE.TXT`。如果提示缺失，到「数据源与同步」页选择 JB2008，设置 UTC 下载时间段后执行「全量下载 · 所选数据源」或「补全缺失 · 所选数据源」，两种产品会一并检查、写入。时间段应覆盖模拟所需的 SET 时窗；缺少数据时运行会明确报错。Automatic 的快照与历史 DuckDB 各自管理。
 
 Manual 的 JSON 顶层按模型 ID 分组。以下是 NRLMSIS 日 Ap 模式的格式示例，数值仅用于说明文件格式。
 

@@ -1705,33 +1705,6 @@ async function retrySelectedJob() {
   }
 }
 
-async function prepareSetWindows() {
-  try {
-    const data = await api("/api/sync/windows", { time: $("time").value.trim() });
-    const targets = data.windows.filter((item) => item.source === "jb2008");
-    if (!targets.length) throw new Error("找不到 JB2008 的 SET 产品窗口");
-    const start = targets.reduce((min, item) => (item.start < min ? item.start : min), targets[0].start);
-    const end = targets.reduce((max, item) => (item.end > max ? item.end : max), targets[0].end);
-    showPage("sync");
-    const option = [...$("sync-source").options].find((item) => item.value === "jb2008");
-    if (option) $("sync-source").value = "jb2008";
-    for (const id of ["sync-window-start", "sync-window-end"]) {
-      $(id).value = id.endsWith("start") ? start : end;
-    }
-    syncSourceChanged();
-    loadSyncCoverage();
-    $("sync-run-note").textContent =
-      `JB2008 SET 数据准备 · SOLFSMY.TXT 与 DTCFILE.TXT · ${start} → ${end} · ` +
-      "点击“全量下载 · 所选数据源”写入本地库";
-    $("sync-result").textContent =
-      "SET 各产品所需的 UTC 区间已按当前模拟时刻和驱动规则合并预填。\n" +
-      "点击“全量下载 · 所选数据源”会一次写入 SOLFSMY.TXT 与 DTCFILE.TXT。";
-    toast("已切换到 JB2008 SET 数据准备");
-  } catch (error) {
-    toast(error.message, true);
-  }
-}
-
 /* ---------------------------------------------------------------- navigation */
 
 function showPage(page) {
@@ -1810,8 +1783,6 @@ function bindEvents() {
       toast(error.message, true);
     }
   });
-  $("set-link").addEventListener("click", prepareSetWindows);
-
   $("map-scale").addEventListener("change", () => { S.map.scale = $("map-scale").value; });
   $("map-projection").addEventListener("change", () => { S.map.projection = $("map-projection").value; });
   $("series-scale").addEventListener("change", () => { S.seriesScale = $("series-scale").value; loadSeries(); });

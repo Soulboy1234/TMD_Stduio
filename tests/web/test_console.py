@@ -817,6 +817,7 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     assert "最多两个模型" not in markup
 
     assert 'id="quality-box"' not in markup
+    assert 'id="set-link"' not in markup
     strategy = markup.split('<section class="strategy"', 1)[1].split("</section>", 1)[0]
     assert "驱动参数策略" in strategy and "数据质量策略" in strategy
     assert "<details" not in strategy and "<summary" not in strategy
@@ -852,6 +853,7 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
     assert "payload.series" in payload
     assert "请选择至少一个模型" in script
     assert "一至两个模型" not in script
+    assert "prepareSetWindows" not in script
 
 
 def test_static_assets_reference_existing_elements() -> None:
