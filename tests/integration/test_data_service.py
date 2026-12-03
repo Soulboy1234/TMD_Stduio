@@ -138,3 +138,36 @@ def test_desktop_series_breaks_at_missing_bin(tmp_path, monkeypatch):
     assert [stamp.hour for stamp in series.times] == [0, 1, 2]
     assert pd.isna(series.values[1])
     assert result.records is rows
+
+
+def test_browse_plots_every_row_of_the_window(tmp_path, monkeypatch):
+    """A long window must keep its tail: no global head() may cut the chart."""
+    from datetime import UTC, datetime
+
+    import pandas as pd
+
+    from thermodensity.core.config import AppSettings
+    from thermodensity.services.desktop_data import DesktopDataService
+
+    service = DesktopDataService(AppSettings(data_root=tmp_path))
+    stamps = pd.date_range("2025-01-01T00:00Z", periods=100_010, freq="min")
+    rows = pd.DataFrame(
+        {
+            "time_utc": stamps,
+            "parameter": ["Dst"] * len(stamps),
+            "value": range(len(stamps)),
+            "source": ["kyoto"] * len(stamps),
+            "product_id": ["hour_dst"] * len(stamps),
+            "cadence_seconds": [60] * len(stamps),
+            "unit": ["nT"] * len(stamps),
+        }
+    )
+    monkeypatch.setattr(service.data, "query_dataframe", lambda *_args, **_kwargs: rows)
+    window = TimeWindow(datetime(2025, 1, 1, tzinfo=UTC), datetime(2025, 1, 31, tzinfo=UTC))
+
+    result = service.browse(window, {"parameters": ["Dst"]})
+
+    (series,) = result.series
+    assert len(series.values) == len(stamps)
+    assert series.times[-1] == stamps[-1]
+    assert result.plotted == len(stamps)

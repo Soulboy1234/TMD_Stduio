@@ -372,14 +372,13 @@ class DesktopDataService:
 
     def browse(self, window: TimeWindow, filters: QueryFilters) -> BrowseResult:
         frame = self.data.query_dataframe(window, **filters)
-        limited = frame.head(100_000)
         requested = [str(item) for item in filters.get("parameters") or ()]
         rank = {name: index for index, name in enumerate(requested)}
         series: list[Series] = []
         groups = ["parameter", "source", "product_id", "cadence_seconds", "unit"]
-        for (parameter, source, product, cadence, unit), part in limited.groupby(
-            groups, sort=False
-        ):
+        # Every row of the requested window is plotted: a global head() would cut
+        # the chart short of the end date and starve later parameters.
+        for (parameter, source, product, cadence, unit), part in frame.groupby(groups, sort=False):
             times = []
             values = []
             previous = None
@@ -403,7 +402,7 @@ class DesktopDataService:
             )
         # Keep the caller's parameter order so chart rows follow the selection.
         series.sort(key=lambda item: (rank.get(item.parameter, len(rank)), item.parameter))
-        return BrowseResult(frame, tuple(series), len(limited))
+        return BrowseResult(frame, tuple(series), len(frame))
 
     @staticmethod
     def export_csv(path: Path, data: BrowseResult) -> Path:
