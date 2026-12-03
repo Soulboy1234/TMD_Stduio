@@ -921,11 +921,11 @@ class StudioState:
         def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
             result = workspace.data.browse(window, filters)  # type: ignore[arg-type]
             self.browse_result = result
-            return self._browse_payload(result)
+            return self._browse_payload(result, window)
 
         return self._start("browse", operation).view()
 
-    def _browse_payload(self, result: BrowseResult) -> dict[str, Any]:
+    def _browse_payload(self, result: BrowseResult, window: TimeWindow) -> dict[str, Any]:
         count = len(result.records)
         columns = (
             "time_utc",
@@ -957,14 +957,14 @@ class StudioState:
         )
         plotted_parameters = len({item.parameter for item in result.series})
         message = (
-            f"共 {count:,} 条 · {plotted_parameters} 个参数按行绘图（前 {result.plotted:,} 条）"
+            f"共 {count:,} 条 · {plotted_parameters} 个参数按行绘图"
             f" · 表格前 {min(1000, count):,} 条 · CSV 含本次查询全部记录 · 缺测处断线"
             if count
             else "该区间或筛选条件没有本地记录。可在数据同步页检查缺口。"
         )
         payload = _rows(result.records.head(1000).fillna(""), columns, names)
         payload.update(message=message, count=count, plotted=result.plotted)
-        payload.update(browse_view(result))
+        payload.update(browse_view(result, window))
         return payload
 
     def start_browse_export(self, payload: dict[str, Any]) -> dict[str, Any]:

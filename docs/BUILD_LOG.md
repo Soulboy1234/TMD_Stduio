@@ -774,3 +774,33 @@ D.7 不勾选；本次工程复验不改变其状态。
   24 小时起止差为 24:00。
 - 文档：需求、架构、用户指南与验收的界面条款同步为「环境数据预览」与逐参数子图口径；
   CHANGELOG 未发布段补充本次重做。
+
+## 2026-12-03 · 环境数据预览时间轴被截断
+
+- 现象：把区间设为 2024-12-01 → 2025-02-01、勾选 AE/SYM-H/Dst/Kp/sw_speed 后，五行的
+  曲线都只画到 12 月中旬，横轴止于 `Dec 13` 附近；不同参数的数据长度不同时，子图末端还会
+  各自停在不同时刻，刻度无法对齐。
+- 根因一：`DesktopDataService.browse()` 对整次查询做 `frame.head(100_000)` 后再分组，
+  473,888 条的窗口只保留前 21%，图表随之中断，靠后的参数甚至可能没有数据。该上限只限制
+  绘图，并不减少查询与内存（`query_dataframe` 已经返回全量），因此并不能起到保护作用。
+- 根因二：`browse_figure()` 没有接收查询窗口，matplotlib 按每个子图的数据末端自动缩放，
+  并保留 1% x 边距，于是各行 x 范围不同、末端还有额外留白。
+- 修复（`src/thermodensity/services/desktop_data.py`）：去掉全局 `head()`，按完整结果分组
+  生成 series，`plotted` 记录实际绘制行数；表格仍只取前 1,000 行，CSV 导出不变。
+- 修复（`src/thermodensity/web/render.py`、`web/state.py`）：`browse_figure(result, window)`
+  以 `mdates.date2num(window.start/end)` 固定共享 x 范围，移除 `margins(x=…)`；所有子图
+  `sharex` 并共用同一个 `AutoDateLocator` 与 `ConciseDateFormatter`，只有最底行显示刻度
+  标签。`browse_view()` 与 `_browse_payload()` 接收 `TimeWindow`。摘要改为
+  「共 N 条 · k 个参数按行绘图」，不再声称只画前 100,000 条。
+- 测试：`tests/unit/test_browse_render.py` 新增窗口覆盖与共享刻度断言
+  （xlim 等于起止时刻、各子图 `get_xticks()` 相同）；`tests/integration/test_data_service.py`
+  新增 100,010 行输入不截断、末条时间保留的用例。全量
+  `env -u PYTHONPATH .venv/bin/python -m pytest -q` **213 通过、0 失败**；`ruff check`、
+  `ruff format --check`、`mypy src/thermodensity`（92 文件）通过。
+- 实测（本机真实库）：2024-12-01 → 2025-02-01、五个参数返回 473,888 条，绘图覆盖
+  12-01 至 02-01，横轴 `Dec 08 15 22 / Jan 08 15 22 / Feb` 五行完全对齐，耗时 6.7 s，
+  PNG 836×1028；同区间不选参数（28 个参数、1,654,156 条）耗时 36.3 s，PNG 836×3102，
+  各行同样覆盖完整区间。查询仍为左闭右开，要包含 1 月 31 日全天应把结束设为
+  `2025-02-01T00:00:00Z`。
+- 文档：用户指南改为「绘制本次查询全部记录、横轴固定覆盖起止时刻」，架构与验收同步；
+  CHANGELOG 未发布段补充本次修复。

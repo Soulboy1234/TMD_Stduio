@@ -9,12 +9,14 @@ from typing import Any, cast
 import matplotlib.dates as mdates
 import numpy as np
 from cartopy.mpl.geoaxes import GeoAxes
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 from thermodensity.compute.comparison import Difference, compare_fields
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.schemas import DensityField
+from thermodensity.data.types import TimeWindow
 from thermodensity.services.desktop_data import BrowseResult, Series
 from thermodensity.visualization.density_map import (
     ColorLimits,
@@ -181,27 +183,31 @@ def _parameter_rows(series: Sequence[Series]) -> list[tuple[str, list[Series]]]:
     return list(rows.items())
 
 
-def browse_figure(result: BrowseResult) -> Figure:
-    """One subplot row per parameter so titles, legends and axes stay legible."""
+def browse_figure(result: BrowseResult, window: TimeWindow) -> Figure:
+    """One subplot row per parameter, all sharing the requested UTC window."""
     rows = _parameter_rows(result.series)
     count = len(rows)
     row_height = 1.55 if count <= 8 else max(0.95, 12.4 / count)
     figure = Figure(figsize=(7.6, max(3.0, 0.9 + count * row_height + 0.7)), layout="constrained")
+    shared: Axes | None = None
+    locator = mdates.AutoDateLocator(tz=UTC)  # type: ignore[no-untyped-call]
+    formatter = mdates.ConciseDateFormatter(locator, tz=UTC)  # type: ignore[no-untyped-call]
     for position, (parameter, items) in enumerate(rows, start=1):
-        axis = figure.add_subplot(count, 1, position)
+        axis = figure.add_subplot(count, 1, position, sharex=shared)
+        if shared is None:
+            shared = axis
         axis.set_title(
             parameter, loc="left", fontsize=10.5, fontweight="bold", pad=7, color="#1b2430"
         )
         axis.set_ylabel(items[0].unit, fontsize=8, color="#4a5766", labelpad=4)
         axis.tick_params(axis="both", labelsize=7.5, colors="#5f6b7a", length=3, width=0.7)
         axis.tick_params(labelbottom=position == count)
-        locator = mdates.AutoDateLocator(tz=UTC)  # type: ignore[no-untyped-call]
         axis.xaxis.set_major_locator(locator)
-        axis.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator, tz=UTC))  # type: ignore[no-untyped-call]
+        axis.xaxis.set_major_formatter(formatter)
         axis.grid(True, axis="y", color="#c3cbd6", linewidth=0.6, alpha=0.6)
         axis.grid(True, axis="x", color="#dde3ea", linewidth=0.5, alpha=0.6)
         axis.set_axisbelow(True)
-        axis.margins(x=0.01, y=0.12)
+        axis.margins(y=0.12)
         for side in ("top", "right"):
             axis.spines[side].set_visible(False)
         for side in ("left", "bottom"):
@@ -228,13 +234,19 @@ def browse_figure(result: BrowseResult) -> Figure:
             borderaxespad=0.1,
             labelcolor="#4a5766",
         )
-    if rows:
+    if shared is not None:
+        # The axis always spans the requested window, even where a series has no
+        # samples: cropping to the data extent would hide the configured end date.
+        shared.set_xlim(
+            mdates.date2num(window.start),  # type: ignore[no-untyped-call]
+            mdates.date2num(window.end),  # type: ignore[no-untyped-call]
+        )
         figure.supxlabel("UTC", fontsize=8, color="#4a5766")
     return figure
 
 
-def browse_view(result: BrowseResult) -> dict[str, Any]:
+def browse_view(result: BrowseResult, window: TimeWindow) -> dict[str, Any]:
     if not result.series:
         return {"image": None, "width": 0, "height": 0}
-    image, width, height = png_data_url(browse_figure(result))
+    image, width, height = png_data_url(browse_figure(result, window))
     return {"image": image, "width": width, "height": height}
