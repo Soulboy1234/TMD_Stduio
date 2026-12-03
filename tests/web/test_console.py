@@ -607,6 +607,9 @@ def test_browse_script_reads_checked_parameters() -> None:
     script = (static / "app.js").read_text(encoding="utf-8")
     assert "selectedOptions" not in script
     assert "#browse-parameters input[type=checkbox]" in script
+    assert "param-grip" in script
+    assert "pointerdown" in script
+    assert "parameter_order" in script
     payload = script.split("async function startBrowse(", 1)[1].split("/api/browse", 1)[0]
     assert "readBrowseParameters()" in payload
 
@@ -665,6 +668,15 @@ def test_settings_data_root_and_pinned_environment(
     stored = json.loads(console.state.preferences.path.read_text())
     assert stored["disabled_models"] == ["first"]
     assert stored["database_auto_sync"] is False
+
+    status, updated = console.client.post("/api/settings", {"parameter_order": ["Dst", "Kp", "AE"]})
+    assert status == 200 and updated["parameter_order"] == ["Dst", "Kp", "AE"]
+    stored_order = json.loads(console.state.preferences.path.read_text())
+    assert stored_order["parameter_order"] == ["Dst", "Kp", "AE"]
+    status, body = console.client.post("/api/settings", {"parameter_order": ["Dst", "Dst"]})
+    assert status == 400 and "重复" in body["error"]
+    status, body = console.client.post("/api/settings", {"parameter_order": ["unknown"]})
+    assert status == 400 and "未知" in body["error"]
 
     new_root = tmp_path / "switched"
     status, bootstrap = console.client.post("/api/workspace", {"data_root": str(new_root)})

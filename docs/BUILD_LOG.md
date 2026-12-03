@@ -804,3 +804,42 @@ D.7 不勾选；本次工程复验不改变其状态。
   `2025-02-01T00:00:00Z`。
 - 文档：用户指南改为「绘制本次查询全部记录、横轴固定覆盖起止时刻」，架构与验收同步；
   CHANGELOG 未发布段补充本次修复。
+
+## 2026-12-03 · 环境数据预览参数拖动排序
+
+- 需求：参数列表支持逐项拖动排序，放下后立即保存新顺序；查询时按该顺序生成子图：
+  拖动过程要有清晰反馈，且不影响勾选、搜索与绘图数据。
+- 持久化（`src/thermodensity/web/preferences.py`、`web/state.py`）：`Preferences` 新增
+  `parameter_order` 与 `set_parameter_order()`，写入用户级 `preferences.json`；
+  `bootstrap` 同时返回顶层 `parameter_order` 与 `preferences.parameter_order`。
+  `POST /api/settings` 接受 `parameter_order`：必须是字符串数组、无重复且都是 `FIELDS`
+  中已知参数，否则返回 400；合法时保存并回传最新 bootstrap。读取端容忍旧文件缺少该字段
+  或含已移除的参数。
+- 列表结构（`static/app.js`、`app.css`）：每行改为 `div.param-item`，内部由
+  `label.param-choice`（复选框、参数名、单位）与右侧 `span.param-grip`（六点手柄）组成。
+  手柄在 label 之外，拖动不会触发勾选；勾选区域与原来一致。顺序由
+  `sortedBrowseFields()` 按偏好排列，未列出的参数按原字母序追加。
+- 拖动（Pointer Events）：手柄 `pointerdown` 后克隆一个 `param-ghost` 跟随指针，原行加
+  `.dragging` 淡化；插入位置用绝对定位的 `param-drop-line` 表示（不参与布局，避免抖动），
+  依指针相对各可见行中点计算；靠近列表上下边缘时按帧自动滚动；移动不足 4 px 视为点击，
+  不写入顺序；Esc 取消。另支持聚焦手柄后用 ↑/↓ 移动。
+- 保存：放下后读取完整 DOM 顺序，立即 `POST /api/settings`。保存用 Promise 链串行化，
+  避免快速连续拖动时旧请求覆盖新顺序；成功后同步 `S.bootstrap.parameter_order`，
+  失败弹出「参数顺序未保存」并保留界面顺序。下一次查询的 `parameters` 按勾选项的 DOM
+  顺序发送，后端 `browse()` 依据该顺序排序 series，子图行序随之变化。
+- 测试：`tests/web/test_preferences.py` 增加顺序落盘与重载断言；
+  `tests/web/test_console.py` 覆盖合法保存、重复/未知参数被拒、脚本含手柄与
+  `parameter_order`；`tests/integration/test_data_service.py` 新增“按请求参数顺序排列
+  series”用例。全量 `env -u PYTHONPATH .venv/bin/python -m pytest -q` **214 通过、
+  0 失败**；`ruff check`、`ruff format --check`（157 文件）、`mypy src/thermodensity
+  scripts`（100 文件）通过。
+- 浏览器探针（Chrome headless + 真实服务）：初始顺序 AE/Ap/Dst/F10.7；把 Dst 拖到 AE
+  之前时 `param-ghost`、`.dragging`、插入线均出现，放下后顺序变为 Dst/AE/Ap/F10.7，
+  复选框勾选状态保持；等待保存后 `/api/bootstrap.parameter_order` 与 DOM 完全一致。
+  再对 Kp 手柄按 ↓，Kp 后移一位且服务端顺序同步。以 Kp、Dst 两项查询，子图第一行为 Kp、
+  第二行为 Dst。测试结束后已把偏好恢复为默认字母序。
+- 顺带修复：`.browse-page` 的 `display: flex` 与 `.page { display: none }` 同权重且
+  书写在后，非活动时预览页仍会堆在其他页面下方；改为 `.browse-page.active`，各页面
+  恢复互斥显示（截图核对模拟页不再带出预览面板）。
+- 文档：需求、架构、用户指南与验收补充拖动排序、偏好持久化与行序规则；CHANGELOG
+  未发布段新增本次功能。

@@ -23,13 +23,16 @@ def test_preferences_persist_and_tolerate_corruption(
     preferences.set_enabled("models", "jb2008", False)
     preferences.set_enabled("models", "jb2008", True)
     preferences.set_auto_sync(False)
+    preferences.set_parameter_order(["Dst", "Kp", "AE"])
 
     reloaded = Preferences(path)
     assert reloaded.data_root == tmp_path / "data"
     assert reloaded.disabled("models") == {"nrlmsis21"}
     assert reloaded.disabled("sources") == {"gfz"}
     assert reloaded.auto_sync is False
+    assert reloaded.parameter_order == ("Dst", "Kp", "AE")
     assert json.loads(path.read_text())["disabled_models"] == ["nrlmsis21"]
+    assert json.loads(path.read_text())["parameter_order"] == ["Dst", "Kp", "AE"]
 
     path.write_text("{not json", encoding="utf-8")
     broken = Preferences(path)
