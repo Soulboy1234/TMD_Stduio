@@ -22,14 +22,14 @@ uv run --locked thermodensity
 | macOS | `start-macos.command` | `stop-macos.command` |
 | Windows | `start-windows.cmd` | `stop-windows.cmd` |
 
-启动脚本等价于 `thermodensity --start`：控制台在后台运行并打开浏览器，终端窗口随即退出；若已经有实例在监听，则只打开它的页面，不会重复启动。关闭脚本等价于 `thermodensity --stop`：先请求 `/api/shutdown`，超时后再按进程终止，最后清理运行记录；没有实例时提示“未在运行”并正常退出。
+启动脚本等价于 `thermodensity --start`：控制台在后台运行并打开浏览器，终端窗口随即退出；若已经有实例在监听，则只打开它的页面，不会重复启动。关闭脚本等价于 `thermodensity --stop`：逐个请求 `/api/shutdown`，超时后再按进程终止，最后清理运行记录；没有实例时提示“未在运行”并正常退出。
 
-运行状态记录在用户级 `runtime.json`（Windows `%APPDATA%\ThermoDensity Studio\runtime.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/runtime.json`，可用 `THERMODENSITY_RUNTIME` 覆盖），内容含 pid、真实端口、URL 与数据根。因此 `--stop` 也能停掉在终端里前台启动的实例。
+运行状态记录在用户级 `runtime.json`（Windows `%APPDATA%\ThermoDensity Studio\runtime.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/runtime.json`，可用 `THERMODENSITY_RUNTIME` 覆盖），内容含 pid、真实端口、URL 与数据根。同目录的 `instances/<pid>.json` 为每个运行中的控制台各留一条登记：`runtime.json` 会被下一次启动覆盖，而实例登记只由该进程退出时删除，因此 `--stop` 能关掉全部实例（包括记录丢失后仍在服务的那一个，以及终端里前台启动的实例），`--start` 也会接管它而不是再开一个。
 
 ```bash
 uv run --locked thermodensity --start   # 后台启动并返回
 uv run --locked thermodensity --status  # 打印 JSON 状态，未运行时退出码 1
-uv run --locked thermodensity --stop    # 停止记录中的实例
+uv run --locked thermodensity --stop    # 停止全部已登记实例
 ```
 
 Windows 还可以生成桌面与开始菜单快捷方式：

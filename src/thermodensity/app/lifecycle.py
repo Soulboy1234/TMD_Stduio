@@ -3,8 +3,14 @@
 ``thermodensity --start`` is what the double-click scripts call: it reuses a
 console that is already listening, otherwise it launches a detached child that
 serves the page, waits for the runtime record to appear and opens the browser.
-``--stop`` asks the recorded instance to shut down and falls back to signalling
-the process, so the same command also closes a console started in a terminal.
+``--stop`` shuts down every console registered for this user and falls back to
+signalling the process, so the same command also closes a console started in a
+terminal.
+
+Both commands read the instance list, not only the latest record: a record is
+overwritten by the next start and can be lost, while the consoles it used to
+describe keep serving. Anything left behind is still addressable, so ``--stop``
+always closes it and ``--start`` adopts it instead of stacking a second copy.
 """
 
 import argparse
@@ -22,6 +28,9 @@ from thermodensity.web import runtime
 
 READY_TIMEOUT = 45.0
 STOP_TIMEOUT = 20.0
+# A console busy with a grid run can take a moment to answer, so the reuse
+# probe is more patient than the plain health check.
+REUSE_TIMEOUT = 5.0
 
 
 def start(
@@ -31,16 +40,13 @@ def start(
     open_browser: bool,
 ) -> int:
     """Reuse or launch a background console. Returns a process exit code."""
-    existing = runtime.read()
-    if existing is not None and existing.healthy():
+    existing = _reuse()
+    if existing is not None:
         _say(f"{APP_NAME} 已在运行：{existing.url}")
         _say(f"数据根 {existing.data_root}")
         if open_browser:
             _open(existing.url)
         return 0
-    if existing is not None:
-        # A stale record from a crash: the process is gone or wedged.
-        runtime.clear()
 
     log_path = _log_path(settings)
     command = _child_command(args)
@@ -68,48 +74,91 @@ def start(
 
 
 def stop(timeout: float = STOP_TIMEOUT) -> int:
-    state = runtime.read()
-    if state is None:
+    states = _candidates()
+    if not states:
         _say(f"{APP_NAME} 未在运行。")
         return 0
-    if not state.healthy() and not runtime.process_alive(state.pid):
-        runtime.clear()
-        _say(f"{APP_NAME} 未在运行（已清理过期记录）。")
-        return 0
+    if len(states) == 1:
+        _say(f"正在停止 {APP_NAME}（{states[0].url}）…")
+    else:
+        _say(f"发现 {len(states)} 个控制台实例，正在逐个停止…")
 
-    _say(f"正在停止 {APP_NAME}（{state.url}）…")
-    runtime.request_shutdown(state.url)
-    if runtime.wait_until_stopped(state.pid, timeout):
-        runtime.clear()
+    failed = [state for state in states if not _close(state, timeout)]
+    if not failed:
         _say("已停止。")
         return 0
-
-    _say("控制台未响应退出请求，改按进程终止。")
-    if runtime.terminate(state.pid):
-        runtime.clear()
-        _say("已停止。")
-        return 0
-    _say(f"无法停止进程 {state.pid}，请手动结束该进程。")
+    for state in failed:
+        _say(f"无法停止 {state.url}（pid {state.pid}），请手动结束该进程。")
     return 1
 
 
 def status() -> int:
-    state = runtime.read()
+    states = _candidates()
+    primary = next((state for state in states if state.healthy()), None)
+    if primary is None and states:
+        primary = states[0]
     payload: dict[str, Any]
-    if state is None:
+    if primary is None:
         payload = {"running": False}
     else:
         payload = {
-            "running": state.healthy(),
-            "pid": state.pid,
-            "url": state.url,
-            "port": state.port,
-            "data_root": state.data_root,
-            "started_at": state.started_at,
-            "process_alive": runtime.process_alive(state.pid),
+            "running": primary.healthy(),
+            "pid": primary.pid,
+            "url": primary.url,
+            "port": primary.port,
+            "data_root": primary.data_root,
+            "started_at": primary.started_at,
+            "process_alive": runtime.process_alive(primary.pid),
         }
+    payload["instances"] = len(states)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0 if payload.get("running") else 1
+
+
+def _reuse() -> runtime.RuntimeState | None:
+    """Return the healthy console to reuse, closing every other leftover."""
+    kept: runtime.RuntimeState | None = None
+    for state in _candidates():
+        if kept is None and state.healthy(REUSE_TIMEOUT):
+            kept = state
+            # Repair a record that was overwritten by another instance or lost.
+            runtime.publish(state)
+            continue
+        _say(f"关闭已有实例：{state.url}（pid {state.pid}）")
+        if not _close(state, STOP_TIMEOUT):
+            _say(f"无法关闭 {state.url}（pid {state.pid}），请手动结束该进程。")
+    return kept
+
+
+def _candidates() -> list[runtime.RuntimeState]:
+    """Every console this user still runs: the latest record plus the instance list."""
+    states: list[runtime.RuntimeState] = []
+    record = runtime.read()
+    if record is not None:
+        if runtime.process_alive(record.pid):
+            states.append(record)
+        else:
+            runtime.retire(record.pid)
+    for state in runtime.instances():
+        if all(state.pid != item.pid for item in states):
+            states.append(state)
+    return states
+
+
+def _close(state: runtime.RuntimeState, timeout: float) -> bool:
+    """Ask one console to exit, falling back to the process. True when it is gone."""
+    if runtime.probe(state.url, runtime.PROBE_TIMEOUT) is None:
+        # Not serving any more; the pid may already belong to another program,
+        # so never signal a process we could not verify.
+        runtime.retire(state.pid)
+        return True
+    runtime.request_shutdown(state.url)
+    if not runtime.wait_until_unreachable(state.url, timeout):
+        _say(f"控制台未响应退出请求，改按进程终止（pid {state.pid}）。")
+        if not runtime.terminate(state.pid) or not runtime.wait_until_unreachable(state.url, 5.0):
+            return False
+    runtime.retire(state.pid)
+    return True
 
 
 def _child_command(args: argparse.Namespace) -> list[str]:

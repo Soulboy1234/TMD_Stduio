@@ -1,9 +1,15 @@
 """Runtime record of the running console, shared by the launcher and stop scripts.
 
-The console writes ``runtime.json`` next to the preferences file once it is
-listening and removes it on exit. The start/stop commands read that record to
-reuse a live instance or ask it to shut down, so a double-click script only has
-to call ``thermodensity --start`` or ``--stop``.
+Every console publishes two things next to the preferences file once it is
+listening: ``runtime.json``, the record of the most recently started instance,
+and ``instances/<pid>.json``, one entry per live console. The instance list is
+what makes stopping reliable: a single record is overwritten by the next start
+or lost when a process is killed, and an instance whose record is gone would
+otherwise keep serving with no way to address it.
+
+The start/stop commands read the record to reuse a live console, and read the
+instance list to find every console that still runs, so a double-click script
+only has to call ``thermodensity --start`` or ``--stop``.
 """
 
 import json
@@ -19,8 +25,11 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from thermodensity.core.files import atomic_output
+
 RUNTIME_ENV = "THERMODENSITY_RUNTIME"
 PROBE_TIMEOUT = 2.0
+INSTANCE_DIR = "instances"
 _lock = RLock()
 
 
@@ -52,8 +61,66 @@ class RuntimeState:
         return probe(self.url, timeout) is not None
 
 
+def instances_dir(path: Path | None = None) -> Path:
+    """Directory holding one record per live console, next to the current record."""
+    return (path or default_runtime_path()).parent / INSTANCE_DIR
+
+
 def read(path: Path | None = None) -> RuntimeState | None:
+    return _read_state(path or default_runtime_path())
+
+
+def write(state: RuntimeState, path: Path | None = None) -> None:
     target = path or default_runtime_path()
+    with _lock:
+        _write_state(target, state)
+
+
+def clear(path: Path | None = None) -> None:
+    target = path or default_runtime_path()
+    with _lock:
+        _unlink(target)
+
+
+def publish(state: RuntimeState, path: Path | None = None) -> None:
+    """Register ``state`` as the current console and add it to the instance list."""
+    target = path or default_runtime_path()
+    with _lock:
+        _write_state(target, state)
+        _write_state(_instance_file(state.pid, path), state)
+
+
+def retire(pid: int, path: Path | None = None) -> None:
+    """Forget ``pid``: drop its instance entry and the record when it owns it."""
+    with _lock:
+        _unlink(_instance_file(pid, path))
+        record = read(path)
+        if record is None or record.pid == pid:
+            clear(path)
+
+
+def instances(path: Path | None = None) -> list[RuntimeState]:
+    """Return the live consoles, pruning entries whose process is gone."""
+    directory = instances_dir(path)
+    try:
+        entries = sorted(directory.glob("*.json"))
+    except OSError:
+        return []
+    found: list[RuntimeState] = []
+    for entry in entries:
+        state = _read_state(entry)
+        if state is None or not process_alive(state.pid):
+            _unlink(entry)
+            continue
+        found.append(state)
+    return found
+
+
+def _instance_file(pid: int, path: Path | None = None) -> Path:
+    return instances_dir(path) / f"{pid}.json"
+
+
+def _read_state(target: Path) -> RuntimeState | None:
     with _lock:
         try:
             payload = json.loads(target.read_text(encoding="utf-8"))
@@ -75,22 +142,21 @@ def read(path: Path | None = None) -> RuntimeState | None:
         return None
 
 
-def write(state: RuntimeState, path: Path | None = None) -> None:
-    target = path or default_runtime_path()
-    with _lock:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(
-            json.dumps(asdict(state), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+def _write_state(target: Path, state: RuntimeState) -> None:
+    # A partially written record would read as "no console at all", so replace
+    # the file atomically instead of truncating it in place.
+    payload = json.dumps(asdict(state), ensure_ascii=False, indent=2) + "\n"
+    with atomic_output(target, prefix="runtime-") as temporary:
+        temporary.write_text(payload, encoding="utf-8")
 
 
-def clear(path: Path | None = None) -> None:
-    target = path or default_runtime_path()
-    with _lock:
-        try:
-            target.unlink()
-        except FileNotFoundError:
-            return
+def _unlink(target: Path) -> None:
+    try:
+        target.unlink()
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
 
 
 def probe(url: str, timeout: float = PROBE_TIMEOUT) -> dict[str, Any] | None:
@@ -166,14 +232,19 @@ def wait_until_ready(pid: int | None, timeout: float = 30.0) -> RuntimeState | N
     return None
 
 
-def wait_until_stopped(pid: int, timeout: float = 20.0) -> bool:
-    """Wait for ``pid`` to disappear; True means it is gone."""
+def wait_until_unreachable(url: str, timeout: float = 20.0) -> bool:
+    """Wait for the console at ``url`` to stop answering; True means it is closed.
+
+    Reachability is the signal that matters, not the pid: an exited process stays
+    visible to ``os.kill(pid, 0)`` as a zombie until its parent reaps it, so a
+    closed console can still look alive.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not process_alive(pid):
+        if probe(url, 1.0) is None:
             return True
-        time.sleep(0.1)
-    return not process_alive(pid)
+        time.sleep(0.2)
+    return probe(url, 1.0) is None
 
 
 def _wait_gone(pid: int, timeout: float) -> bool:
