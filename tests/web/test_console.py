@@ -301,6 +301,20 @@ def test_sync_retry_browse_and_csv_export(
     assert browsed["result"]["count"] == 1
     assert browsed["result"]["rows"][0][6] == "gfz"
     assert image_bytes(browsed["result"]).startswith(PNG_SIGNATURE)
+    assert browsed["result"]["window"]["start"] == "2025-01-01T00:00:00Z"
+    assert [axis["parameter"] for axis in browsed["result"]["axes"]] == ["Kp"]
+
+    status, probe = console.client.get(
+        "/api/browse/probe?parameter=Kp&time=2025-01-01T00%3A10%3A00Z"
+    )
+    assert status == 200, probe
+    assert probe["parameter"] == "Kp"
+    assert probe["time"].startswith("2025-01-01T00:00:00")
+    assert [row["value"] for row in probe["samples"]] == [3.0]
+    status, body = console.client.get(
+        "/api/browse/probe?parameter=unknown&time=2025-01-01T00%3A10%3A00Z"
+    )
+    assert status == 400 and "参数" in body["error"]
 
     output = tmp_path / "observations.csv"
     status, job = console.client.post("/api/browse/export", {"path": str(output)})
@@ -592,6 +606,9 @@ def test_browse_page_uses_a_checkbox_parameter_group() -> None:
         "browse-param-count",
         "browse-param-all",
         "browse-param-none",
+        "browse-chart-layer",
+        "browse-crosshair",
+        "browse-tooltip",
         "browse-chart-empty",
         "browse-table-empty",
         "browse-table-count",
@@ -599,6 +616,14 @@ def test_browse_page_uses_a_checkbox_parameter_group() -> None:
         assert f'id="{identifier}"' in markup
     assert '<select id="browse-parameters"' not in markup
     assert markup.count("环境数据预览") == 2  # navigation entry and page heading
+
+
+def test_browse_probe_needs_a_query(console_factory: Callable[..., Console]) -> None:
+    console = console_factory()
+    status, body = console.client.get(
+        "/api/browse/probe?parameter=Dst&time=2025-01-01T00%3A00%3A00Z"
+    )
+    assert status == 400 and "请先查询" in body["error"]
 
 
 def test_browse_script_reads_checked_parameters() -> None:
@@ -610,6 +635,8 @@ def test_browse_script_reads_checked_parameters() -> None:
     assert "param-grip" in script
     assert "pointerdown" in script
     assert "parameter_order" in script
+    assert "/api/browse/probe" in script
+    assert "mousemove" in script
     payload = script.split("async function startBrowse(", 1)[1].split("/api/browse", 1)[0]
     assert "readBrowseParameters()" in payload
 

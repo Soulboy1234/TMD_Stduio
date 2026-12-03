@@ -843,3 +843,43 @@ D.7 不勾选；本次工程复验不改变其状态。
   恢复互斥显示（截图核对模拟页不再带出预览面板）。
 - 文档：需求、架构、用户指南与验收补充拖动排序、偏好持久化与行序规则；CHANGELOG
   未发布段新增本次功能。
+
+## 2026-12-03 · 环境数据预览横轴与悬停读数
+
+- 现象：两个月窗口的横轴刻度为 12-01、12-08、12-15、12-22、01-01、01-08…，
+  `AutoDateLocator` 在月末跳过 12-29，形成 10 天空档；用户把刻度读成数据点，误以为
+  12-22 到 01-01 之间没有数据。底部只有裸「UTC」，在中文界面里含义不够明确。
+- 刻度（`src/thermodensity/web/render.py`）：用 `_UniformTimeLocator` 取代
+  `AutoDateLocator`。按窗口跨度从 5 分钟到 1 年的整步长表中取第一个使刻度不超过 9 个的
+  步长；日及以上锚定到整日，日内锚定到步长网格；刻度位置严格等间隔，不受月份长度和年份
+  影响。62 天窗口得到 12-01、12-08、12-15、12-22、12-29、01-05、01-12、01-19、01-26。
+- 标签：`_TwoLineDateFormatter` 输出两行「月份 / 日期」；首个刻度与跨年刻度带年份
+  （如 `2024年12月`、`2025年1月`），其余只写月份；日内窗口第一行日期、第二行时刻。
+  服务器无中文字体时自动退回 `Dec / 08` 形式，字体从 PingFang SC、Microsoft YaHei、
+  Noto Sans CJK SC、Heiti SC 等候选里选取。
+- 时区：核对从 DuckDB（连接 `TimeZone=UTC`）到 `Series.times`（UTC aware）再到
+  `date2num` 与 `xlim` 的路径，帧内均为 UTC；底部标签改为「时间（UTC）」，浮窗时间也
+  明确附 `UTC`，与表格的 `+00:00` 一致。未改为本地时间。
+- 悬停（`web/render.py`、`web/state.py`、`web/server.py`）：`browse_view()` 在保存 PNG
+  后读取每个 `Axes.get_position()`，换算成 PNG 像素包围盒（左上原点）并返回
+  `axes`；browse 载荷附带 `window`。新增 `GET /api/browse/probe?parameter=&time=`：
+  在内存 `BrowseResult.series` 上二分查找最近样本，跳过 NaN 断线标记，距离超过
+  1.5 倍采样间隔返回空样本；响应含参数、单位、最近时刻与各来源的 label/time/value。
+- 前端（`static/index.html`、`app.css`、`app.js`）：图片外包一层
+  `.chart-layer`，叠加 `#browse-crosshair` 与 `#browse-tooltip`；按
+  `naturalWidth/clientWidth` 把鼠标位置换算回图像像素，用 `axes` 包围盒定位子图、
+  用 `window` 换算 UTC 时刻，40 ms 防抖请求探针；浮窗显示参数/单位、UTC 日期时间与
+  各来源数值，来源时刻不同时在数值后标出（跨日带月-日）；靠近右/下边界时自动翻转到
+  左侧/上方，移出绘图区即隐藏。参考线吸附到最近样本时刻。
+- 测试：`tests/unit/test_browse_render.py` 新增等间隔刻度（含 12-29）、两行标签、
+  非裸 UTC 标题、绘图区包围盒、就近取值与远距离返回空；`tests/web/test_console.py`
+  校验 `window`/`axes` 载荷、探针取值与未知参数 400、未查询 400、前端含探针与悬停绑定。
+  全量 `env -u PYTHONPATH .venv/bin/python -m pytest -q` **219 通过、0 失败**；
+  `ruff check`、`ruff format --check`（157 文件）、`mypy src/thermodensity scripts`
+  （100 文件）通过。
+- 实测：2024-12-01 → 2025-02-01、5 个参数 473,888 条，PNG 836×1072，耗时 5.4 s；
+  悬停 AE 行得到 `2024-12-26 23:48 UTC`，四个来源的值分别为 66 / 44（12-27 00:00）/
+  63（23:50）/ 66；悬停 Dst 行得到 `2024-12-31 23:00 UTC` 与 -22/-22；在 97% 宽度处
+  浮窗翻到参考线左侧；移出绘图区后参考线与浮窗均隐藏。
+- 文档：需求、架构、用户指南与验收补充等间隔两行刻度、UTC 说明与悬停读数；CHANGELOG
+  未发布段新增本次改动。

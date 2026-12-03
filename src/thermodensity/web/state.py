@@ -23,7 +23,11 @@ from thermodensity.data.coverage import CoverageState
 from thermodensity.data.synchronization import SyncMode, SyncResult
 from thermodensity.data.types import FIELDS, Product, TimeWindow, parse_utc
 from thermodensity.models.base import ModelMetadata, ModelStatus
-from thermodensity.services.desktop_data import BrowseResult, SyncOutcome
+from thermodensity.services.desktop_data import (
+    BrowseResult,
+    SyncOutcome,
+    nearest_observation,
+)
 from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.manual_preview import prepare_manual
 from thermodensity.services.simulation_service import ManualDriversByModel
@@ -964,9 +968,47 @@ class StudioState:
             else "该区间或筛选条件没有本地记录。可在数据同步页检查缺口。"
         )
         payload = _rows(result.records.head(1000).fillna(""), columns, names)
-        payload.update(message=message, count=count, plotted=result.plotted)
+        payload.update(
+            message=message,
+            count=count,
+            plotted=result.plotted,
+            window={"start": _utc_text(window.start), "end": _utc_text(window.end)},
+        )
         payload.update(browse_view(result, window))
         return payload
+
+    def browse_probe(self, query: dict[str, str]) -> dict[str, Any]:
+        """Nearest real samples at a hovered instant, read from the plotted result."""
+        result = self.browse_result
+        if result is None or not result.series:
+            raise ApiError("请先查询本地记录")
+        parameter = str(query.get("parameter", "")).strip()
+        if not parameter:
+            raise ApiError("缺少参数名")
+        rows = [item for item in result.series if item.parameter == parameter]
+        if not rows:
+            raise ApiError("该参数不在当前查询结果中")
+        try:
+            moment = parse_utc(str(query.get("time", "")).strip())
+        except (TypeError, ValueError) as error:
+            raise ApiError(f"时间无效：{error}") from error
+        samples: list[dict[str, Any]] = []
+        closest: tuple[float, Any] | None = None
+        for series in rows:
+            found = nearest_observation(series, moment)
+            if found is None:
+                continue
+            stamp, value = found
+            distance = abs((stamp - moment).total_seconds())
+            samples.append({"label": series.label, "time": _utc_text(stamp), "value": float(value)})
+            if closest is None or distance < closest[0]:
+                closest = (distance, stamp)
+        return {
+            "parameter": parameter,
+            "unit": rows[0].unit,
+            "time": _utc_text(closest[1]) if closest else None,
+            "samples": samples,
+        }
 
     def start_browse_export(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self.browse_result

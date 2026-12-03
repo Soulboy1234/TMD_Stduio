@@ -339,7 +339,11 @@
               <strong>暂无可绘制的数据</strong>
               <span>调整时间区间或参数后点击「查询记录」，每个已选参数单独占一行。</span>
             </div>
-            <img id="browse-image" alt="环境数据时间序列" hidden>
+            <div id="browse-chart-layer" class="chart-layer" hidden>
+              <img id="browse-image" alt="环境数据时间序列">
+              <div id="browse-crosshair" class="chart-crosshair" hidden></div>
+              <div id="browse-tooltip" class="chart-tooltip" hidden></div>
+            </div>
           </figure>
         </section>
       </div>

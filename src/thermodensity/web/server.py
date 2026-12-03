@@ -179,6 +179,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.sync_overview())
         elif method == "GET" and path == "/api/sync/coverage":
             self._send_json(state.sync_coverage(query.get("source")))
+        elif method == "GET" and path == "/api/browse/probe":
+            self._send_json(state.browse_probe(query))
         elif method == "POST" and path == "/api/simulation":
             self._send_json(state.start_simulation(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/manual/preview":

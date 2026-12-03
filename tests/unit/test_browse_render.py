@@ -8,10 +8,15 @@ import pandas as pd
 import pytest
 
 from thermodensity.data.types import TimeWindow
-from thermodensity.services.desktop_data import BrowseResult, Series
+from thermodensity.services.desktop_data import (
+    BrowseResult,
+    Series,
+    nearest_observation,
+)
 from thermodensity.web.render import browse_figure, browse_view
 
 WINDOW = TimeWindow(datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 11, 4, tzinfo=UTC))
+LONG_WINDOW = TimeWindow(datetime(2024, 12, 1, tzinfo=UTC), datetime(2025, 2, 1, tzinfo=UTC))
 
 
 def _series(parameter: str, unit: str, label: str, values: tuple[float, ...]) -> Series:
@@ -74,8 +79,63 @@ def test_every_row_spans_the_requested_window_with_shared_ticks() -> None:
     assert len(ticks[0]) > 1
 
 
+def test_ticks_stay_uniform_across_months_and_years() -> None:
+    """A two-month axis must not jump from Dec 22 straight to Jan 1."""
+    figure = browse_figure(
+        _result(_series("AE", "nT", "kyoto/min_ae · 60 s", (1.0, 2.0, 3.0))), LONG_WINDOW
+    )
+    axis = figure.axes[0]
+
+    ticks = axis.get_xticks()
+    gaps = np.diff(ticks)
+    assert len(ticks) >= 8
+    assert np.allclose(gaps, gaps[0])
+    labels = [text.get_text() for text in axis.get_xticklabels()]
+    assert all("\n" in label for label in labels)
+    # Dec 29 must be present: the old locator skipped it and left a ten-day gap.
+    december = [mdates.num2date(value, tz=UTC) for value in ticks]
+    assert any(moment.month == 12 and moment.day == 29 for moment in december)
+
+
+def test_figure_names_utc_instead_of_a_bare_caption() -> None:
+    figure = browse_figure(_result(_series("Dst", "nT", "kyoto/hour_dst", (1.0,))), WINDOW)
+    captions = [text.get_text() for text in figure.texts]
+
+    assert any("UTC" in caption for caption in captions)
+    assert all(caption != "UTC" for caption in captions)
+
+
+def test_view_reports_plot_boxes_for_hover() -> None:
+    result = _result(
+        _series("Dst", "nT", "kyoto/hour_dst", (-10.0, -12.0)),
+        _series("Kp", "index", "gfz/Kp", (2.0, 3.0)),
+    )
+    view = browse_view(result, WINDOW)
+
+    boxes = view["axes"]
+    assert [box["parameter"] for box in boxes] == ["Dst", "Kp"]
+    for box in boxes:
+        x, y, width, height = box["bbox"]
+        assert 0 <= x < view["width"]
+        assert 0 <= y < view["height"]
+        assert x + width <= view["width"] + 0.5
+        assert y + height <= view["height"] + 0.5
+    assert boxes[0]["bbox"][1] < boxes[1]["bbox"][1]
+
+
+def test_nearest_observation_skips_gap_markers_and_distant_samples() -> None:
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    times = tuple(start + timedelta(minutes=index) for index in range(3))
+    series = Series("Dst", "nT", "kyoto/hour_dst", times, (-1.0, float("nan"), -3.0), 60)
+
+    found = nearest_observation(series, start + timedelta(minutes=1, seconds=30))
+    assert found == (times[2], -3.0)
+    assert nearest_observation(series, start + timedelta(minutes=10)) is None
+
+
 def test_no_records_returns_no_image() -> None:
     view = browse_view(BrowseResult(pd.DataFrame(), (), 0), WINDOW)
 
     assert view["image"] is None
     assert view["width"] == 0 and view["height"] == 0
+    assert view["axes"] == []

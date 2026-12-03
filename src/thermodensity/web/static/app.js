@@ -20,6 +20,8 @@ const S = {
   coverage: null,
   coverageSeq: 0,
   browseResult: null,
+  browseView: null,
+  browseProbeSeq: 0,
   toastTimer: null,
   pollTimer: null,
 };
@@ -1046,8 +1048,16 @@ function renderBrowse(result) {
   const hasImage = Boolean(result.image);
   $("browse-message").textContent = result.message;
   if (hasImage) $("browse-image").src = result.image;
-  $("browse-image").hidden = !hasImage;
+  $("browse-chart-layer").hidden = !hasImage;
   $("browse-chart-empty").hidden = hasImage;
+  S.browseView = hasImage && result.window && Array.isArray(result.axes)
+    ? {
+      start: Date.parse(result.window.start),
+      end: Date.parse(result.window.end),
+      axes: result.axes,
+    }
+    : null;
+  hideBrowseHover();
   $("browse-table-count").textContent = `${Number(result.count || 0).toLocaleString("zh-CN")} 条`;
   $("browse-table-scroll").hidden = rows.length === 0;
   $("browse-table-empty").hidden = rows.length > 0;
@@ -1069,9 +1079,11 @@ async function exportBrowse() {
 
 function resetBrowse() {
   S.browseResult = null;
-  $("browse-image").hidden = true;
+  S.browseView = null;
+  $("browse-chart-layer").hidden = true;
   $("browse-image").removeAttribute("src");
   $("browse-chart-empty").hidden = false;
+  hideBrowseHover();
   $("browse-message").textContent = "选择 UTC 区间与参数后查询本地记录";
   $("browse-table").innerHTML = "";
   $("browse-table-scroll").hidden = true;
@@ -1079,6 +1091,131 @@ function resetBrowse() {
   $("browse-table-count").textContent = "0 条";
   $("browse-export-status").textContent = "";
   updateBusy();
+}
+
+/* Hover crosshair: map image pixels back to the requested UTC window. */
+let browseProbeTimer = null;
+let browseHoverPoint = null;
+
+function hideBrowseHover() {
+  clearTimeout(browseProbeTimer);
+  S.browseProbeSeq += 1;
+  $("browse-crosshair").hidden = true;
+  $("browse-tooltip").hidden = true;
+  browseHoverPoint = null;
+}
+
+function showBrowseCrosshair(x) {
+  const line = $("browse-crosshair");
+  line.style.left = `${x}px`;
+  line.hidden = false;
+}
+
+function browseHover(event) {
+  const view = S.browseView;
+  const image = $("browse-image");
+  if (!view || !image.naturalWidth) return;
+  const rect = image.getBoundingClientRect();
+  const scaleX = image.naturalWidth / rect.width;
+  const scaleY = image.naturalHeight / rect.height;
+  const px = (event.clientX - rect.left) * scaleX;
+  const py = (event.clientY - rect.top) * scaleY;
+  const row = view.axes.find((axis) => {
+    const [x, y, width, height] = axis.bbox;
+    return px >= x && px <= x + width && py >= y && py <= y + height;
+  });
+  if (!row) { hideBrowseHover(); return; }
+  const fraction = (px - row.bbox[0]) / row.bbox[2];
+  if (fraction < 0 || fraction > 1) { hideBrowseHover(); return; }
+  const moment = view.start + fraction * (view.end - view.start);
+  browseHoverPoint = { x: px / scaleX, y: py / scaleY, scaleX };
+  showBrowseCrosshair(browseHoverPoint.x);
+  clearTimeout(browseProbeTimer);
+  const token = ++S.browseProbeSeq;
+  browseProbeTimer = setTimeout(async () => {
+    try {
+      const data = await api(
+        `/api/browse/probe?parameter=${encodeURIComponent(row.parameter)}` +
+        `&time=${encodeURIComponent(new Date(moment).toISOString())}`,
+      );
+      if (token !== S.browseProbeSeq) return;
+      showBrowseProbe(data);
+    } catch (error) {
+      if (token !== S.browseProbeSeq) return;
+      showBrowseProbe({ parameter: row.parameter, unit: row.unit, time: null, samples: [] });
+    }
+  }, 40);
+}
+
+function showBrowseProbe(data) {
+  const view = S.browseView;
+  const point = browseHoverPoint;
+  if (!view || !point) return;
+  const row = view.axes.find((axis) => axis.parameter === data.parameter);
+  if (data.time && row) {
+    const fraction = (Date.parse(data.time) - view.start) / (view.end - view.start);
+    showBrowseCrosshair((row.bbox[0] + fraction * row.bbox[2]) / point.scaleX);
+  }
+  const unit = data.unit ? ` <span class="tt-unit">${escapeHtml(data.unit)}</span>` : "";
+  const samples = (data.samples || []).map((sample) => {
+    const clock = sample.time && sample.time !== data.time
+      ? ` <span class="tt-at">${formatSampleClock(sample.time, data.time)}</span>`
+      : "";
+    return `<div class="tt-row"><span class="tt-label">${escapeHtml(sample.label)}</span>` +
+      `<span class="tt-value">${formatBrowseValue(sample.value)}${clock}</span></div>`;
+  });
+  $("browse-tooltip").innerHTML =
+    `<div class="tt-title">${escapeHtml(data.parameter || "")}${unit}</div>` +
+    (data.time ? `<div class="tt-time">${formatUtcMoment(data.time)}</div>` : "") +
+    (samples.length ? samples.join("") : '<div class="tt-empty">该时刻没有可用观测</div>');
+  const tip = $("browse-tooltip");
+  tip.hidden = false;
+  const layer = $("browse-chart-layer");
+  let left = point.x + 14;
+  if (left + tip.offsetWidth > layer.clientWidth - 4) left = point.x - tip.offsetWidth - 14;
+  let top = point.y + 14;
+  if (top + tip.offsetHeight > layer.clientHeight - 4) {
+    top = point.y - tip.offsetHeight - 14;
+  }
+  tip.style.left = `${Math.max(4, left)}px`;
+  tip.style.top = `${Math.max(4, top)}px`;
+}
+
+function formatUtcMoment(iso) {
+  const moment = new Date(iso);
+  if (Number.isNaN(moment.getTime())) return iso;
+  const pad = (value) => String(value).padStart(2, "0");
+  const stamp =
+    `${moment.getUTCFullYear()}-${pad(moment.getUTCMonth() + 1)}-${pad(moment.getUTCDate())} ` +
+    `${pad(moment.getUTCHours())}:${pad(moment.getUTCMinutes())}`;
+  const seconds = moment.getUTCSeconds();
+  return `${stamp}${seconds ? `:${pad(seconds)}` : ""} UTC`;
+}
+
+function formatSampleClock(iso, headerIso) {
+  const moment = new Date(iso);
+  const header = new Date(headerIso);
+  if (Number.isNaN(moment.getTime()) || Number.isNaN(header.getTime())) return "";
+  const pad = (value) => String(value).padStart(2, "0");
+  const clock = `${pad(moment.getUTCHours())}:${pad(moment.getUTCMinutes())}`;
+  const seconds = moment.getUTCSeconds();
+  const sameDay =
+    moment.getUTCFullYear() === header.getUTCFullYear() &&
+    moment.getUTCMonth() === header.getUTCMonth() &&
+    moment.getUTCDate() === header.getUTCDate();
+  const stamp = `${clock}${seconds ? `:${pad(seconds)}` : ""}`;
+  return sameDay
+    ? stamp
+    : `${pad(moment.getUTCMonth() + 1)}-${pad(moment.getUTCDate())} ${stamp}`;
+}
+
+function formatBrowseValue(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  if (number === 0) return "0";
+  const digits = Math.max(0, Math.min(6, 3 - Math.floor(Math.log10(Math.abs(number)))));
+  const text = number.toFixed(digits);
+  return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
 }
 
 /* ---------------------------------------------------------------------- sync */
@@ -1701,6 +1838,8 @@ function bindEvents() {
   $("browse-source").addEventListener("change", refreshBrowseProducts);
   $("browse-query").addEventListener("click", startBrowse);
   $("browse-export").addEventListener("click", exportBrowse);
+  $("browse-image").addEventListener("mousemove", browseHover);
+  $("browse-image").addEventListener("mouseleave", hideBrowseHover);
   $("browse-param-search").addEventListener("input", filterBrowseParameters);
   $("browse-param-search").addEventListener("keydown", (event) => {
     if (event.key === "Enter") startBrowse();
