@@ -30,7 +30,7 @@
     <button type="button" data-page="models">模型管理</button>
     <button type="button" data-page="history">运行历史</button>
     <button type="button" data-page="overview">总览</button>
-    <button type="button" data-page="browse">环境数据浏览</button>
+    <button type="button" data-page="browse">环境数据预览</button>
     <button type="button" data-page="sync">数据源与同步</button>
     <p class="nav-note">本地回环服务 · 仅本机可访问</p>
   </nav>
@@ -258,25 +258,105 @@
       </div>
     </section>
 
-    <section id="page-browse" class="page">
-      <div class="panel">
-        <h2>环境数据浏览</h2>
-        <div class="toolbar wrap">
-          <label>开始 UTC <input id="browse-start" type="text" spellcheck="false"></label>
-          <label>结束 UTC <input id="browse-end" type="text" spellcheck="false"></label>
-          <label>来源 <select id="browse-source"><option value="">全部来源</option></select></label>
-          <label>产品 <select id="browse-product"><option value="">全部产品</option></select></label>
-          <label>原始采样 <select id="browse-cadence"><option value="">全部分辨率</option></select></label>
-          <button id="browse-query" type="button">查询本地记录</button>
-          <button id="browse-export" class="secondary" type="button" disabled>导出本次查询 CSV</button>
-        </div>
-        <label class="block">参数（可多选，空选查询全部）
-          <select id="browse-parameters" multiple size="8"></select>
-        </label>
-        <p id="browse-message" class="diagnostics">请选择 UTC 区间并查询本地记录</p>
-        <div class="figure-frame short"><img id="browse-image" alt="环境数据时间序列" hidden></div>
-        <div class="table-scroll"><table id="browse-table" class="table"></table></div>
+    <section id="page-browse" class="page browse-page">
+      <div class="browse-layout">
+        <aside class="panel browse-filters" aria-label="查询条件">
+          <div class="browse-head">
+            <h2>环境数据预览</h2>
+            <p class="hint">本地 DuckDB · UTC 左闭右开区间</p>
+          </div>
+
+          <section class="filter-block">
+            <div class="filter-title"><span>时间区间</span><span class="hint">UTC</span></div>
+            <div class="field">
+              <label for="browse-start">开始</label>
+              <input id="browse-start" type="text" spellcheck="false" placeholder="2026-11-01T00:00:00Z">
+            </div>
+            <div class="field">
+              <label for="browse-end">结束</label>
+              <input id="browse-end" type="text" spellcheck="false" placeholder="2026-11-02T00:00:00Z">
+            </div>
+            <div class="quick-ranges" role="group" aria-label="快捷时间区间">
+              <button class="btn" type="button" data-browse-range="24">近 24 小时</button>
+              <button class="btn" type="button" data-browse-range="168">近 7 天</button>
+              <button class="btn" type="button" data-browse-range="720">近 30 天</button>
+            </div>
+          </section>
+
+          <section class="filter-block">
+            <div class="filter-title"><span>数据筛选</span></div>
+            <div class="field">
+              <label for="browse-source">来源</label>
+              <select id="browse-source"><option value="">全部来源</option></select>
+            </div>
+            <div class="field">
+              <label for="browse-product">产品</label>
+              <select id="browse-product"><option value="">全部产品</option></select>
+            </div>
+            <div class="field">
+              <label for="browse-cadence">原始采样</label>
+              <select id="browse-cadence"><option value="">全部分辨率</option></select>
+            </div>
+          </section>
+
+          <section class="filter-block">
+            <div class="filter-title">
+              <span>参数</span>
+              <span id="browse-param-count" class="chip">全部参数</span>
+            </div>
+            <div class="param-tools">
+              <input id="browse-param-search" type="text" spellcheck="false" placeholder="搜索参数">
+              <button id="browse-param-all" class="btn" type="button">全选</button>
+              <button id="browse-param-none" class="btn" type="button">清空</button>
+            </div>
+            <div id="browse-parameters" class="param-list" role="group" aria-label="参数多选"></div>
+            <p id="browse-param-empty" class="hint" hidden>没有匹配的参数。</p>
+            <p class="hint">已选参数逐行绘图；不勾选时查询全部参数。</p>
+          </section>
+
+          <div class="browse-actions">
+            <button id="browse-query" class="btn primary" type="button">查询记录</button>
+            <button id="browse-export" class="btn" type="button" disabled>导出 CSV</button>
+          </div>
+          <p id="browse-export-status" class="hint export-status"></p>
+        </aside>
+
+        <section class="panel browse-chart">
+          <div class="result-head">
+            <div>
+              <h3>时间序列</h3>
+              <p id="browse-message" class="hint">选择 UTC 区间与参数后查询本地记录</p>
+            </div>
+          </div>
+          <figure class="chart-frame">
+            <div id="browse-chart-empty" class="chart-empty">
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <rect x="6" y="6" width="36" height="36" rx="6" fill="none" stroke="currentColor" stroke-width="1.4"></rect>
+                <path d="M12 31 L20 22 L26 27 L36 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                <circle cx="12" cy="31" r="1.8" fill="currentColor"></circle>
+                <circle cx="36" cy="14" r="1.8" fill="currentColor"></circle>
+              </svg>
+              <strong>暂无可绘制的数据</strong>
+              <span>调整时间区间或参数后点击「查询记录」，每个已选参数单独占一行。</span>
+            </div>
+            <img id="browse-image" alt="环境数据时间序列" hidden>
+          </figure>
+        </section>
       </div>
+
+      <section class="panel browse-records">
+        <div class="result-head">
+          <div>
+            <h3>观测记录</h3>
+            <p class="hint">表格展示前 1,000 条；CSV 导出本次查询全部记录</p>
+          </div>
+          <span id="browse-table-count" class="chip">0 条</span>
+        </div>
+        <p id="browse-table-empty" class="empty">查询后在此显示记录行。</p>
+        <div id="browse-table-scroll" class="table-scroll" hidden>
+          <table id="browse-table" class="table"></table>
+        </div>
+      </section>
     </section>
 
     <section id="page-sync" class="page">

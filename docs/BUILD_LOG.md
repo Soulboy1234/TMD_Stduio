@@ -736,3 +736,41 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 文档：README、用户指南、架构文档的生命周期段落改为“记录 + 实例登记”口径，决策文档补记
   本次替换的原因与判定依据，验收手测行补充记录丢失与多实例两种情形，CHANGELOG 未发布段
   补充本次修复。
+
+## 2026-12-03 · 环境数据预览页重做
+
+- 背景：原「环境数据浏览」把参数放在 `select multiple` 里，展开时浮层遮住页面；起止时间、
+  来源、产品、采样率与三个按钮高度不一（26–28 px），工具栏换行后基线不齐；图表按单位分组，
+  同一单位下多个参数挤在一张子图，标题与图例可读性差；无结果时仍返回一张 9.2×4.6 英寸的
+  空白 PNG。
+- 界面（`src/thermodensity/web/static/index.html`、`app.css`）：页面改为 348 px 筛选栏加
+  图表面板的两栏布局，观测记录表置底占满整行，窄屏（≤1180 px）折叠为单列。时间区间、
+  快捷区间（24 小时/7 天/30 天）、
+  来源、产品、原始采样、参数与操作按钮统一为 34 px 高、7 px 圆角、10 px 水平内边距；下拉框
+  改为自绘 chevron，焦点统一为 3 px 强调色外环。参数区改为复选框列表，带搜索框、全选/清空、
+  已选计数 chip 与无匹配提示；结果区拆成「时间序列」和「观测记录」两张面板，空态给出图标与
+  操作说明。另加全局 `[hidden] { display: none !important; }`，修掉 `figure-frame img`
+  覆盖 hidden 导致空态显示破图的问题。
+- 参数多选（`app.js`）：`readBrowseParameters()` 从勾选项收集参数并保持参数名顺序；勾选行
+  高亮、计数在「全部 28 个参数」与「已选 n / 28」之间切换；搜索按参数名与单位过滤，全选/
+  清空只作用于当前可见项；查询期间按钮文案变成「正在查询…」，导出状态写入独立行，不再覆盖
+  结果摘要。
+- 图表（`src/thermodensity/web/render.py`、`services/desktop_data.py`、`web/state.py`）：
+  `Series` 增加 `parameter` 与 `label` 字段，`browse()` 按请求参数顺序排序；新增
+  `browse_figure()`，每个参数一行子图（`sharex`），标题左对齐加粗，纵轴写单位，图例放在
+  坐标区上方右侧避免压住曲线，只在最底行显示 UTC 刻度标签，行高 1.55 英寸、超过 8 行时压缩
+  到不低于 0.95 英寸；无 series 时 `browse_view()` 返回 `image: null`。结果摘要改为
+  「共 N 条 · k 个参数按行绘图 …」。
+- 测试：新增 `tests/unit/test_browse_render.py`（逐行子图、标题/单位/图例、行数增长、空结果
+  无图）与 `tests/web/test_console.py` 的两项静态断言（复选框容器、无 `selectedOptions`、
+  查询载荷调用 `readBrowseParameters()`）。`env -u PYTHONPATH .venv/bin/python -m pytest -q
+  tests/web tests/unit` **119 通过、0 失败**；`ruff check .`、`ruff format --check .`（157
+  文件）、`mypy src/thermodensity scripts`（100 文件）通过。
+- 浏览器实测（Chrome headless，本机真实库）：2024-12-01 → 2024-12-04 查询 AE、Dst、Kp、
+  SYM-H、proton_density、sw_speed，返回 12,552 条，图为 836×1199 PNG（7.6×10.9 英寸，110 dpi），六行依次排列，每行
+  标题、单位与图例可见，底部仅一行 UTC 标签；空区间（1990-01-01 起）返回 `image: null` 并
+  显示空态。交互探针核对 28 个参数：全选后「已选 28 / 28」、搜索 `dst` 只剩 Dst、`zzz`
+  显示无匹配、清空后回到「全部 28 个参数」、勾选两项后计数与导出按钮状态正确、快捷区间
+  24 小时起止差为 24:00。
+- 文档：需求、架构、用户指南与验收的界面条款同步为「环境数据预览」与逐参数子图口径；
+  CHANGELOG 未发布段补充本次重做。

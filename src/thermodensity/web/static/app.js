@@ -361,6 +361,8 @@ function updateBusy() {
   }
   $("cancel").disabled = !running;
   $("cancel").textContent = running ? "取消当前任务" : "取消当前任务";
+  $("browse-query").textContent =
+    running && S.job && S.job.kind === "browse" ? "正在查询…" : "查询记录";
 }
 
 function renderJob(job) {
@@ -424,6 +426,7 @@ async function afterJob(job) {
     return;
   }
   if (job.status === "failed") {
+    if (job.kind === "browse_export") $("browse-export-status").textContent = "";
     toast(job.error || "任务失败", true);
     return;
   }
@@ -438,8 +441,9 @@ async function afterJob(job) {
   } else if (kind === "browse") {
     renderBrowse(job.result);
   } else if (kind === "browse_export") {
-    toast(`已导出 ${job.result.path}`);
-    $("browse-message").textContent = `CSV 已导出：${job.result.path}`;
+    const path = job.result && job.result.path ? job.result.path : "";
+    $("browse-export-status").textContent = path ? `已导出：${path}` : "已导出 CSV";
+    toast(path ? `已导出 ${path}` : "已导出 CSV");
   }
 }
 
@@ -764,11 +768,68 @@ function refreshBrowseProducts() {
     products.map((product) => ({ value: product.product_id, label: product.product_id })), "全部产品");
 }
 
+/* Parameters are a checkbox group; an empty selection queries every parameter. */
+function browseParameterInputs() {
+  return [...document.querySelectorAll("#browse-parameters input[type=checkbox]")];
+}
+
+function readBrowseParameters() {
+  return browseParameterInputs().filter((input) => input.checked).map((input) => input.value);
+}
+
+function updateBrowseParameterCount() {
+  const total = browseParameterInputs().length;
+  const selected = readBrowseParameters().length;
+  $("browse-param-count").textContent = selected
+    ? `已选 ${selected} / ${total}`
+    : `全部 ${total} 个参数`;
+}
+
+function filterBrowseParameters() {
+  const query = $("browse-param-search").value.trim().toLowerCase();
+  let visible = 0;
+  for (const item of document.querySelectorAll("#browse-parameters .param-item")) {
+    const haystack = `${item.dataset.name} ${item.dataset.unit}`.toLowerCase();
+    const matches = !query || haystack.includes(query);
+    item.hidden = !matches;
+    if (matches) visible += 1;
+  }
+  $("browse-param-empty").hidden = visible > 0;
+}
+
+function setBrowseParameters(checked) {
+  for (const input of browseParameterInputs()) {
+    const item = input.closest(".param-item");
+    if (item && !item.hidden) input.checked = checked;
+  }
+  updateBrowseParameterCount();
+}
+
 function fillBrowseParameters() {
-  const select = $("browse-parameters");
-  select.innerHTML = S.bootstrap.fields.map((field) =>
-    `<option value="${escapeHtml(field.name)}">${escapeHtml(field.name)} · ${escapeHtml(field.unit)}</option>`)
-    .join("");
+  const previous = new Set(readBrowseParameters());
+  const fields = S.bootstrap ? S.bootstrap.fields : [];
+  $("browse-parameters").innerHTML = fields.map((field) => `
+    <label class="param-item" data-name="${escapeHtml(field.name)}" data-unit="${escapeHtml(field.unit)}">
+      <input type="checkbox" value="${escapeHtml(field.name)}" data-parameter${previous.has(field.name) ? " checked" : ""}>
+      <span class="param-name">${escapeHtml(field.name)}</span>
+      <span class="param-unit">${escapeHtml(field.unit)}</span>
+    </label>`).join("");
+  for (const item of document.querySelectorAll("#browse-parameters .param-item")) {
+    item.classList.toggle("checked", item.querySelector("input").checked);
+  }
+  updateBrowseParameterCount();
+  filterBrowseParameters();
+}
+
+function browseStamp(date) {
+  return date.toISOString().replace(".000Z", "Z");
+}
+
+function applyBrowseRange(hours) {
+  const end = new Date();
+  end.setUTCMinutes(0, 0, 0);
+  $("browse-start").value = browseStamp(new Date(end.getTime() - hours * 3600000));
+  $("browse-end").value = browseStamp(end);
 }
 
 async function startBrowse() {
@@ -779,7 +840,7 @@ async function startBrowse() {
       source: $("browse-source").value || null,
       product_id: $("browse-product").value || null,
       cadence_seconds: $("browse-cadence").value || null,
-      parameters: [...$("browse-parameters").selectedOptions].map((option) => option.value),
+      parameters: readBrowseParameters(),
     };
     const job = await api("/api/browse", payload);
     trackJob(job);
@@ -790,24 +851,43 @@ async function startBrowse() {
 
 function renderBrowse(result) {
   S.browseResult = result;
+  const rows = Array.isArray(result.rows) ? result.rows : [];
+  const hasImage = Boolean(result.image);
   $("browse-message").textContent = result.message;
-  if (result.image) {
-    $("browse-image").src = result.image;
-    $("browse-image").hidden = false;
-  } else {
-    $("browse-image").hidden = true;
-  }
-  fillTable($("browse-table"), result.columns, result.rows);
+  if (hasImage) $("browse-image").src = result.image;
+  $("browse-image").hidden = !hasImage;
+  $("browse-chart-empty").hidden = hasImage;
+  $("browse-table-count").textContent = `${Number(result.count || 0).toLocaleString("zh-CN")} 条`;
+  $("browse-table-scroll").hidden = rows.length === 0;
+  $("browse-table-empty").hidden = rows.length > 0;
+  if (rows.length) fillTable($("browse-table"), result.columns, rows);
+  else $("browse-table").innerHTML = "";
   updateBusy();
 }
 
 async function exportBrowse() {
   if (!S.browseResult) { toast("请先查询本地记录", true); return; }
+  $("browse-export-status").textContent = "正在导出 CSV…";
   try {
     trackJob(await api("/api/browse/export", {}));
   } catch (error) {
+    $("browse-export-status").textContent = "";
     toast(error.message, true);
   }
+}
+
+function resetBrowse() {
+  S.browseResult = null;
+  $("browse-image").hidden = true;
+  $("browse-image").removeAttribute("src");
+  $("browse-chart-empty").hidden = false;
+  $("browse-message").textContent = "选择 UTC 区间与参数后查询本地记录";
+  $("browse-table").innerHTML = "";
+  $("browse-table-scroll").hidden = true;
+  $("browse-table-empty").hidden = false;
+  $("browse-table-count").textContent = "0 条";
+  $("browse-export-status").textContent = "";
+  updateBusy();
 }
 
 /* ---------------------------------------------------------------------- sync */
@@ -1430,6 +1510,25 @@ function bindEvents() {
   $("browse-source").addEventListener("change", refreshBrowseProducts);
   $("browse-query").addEventListener("click", startBrowse);
   $("browse-export").addEventListener("click", exportBrowse);
+  $("browse-param-search").addEventListener("input", filterBrowseParameters);
+  $("browse-param-search").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") startBrowse();
+  });
+  $("browse-param-all").addEventListener("click", () => setBrowseParameters(true));
+  $("browse-param-none").addEventListener("click", () => setBrowseParameters(false));
+  $("browse-parameters").addEventListener("change", (event) => {
+    const item = event.target.closest(".param-item");
+    if (item) item.classList.toggle("checked", event.target.checked);
+    updateBrowseParameterCount();
+  });
+  for (const button of document.querySelectorAll("[data-browse-range]")) {
+    button.addEventListener("click", () => applyBrowseRange(Number(button.dataset.browseRange)));
+  }
+  for (const id of ["browse-start", "browse-end"]) {
+    $(id).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") startBrowse();
+    });
+  }
 
   $("sync-source").addEventListener("change", syncSourceChanged);
   $("sync-source").addEventListener("change", loadSyncCoverage);
@@ -1466,7 +1565,7 @@ function bindEvents() {
       applyBootstrap(await api("/api/workspace", { data_root: value.trim() }));
       S.results = null;
       S.syncOverview = null;
-      S.browseResult = null;
+      resetBrowse();
       renderSimulation();
       toast("已切换数据根");
     } catch (error) {
