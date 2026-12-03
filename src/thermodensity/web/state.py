@@ -233,7 +233,7 @@ class StudioState:
                 {"name": name, "unit": field.unit} for name, field in sorted(FIELDS.items())
             ],
             "modes": {mode.value: title for mode, title in MODE_NAMES.items()},
-            "mode_help": {mode.value: MODE_HELP[mode] for mode in MODE_NAMES},
+            "mode_help": {mode.value: MODE_HELP.get(mode, "") for mode in MODE_NAMES},
             "auto_sync": self.preferences.auto_sync,
             "parameter_order": list(self.preferences.parameter_order),
             "disabled_models": sorted(disabled_models),
