@@ -55,6 +55,43 @@ MODE_NAMES = {
     DriverMode.DATABASE: "Database · 本地历史库",
     DriverMode.MANUAL: "Manual · 驱动文件",
 }
+MODE_HELP = {
+    DriverMode.AUTOMATIC: (
+        "由模型提供方获取并缓存驱动（NRLMSIS 用 pymsis/CelesTrak，JB2008 用 SET 快照）；"
+        "不读本工作区 DuckDB，适合快速运行，上游不可达或限流时该模型会失败。"
+    ),
+    DriverMode.DATABASE: (
+        "只读本工作区 DuckDB 的已同步驱动，缺测是否补齐由“允许 Database 自动补齐”"
+        "控制；适合离线、可复现的批量运行，未补齐时缺测会使该模型失败。"
+    ),
+    DriverMode.MANUAL: (
+        "使用导入的 JSON 驱动，不访问网络或本地库；适合固定驱动复现与外部结果对比，"
+        "单位、UTC 标签或时窗不符会被拒绝。"
+    ),
+}
+MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
+    "nrlmsis21": {
+        "geomagnetic_activity": {
+            "default": "storm",
+            "default_text": (
+                "Automatic 与 Database 默认使用 storm（当前及之前约 60 小时的 3 小时 ap"
+                " 历史，适合磁暴与扰动期）；Manual 未提供 ap_history 时按 daily 计算。"
+            ),
+            "values": {
+                "daily": (
+                    "日 Ap 模式：只用当天日 Ap 一个磁活动水平（pymsis 开关 +1），适合"
+                    "常规时段或长序列；无法体现 3 小时尺度扰动，磁暴期与 storm 的差异"
+                    "更明显。"
+                ),
+                "storm": (
+                    "风暴模式：用当前及之前约 60 小时的 20 个连续 3 小时 ap（pymsis "
+                    "开关 −1），能反映短时磁活动，适合磁暴与扰动期；与 daily 的区别是"
+                    "使用 3 小时序列而非单个日值，缺 20 个 bin 会失败。"
+                ),
+            },
+        }
+    }
+}
 SYNC_MODES = {
     "full": SyncMode.MANUAL,
     "missing": SyncMode.ONLINE,
@@ -196,6 +233,7 @@ class StudioState:
                 {"name": name, "unit": field.unit} for name, field in sorted(FIELDS.items())
             ],
             "modes": {mode.value: title for mode, title in MODE_NAMES.items()},
+            "mode_help": {mode.value: MODE_HELP[mode] for mode in MODE_NAMES},
             "auto_sync": self.preferences.auto_sync,
             "parameter_order": list(self.preferences.parameter_order),
             "disabled_models": sorted(disabled_models),
@@ -217,6 +255,11 @@ class StudioState:
             "altitude": list(meta.valid_altitude_range) if meta.valid_altitude_range else None,
             "modes": sorted(str(mode) for mode in meta.supported_driver_modes),
             "options": {name: list(values) for name, values in meta.model_options.items()},
+            "option_help": {
+                name: MODEL_OPTION_HELP[meta.model_id][name]
+                for name in meta.model_options
+                if name in MODEL_OPTION_HELP.get(meta.model_id, {})
+            },
             "required_drivers": [
                 {"name": item.name, "unit": item.unit, "description": item.description}
                 for item in meta.required_drivers

@@ -183,6 +183,7 @@ function renderModelRows() {
         <div class="model-field">
           <span class="field-name">驱动模式</span>
           <select data-mode="${escapeHtml(model.id)}"></select>
+          <p class="field-help" data-mode-help="${escapeHtml(model.id)}"></p>
         </div>
         <div class="options" data-options="${escapeHtml(model.id)}"></div>
       </div>`;
@@ -195,22 +196,47 @@ function renderModelRows() {
       select.appendChild(option);
     }
     if (prior && model.modes.includes(prior.mode)) select.value = prior.mode;
+    const modeHelp = row.querySelector(`[data-mode-help="${model.id}"]`);
+    const syncModeHelp = () => {
+      const text = (S.bootstrap.mode_help || {})[select.value] || "";
+      modeHelp.textContent = text;
+      modeHelp.hidden = !text;
+    };
     const optionBox = row.querySelector(`[data-options="${model.id}"]`);
     for (const [name, values] of Object.entries(model.options || {})) {
+      const field = document.createElement("div");
+      field.className = "model-field";
       const label = document.createElement("label");
       label.textContent = name === "geomagnetic_activity" ? "地磁活动" : name;
       const combo = document.createElement("select");
       combo.dataset.option = name;
       combo.innerHTML = '<option value="">模型默认</option>' +
         values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join("");
-      label.appendChild(combo);
-      optionBox.appendChild(label);
-    }
-    if (prior) {
-      for (const combo of optionBox.querySelectorAll("[data-option]")) {
-        const value = prior.options[combo.dataset.option];
+      if (prior) {
+        const value = prior.options[name];
         if (value && [...combo.options].some((item) => item.value === value)) combo.value = value;
       }
+      label.appendChild(combo);
+      const help = document.createElement("p");
+      help.className = "field-help";
+      const helpData = (model.option_help || {})[name] || {};
+      const syncOptionHelp = () => {
+        const texts = helpData.values || {};
+        let text = "";
+        if (combo.value) {
+          text = texts[combo.value] || "";
+        } else if (helpData.default_text) {
+          text = helpData.default_text;
+        } else if (helpData.default && texts[helpData.default]) {
+          text = `模型默认 = ${helpData.default}。${texts[helpData.default]}`;
+        }
+        help.textContent = text;
+        help.hidden = !text;
+      };
+      combo.addEventListener("change", syncOptionHelp);
+      field.append(label, help);
+      optionBox.appendChild(field);
+      syncOptionHelp();
     }
     const body = row.querySelector(".model-body");
     const check = row.querySelector("[data-model]");
@@ -222,7 +248,11 @@ function renderModelRows() {
       showConfig();
       updateManualVisibility();
     });
-    select.addEventListener("change", updateManualVisibility);
+    select.addEventListener("change", () => {
+      syncModeHelp();
+      updateManualVisibility();
+    });
+    syncModeHelp();
     showConfig();
   });
   updateManualVisibility();

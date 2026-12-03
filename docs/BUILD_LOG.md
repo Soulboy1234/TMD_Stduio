@@ -973,3 +973,35 @@ D.7 不勾选；本次工程复验不改变其状态。
   或错位；提交按钮仍在首屏滚动一屏内可见。
 - 文档：`docs/USER_GUIDE.md` 的 JB2008 SET 段落改为在「数据源与同步」页选择 JB2008、
   设置 UTC 时间段后执行全量下载或补全；CHANGELOG 未发布段新增本次改动。
+
+## 2026-12-03 · 模型与驱动模式的选择说明
+
+- 需求：在「模型与驱动模式」中，每次选择驱动模式或模型内部选项后，紧邻控件用较小字号
+  说明它是什么、适用场景、对计算结果的影响及与同组选项的区别，不能只显示名称。
+- 后端（`src/thermodensity/web/state.py`）：新增 `MODE_HELP`（Automatic/Database/Manual
+  的来源、是否读本地库、补齐条件与失败边界）和 `MODEL_OPTION_HELP`（NRLMSIS 的
+  `geomagnetic_activity`：默认 storm、`default_text`、daily 与 storm 两条说明）。
+  `/api/bootstrap` 增加 `mode_help`，`_model_payload()` 只在模型确有对应选项时附带
+  `option_help`，其他模型与选项不受影响。
+- 说明内容：daily 为“只用当天日 Ap（pymsis +1），适合常规时段或长序列，无法体现 3 小时
+  尺度扰动”；storm 为“用当前及之前约 60 小时的 20 个连续 3 小时 ap（pymsis −1），适合
+  磁暴与扰动期，缺 20 个 bin 会失败”；默认说明补充“Automatic/Database 默认 storm，
+  Manual 未提供 ap_history 时按 daily 计算”，避免把默认值误解为所有模式一致。
+- 前端（`static/app.js`、`static/app.css`）：驱动模式下拉与每个模型选项下拉后各加一个
+  `.field-help` 段落；`syncModeHelp()`/`syncOptionHelp()` 在 change 时重写文本，空值优先用
+  `default_text`，无说明时隐藏。选项的已选值回填移入构建循环，重绘后说明与选中值同步。
+  样式为 11 px、1.5 行高、`--muted`，紧贴在控件下方，不改动下拉框与分组布局。
+- 测试：`test_index_bootstrap_and_static_assets` 校验 `mode_help` 覆盖三种模式且非空；
+  新增 `test_model_option_help_explains_daily_and_storm`（默认值、两个取值及“日 Ap/3 小时/
+  daily/60 小时”等语义）与 `test_simulation_script_renders_model_help_next_to_controls`
+  （脚本含 `mode_help`/`option_help`/`field-help`/两个同步函数）。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **224 通过、0 失败**；
+  `node --check static/app.js`、`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）通过。
+- 实测：隔离数据根启动控制台截图核对默认、daily、Database 三种状态。默认显示
+  “Automatic 与 Database 默认使用 storm…Manual 未提供 ap_history 时按 daily 计算”，
+  选择 daily 后立即换成日 Ap 说明，驱动模式切到 Database 后换成“只读本工作区 DuckDB…
+  未补齐时缺测会使该模型失败”；两模型展开时说明各自独立更新。面板高度随之增加约
+  120–140 px，仍可正常滚动与提交。
+- 文档：`docs/USER_GUIDE.md` 在驱动模式表后补充“控件下方小字说明”的行为与 daily/storm
+  示例；CHANGELOG 未发布段新增本次改动。

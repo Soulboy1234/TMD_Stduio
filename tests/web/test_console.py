@@ -14,6 +14,7 @@ from conftest import TIME, Console, ExampleAdapter, grid_payload, mock_http, wai
 from thermodensity.core.config import AppSettings
 from thermodensity.core.schemas import DriverMode
 from thermodensity.data.types import TimeWindow, parse_utc
+from thermodensity.web.state import MODEL_OPTION_HELP
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -36,6 +37,8 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
     assert bootstrap["data_root"] == str(console.state.settings.data_root)
     assert [model["id"] for model in bootstrap["models"]][:2] == ["first", "second"]
     assert bootstrap["defaults"]["resolution_deg"] == 2
+    assert set(bootstrap["mode_help"]) == {"automatic", "database", "manual"}
+    assert all(text for text in bootstrap["mode_help"].values())
     assert {field["name"] for field in bootstrap["fields"]} >= {"Dst", "AE", "Kp"}
 
     status, body = console.client.get("/api/missing")
@@ -854,6 +857,29 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
     assert "请选择至少一个模型" in script
     assert "一至两个模型" not in script
     assert "prepareSetWindows" not in script
+
+
+def test_model_option_help_explains_daily_and_storm() -> None:
+    """Each model option value documents what it is, when to use it and how it differs."""
+    activity = MODEL_OPTION_HELP["nrlmsis21"]["geomagnetic_activity"]
+    assert activity["default"] == "storm"
+    assert "Manual" in activity["default_text"]
+    assert set(activity["values"]) == {"daily", "storm"}
+    assert all(activity["values"].values())
+    daily, storm = activity["values"]["daily"], activity["values"]["storm"]
+    assert "日 Ap" in daily and "storm" in daily
+    assert "3 小时" in storm and "daily" in storm and "60 小时" in storm
+
+
+def test_simulation_script_renders_model_help_next_to_controls() -> None:
+    """Mode and option help are rendered under the selects and refresh on change."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    assert "mode_help" in script
+    assert "option_help" in script
+    assert 'class="field-help"' in script
+    assert "data-mode-help" in script
+    assert "syncModeHelp" in script and "syncOptionHelp" in script
 
 
 def test_static_assets_reference_existing_elements() -> None:
