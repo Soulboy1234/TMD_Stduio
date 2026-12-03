@@ -582,6 +582,35 @@ def test_sync_script_reads_the_shared_window_for_every_mode() -> None:
     assert 'api("/api/sync/batch", {' in script
 
 
+def test_browse_page_uses_a_checkbox_parameter_group() -> None:
+    """Each parameter is ticked separately; the chart draws one row per parameter."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+    for identifier in (
+        "browse-parameters",
+        "browse-param-search",
+        "browse-param-count",
+        "browse-param-all",
+        "browse-param-none",
+        "browse-chart-empty",
+        "browse-table-empty",
+        "browse-table-count",
+    ):
+        assert f'id="{identifier}"' in markup
+    assert '<select id="browse-parameters"' not in markup
+    assert markup.count("环境数据预览") == 2  # navigation entry and page heading
+
+
+def test_browse_script_reads_checked_parameters() -> None:
+    """The query payload comes from the checkbox group, not a multi-select."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    assert "selectedOptions" not in script
+    assert "#browse-parameters input[type=checkbox]" in script
+    payload = script.split("async function startBrowse(", 1)[1].split("/api/browse", 1)[0]
+    assert "readBrowseParameters()" in payload
+
+
 def test_overview_reports_warnings_errors_and_failed_downloads(
     console_factory: Callable[..., Console],
 ) -> None:

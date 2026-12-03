@@ -15,7 +15,7 @@ from matplotlib.figure import Figure
 from thermodensity.compute.comparison import Difference, compare_fields
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.schemas import DensityField
-from thermodensity.services.desktop_data import BrowseResult
+from thermodensity.services.desktop_data import BrowseResult, Series
 from thermodensity.visualization.density_map import (
     ColorLimits,
     Projection,
@@ -173,25 +173,68 @@ def series_view(fields: Sequence[DensityField], *, scale: TimeSeriesScale) -> di
     return {"image": image, "width": width, "height": height, "diagnostics": diagnostics}
 
 
-def browse_view(result: BrowseResult) -> dict[str, Any]:
-    figure = Figure(figsize=(9.2, 4.6), layout="constrained")
-    groups = sorted({item.unit for item in result.series})
-    axes: dict[str, Any] = {}
-    for index, unit in enumerate(groups, start=1):
-        axis = figure.add_subplot(len(groups), 1, index)
-        axis.set_ylabel(unit)
-        axis.grid(alpha=0.25)
+def _parameter_rows(series: Sequence[Series]) -> list[tuple[str, list[Series]]]:
+    """Group plotted lines by parameter, keeping the order they arrived in."""
+    rows: dict[str, list[Series]] = {}
+    for item in series:
+        rows.setdefault(item.parameter, []).append(item)
+    return list(rows.items())
+
+
+def browse_figure(result: BrowseResult) -> Figure:
+    """One subplot row per parameter so titles, legends and axes stay legible."""
+    rows = _parameter_rows(result.series)
+    count = len(rows)
+    row_height = 1.55 if count <= 8 else max(0.95, 12.4 / count)
+    figure = Figure(figsize=(7.6, max(3.0, 0.9 + count * row_height + 0.7)), layout="constrained")
+    for position, (parameter, items) in enumerate(rows, start=1):
+        axis = figure.add_subplot(count, 1, position)
+        axis.set_title(
+            parameter, loc="left", fontsize=10.5, fontweight="bold", pad=7, color="#1b2430"
+        )
+        axis.set_ylabel(items[0].unit, fontsize=8, color="#4a5766", labelpad=4)
+        axis.tick_params(axis="both", labelsize=7.5, colors="#5f6b7a", length=3, width=0.7)
+        axis.tick_params(labelbottom=position == count)
         locator = mdates.AutoDateLocator(tz=UTC)  # type: ignore[no-untyped-call]
         axis.xaxis.set_major_locator(locator)
         axis.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator, tz=UTC))  # type: ignore[no-untyped-call]
-        axes[unit] = axis
-    for series in result.series:
-        axes[series.unit].plot(
-            series.times, series.values, label=series.name, marker=".", markersize=2
+        axis.grid(True, axis="y", color="#c3cbd6", linewidth=0.6, alpha=0.6)
+        axis.grid(True, axis="x", color="#dde3ea", linewidth=0.5, alpha=0.6)
+        axis.set_axisbelow(True)
+        axis.margins(x=0.01, y=0.12)
+        for side in ("top", "right"):
+            axis.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            axis.spines[side].set_color("#c3cbd6")
+            axis.spines[side].set_linewidth(0.8)
+        for item in items:
+            dense = len(item.values) > 4000
+            axis.plot(
+                item.times,
+                item.values,
+                linewidth=1.1,
+                marker=None if dense else ".",
+                markersize=3,
+                label=item.label,
+            )
+        axis.legend(
+            fontsize=7,
+            loc="lower right",
+            bbox_to_anchor=(1.0, 1.0),
+            ncol=min(len(items), 2),
+            frameon=False,
+            handlelength=1.6,
+            columnspacing=1.2,
+            borderaxespad=0.1,
+            labelcolor="#4a5766",
         )
-    for axis in axes.values():
-        axis.legend(fontsize=7, loc="best")
-    if axes:
-        figure.supxlabel("UTC")
-    image, width, height = png_data_url(figure)
+    if rows:
+        figure.supxlabel("UTC", fontsize=8, color="#4a5766")
+    return figure
+
+
+def browse_view(result: BrowseResult) -> dict[str, Any]:
+    if not result.series:
+        return {"image": None, "width": 0, "height": 0}
+    image, width, height = png_data_url(browse_figure(result))
     return {"image": image, "width": width, "height": height}

@@ -955,9 +955,10 @@ class StudioState:
             "来源 URL",
             "原始文件",
         )
+        plotted_parameters = len({item.parameter for item in result.series})
         message = (
-            f"共 {count:,} 条 · 图中前 {result.plotted:,} 条，表格前 {min(1000, count):,} 条"
-            " · CSV 可导出本次查询全部记录。缺测处断线。"
+            f"共 {count:,} 条 · {plotted_parameters} 个参数按行绘图（前 {result.plotted:,} 条）"
+            f" · 表格前 {min(1000, count):,} 条 · CSV 含本次查询全部记录 · 缺测处断线"
             if count
             else "该区间或筛选条件没有本地记录。可在数据同步页检查缺口。"
         )

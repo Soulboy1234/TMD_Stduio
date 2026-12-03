@@ -37,8 +37,11 @@ class Overview:
 
 @dataclass(frozen=True)
 class Series:
-    name: str
+    """One plotted line, kept tied to the parameter it was queried for."""
+
+    parameter: str
     unit: str
+    label: str
     times: tuple[Any, ...]
     values: tuple[float, ...]
 
@@ -370,7 +373,9 @@ class DesktopDataService:
     def browse(self, window: TimeWindow, filters: QueryFilters) -> BrowseResult:
         frame = self.data.query_dataframe(window, **filters)
         limited = frame.head(100_000)
-        series = []
+        requested = [str(item) for item in filters.get("parameters") or ()]
+        rank = {name: index for index, name in enumerate(requested)}
+        series: list[Series] = []
         groups = ["parameter", "source", "product_id", "cadence_seconds", "unit"]
         for (parameter, source, product, cadence, unit), part in limited.groupby(
             groups, sort=False
@@ -389,12 +394,15 @@ class DesktopDataService:
                 previous = stamp
             series.append(
                 Series(
-                    f"{parameter} · {source}/{product} · {cadence} s",
-                    str(unit),
-                    tuple(times),
-                    tuple(values),
+                    parameter=str(parameter),
+                    unit=str(unit),
+                    label=f"{source}/{product} · {cadence} s",
+                    times=tuple(times),
+                    values=tuple(values),
                 )
             )
+        # Keep the caller's parameter order so chart rows follow the selection.
+        series.sort(key=lambda item: (rank.get(item.parameter, len(rank)), item.parameter))
         return BrowseResult(frame, tuple(series), len(limited))
 
     @staticmethod
