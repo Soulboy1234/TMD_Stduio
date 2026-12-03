@@ -730,6 +730,60 @@ def test_invalid_requests_are_rejected(console_factory: Callable[..., Console]) 
     assert status == 200 and body["kind"] is None
 
 
+def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
+    """Time, space, model and driver strategy are separate groups; strategy never folds."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+
+    time_group = markup.split("<legend>时间</legend>", 1)[1].split("</fieldset>", 1)[0]
+    for identifier in ("time", "series-end", "series-step"):
+        assert f'id="{identifier}"' in time_group
+
+    space_group = markup.split("<legend>空间</legend>", 1)[1].split("</fieldset>", 1)[0]
+    for identifier in ("altitude", "resolution", "latitude", "longitude"):
+        assert f'id="{identifier}"' in space_group
+    assert "可选" in space_group
+
+    model_group = markup.split("<legend>模型与驱动模式</legend>", 1)[1].split("</fieldset>", 1)[0]
+    assert 'id="model-rows"' in model_group
+    assert 'id="manual-box"' in model_group
+
+    assert 'id="quality-box"' not in markup
+    strategy = markup.split('<section class="strategy"', 1)[1].split("</section>", 1)[0]
+    assert "驱动参数策略" in strategy and "数据质量策略" in strategy
+    assert "<details" not in strategy and "<summary" not in strategy
+    for identifier in ("sync", "q-provisional", "q-unknown", "q-interpolated", "q-predicted"):
+        assert f'id="{identifier}"' in strategy
+
+
+def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> None:
+    """Output switching disables unused fields; the submitted payload keeps its shape."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    visibility = script.split("function updateOutputVisibility()", 1)[1].split(
+        "function updateManualVisibility()", 1
+    )[0]
+    assert "setFieldActive" in visibility
+    assert 'querySelectorAll(".grid-only")' in visibility
+    assert 'querySelectorAll(".series-only")' in visibility
+
+    payload = script.split("function simulationPayload()", 1)[1].split(
+        "async function startSimulation", 1
+    )[0]
+    assert "output," in payload
+    for key in (
+        "time",
+        "altitude_km",
+        "resolution_deg",
+        "models",
+        "synchronize",
+        "quality",
+        "manual",
+    ):
+        assert f"{key}:" in payload
+    assert "payload.series" in payload
+
+
 def test_static_assets_reference_existing_elements() -> None:
     """Every element id used by the console script must exist in the markup."""
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"

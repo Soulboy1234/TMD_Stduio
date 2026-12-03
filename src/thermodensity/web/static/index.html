@@ -40,67 +40,92 @@
       <div class="split">
         <form id="sim-form" class="panel form" autocomplete="off">
           <h2>模拟输入</h2>
-          <label>模拟输出
+
+          <label class="output-field">模拟输出
             <select id="output">
               <option value="global_grid">全球经纬度图</option>
               <option value="time_series">定点密度时间序列</option>
             </select>
           </label>
-          <label><span id="time-label">模拟时刻 (UTC)</span>
-            <input id="time" type="text" spellcheck="false" placeholder="2025-01-01T12:00:00Z">
-          </label>
-          <label>几何高度 (km)
-            <input id="altitude" type="number" step="0.001" min="0" max="10000">
-          </label>
-          <label class="grid-only">全球网格
-            <select id="resolution">
-              <option value="5">5°</option>
-              <option value="2" selected>2°</option>
-              <option value="1">1°</option>
-            </select>
-          </label>
-          <div class="series-only" hidden>
-            <label>结束时刻 (UTC)
-              <input id="series-end" type="text" spellcheck="false" placeholder="2025-01-02T12:00:00Z">
-            </label>
-            <label>时间步长 (h)
-              <input id="series-step" type="number" min="1" max="8760" step="1">
-            </label>
-            <label>地理纬度 (°)
-              <input id="latitude" type="number" min="-90" max="90" step="0.0001">
-            </label>
-            <label>地理经度 (°)
-              <input id="longitude" type="number" min="-180" max="180" step="0.0001">
-            </label>
-          </div>
 
-          <fieldset>
-            <legend>模型与驱动模式</legend>
-            <div id="model-rows" class="model-rows"></div>
+          <fieldset class="form-group">
+            <legend>时间</legend>
+            <div class="field-grid">
+              <label class="wide">
+                <span id="time-label">模拟时刻 (UTC)</span>
+                <input id="time" type="text" spellcheck="false" placeholder="2025-01-01T12:00:00Z">
+              </label>
+              <label class="wide series-only">
+                <span>终止时间 (UTC)</span>
+                <input id="series-end" type="text" spellcheck="false" placeholder="2025-01-02T12:00:00Z">
+              </label>
+              <label class="series-only">
+                <span>步长 (h)</span>
+                <input id="series-step" type="number" min="1" max="8760" step="1">
+              </label>
+            </div>
+            <p id="time-hint" class="hint group-hint">全球经纬度图只取起始时刻。</p>
           </fieldset>
 
-          <label class="checkbox"><input id="sync" type="checkbox" checked> 允许 Database 自动补齐</label>
-          <p class="hint">仅本地只限制 Database。Automatic 仍可使用模型提供方网络。</p>
+          <fieldset class="form-group">
+            <legend>空间</legend>
+            <div class="field-grid">
+              <label>几何高度 (km)
+                <input id="altitude" type="number" step="0.001" min="0" max="10000">
+              </label>
+              <label class="grid-only">全球网格
+                <select id="resolution">
+                  <option value="5">5°</option>
+                  <option value="2" selected>2°</option>
+                  <option value="1">1°</option>
+                </select>
+              </label>
+              <label class="series-only">
+                <span class="label-line">地理纬度 (°)<span class="opt">可选</span></span>
+                <input id="latitude" type="number" min="-90" max="90" step="0.0001">
+              </label>
+              <label class="series-only">
+                <span class="label-line">地理经度 (°)<span class="opt">可选</span></span>
+                <input id="longitude" type="number" min="-180" max="180" step="0.0001">
+              </label>
+            </div>
+            <p id="space-hint" class="hint group-hint">全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。</p>
+          </fieldset>
 
-          <details id="quality-box">
-            <summary>数据质量策略</summary>
+          <fieldset class="form-group">
+            <legend>模型与驱动模式</legend>
+            <div id="model-rows" class="model-rows"></div>
+            <p class="hint group-hint">勾选后可设置驱动模式与内部选项，一次最多两个模型。</p>
+
+            <div id="manual-box" class="manual" hidden>
+              <label>Manual 驱动 JSON
+                <input id="manual-file" type="file" accept=".json,application/json">
+              </label>
+              <p id="manual-name" class="muted">未选择驱动文件</p>
+              <button id="manual-preview" class="secondary" type="button">预览并校验 Manual 驱动</button>
+              <pre id="manual-preview-text" class="code small" hidden></pre>
+            </div>
+          </fieldset>
+
+          <section class="strategy" aria-labelledby="strategy-title">
+            <div class="strategy-head">
+              <h3 id="strategy-title">驱动参数策略</h3>
+              <span class="hint">约束驱动来源与质量</span>
+            </div>
+            <label class="checkbox"><input id="sync" type="checkbox" checked> 允许 Database 自动补齐</label>
+            <p class="hint">仅本地只限制 Database。Automatic 仍可使用模型提供方网络。</p>
+            <p class="strategy-label">数据质量策略</p>
             <label class="checkbox"><input id="q-provisional" type="checkbox" checked> 接受临时数据</label>
             <label class="checkbox"><input id="q-unknown" type="checkbox" checked> 接受未发布质量或预测状态的来源</label>
             <label class="checkbox"><input id="q-interpolated" type="checkbox"> 接受标为插值的驱动</label>
             <label class="checkbox"><input id="q-predicted" type="checkbox"> 接受预报驱动</label>
-          </details>
+            <p class="hint">不符合所选策略的驱动会使运行明确失败。</p>
+          </section>
 
-          <div id="manual-box" class="manual" hidden>
-            <label>Manual 驱动 JSON
-              <input id="manual-file" type="file" accept=".json,application/json">
-            </label>
-            <p id="manual-name" class="muted">未选择驱动文件</p>
-            <button id="manual-preview" class="secondary" type="button">预览并校验 Manual 驱动</button>
-            <pre id="manual-preview-text" class="code small" hidden></pre>
+          <div class="form-actions">
+            <button id="set-link" class="link" type="button">准备 JB2008 的 SET 历史数据</button>
+            <button id="start" class="primary" type="button">开始计算</button>
           </div>
-
-          <button id="set-link" class="link" type="button">准备 JB2008 的 SET 历史数据</button>
-          <button id="start" class="primary" type="button">开始计算</button>
         </form>
 
         <section class="panel results">

@@ -883,3 +883,41 @@ D.7 不勾选；本次工程复验不改变其状态。
   浮窗翻到参考线左侧；移出绘图区后参考线与浮窗均隐藏。
 - 文档：需求、架构、用户指南与验收补充等间隔两行刻度、UTC 说明与悬停读数；CHANGELOG
   未发布段新增本次改动。
+
+## 2026-12-03 · 密度模拟输入面板分组
+
+- 需求：保持现有功能、视觉与提交逻辑不变，把模拟输入按层级重组。时间与空间各自成组；
+  模型先勾选再展开驱动模式与内部选项；原「数据质量策略」折叠区与「允许 Database 自动
+  补齐」合并为常驻展开、不可折叠的「驱动参数策略」子面板。
+- 结构（`src/thermodensity/web/static/index.html`）：模拟输出下方新增三个
+  `fieldset.form-group`。「时间」组含 `#time`、`#series-end`、`#series-step`；「空间」
+  组含 `#altitude`、`#resolution` 与带「可选」标记的 `#latitude`、`#longitude`；「模型
+  与驱动模式」组含 `#model-rows`、说明文字和 `#manual-box`。`section.strategy` 收拢
+  `#sync`、`#q-provisional`、`#q-unknown`、`#q-interpolated`、`#q-predicted`，删除
+  `details#quality-box`，子面板内不再出现 `details`/`summary`。所有既有 id 保留，
+  `#manual-box` 随 Manual 模式留在模型组内。
+- 交互（`static/app.js`）：`renderModelRows()` 改为「勾选头 + 配置体」，未勾选的模型只
+  显示名称、状态与高度，勾选后展开驱动模式与内部选项；收起时保留 `mode` 与 `options`。
+  新增 `setFieldActive()`，`updateOutputVisibility()` 不再隐藏 `.grid-only`/`.series-only`，
+  而是切换 `inactive` 类并禁用其中控件，同时更新时间/空间提示与按钮文案。模型重绘时补回
+  各 `data-option` 的已选值，修复切换模型启用状态后地磁活动被重置为「模型默认」的问题。
+  `simulationPayload()`、默认值回填、Manual 预览与校验未改。
+- 样式（`static/app.css`）：沿用既有变量与字号。新增两列 `field-grid`（`label.wide` 跨
+  两列）、分组图例加粗、`可选` 标签、置灰控件（`--surface-2` 背景与 `--muted` 文字）、
+  模型配置区虚线分隔、`surface-2` 底的策略子面板与分隔线，以及左右分布的底部操作行。
+- 测试：`tests/web/test_console.py` 新增两项——面板分组与策略子面板不可折叠（按
+  `<legend>`、`<section class="strategy">` 切分核对 id，断言无 `details`/`summary`），
+  以及输出切换使用 `setFieldActive` 且 `simulationPayload()` 仍含原字段。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **221 通过、0 失败**
+  （原 219 + 新增 2），`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）与 `git diff --check` 通过。
+- 实测：隔离数据根启动控制台，以 1440×1200 与 1000×900 截图核对。网格模式下
+  `#series-end`、`#series-step`、`#latitude`、`#longitude` 置灰，定点模式下仅
+  `#resolution` 置灰，两种模式提示文案与「开始计算/计算时间序列」同步切换；取消勾选
+  NRLMSIS 后模型行收起、JB2008 勾选后展开，Manual 模式显示驱动 JSON 区，策略子面板
+  始终完整可见。同一页面读取 `simulationPayload()`：网格载荷无 `series`，定点载荷含
+  `end/step_hours/latitude/longitude`，字段名与改造前一致。
+- 文档：`docs/USER_GUIDE.md` 按新分组重写密度模拟与定点时序步骤，补充置灰字段、勾选后
+  展开与常驻策略说明；CHANGELOG 未发布段新增本次改动。面板因此变高，1200 px 高窗口下
+  需滚动约 60 px 才能看到提交按钮，未改变页面滚动与主区布局。
+

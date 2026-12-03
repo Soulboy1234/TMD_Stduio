@@ -167,23 +167,25 @@ function renderModelRows() {
   }
   models.forEach((model, index) => {
     const prior = previous.find((item) => item.model === model.id);
-    const row = document.createElement("div");
-    row.className = "model-row";
+    const checked = prior ? prior.checked : index === 0;
     const altitude = model.altitude
       ? `${model.altitude[0]}–${model.altitude[1]} km`
       : "高度未声明";
+    const row = document.createElement("div");
+    row.className = "model-row";
     row.innerHTML = `
-      <div class="head">
-        <input type="checkbox" data-model="${escapeHtml(model.id)}"
-          ${prior ? (prior.checked ? "checked" : "") : index === 0 ? "checked" : ""}>
-        <strong>${escapeHtml(model.name)}</strong>
+      <label class="model-head">
+        <input type="checkbox" data-model="${escapeHtml(model.id)}" ${checked ? "checked" : ""}>
+        <span class="model-name">${escapeHtml(model.name)}</span>
         <span class="meta">${escapeHtml(model.status)} · ${escapeHtml(altitude)}</span>
-      </div>
-      <div class="mode">
-        <span class="meta">驱动</span>
-        <select data-mode="${escapeHtml(model.id)}"></select>
-      </div>
-      <div class="options" data-options="${escapeHtml(model.id)}"></div>`;
+      </label>
+      <div class="model-body">
+        <div class="model-field">
+          <span class="field-name">驱动模式</span>
+          <select data-mode="${escapeHtml(model.id)}"></select>
+        </div>
+        <div class="options" data-options="${escapeHtml(model.id)}"></div>
+      </div>`;
     container.appendChild(row);
     const select = row.querySelector(`[data-mode="${model.id}"]`);
     for (const mode of model.modes) {
@@ -204,9 +206,26 @@ function renderModelRows() {
       label.appendChild(combo);
       optionBox.appendChild(label);
     }
-    row.querySelector("[data-model]").addEventListener("change", updateManualVisibility);
+    if (prior) {
+      for (const combo of optionBox.querySelectorAll("[data-option]")) {
+        const value = prior.options[combo.dataset.option];
+        if (value && [...combo.options].some((item) => item.value === value)) combo.value = value;
+      }
+    }
+    const body = row.querySelector(".model-body");
+    const check = row.querySelector("[data-model]");
+    const showConfig = () => {
+      row.classList.toggle("selected", check.checked);
+      body.hidden = !check.checked;
+    };
+    check.addEventListener("change", () => {
+      showConfig();
+      updateManualVisibility();
+    });
     select.addEventListener("change", updateManualVisibility);
+    showConfig();
   });
+  updateManualVisibility();
 }
 
 function readSimulationModels() {
@@ -287,11 +306,22 @@ async function toggleModel(id, enabled) {
 
 /* ---------------------------------------------------------------- simulation */
 
+function setFieldActive(node, active) {
+  node.classList.toggle("inactive", !active);
+  for (const field of node.querySelectorAll("input, select, textarea")) field.disabled = !active;
+}
+
 function updateOutputVisibility() {
   const series = $("output").value === "time_series";
-  for (const node of document.querySelectorAll(".grid-only")) node.hidden = series;
-  for (const node of document.querySelectorAll(".series-only")) node.hidden = !series;
-  $("time-label").textContent = series ? "开始时刻 (UTC)" : "模拟时刻 (UTC)";
+  for (const node of document.querySelectorAll(".grid-only")) setFieldActive(node, !series);
+  for (const node of document.querySelectorAll(".series-only")) setFieldActive(node, series);
+  $("time-label").textContent = series ? "起始时间 (UTC)" : "模拟时刻 (UTC)";
+  $("time-hint").textContent = series
+    ? "起止时刻都参与采样，时间差须能被步长整除；单次最多 10,000 个点。"
+    : "全球经纬度图只取起始时刻。";
+  $("space-hint").textContent = series
+    ? "经纬度为可选参数，仅定点时间序列使用。"
+    : "全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。";
   $("start").textContent = series ? "计算时间序列" : "开始计算";
   updateManualVisibility();
 }
