@@ -1005,3 +1005,30 @@ D.7 不勾选；本次工程复验不改变其状态。
   120–140 px，仍可正常滚动与提交。
 - 文档：`docs/USER_GUIDE.md` 在驱动模式表后补充“控件下方小字说明”的行为与 daily/storm
   示例；CHANGELOG 未发布段新增本次改动。
+
+## 2026-12-03 · 拆分共用模式说明与模型操作说明
+
+- 需求：Automatic 的说明改为各模型共用的基础文案，不再混写 NRLMSIS/JB2008 的具体
+  操作；各模型分别补充自己的操作方式，保持术语一致、层级清晰且不丢原信息。
+- 后端（`src/thermodensity/web/state.py`）：`MODE_HELP[Automatic]` 去掉模型名与来源
+  括号，只保留“由模型的驱动提供方获取并缓存、不读本地 DuckDB、快速运行、上游失败、
+  结果取决于版本与缓存”；Database 与 Manual 维持共用说明。新增 `MODEL_MODE_NOTES`，
+  按模型 × 模式给出操作：NRLMSIS 为 pymsis/CelesTrak CSV、GFZ Fobs 与 81 日中心均值、
+  JSON 需 F10.7/F10.7_81d/Ap 及 `ap_history` 的 storm/daily 分支；JB2008 为 SET 快照
+  校验更新、SOLFSMY.TXT/DTCFILE.TXT、Manual 的 9 个驱动与整数 dTc。`_model_payload()`
+  输出 `mode_notes`，前端无需按模型硬编码。
+- 前端（`static/app.js`、`static/app.css`）：驱动模式 select 下先显示共用说明，再显示
+  `.field-help.model-note`（左侧 2 px 竖线、前缀“本模型：”）；`syncModeHelp()` 在切换
+  模式时同时更新两段，缺失说明时隐藏。内部选项说明与默认值文案不变。
+- 测试：新增 `test_mode_help_is_shared_and_model_notes_are_specific`，断言 Automatic
+  不含模型名，且两个模型各有 automatic/database/manual 三条并包含 pymsis/CelesTrak/
+  GFZ/F10.7_81d 与 SET/SOLFSMY/DTCFILE/dTc；脚本测试补充 `mode_notes`、
+  `data-model-note`、`model-note`。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **225 通过、0 失败**；
+  `node --check static/app.js`、`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）通过。
+- 实测：隔离数据根截图核对 Automatic、Database、Manual 与仅勾选 JB2008 四种状态。共用
+  说明与“本模型”补充分层清楚，切换模式即时更新；NRLMSIS 与 JB2008 各自显示对应操作。
+  面板默认高度约 1364 px（Manual 展开 1517 px），仍在可滚动提交范围内。
+-   文档：`docs/USER_GUIDE.md` 说明“共用基础说明 + 本模型补充”的阅读顺序；CHANGELOG
+  未发布段新增本次改动。

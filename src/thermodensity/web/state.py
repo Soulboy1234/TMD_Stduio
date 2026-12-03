@@ -57,8 +57,8 @@ MODE_NAMES = {
 }
 MODE_HELP = {
     DriverMode.AUTOMATIC: (
-        "由模型提供方获取并缓存驱动（NRLMSIS 用 pymsis/CelesTrak，JB2008 用 SET 快照）；"
-        "不读本工作区 DuckDB，适合快速运行，上游不可达或限流时该模型会失败。"
+        "由模型的驱动提供方获取并缓存，不读本工作区 DuckDB；适合无需本地库的快速运行，"
+        "上游不可达或限流时该模型会失败，结果取决于提供方版本与缓存。"
     ),
     DriverMode.DATABASE: (
         "只读本工作区 DuckDB 的已同步驱动，缺测是否补齐由“允许 Database 自动补齐”"
@@ -68,6 +68,34 @@ MODE_HELP = {
         "使用导入的 JSON 驱动，不访问网络或本地库；适合固定驱动复现与外部结果对比，"
         "单位、UTC 标签或时窗不符会被拒绝。"
     ),
+}
+MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
+    "nrlmsis21": {
+        "automatic": (
+            "pymsis 原生获取 CelesTrak 空间天气 CSV（可用 PYMSIS_SPACE_WEATHER_FILE "
+            "指定本地文件），驱动快照由 pymsis 管理。"
+        ),
+        "database": (
+            "读取本地 GFZ Fobs、日 Ap 与 3 小时 ap；F10.7_81d 由 81 个 Fobs 日样本取中心均值。"
+        ),
+        "manual": (
+            "JSON 需含 F10.7、F10.7_81d、Ap；含 ap_history 时按 storm，仅前三项时按 daily。"
+        ),
+    },
+    "jb2008": {
+        "automatic": (
+            "优先读取本地 SET 快照，两份文件校验与覆盖都通过才更新缓存；超期或缺失时"
+            "按 SET 规则下载。"
+        ),
+        "database": (
+            "只读本地显式归档的 SET SOLFSMY.TXT 与 DTCFILE.TXT（F10.7、S10.7、M10.7、"
+            "Y10.7 与 dTc）。"
+        ),
+        "manual": (
+            "JSON 需含 F10.7、F10.7_81d、S10.7、S10.7_81d、M10.7、M10.7_81d、Y10.7、"
+            "Y10.7_81d 与 dTc（整数 K）。"
+        ),
+    },
 }
 MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
     "nrlmsis21": {
@@ -255,6 +283,7 @@ class StudioState:
             "altitude": list(meta.valid_altitude_range) if meta.valid_altitude_range else None,
             "modes": sorted(str(mode) for mode in meta.supported_driver_modes),
             "options": {name: list(values) for name, values in meta.model_options.items()},
+            "mode_notes": MODEL_MODE_NOTES.get(meta.model_id, {}),
             "option_help": {
                 name: MODEL_OPTION_HELP[meta.model_id][name]
                 for name in meta.model_options

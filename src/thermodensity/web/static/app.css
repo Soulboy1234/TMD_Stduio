@@ -254,6 +254,11 @@ legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
   line-height: 1.5;
   color: var(--muted);
 }
+.model-note {
+  margin-top: 2px;
+  padding-left: 7px;
+  border-left: 2px solid var(--line-strong);
+}
 .model-body .options { display: grid; gap: 6px; }
 .model-body .options label { font-size: 11px; margin: 0; }
 

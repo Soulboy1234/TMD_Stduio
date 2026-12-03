@@ -14,7 +14,7 @@ from conftest import TIME, Console, ExampleAdapter, grid_payload, mock_http, wai
 from thermodensity.core.config import AppSettings
 from thermodensity.core.schemas import DriverMode
 from thermodensity.data.types import TimeWindow, parse_utc
-from thermodensity.web.state import MODEL_OPTION_HELP
+from thermodensity.web.state import MODE_HELP, MODEL_MODE_NOTES, MODEL_OPTION_HELP
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -39,6 +39,7 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
     assert bootstrap["defaults"]["resolution_deg"] == 2
     assert set(bootstrap["mode_help"]) == {"automatic", "database", "manual"}
     assert all(text for text in bootstrap["mode_help"].values())
+    assert all("mode_notes" in model for model in bootstrap["models"])
     assert {field["name"] for field in bootstrap["fields"]} >= {"Dst", "AE", "Kp"}
 
     status, body = console.client.get("/api/missing")
@@ -871,14 +872,33 @@ def test_model_option_help_explains_daily_and_storm() -> None:
     assert "3 小时" in storm and "daily" in storm and "60 小时" in storm
 
 
+def test_mode_help_is_shared_and_model_notes_are_specific() -> None:
+    """Shared mode text stays model-neutral; each model adds its own operation note."""
+    automatic = MODE_HELP[DriverMode.AUTOMATIC]
+    assert "NRLMSIS" not in automatic and "JB2008" not in automatic
+    assert "DuckDB" in automatic
+    expected = {
+        "nrlmsis21": ("pymsis", "CelesTrak", "GFZ", "F10.7_81d"),
+        "jb2008": ("SET", "SOLFSMY", "DTCFILE", "dTc"),
+    }
+    for model_id, terms in expected.items():
+        notes = MODEL_MODE_NOTES[model_id]
+        assert set(notes) == {"automatic", "database", "manual"}
+        joined = " ".join(notes.values())
+        assert all(term in joined for term in terms)
+
+
 def test_simulation_script_renders_model_help_next_to_controls() -> None:
     """Mode and option help are rendered under the selects and refresh on change."""
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
     script = (static / "app.js").read_text(encoding="utf-8")
     assert "mode_help" in script
+    assert "mode_notes" in script
     assert "option_help" in script
     assert 'class="field-help"' in script
     assert "data-mode-help" in script
+    assert "data-model-note" in script
+    assert "model-note" in script
     assert "syncModeHelp" in script and "syncOptionHelp" in script
 
 

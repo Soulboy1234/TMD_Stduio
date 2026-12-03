@@ -184,6 +184,7 @@ function renderModelRows() {
           <span class="field-name">驱动模式</span>
           <select data-mode="${escapeHtml(model.id)}"></select>
           <p class="field-help" data-mode-help="${escapeHtml(model.id)}"></p>
+          <p class="field-help model-note" data-model-note="${escapeHtml(model.id)}"></p>
         </div>
         <div class="options" data-options="${escapeHtml(model.id)}"></div>
       </div>`;
@@ -197,10 +198,14 @@ function renderModelRows() {
     }
     if (prior && model.modes.includes(prior.mode)) select.value = prior.mode;
     const modeHelp = row.querySelector(`[data-mode-help="${model.id}"]`);
+    const modelNote = row.querySelector(`[data-model-note="${model.id}"]`);
     const syncModeHelp = () => {
       const text = (S.bootstrap.mode_help || {})[select.value] || "";
       modeHelp.textContent = text;
       modeHelp.hidden = !text;
+      const note = (model.mode_notes || {})[select.value] || "";
+      modelNote.textContent = note ? `本模型：${note}` : "";
+      modelNote.hidden = !note;
     };
     const optionBox = row.querySelector(`[data-options="${model.id}"]`);
     for (const [name, values] of Object.entries(model.options || {})) {
