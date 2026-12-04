@@ -10,6 +10,7 @@ from thermodensity.core.schemas import (
     DensityField,
     DriverMode,
     DriverProvenance,
+    DriverTrace,
     ProvenanceStatus,
     QualityPolicy,
     SimulationRequest,
@@ -361,7 +362,26 @@ def test_curve_payload_reports_vector_width() -> None:
     assert payload["name"] == "ap_history"
     assert payload["components"] == 3
     assert payload["values"] == [0.0, 3.0, 6.0, 9.0]
+    assert payload["component_values"] == [
+        [0.0, 3.0, 6.0, 9.0],
+        [1.0, 4.0, 7.0, 10.0],
+        [2.0, 5.0, 8.0, 11.0],
+    ]
     assert len(payload["times"]) == 4
+
+
+def test_curve_payload_keeps_a_change_in_a_later_component() -> None:
+    times = [START + timedelta(hours=index) for index in range(5)]
+    trace = DriverTrace(
+        "demo",
+        "ap_history",
+        "index",
+        np.array(times, dtype=object),
+        np.array([[1, 1], [1, 1], [1, 9], [1, 1], [1, 1]], dtype=float),
+    )
+    payload = curve_payload(trace)
+    assert len(payload["times"]) == 5
+    assert payload["component_values"] == [[1.0] * 5, [1.0, 1.0, 9.0, 1.0, 1.0]]
 
 
 def test_draw_perturbation_series_and_section() -> None:

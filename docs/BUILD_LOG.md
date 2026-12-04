@@ -1361,7 +1361,7 @@ D.7 不勾选；本次工程复验不改变其状态。
   daily 模式按 pymsis 要求把日 Ap 复制到 7 列；平静参考把用户常数填入 6 个历史分量，
   日 Ap 由独立输入提供，三者语义都正确。
 - 显示澄清：`ap_history` 行标题加「6 个分量」，参考值卡片注明常数填入全部分量，
-  NRLMSIS 另注明「共收到 7 个 ap 输入」；面板只画第 1 个分量，不再让人误以为 MSIS 只拿到一个值。
+  NRLMSIS 另注明「共收到 7 个 ap 输入」；此时面板只画第 1 个分量，下一节改为逐分量绘制。
 - 测试：`tests/unit/test_model_contract.py` 新增
   `test_daily_mode_repeats_daily_ap_across_all_seven_columns`（daily 模式 7 列均为日 Ap），
   与既有 `test_storm_history_preserves_explicit_components`（6 个分量原样进入 `aps`）互补。
@@ -1370,3 +1370,28 @@ D.7 不勾选；本次工程复验不改变其状态。
   （173 文件）、`mypy src/thermodensity scripts`（108 文件）通过；无头 Chrome 复核刻度与
   说明文案，控制台无报错。
 - 文档：USER_GUIDE 说明取整刻度与 7 个 ap 输入、ACCEPTANCE 新增本节证据、CHANGELOG 增补修复条目。
+
+## 2026-12-04 · 扰动图按分量绘制
+
+上一版只画向量驱动的第 1 个分量：`web/perturbation.py` 的 `curve_payload()` 取了
+`values[:, 0]`，前端每个模型也只生成一条 series，所以 6 个 ap 历史分量在图上仍是一条线。
+
+- 后端：`curve_payload()` 改为保留全部分量，新增 `component_values`（6 × 点数），
+  `values` 仍为第 1 个分量以兼容既有调用；阶梯压缩与抽稀改为先算索引再切片，
+  保证各分量共用同一时间轴。`_compress_indices()` 在**任一**分量变化时保留该点，
+  避免只按第 1 个分量压缩而丢掉其他分量的台阶。
+- 前端：每个分量生成一条 series，颜色区分模型、线型区分分量（实线、`7 4`、`2 3`、
+  `9 3 2 3`、`14 4`、`9 3 2 3 2 3`）；图例在模型色块后增加「分量 1–6」线型样例
+  （内联 SVG，按 `currentColor` 着色）；浮窗按模型分组，列出 `#1 … #6` 六个数值；
+  向量行高按 `62 + 10 × (分量数 − 1)`（上限 124）增高，标量行仍为 62。
+- 验证：无头 Chrome + 两个合成模型（各 6 个分量）确认 `ap_history` 行绘制 12 条线
+  （2 × 6），6 种线型齐全，图例列出模型与分量，浮窗显示每个分量的不同数值，
+  控制台无报错；刻度仍为 0/20/40 一类的整值。
+- 测试：`tests/unit/test_perturbation.py` 新增
+  `test_curve_payload_keeps_a_change_in_a_later_component`（第 2 个分量出现尖峰时不得被压缩掉），
+  并把向量载荷断言扩展到 `component_values` 的三行数值。
+- 结果：`pytest -q -m "not native_model"` **277 通过、0 失败、27 取消**（46.45 s）；
+  `ruff check .`、`ruff format --check .`（173 文件）、`mypy src/thermodensity scripts`
+  （108 文件）通过。
+- 文档：REQUIREMENTS 补分量绘制要求、ARCHITECTURE 记录载荷与压缩索引、USER_GUIDE 改写
+  分量说明、ACCEPTANCE 更新实测证据、CHANGELOG 增补条目。

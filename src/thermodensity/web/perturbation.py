@@ -15,6 +15,22 @@ def epoch_ms(stamp: datetime) -> int:
     return int(stamp.timestamp() * 1000)
 
 
+def _compress_indices(times: Sequence[datetime], values: Sequence[Sequence[float]]) -> list[int]:
+    """Indices that keep both ends of every constant run across all components."""
+    count = len(times)
+    if count <= 2:
+        return list(range(count))
+    keep = [0]
+    for index in range(1, count - 1):
+        before, here, after = values[index - 1], values[index], values[index + 1]
+        if any(
+            here[part] != before[part] or here[part] != after[part] for part in range(len(here))
+        ):
+            keep.append(index)
+    keep.append(count - 1)
+    return keep
+
+
 def compress_curve(
     times: Sequence[datetime], values: Sequence[float]
 ) -> tuple[list[datetime], list[float]]:
@@ -24,42 +40,53 @@ def compress_curve(
     every request instant would repeat the same number thousands of times; keeping
     the first and last index of each plateau preserves the staircase exactly.
     """
-    count = len(times)
-    if count <= 2:
-        return list(times), list(values)
-    keep = [0]
-    for index in range(1, count - 1):
-        if values[index] != values[index - 1] or values[index] != values[index + 1]:
-            keep.append(index)
-    keep.append(count - 1)
+    keep = _compress_indices(times, [[value] for value in values])
     return [times[index] for index in keep], [values[index] for index in keep]
+
+
+def _decimate_indices(count: int, limit: int) -> tuple[list[int], bool]:
+    if count <= limit:
+        return list(range(count)), False
+    step = max(1, int(np.ceil(count / limit)))
+    indices = list(range(0, count, step))
+    if indices[-1] != count - 1:
+        indices.append(count - 1)
+    return indices, True
 
 
 def decimate(
     times: Sequence[datetime], values: Sequence[float], limit: int
 ) -> tuple[list[datetime], list[float], bool]:
     """Evenly subsample an over-long curve, always keeping the last sample."""
-    if len(times) <= limit:
-        return list(times), list(values), False
-    step = max(1, int(np.ceil(len(times) / limit)))
-    indices = list(range(0, len(times), step))
-    if indices[-1] != len(times) - 1:
-        indices.append(len(times) - 1)
-    return [times[index] for index in indices], [values[index] for index in indices], True
+    indices, truncated = _decimate_indices(len(times), limit)
+    return [times[index] for index in indices], [values[index] for index in indices], truncated
 
 
 def curve_payload(trace: DriverTrace, *, limit: int = MAX_CURVE_POINTS) -> dict[str, object]:
-    """One parameter of one model, reduced for the browser."""
+    """One parameter of one model, reduced for the browser.
+
+    Vector drivers keep every component so the panel can draw one line per
+    component; ``values`` stays the first component for callers that only need a
+    single curve.
+    """
     values = np.asarray(trace.values, dtype=np.float64)
-    components = 1 if values.ndim == 1 else int(values.shape[1])
-    curve = values if values.ndim == 1 else values[:, 0]
-    times, points = compress_curve(list(trace.times), curve.tolist())
-    times, points, truncated = decimate(times, points, limit)
-    return {
+    if values.ndim == 1:
+        values = values.reshape(-1, 1)
+    times = list(trace.times)
+    keep = _compress_indices(times, values.tolist())
+    times = [times[index] for index in keep]
+    values = values[keep]
+    indices, truncated = _decimate_indices(len(times), limit)
+    times = [times[index] for index in indices]
+    values = values[indices]
+    payload: dict[str, object] = {
         "name": trace.parameter,
         "unit": trace.unit,
-        "components": components,
+        "components": int(values.shape[1]),
         "times": [epoch_ms(stamp) for stamp in times],
-        "values": points,
+        "values": values[:, 0].tolist(),
         "truncated": truncated,
     }
+    if values.shape[1] > 1:
+        payload["component_values"] = values.T.tolist()
+    return payload

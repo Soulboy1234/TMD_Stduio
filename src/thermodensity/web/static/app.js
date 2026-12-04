@@ -1482,6 +1482,20 @@ function perturbColor(index) {
   return PERTURB_COLORS[index % PERTURB_COLORS.length];
 }
 
+//: 颜色区分模型，线型区分分量；6 个 ap 历史分量各有独立样式。
+const PERTURB_DASHES = ["", "7 4", "2 3", "9 3 2 3", "14 4", "9 3 2 3 2 3"];
+
+function perturbDash(component) {
+  return PERTURB_DASHES[(component - 1) % PERTURB_DASHES.length];
+}
+
+function perturbDashSvg(component) {
+  const dash = perturbDash(component);
+  const pattern = dash ? ` stroke-dasharray="${dash}"` : "";
+  return `<svg class="line" width="24" height="8" viewBox="0 0 24 8" aria-hidden="true">` +
+    `<line x1="1" y1="4" x2="23" y2="4" stroke="currentColor" stroke-width="2"${pattern}></line></svg>`;
+}
+
 async function loadPerturbation() {
   try {
     const data = await api("/api/perturbation/inputs");
@@ -1516,13 +1530,24 @@ function renderPerturbation(data) {
   const vectors = data.models.flatMap((model) =>
     model.curves.filter((curve) => curve.components > 1));
   if (vectors.length) {
-    notes.push("向量驱动画第 1 个分量（行标题注明分量数），参考值对全部分量取同一常数");
+    notes.push("向量驱动按分量各画一条曲线，线型区分分量；参考值对全部分量取同一常数");
   }
   $("perturb-note").textContent = notes.join("；");
 
-  $("perturb-legend").innerHTML = data.models.map((model, index) => `
+  const maxComponents = Math.max(
+    1,
+    ...data.models.flatMap((model) => model.curves.map((curve) => Number(curve.components) || 1)),
+  );
+  const modelLegend = data.models.map((model, index) => `
     <span class="item"><span class="swatch" style="color:${perturbColor(index)}"></span>
     ${escapeHtml(model.model_name)}</span>`).join("");
+  const styleLegend = maxComponents > 1
+    ? `<span class="perturb-legend-gap" aria-hidden="true"></span>` +
+      Array.from({ length: maxComponents }, (_unused, part) => `
+        <span class="item"><span class="style">${perturbDashSvg(part + 1)}</span>
+        分量 ${part + 1}</span>`).join("")
+    : "";
+  $("perturb-legend").innerHTML = modelLegend + styleLegend;
 
   const rows = [];
   data.models.forEach((model, index) => {
@@ -1533,12 +1558,19 @@ function renderPerturbation(data) {
         rows.push(row);
       }
       row.components = Math.max(row.components, Number(curve.components) || 1);
-      row.series.push({
-        model: model.model_id,
-        label: model.model_name,
-        color: perturbColor(index),
-        times: curve.times,
-        values: curve.values,
+      const parts = Array.isArray(curve.component_values)
+        ? curve.component_values
+        : [curve.values];
+      parts.forEach((values, part) => {
+        row.series.push({
+          model: model.model_id,
+          label: model.model_name,
+          color: perturbColor(index),
+          component: part + 1,
+          dash: perturbDash(part + 1),
+          times: curve.times,
+          values,
+        });
       });
     }
   });
@@ -1634,19 +1666,33 @@ function renderPerturbResult(result) {
   fillTable($("perturb-table"), result.columns, result.rows);
 }
 
+function perturbRowHeight(row) {
+  if (row.components <= 1) return 62;
+  return Math.min(124, 62 + (row.components - 1) * 10);
+}
+
 function perturbLayout() {
   const view = S.perturbView;
   const box = $("perturb-chart-box");
   if (!view || !box.clientWidth) return null;
   const width = Math.max(320, box.clientWidth - 12);
-  const rowHeight = 62;
   const gap = 14;
   const top = 6;
   const bottom = 24;
   const left = 62;
   const right = 14;
-  const height = top + view.rows.length * (rowHeight + gap) - gap + bottom;
-  return { width, height, rowHeight, gap, top, bottom, left, right };
+  const heights = view.rows.map(perturbRowHeight);
+  const height = top + heights.reduce((sum, value) => sum + value, 0)
+    + gap * Math.max(0, heights.length - 1) + bottom;
+  return { width, height, gap, top, bottom, left, right, heights };
+}
+
+function perturbRowTop(layout, index) {
+  let top = layout.top;
+  for (let position = 0; position < index; position += 1) {
+    top += layout.heights[position] + layout.gap;
+  }
+  return top;
 }
 
 function perturbX(layout, time) {
@@ -1696,9 +1742,9 @@ function perturbTicks(lower, upper) {
   return ticks;
 }
 
-function perturbY(layout, rowTop, domain, value) {
+function perturbY(layout, rowTop, rowHeight, domain, value) {
   const plotTop = rowTop + 16;
-  const plotHeight = layout.rowHeight - 16;
+  const plotHeight = rowHeight - 16;
   const span = domain[1] - domain[0] || 1;
   return plotTop + plotHeight - ((value - domain[0]) / span) * plotHeight;
 }
@@ -1732,12 +1778,11 @@ function drawPerturbChart() {
   }
 
   view.rows.forEach((row, index) => {
-    const rowTop = layout.top + index * (layout.rowHeight + layout.gap);
+    const rowTop = perturbRowTop(layout, index);
+    const rowHeight = layout.heights[index];
     const [lower, upper] = perturbRange(row);
     const ticks = perturbTicks(lower, upper);
     const domain = [ticks[0], ticks[ticks.length - 1]];
-    const plotTop = rowTop + 16;
-    const plotBottom = rowTop + layout.rowHeight;
     ctx.fillStyle = PERTURB_INK;
     ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily;
     ctx.textAlign = "left";
@@ -1748,7 +1793,7 @@ function drawPerturbChart() {
     ctx.fillStyle = PERTURB_MUTED;
     ctx.textAlign = "right";
     ticks.forEach((tick, position) => {
-      const y = perturbY(layout, rowTop, domain, tick);
+      const y = perturbY(layout, rowTop, rowHeight, domain, tick);
       ctx.fillText(formatPerturbValue(tick), layout.left - 6, y + 3);
       ctx.strokeStyle = position === 0 || position === ticks.length - 1
         ? PERTURB_LINE
@@ -1761,22 +1806,24 @@ function drawPerturbChart() {
     });
     for (const series of row.series) {
       ctx.strokeStyle = series.color;
-      ctx.lineWidth = 1.7;
+      ctx.lineWidth = row.components > 1 ? 1.4 : 1.7;
+      ctx.setLineDash(series.dash ? series.dash.split(" ").map(Number) : []);
       ctx.beginPath();
       series.times.forEach((time, point) => {
         const x = perturbX(layout, time);
-        const y = perturbY(layout, rowTop, domain, series.values[point]);
+        const y = perturbY(layout, rowTop, rowHeight, domain, series.values[point]);
         if (point === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
       ctx.stroke();
+      ctx.setLineDash([]);
       if (hover && hover.row === index) {
         const point = nearestIndex(series.times, hover.time);
         const x = perturbX(layout, series.times[point]);
-        const y = perturbY(layout, rowTop, domain, series.values[point]);
+        const y = perturbY(layout, rowTop, rowHeight, domain, series.values[point]);
         ctx.fillStyle = series.color;
         ctx.beginPath();
-        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.arc(x, y, row.components > 1 ? 2.5 : 3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -1850,8 +1897,8 @@ function perturbHover(event) {
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
   const index = view.rows.findIndex((_row, position) => {
-    const top = layout.top + position * (layout.rowHeight + layout.gap);
-    return y >= top && y <= top + layout.rowHeight;
+    const top = perturbRowTop(layout, position);
+    return y >= top && y <= top + layout.heights[position];
   });
   if (index < 0 || x < layout.left || x > layout.width - layout.right) {
     hidePerturbHover();
@@ -1879,12 +1926,26 @@ function hidePerturbHover() {
 }
 
 function showPerturbTooltip(event, row, time) {
-  const lines = row.series.map((series) => {
+  const groups = [];
+  for (const series of row.series) {
+    let group = groups.find((item) => item.model === series.model);
+    if (!group) {
+      group = { model: series.model, label: series.label, color: series.color, parts: [] };
+      groups.push(group);
+    }
     const point = nearestIndex(series.times, time);
+    group.parts.push({ component: series.component, value: series.values[point] });
+  }
+  const lines = groups.map((group) => {
+    const parts = [...group.parts].sort((left, right) => left.component - right.component);
+    const text = row.components > 1
+      ? parts.map((part) => `#${part.component} ${formatPerturbValue(part.value)}`).join(" · ")
+      : formatPerturbValue(parts[0].value);
+    const wide = row.components > 1 ? " vector" : "";
     return `<div class="tt-row"><span class="tt-label">` +
       `<span class="swatch" style="display:inline-block;width:8px;height:8px;border-radius:2px;` +
-      `margin-right:5px;background:${series.color}"></span>${escapeHtml(series.label)}</span>` +
-      `<span class="tt-value">${formatPerturbValue(series.values[point])}</span></div>`;
+      `margin-right:5px;background:${group.color}"></span>${escapeHtml(group.label)}</span>` +
+      `<span class="tt-value${wide}">${text}</span></div>`;
   });
   const tooltip = $("perturb-tooltip");
   tooltip.innerHTML =

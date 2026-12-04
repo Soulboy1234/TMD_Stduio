@@ -175,14 +175,14 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 | 核验 | 结果 |
 | --- | --- |
-| 无头 Chrome（合成模型 preview-a/b，37 个 UTC 采样点） | F10.7 数据 125.0–182.9 → 刻度 `120 / 160 / 200`；Ap 数据 11.0–29.0 → 刻度 `10 / 20 / 30`，不再出现负值；`ap_history` 行标题为 `ap_history · index · 6 个分量`；参考值卡片注明「ap_history 含 6 个分量，该常数填入全部分量」；控制台无报错 |
+| 无头 Chrome（合成模型 preview-a/b，37 个 UTC 采样点） | F10.7 数据 125.0–182.9 → 刻度 `120 / 160 / 200`；Ap 数据 11.0–29.0 → 刻度 `10 / 20 / 30`，不再出现负值；`ap_history` 行标题为 `ap_history · index · 6 个分量`，实际绘制 12 条线（2 个模型 × 6 个分量），线型依次为实线、`7 4`、`2 3`、`9 3 2 3`、`14 4`、`9 3 2 3 2 3`；图例同时列出模型颜色与「分量 1–6」线型；浮窗按模型列出 `#1 … #6` 六个数值；参考值卡片注明「ap_history 含 6 个分量，该常数填入全部分量」；控制台无报错 |
 | 真实 GFZ ap（2024-05-10 12:00 UTC，只读查询 `data/db`） | 20 个 3 h bin 前 8 个为 `[22, 7, 9, 12, 12, 7, 9, 4]`；按 `history_columns` 得到 6 个历史分量 `[22, 7, 9, 12, 6.125, 5.125]`，与日 Ap `12` 组成 7 列 |
 | 截获 pymsis 入参（同一时刻、Manual 驱动） | `aps = [[12.0, 22.0, 7.0, 9.0, 12.0, 6.125, 5.125]]`，7 列、6 个不同值，顺序与 pymsis 文档一致：日 Ap、当前/前 3/6/9 小时、12–33 h 均值、36–57 h 均值 |
 | `tests/unit/test_model_contract.py` | 30 通过，含 `test_storm_history_preserves_explicit_components`（显式 6 分量原样进入 `aps`）与新增 `test_daily_mode_repeats_daily_ap_across_all_seven_columns`（daily 模式 7 列均为日 Ap） |
-| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 276 通过、0 失败、27 取消选择 |
+| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 277 通过、0 失败、27 取消选择 |
 | `ruff check .`、`ruff format --check .`、`mypy src/thermodensity scripts` | 通过，173 个文件格式正确、108 个源文件无类型问题 |
 
-结论：MSIS 的 ap 输入没有被简化成单值。storm 模式构造 7 个不同值，daily 模式按 pymsis 要求把日 Ap 复制到 7 列，平静参考把用户常数填入 6 个历史分量（另有独立的日 Ap 输入），三者均有测试与实测证据。面板只画 `ap_history` 的第 1 个分量并在标题与卡片中注明分量数，避免把显示当成本次计算的全部输入。
+结论：MSIS 的 ap 输入没有被简化成单值。storm 模式构造 7 个不同值，daily 模式按 pymsis 要求把日 Ap 复制到 7 列，平静参考把用户常数填入 6 个历史分量（另有独立的日 Ap 输入），三者均有测试与实测证据。面板把 `ap_history` 的 6 个分量各画一条曲线，颜色区分模型、线型区分分量，行标题与参考值卡片同时注明分量数，浮窗列出每个分量的数值。
 
 ### 2026-12-04 · 扰动值展示面板
 

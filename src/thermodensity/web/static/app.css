@@ -419,6 +419,14 @@ button.link {
   color: var(--muted);
 }
 .perturb-legend .item { display: inline-flex; align-items: center; gap: 5px; }
+.perturb-legend .style { display: inline-flex; align-items: center; }
+.perturb-legend .style svg { display: block; }
+.perturb-legend-gap {
+  width: 1px;
+  height: 12px;
+  background: var(--line-strong);
+  align-self: center;
+}
 .perturb-legend .swatch {
   width: 10px;
   height: 10px;
@@ -1166,6 +1174,12 @@ body.param-dragging * { cursor: grabbing !important; }
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.chart-tooltip .tt-value.vector {
+  white-space: normal;
+  text-align: right;
+  max-width: 190px;
+  line-height: 1.5;
 }
 .chart-tooltip .tt-at { margin-left: 4px; font-family: var(--sans); font-size: 10.5px; color: var(--muted); }
 .chart-tooltip .tt-empty { color: var(--muted); }
