@@ -1166,13 +1166,14 @@ D.7 不勾选；本次工程复验不改变其状态。
   `tests/web/test_console.py::test_section_views_run_and_render`（两种剖面跑通、形状、
   PNG 与诊断、非法色标 400、`/api/results?page=section`、缺参与固定经度越界）。
   面板与脚本测试改为断言六个选择器与 `payload.section`。
-- 结果：相关三文件 45 项通过；`pytest -q -m "not native_model"` **233 通过、1 失败、
-  25 取消选择**（49.91 s）；`ruff check .`、`ruff format --check .`（166 文件）、
-  `mypy src/thermodensity scripts`（104 文件）通过。唯一失败为
-  `tests/integration/test_backup.py::test_backup_uses_filesystem_spelling_for_ap_paths`：
-  大小写不敏感文件系统上 `mkdir .../raw/gfz/ap` 在沙箱代理下报 `EEXIST`（沙箱的 `mkdir`
-  对已存在目录不返回 `exist_ok` 语义，本次渲染脚本的 `mkdir(exist_ok=True)` 也复现了同一
-  现象），该用例与本次改动无关，改动前的基线运行同样失败。
+- 结果：相关三文件 45 项通过；`pytest -q -m "not native_model"` **234 通过、0 失败、
+  25 取消选择**（43.07 s）；`ruff check .`、`ruff format --check .`（166 文件）、
+  `mypy src/thermodensity scripts`（104 文件）通过。
+- 环境注意：本机运行 Python 时被注入 `PYTHONPATH=…/sandbox-center-runtime-kit/shim`，
+  该 shim 让 `Path.mkdir(exist_ok=True)` 对已存在的目录抛 `FileExistsError`，于是
+  `test_backup_uses_filesystem_spelling_for_ap_paths` 报 `EEXIST`，本次渲染脚本的
+  `mkdir(exist_ok=True)` 也复现了同一现象。用 `env -u PYTHONPATH` 复跑该文件 6 项全过、
+  全量 234 项全过，说明与代码无关，只是本地执行环境的干扰。
 - 目视核查（`.workbuddy/tmp/section_preview*.py`，未入库）：用合成场渲染纬度/经度两种
   方向、log₁₀/线性两种色标、单栏 24 小时与三模型并列共 6 张图，逐张核对标题、轴标签、
   色标方向与刻度。除单栏标题溢出（已改为两行）外，多栏共用色标、经度纵轴 ±180° 端点、
