@@ -1326,7 +1326,9 @@ D.7 不勾选；本次工程复验不改变其状态。
   多模型各一行、剖面结果、结果变更后清空。
 - 结果：`pytest -q -m "not native_model"` **275 通过、0 失败、27 取消选择**（46.64 s）；
   `-m native_model` **27 通过**（8.06 s）；`ruff check .`、`ruff format --check .`
-  （173 文件）、`mypy src/thermodensity scripts`（108 文件）通过。
+  （173 文件）、`mypy src/thermodensity scripts`（108 文件）通过；
+  `scripts/acceptance/verify_web_console.py --clean` **11 项通过**（新增 `perturbation`
+  检查：参考值越界返回 400，默认常量返回 Δρ 图与参考运行 ID）。
 - 界面复核：用临时合成模型起本地服务，无头 Chrome 截图确认面板位置、窗口标签
   （`2026-12-02 16:00 UTC → 2026-12-04 04:00 UTC · 37 个 UTC 采样点`）、按参数分行的
   驱动图、图例与卡片布局，以及悬停浮窗（时刻、模型、参数名、数值）；把 F10.7 参考值由

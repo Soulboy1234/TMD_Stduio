@@ -181,6 +181,7 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 | `tests/web/test_perturbation_console.py` | 7 通过：`GET /api/perturbation/inputs` 的曲线与默认值、`POST /api/perturbation` 的结果与历史 Manual 记录、多模型各一行、剖面结果、非法请求、无时间结果报错、结果变更后清空 |
 | `ruff check .`、`ruff format --check .` | 通过，173 个文件格式正确 |
 | `mypy src/thermodensity scripts` | 通过，108 个源文件 |
+| `scripts/acceptance/verify_web_console.py --clean` | 11 项通过、0 失败（新增 `perturbation`：默认常量返回 Δρ 图与参考运行 ID，越界参考值返回 400） |
 | 无头 Chrome 复核（合成模型预览服务，仅验界面） | 面板出现在结果区下方，窗口标签为 `2026-12-02 16:00 UTC → 2026-12-04 04:00 UTC · 37 个 UTC 采样点`；驱动图 2 行（F10.7、Ap）、图例 2 个模型、参考值卡片 2 张；悬停浮窗显示时刻、模型、参数名与数值；把 F10.7 参考值由默认中位数 145.341 改为 140 后点「计算」，统计表均值由 7.094709e-14 变为 5.044740e-14，诊断行显示新常量与参考运行 ID；控制台无报错 |
 
 面板的曲线与参考值默认值来自 `DriverTrace`（`ModelService.run_with_drivers()` 与 `base.driver_traces()`），控制台侧的压缩与抽稀在 `web/perturbation.py`，绘图在 `visualization/perturbation.py`。无头浏览器复核用的是临时合成模型，只证明布局、悬停与刷新链路可用，不代表任何模型的科学结果；真实数据下的 Δρ 数值未在本次执行中核对。
