@@ -37,9 +37,10 @@ DataService 的查询默认返回当前修订，也可请求全部修订。Panda
 
 | 对象 | 约定 |
 | --- | --- |
-| `ModelMetadata` | ID、名称、模型及包版本、引用和代码来源、有效高度、驱动、可选输出、状态、许可和验证信息。还声明 `supported_driver_modes`、`native_automatic_supported`、`driver_provider` 和 `provenance_capability` |
-| `SimulationRequest` | UTC、地理坐标、几何高度、模型 ID、驱动模式、质量策略及模型选项。支持 NumPy 广播，标量是零维请求 |
+| `ModelMetadata` | ID、名称、模型及包版本、引用和代码来源、有效高度、驱动、可选输出、状态、许可和验证信息。还声明 `supported_driver_modes`、`native_automatic_supported`、`driver_provider`、`provenance_capability` 和 `driver_interpolations` |
+| `SimulationRequest` | UTC、地理坐标、几何高度、模型 ID、驱动模式、驱动时间插值、质量策略及模型选项。支持 NumPy 广播，标量是零维请求 |
 | `DriverMode`、`DriverRequirement` | 模式及实际输入的名称、单位、时间标签、有效范围和维度。完整窗口由模型声明 |
+| `DriverInterpolation` | `step`（默认）或 `linear`。声明模型能否把原生分辨率的驱动映射到请求时刻 |
 | `ModelDrivers`、`ResolvedDrivers`、`DriverProvenance` | 实际太阳和地磁驱动，解析后带模式、Provider、时间、来源和质量 |
 | `ValidationReport` | 缺失或无效输入及越界错误、数据质量警告、是否允许计算 |
 | `DensityField` | 标量或广播结果，含密度、可用温度和组分、请求坐标、模型版本及驱动来源 |
@@ -57,6 +58,8 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 | Manual | 验证用户明确提供的全部参数或文件，包括值、单位、时间标签和维度。任务创建时复制并冻结数组快照；多分量参数必须显式给出完整宽度 |
 
 模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型专属驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
+
+驱动时间插值由 `SimulationRequest.driver_interpolation` 携带，`DriverResolver` 在分派前核对该值是否在模型元数据的 `driver_interpolations` 内，Provider 再按值决定取数窗口。`step` 保持已发布样本直到下一个边界；`linear` 需要额外的后继样本，故 Provider 会多读一日 F10.7 与 Ap、多读一个 3 h bin，并按 `models/drivers/interpolation.py` 的 `day_fraction`、`bin_fraction`、`blend` 求值。Automatic 直接采用 pymsis `interpolate=True` 的结果，再用本地 CSV 行独立复算逐项核对，偏差超过 `BLEND_TOLERANCE` 即报错；该容差只吸收 pymsis 以累计小时数取模造成的浮点噪声。Manual 的驱动已是模型时标上的值，要求 `step`；JB2008 未声明该能力。启用线性时，各参数来源的 `interpolation_status` 记为 `time_linear`，`method` 以「linear time interpolation between the two bracketing samples;」开头并保留原参数说明。缓存键仅在取值为 `linear` 时纳入该字段，默认阶梯继续沿用旧键。
 
 ## 全球任务与导出
 

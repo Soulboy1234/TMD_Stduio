@@ -8,7 +8,13 @@ from typing import cast
 
 import numpy as np
 
-from thermodensity.core.schemas import DriverMode, FloatArray, QualityPolicy, SimulationRequest
+from thermodensity.core.schemas import (
+    DriverInterpolation,
+    DriverMode,
+    FloatArray,
+    QualityPolicy,
+    SimulationRequest,
+)
 
 COORDINATE_SYSTEM = "WGS84 geodetic latitude/longitude, geometric altitude"
 
@@ -53,6 +59,7 @@ class GridRequest:
     grid: GlobalGrid = field(default_factory=GlobalGrid)
     driver_mode: DriverMode | str = DriverMode.AUTOMATIC
     quality_policy: QualityPolicy = field(default_factory=QualityPolicy)
+    driver_interpolation: DriverInterpolation | str = DriverInterpolation.STEP
     synchronize: bool = True
     chunk_size: int = 1024
     model_options: Mapping[str, str] = field(default_factory=dict)
@@ -64,6 +71,7 @@ class GridRequest:
         object.__setattr__(self, "time", scalar.time_utc.item())
         object.__setattr__(self, "altitude_km", float(scalar.altitude_km.item()))
         object.__setattr__(self, "driver_mode", scalar.driver_mode)
+        object.__setattr__(self, "driver_interpolation", scalar.driver_interpolation)
         object.__setattr__(self, "model_options", MappingProxyType(dict(scalar.model_options)))
 
     @property
@@ -81,6 +89,7 @@ class GridRequest:
             longitude=longitude,
             driver_mode=self.driver_mode,
             quality_policy=self.quality_policy,
+            driver_interpolation=self.driver_interpolation,
             synchronize=self.synchronize,
             chunk_size=self.chunk_size,
             model_options=self.model_options,

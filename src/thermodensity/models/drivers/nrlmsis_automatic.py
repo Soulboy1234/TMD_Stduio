@@ -19,8 +19,20 @@ from pymsis import utils
 
 from thermodensity.core.exceptions import DriverError
 from thermodensity.core.operation import checkpoint, report_operation
-from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
+from thermodensity.core.schemas import (
+    DriverInterpolation,
+    ProvenanceStatus,
+    SimulationRequest,
+    SourceRecord,
+)
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
+from thermodensity.models.drivers.interpolation import (
+    BIN,
+    DAY,
+    bin_fraction,
+    blend,
+    day_fraction,
+)
 from thermodensity.models.drivers.nrlmsis_database import history_columns
 from thermodensity.models.drivers.timed import resolve_timed
 from thermodensity.models.nrlmsis21 import (
@@ -33,6 +45,11 @@ from thermodensity.models.nrlmsis21 import (
 )
 
 CELESTRAK_URL = "https://celestrak.org/SpaceData/SW-All.csv"
+# pymsis derives its blend fraction from the elapsed hour count since 1957 held in
+# float64, so its interpolated value differs from exact UTC arithmetic by up to a few
+# 1e-9 over a 400 sfu / 400 ap span. Accept that arithmetic noise; a wrong sample,
+# column or mode differs by order 1 or more, so the check still bites.
+BLEND_TOLERANCE = 1e-6
 _native_lock = Lock()
 
 
@@ -62,6 +79,30 @@ def _identity(path: Path) -> tuple[int, int, int]:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
+def effective_flux(rows: Mapping[datetime, dict[str, str]], tag: datetime) -> float:
+    """Published F10.7 for one day, including the documented radio-burst replacement."""
+    observed = float(rows[tag]["F10.7_OBS"])
+    if not np.isfinite(observed) or observed <= 0:
+        raise DriverError(f"Rejected native F10.7 substitution on {tag.date()}: no observed flux")
+    if observed > 400:
+        return float(rows[tag]["F10.7_OBS_CENTER81"])
+    return observed
+
+
+def ap_value(rows: Mapping[datetime, dict[str, str]], tag: datetime) -> float:
+    """Published 3 h ap index covering the interval that starts at ``tag``."""
+    return float(rows[midnight(tag)][f"AP{tag.hour // 3 + 1}"])
+
+
+def next_ap_value(rows: Mapping[datetime, dict[str, str]], tag: datetime) -> float:
+    """ap index of the following 3 h bin, held at the end of the published file."""
+    successor = tag + BIN
+    row = rows.get(midnight(successor))
+    if row is None:
+        return ap_value(rows, tag)
+    return float(row[f"AP{successor.hour // 3 + 1}"])
+
+
 class NrlmsisAutomaticProvider:
     def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
         times = sorted(set(cast(list[datetime], request.time_utc.ravel().tolist())))
@@ -76,6 +117,11 @@ class NrlmsisAutomaticProvider:
                 report_operation("Automatic · pymsis 检查 CelesTrak 驱动文件")
                 before = _identity(path) if path.is_file() else None
                 flux, average, ap = utils.get_f107_ap(dates, interpolate=False)
+                blended = (
+                    utils.get_f107_ap(dates, interpolate=True)
+                    if request.driver_interpolation == DriverInterpolation.LINEAR
+                    else None
+                )
                 checkpoint()
                 current = _identity(path)
                 digest, rows = _read_cache(path, current)
@@ -88,6 +134,7 @@ class NrlmsisAutomaticProvider:
                 flux,
                 average,
                 ap,
+                blended,
                 rows,
                 path,
                 digest,
@@ -107,6 +154,7 @@ class NrlmsisAutomaticProvider:
         flux: NDArray[np.float64],
         average: NDArray[np.float64],
         ap: NDArray[np.float64],
+        blended: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None,
         rows: Mapping[datetime, dict[str, str]],
         path: Path,
         digest: str,
@@ -166,6 +214,46 @@ class NrlmsisAutomaticProvider:
             tags["F10.7"].add(previous)
             tags["F10.7_81d"].update(flux_window(time))
             tags["Ap"].add(day)
+            if blended is not None:
+                fraction = day_fraction(time)
+                tomorrow = rows.get(day + DAY, rows[day])
+                expected_linear = (
+                    blend(
+                        effective_flux(rows, previous),
+                        effective_flux(rows, previous + DAY),
+                        fraction,
+                    ),
+                    blend(centered, float(tomorrow["F10.7_OBS_CENTER81"]), fraction),
+                    blend(daily_ap, float(tomorrow["AP_AVG"]), fraction),
+                )
+                actual_linear = (blended[0][index], blended[1][index], blended[2][index, 0])
+                if not np.allclose(actual_linear, expected_linear, rtol=0, atol=BLEND_TOLERANCE):
+                    raise DriverError(
+                        f"Native linear drivers disagree with the cache at {time.isoformat()}"
+                    )
+                samples["F10.7"][time] = float(blended[0][index])
+                samples["F10.7_81d"][time] = float(blended[1][index])
+                samples["Ap"][time] = float(blended[2][index, 0])
+                tags["F10.7"].update((previous, previous + DAY))
+                tags["F10.7_81d"].update(flux_window(day + DAY))
+                tags["Ap"].update((day, day + DAY))
+                if storm:
+                    step = bin_fraction(time)
+                    bins = ap_bins(time)
+                    expected_history = history_columns(
+                        [blend(ap_value(rows, tag), next_ap_value(rows, tag), step) for tag in bins]
+                    )
+                    if not np.allclose(
+                        blended[2][index, 1:], expected_history, rtol=0, atol=BLEND_TOLERANCE
+                    ):
+                        raise DriverError(
+                            "Native linear ap history disagrees with the cache at "
+                            f"{time.isoformat()}"
+                        )
+                    samples["ap_history"][time] = tuple(
+                        float(value) for value in blended[2][index, 1:]
+                    )
+                    tags["ap_history"].update(tag + BIN for tag in bins)
         sources = {}
         for name, stamps in tags.items():
             codes = {rows.get(midnight(tag), {}).get("F10.7_DATA_TYPE") for tag in stamps}
@@ -174,6 +262,8 @@ class NrlmsisAutomaticProvider:
                 interpolation = "filled"
             elif radio_burst:
                 interpolation = "substituted"
+            elif blended is not None:
+                interpolation = "time_linear"
             else:
                 interpolation = "unknown"
             if (
@@ -202,13 +292,24 @@ class NrlmsisAutomaticProvider:
             )
         methods = {
             "F10.7_81d": "published F10.7_OBS_CENTER81; contributing quality is partial",
-            "ap_history": "native pymsis noninterpolated 3 h sampling and history means",
+            "ap_history": (
+                "native 3 h samples and history means"
+                if blended is not None
+                else "native pymsis noninterpolated 3 h sampling and history means"
+            ),
         }
         if substituted:
             methods["F10.7"] = (
                 "previous-day observed; >400 sfu radio-burst observations use the published "
                 "F10.7_OBS_CENTER81 replacement recorded as substituted"
             )
+        if blended is not None:
+            methods["F10.7"] = methods.get("F10.7", "published previous-day observed F10.7")
+            methods["Ap"] = "published daily Ap"
+            methods = {
+                name: f"linear time interpolation between the two bracketing samples; {text}"
+                for name, text in methods.items()
+            }
         return resolve_timed(
             request,
             metadata,

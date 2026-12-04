@@ -25,6 +25,19 @@ class DriverMode(StrEnum):
     MANUAL = "manual"
 
 
+class DriverInterpolation(StrEnum):
+    """How a driver's native time resolution is mapped onto the request times.
+
+    STEP holds each published sample until the next one, which is how the
+    indices are defined (daily values, 3 h bins). LINEAR interpolates between
+    the two neighbouring samples instead, so a 6 min series has no level jump
+    at a bin boundary. It is a modelling choice and must stay explicit.
+    """
+
+    STEP = "step"
+    LINEAR = "linear"
+
+
 class ProvenanceStatus(StrEnum):
     COMPLETE = "complete"
     PARTIAL = "partial"
@@ -129,6 +142,7 @@ class SimulationRequest:
     longitude_deg: FloatArray
     driver_mode: DriverMode
     quality_policy: QualityPolicy
+    driver_interpolation: DriverInterpolation
     synchronize: bool
     chunk_size: int
     model_options: Mapping[str, str]
@@ -143,6 +157,7 @@ class SimulationRequest:
         longitude: ArrayLike,
         driver_mode: DriverMode | str = DriverMode.AUTOMATIC,
         quality_policy: QualityPolicy | None = None,
+        driver_interpolation: DriverInterpolation | str = DriverInterpolation.STEP,
         synchronize: bool = True,
         chunk_size: int = 16384,
         model_options: Mapping[str, str] | None = None,
@@ -176,6 +191,7 @@ class SimulationRequest:
         object.__setattr__(self, "model", model)
         object.__setattr__(self, "driver_mode", DriverMode(driver_mode))
         object.__setattr__(self, "quality_policy", quality_policy or QualityPolicy())
+        object.__setattr__(self, "driver_interpolation", DriverInterpolation(driver_interpolation))
         object.__setattr__(self, "synchronize", synchronize)
         object.__setattr__(self, "chunk_size", chunk_size)
         object.__setattr__(self, "model_options", MappingProxyType(dict(model_options or {})))

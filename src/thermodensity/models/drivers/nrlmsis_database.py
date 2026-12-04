@@ -6,12 +6,31 @@ from statistics import mean
 from typing import cast
 
 from thermodensity.core.exceptions import DriverError
-from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
+from thermodensity.core.schemas import (
+    DriverInterpolation,
+    ProvenanceStatus,
+    SimulationRequest,
+    SourceRecord,
+)
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.database import DatabaseDriverReader
+from thermodensity.models.drivers.interpolation import (
+    BIN,
+    DAY,
+    bin_fraction,
+    blend,
+    day_fraction,
+)
 from thermodensity.models.drivers.timed import resolve_timed
-from thermodensity.models.nrlmsis21 import ap_bins, daily, flux_day, flux_window, use_storm_history
+from thermodensity.models.nrlmsis21 import (
+    ap_bins,
+    daily,
+    flux_day,
+    flux_window,
+    midnight,
+    use_storm_history,
+)
 
 
 def history_columns(values: list[float]) -> tuple[float, ...]:
@@ -48,11 +67,16 @@ class NrlmsisDatabaseProvider:
     def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
         products = {product.product_id: product for product in GfzProvider().products}
         times = set(cast(list[datetime], request.time_utc.ravel().tolist()))
+        linear = request.driver_interpolation == DriverInterpolation.LINEAR
         solar = {time: flux_window(time) for time in times}
+        next_solar = {time: flux_window(midnight(time) + DAY) for time in times} if linear else {}
+        flux_days = {flux_day(time)[0] for time in times}
+        if linear:
+            flux_days |= {day + DAY for day in flux_days}
         flux = self.reader.read(
             products["Fobs"],
             "F10.7",
-            (tag for days in solar.values() for tag in days),
+            (tag for days in (*solar.values(), *next_solar.values()) for tag in days),
             "sfu",
             synchronize=request.synchronize,
         )
@@ -61,21 +85,49 @@ class NrlmsisDatabaseProvider:
             default=None,
         ):
             raise DriverError(f"GFZ Fobs outside the NRLMSIS sanity range at {bad.isoformat()}")
+        ap_days = {daily(time)[0] for time in times}
+        if linear:
+            ap_days |= {day + DAY for day in ap_days}
         daily_ap = self.reader.read(
             products["Ap"],
             "Ap",
-            (daily(time)[0] for time in times),
+            ap_days,
             "index",
             synchronize=request.synchronize,
         )
         data: dict[str, dict[datetime, float | tuple[float, ...]]] = {
-            "F10.7": {time: flux.values[flux_day(time)[0]] for time in times},
-            "F10.7_81d": {time: mean(flux.values[tag] for tag in solar[time]) for time in times},
-            "Ap": {time: daily_ap.values[daily(time)[0]] for time in times},
+            "F10.7": {
+                time: blend(
+                    flux.values[flux_day(time)[0]],
+                    flux.values[flux_day(time)[0] + DAY],
+                    day_fraction(time),
+                )
+                if linear
+                else flux.values[flux_day(time)[0]]
+                for time in times
+            },
+            "F10.7_81d": {
+                time: blend(
+                    mean(flux.values[tag] for tag in solar[time]),
+                    mean(flux.values[tag] for tag in next_solar[time]),
+                    day_fraction(time),
+                )
+                if linear
+                else mean(flux.values[tag] for tag in solar[time])
+                for time in times
+            },
+            "Ap": {
+                time: blend(
+                    daily_ap.values[daily(time)[0]],
+                    daily_ap.values[daily(time)[0] + DAY],
+                    day_fraction(time),
+                )
+                if linear
+                else daily_ap.values[daily(time)[0]]
+                for time in times
+            },
         }
-        flux_days = {flux_day(time)[0] for time in times}
-        average_days = {tag for days in solar.values() for tag in days}
-        ap_days = {daily(time)[0] for time in times}
+        average_days = {tag for days in (*solar.values(), *next_solar.values()) for tag in days}
         sources: dict[str, tuple[SourceRecord, ...]] = {
             "F10.7": sources_for(flux.sources, flux_days),
             "F10.7_81d": sources_for(flux.sources, average_days),
@@ -83,19 +135,42 @@ class NrlmsisDatabaseProvider:
         }
         if use_storm_history(request):
             bins = {time: ap_bins(time) for time in times}
+            ap_tags = {tag for days in bins.values() for tag in days}
+            if linear:
+                ap_tags |= {tag + BIN for tag in ap_tags}
             ap = self.reader.read(
                 products["ap"],
                 "ap",
-                (tag for days in bins.values() for tag in days),
+                ap_tags,
                 "index",
                 synchronize=request.synchronize,
             )
             data["ap_history"] = {
-                time: history_columns([ap.values[tag] for tag in bins[time]]) for time in times
+                time: history_columns(
+                    [
+                        blend(ap.values[tag], ap.values[tag + BIN], bin_fraction(time))
+                        for tag in bins[time]
+                    ]
+                )
+                if linear
+                else history_columns([ap.values[tag] for tag in bins[time]])
+                for time in times
             }
-            sources["ap_history"] = sources_for(
-                ap.sources, {tag for days in bins.values() for tag in days}
+            sources["ap_history"] = sources_for(ap.sources, ap_tags)
+
+        methods = {
+            "F10.7_81d": "arithmetic mean of 81 contiguous daily GFZ Fobs samples",
+            "ap_history": (
+                "four 3 h bins then arithmetic means of 12–33 h and 36–57 h"
+                if not linear
+                else "linear time interpolation of the 3 h bins, then the same two means"
+            ),
+        }
+        if linear:
+            methods["F10.7"] = (
+                "linear time interpolation between the two bracketing daily Fobs samples"
             )
+            methods["Ap"] = "linear time interpolation between the two bracketing daily Ap samples"
 
         return resolve_timed(
             request,
@@ -103,9 +178,6 @@ class NrlmsisDatabaseProvider:
             "duckdb-gfz",
             data,
             sources,
-            {
-                "F10.7_81d": "arithmetic mean of 81 contiguous daily GFZ Fobs samples",
-                "ap_history": "four 3 h bins then arithmetic means of 12–33 h and 36–57 h",
-            },
+            methods,
             ProvenanceStatus.COMPLETE,
         )

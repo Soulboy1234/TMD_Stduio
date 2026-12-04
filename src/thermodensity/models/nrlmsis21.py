@@ -8,7 +8,13 @@ import numpy as np
 import pymsis
 
 from thermodensity.core.exceptions import ModelError
-from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest, TimeArray
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverInterpolation,
+    DriverMode,
+    SimulationRequest,
+    TimeArray,
+)
 from thermodensity.models.base import (
     DriverRequirement,
     ModelMetadata,
@@ -97,6 +103,7 @@ class Nrlmsis21:
             package_version=version("pymsis"),
             native_automatic_supported=True,
             driver_provider="pymsis / DuckDB GFZ Fobs, Ap, ap / manual",
+            driver_interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
             model_options={"geomagnetic_activity": ("daily", "storm")},
         )
 

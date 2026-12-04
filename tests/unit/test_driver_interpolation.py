@@ -1,0 +1,223 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from thermodensity.core.exceptions import DriverError
+from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.schemas import (
+    DriverInterpolation,
+    DriverMode,
+    SimulationRequest,
+    SourceRecord,
+)
+from thermodensity.core.section import SectionTimeSeriesRequest
+from thermodensity.core.time_series import PointTimeSeriesRequest
+from thermodensity.models.base import DriverRequirement, ModelMetadata
+from thermodensity.models.drivers.database import IndexedValues
+from thermodensity.models.drivers.interpolation import (
+    BIN,
+    bin_fraction,
+    blend,
+    blend_each,
+    day_fraction,
+)
+from thermodensity.models.drivers.manual import ManualDriverProvider
+from thermodensity.models.drivers.nrlmsis_database import (
+    NrlmsisDatabaseProvider,
+    history_columns,
+)
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.jb2008 import Jb2008
+from thermodensity.models.nrlmsis21 import Nrlmsis21, ap_bins
+
+
+def request(**overrides):
+    args = dict(
+        model="sample",
+        time="2025-01-01T12:00:00Z",
+        altitude_km=400,
+        latitude=0,
+        longitude=120,
+        driver_mode="automatic",
+    )
+    return SimulationRequest(**(args | overrides))
+
+
+def metadata(*, interpolations=(DriverInterpolation.STEP,)):
+    requirement = DriverRequirement("flux", "sfu", "at request time", lambda t: (t,), 10, 500)
+    return ModelMetadata(
+        "sample",
+        "Sample",
+        "1.0",
+        None,
+        "local",
+        "local",
+        (100, 1000),
+        (requirement,),
+        frozenset({DriverMode.AUTOMATIC, DriverMode.MANUAL}),
+        driver_interpolations=interpolations,
+    )
+
+
+class EchoProvider:
+    def resolve(self, request, meta):
+        raise AssertionError("An unsupported interpolation must be rejected before the provider")
+
+
+def test_day_fraction_counts_from_midnight():
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+
+    assert day_fraction(start) == 0
+    assert day_fraction(start + timedelta(hours=6)) == 0.25
+    assert day_fraction(start + timedelta(hours=23, minutes=54)) == pytest.approx(0.99583, abs=1e-5)
+
+
+def test_bin_fraction_counts_from_the_three_hour_boundary():
+    start = datetime(2025, 1, 1, 9, tzinfo=UTC)
+
+    assert bin_fraction(start) == 0
+    assert bin_fraction(start + timedelta(hours=1, minutes=30)) == 0.5
+    assert bin_fraction(start + timedelta(hours=2, minutes=54)) == pytest.approx(0.96667, abs=1e-5)
+    assert bin_fraction(start + BIN) == 0
+
+
+def test_blend_reaches_both_published_samples():
+    assert blend(6.0, 20.0, 0) == 6.0
+    assert blend(6.0, 20.0, 1) == 20.0
+    assert blend(6.0, 20.0, 0.25) == 9.5
+
+
+def test_blend_each_keeps_the_history_width():
+    assert blend_each((6, 5, 9, 6, 3.75, 3.25), (20, 6, 5, 9, 4.0, 3.5), 0.5) == (
+        13.0,
+        5.5,
+        7.0,
+        7.5,
+        3.875,
+        3.375,
+    )
+    with pytest.raises(ValueError, match="same width"):
+        blend_each((1.0,), (1.0, 2.0), 0.5)
+
+
+def test_request_defaults_to_step_and_accepts_linear():
+    assert request().driver_interpolation is DriverInterpolation.STEP
+    assert request(driver_interpolation="linear").driver_interpolation is DriverInterpolation.LINEAR
+    with pytest.raises(ValueError):
+        request(driver_interpolation="spline")
+
+
+def test_every_request_kind_carries_the_interpolation():
+    grid = GridRequest(
+        "sample", "2025-01-01T12:00:00Z", 400, GlobalGrid(5), driver_interpolation="linear"
+    )
+    series = PointTimeSeriesRequest(
+        "sample",
+        "2025-01-01T00:00:00Z",
+        "2025-01-01T03:00:00Z",
+        timedelta(hours=1),
+        400,
+        0,
+        120,
+        driver_interpolation="linear",
+    )
+    section = SectionTimeSeriesRequest(
+        "sample",
+        "2025-01-01T00:00:00Z",
+        "2025-01-01T03:00:00Z",
+        timedelta(hours=1),
+        400,
+        "latitude",
+        120,
+        5,
+        driver_interpolation="linear",
+    )
+
+    assert grid.driver_interpolation is DriverInterpolation.LINEAR
+    assert grid.point_request().driver_interpolation is DriverInterpolation.LINEAR
+    assert series.driver_interpolation is DriverInterpolation.LINEAR
+    assert series.sampling_request().driver_interpolation is DriverInterpolation.LINEAR
+    assert section.driver_interpolation is DriverInterpolation.LINEAR
+    assert section.sampling_request().driver_interpolation is DriverInterpolation.LINEAR
+
+
+def test_resolver_rejects_a_model_without_the_capability():
+    resolver = DriverResolver({("sample", DriverMode.AUTOMATIC): EchoProvider()})
+
+    with pytest.raises(DriverError, match="does not support linear"):
+        resolver.resolve(metadata(), request(driver_interpolation="linear"))
+
+
+def test_only_nrlmsis_declares_linear_support():
+    assert DriverInterpolation.LINEAR in Nrlmsis21().get_metadata().driver_interpolations
+    assert Jb2008().get_metadata().driver_interpolations == (DriverInterpolation.STEP,)
+
+
+def test_manual_drivers_cannot_ask_the_model_to_interpolate():
+    provider = ManualDriverProvider()
+
+    with pytest.raises(DriverError, match="Manual drivers are already given"):
+        provider.resolve(
+            request(driver_mode="manual", driver_interpolation="linear"),
+            metadata(),
+            {},
+        )
+
+
+def _fake_database():
+    """Daily and 3 h samples on a regular grid, far enough to cover an 81-day window."""
+    start = datetime(2024, 10, 1, tzinfo=UTC)
+    flux = {start + timedelta(days=i): 100.0 + i for i in range(200)}
+    ap_daily = {start + timedelta(days=i): 5.0 + 0.5 * i for i in range(200)}
+    ap_3h = {start + timedelta(hours=3 * i): 2.0 + 0.25 * i for i in range(1600)}
+    return flux, ap_daily, ap_3h
+
+
+class FakeReader:
+    def __init__(self, values):
+        self.values = values
+
+    def read(self, product, parameter, times, unit, *, synchronize):
+        wanted = set(times)
+        missing = wanted - self.values[parameter].keys()
+        assert not missing, f"{parameter} missing {sorted(missing)[:3]}"
+        return IndexedValues(
+            {tag: self.values[parameter][tag] for tag in wanted},
+            (SourceRecord("gfz", product.product_id),),
+        )
+
+
+def test_database_provider_blends_daily_and_three_hour_samples():
+    flux, ap_daily, ap_3h = _fake_database()
+    provider = NrlmsisDatabaseProvider(FakeReader({"F10.7": flux, "Ap": ap_daily, "ap": ap_3h}))
+    time = datetime(2024, 12, 31, 13, 30, tzinfo=UTC)
+    request_with = request(time=time, driver_mode="database", driver_interpolation="linear")
+
+    drivers = provider.resolve(request_with, Nrlmsis21().get_metadata())
+
+    # 2024-12-31 is 91 days after the first sample, so the request day's flux is
+    # 191 sfu while the published driver for that day is the previous day's 190 sfu.
+    # 13:30 is 56.25 % through the day and halfway through the 12:00–15:00 bin.
+    assert float(drivers.values["F10.7"]) == pytest.approx(190 + 0.5625)
+    assert float(drivers.values["Ap"]) == pytest.approx(50.5 + 0.5625 * 0.5)
+    bins = ap_bins(time)
+    expected = history_columns([0.5 * (ap_3h[tag] + ap_3h[tag + BIN]) for tag in bins])
+    assert tuple(drivers.values["ap_history"]) == pytest.approx(expected)
+    assert "linear time interpolation" in drivers.provenance[0].method
+
+
+def test_database_provider_keeps_the_published_samples_by_default():
+    flux, ap_daily, ap_3h = _fake_database()
+    provider = NrlmsisDatabaseProvider(FakeReader({"F10.7": flux, "Ap": ap_daily, "ap": ap_3h}))
+    time = datetime(2024, 12, 31, 13, 30, tzinfo=UTC)
+
+    drivers = provider.resolve(
+        request(time=time, driver_mode="database"), Nrlmsis21().get_metadata()
+    )
+
+    assert float(drivers.values["F10.7"]) == pytest.approx(190)
+    assert float(drivers.values["Ap"]) == pytest.approx(50.5)
+    assert drivers.provenance[0].method is None
+    assert drivers.provenance[-1].method == (
+        "four 3 h bins then arithmetic means of 12–33 h and 36–57 h"
+    )

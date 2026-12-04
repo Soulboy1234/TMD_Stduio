@@ -10,6 +10,7 @@ import numpy as np
 
 from thermodensity.core.schemas import (
     DensityField,
+    DriverInterpolation,
     DriverProvenance,
     FloatArray,
     ProvenanceStatus,
@@ -71,6 +72,7 @@ class ModelMetadata:
     package_version: str | None = None
     native_automatic_supported: bool = False
     driver_provider: str = "unknown"
+    driver_interpolations: tuple[DriverInterpolation, ...] = (DriverInterpolation.STEP,)
     provenance_capability: ProvenanceStatus = ProvenanceStatus.PARTIAL
     model_options: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 

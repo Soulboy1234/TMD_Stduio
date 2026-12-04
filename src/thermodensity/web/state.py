@@ -17,7 +17,12 @@ from thermodensity.compute.comparison import require_aligned
 from thermodensity.core.config import AppSettings
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.operation import operation_context
-from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverInterpolation,
+    DriverMode,
+    QualityPolicy,
+)
 from thermodensity.core.section import SectionAxis, SectionTimeSeriesRequest
 from thermodensity.core.time_series import PointTimeSeriesRequest
 from thermodensity.data.coverage import CoverageState
@@ -392,6 +397,13 @@ class StudioState:
             allow_predicted=bool(quality.get("allow_predicted", False)),
         )
 
+    def _interpolation(self, payload: dict[str, Any]) -> DriverInterpolation:
+        raw = payload.get("driver_interpolation", DriverInterpolation.STEP)
+        try:
+            return DriverInterpolation(str(raw))
+        except ValueError as error:
+            raise ApiError("驱动时间插值只支持 step 或 linear") from error
+
     def _selected_models(
         self, payload: dict[str, Any], *, manual_only: bool = False
     ) -> list[tuple[str, DriverMode, dict[str, str], float]]:
@@ -401,6 +413,7 @@ class StudioState:
         metadata = self._metadata()
         disabled = self.preferences.disabled("models")
         altitude = float(payload.get("altitude_km", 400.0))
+        interpolation = self._interpolation(payload)
         selected = []
         for entry in entries:
             if not isinstance(entry, dict):
@@ -419,6 +432,10 @@ class StudioState:
                 raise ApiError(f"{meta.model_name} 不支持 {mode} 模式")
             if manual_only and mode != DriverMode.MANUAL:
                 continue
+            if interpolation not in meta.driver_interpolations:
+                raise ApiError(f"{meta.model_name} 不支持驱动时间插值（{interpolation}）")
+            if interpolation != DriverInterpolation.STEP and mode == DriverMode.MANUAL:
+                raise ApiError(f"{meta.model_name} 的 Manual 模式请直接提供插值后的驱动值")
             bounds = meta.valid_altitude_range
             if bounds and not bounds[0] <= altitude <= bounds[1]:
                 raise ApiError(
@@ -462,6 +479,7 @@ class StudioState:
         time = parse_utc(str(payload.get("time", "")))
         resolution = int(payload.get("resolution_deg", 2))
         policy = self._quality(payload)
+        interpolation = self._interpolation(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = [
             GridRequest(
@@ -471,6 +489,7 @@ class StudioState:
                 GlobalGrid(resolution),
                 driver_mode=mode,
                 quality_policy=policy,
+                driver_interpolation=interpolation,
                 synchronize=mode == DriverMode.DATABASE and allow_sync,
                 model_options=options,
             )
@@ -497,6 +516,7 @@ class StudioState:
         latitude = float(series.get("latitude", 0.0))
         longitude = float(series.get("longitude", 0.0))
         policy = self._quality(payload)
+        interpolation = self._interpolation(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = []
         for model, mode, options, altitude in self._selected_models(payload):
@@ -512,6 +532,7 @@ class StudioState:
                         longitude,
                         driver_mode=mode,
                         quality_policy=policy,
+                        driver_interpolation=interpolation,
                         synchronize=mode == DriverMode.DATABASE and allow_sync,
                         model_options=options,
                     )
@@ -540,6 +561,7 @@ class StudioState:
         start = parse_utc(str(payload.get("time", "")))
         axis: SectionAxis = "latitude" if output == "latitude_time" else "longitude"
         policy = self._quality(payload)
+        interpolation = self._interpolation(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = []
         for model, mode, options, altitude in self._selected_models(payload):
@@ -556,6 +578,7 @@ class StudioState:
                         resolution,
                         driver_mode=mode,
                         quality_policy=policy,
+                        driver_interpolation=interpolation,
                         synchronize=mode == DriverMode.DATABASE and allow_sync,
                         model_options=options,
                     )

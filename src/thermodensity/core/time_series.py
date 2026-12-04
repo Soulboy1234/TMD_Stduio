@@ -8,7 +8,13 @@ from typing import cast
 
 import numpy as np
 
-from thermodensity.core.schemas import DriverMode, QualityPolicy, SimulationRequest, utc_array
+from thermodensity.core.schemas import (
+    DriverInterpolation,
+    DriverMode,
+    QualityPolicy,
+    SimulationRequest,
+    utc_array,
+)
 
 MAX_TIME_SERIES_SAMPLES = 10_000
 
@@ -47,6 +53,7 @@ class PointTimeSeriesRequest:
     longitude: float
     driver_mode: DriverMode | str = DriverMode.AUTOMATIC
     quality_policy: QualityPolicy = field(default_factory=QualityPolicy)
+    driver_interpolation: DriverInterpolation | str = DriverInterpolation.STEP
     synchronize: bool = True
     chunk_size: int = 16_384
     model_options: Mapping[str, str] = field(default_factory=dict)
@@ -63,6 +70,7 @@ class PointTimeSeriesRequest:
             longitude=self.longitude,
             driver_mode=self.driver_mode,
             quality_policy=self.quality_policy,
+            driver_interpolation=self.driver_interpolation,
             synchronize=self.synchronize,
             chunk_size=self.chunk_size,
             model_options=self.model_options,
@@ -73,6 +81,7 @@ class PointTimeSeriesRequest:
         object.__setattr__(self, "latitude", float(scalar.latitude_deg.item()))
         object.__setattr__(self, "longitude", float(scalar.longitude_deg.item()))
         object.__setattr__(self, "driver_mode", scalar.driver_mode)
+        object.__setattr__(self, "driver_interpolation", scalar.driver_interpolation)
         object.__setattr__(self, "model_options", MappingProxyType(dict(scalar.model_options)))
         object.__setattr__(self, "times_utc", times)
 
@@ -90,6 +99,7 @@ class PointTimeSeriesRequest:
             longitude=np.full(count, self.longitude),
             driver_mode=self.driver_mode,
             quality_policy=self.quality_policy,
+            driver_interpolation=self.driver_interpolation,
             synchronize=self.synchronize,
             chunk_size=self.chunk_size,
             model_options=self.model_options,

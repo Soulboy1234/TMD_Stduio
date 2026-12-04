@@ -15,7 +15,12 @@ import httpx
 import pytest
 
 from thermodensity.core.config import AppSettings
-from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverInterpolation,
+    DriverMode,
+    SimulationRequest,
+)
 from thermodensity.models.base import DriverRequirement, ModelMetadata, ValidationReport
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.drivers.resolver import DriverResolver
@@ -29,7 +34,12 @@ TIME = "2025-01-01T12:00:00Z"
 
 
 class ExampleAdapter:
-    def __init__(self, name: str, delay: float = 0.02) -> None:
+    def __init__(
+        self,
+        name: str,
+        delay: float = 0.02,
+        interpolations: tuple[DriverInterpolation, ...] = (DriverInterpolation.STEP,),
+    ) -> None:
         self.calls = 0
         self.fail = False
         self.warnings: tuple[str, ...] = ()
@@ -44,6 +54,7 @@ class ExampleAdapter:
             (90, 700),
             (DriverRequirement("flux", "sfu", "fixture", lambda stamp: (stamp,), 1, 500),),
             frozenset(DriverMode),
+            driver_interpolations=interpolations,
         )
 
     def get_metadata(self) -> ModelMetadata:

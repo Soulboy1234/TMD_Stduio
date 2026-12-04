@@ -1186,3 +1186,61 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 未做：浏览器内的人工交互复核（切换输出模式、切色标、窄屏布局）未在本次执行，`tests/web`
   已覆盖 HTTP 与静态资源断言；剖面仍无导出格式，需要长期保存时按同一请求重跑或改用全球
   网格导出。
+
+## 2026-12-04 · 驱动时间插值开关
+
+起因是用户拿自己的 MSIS 剖面结果问「为什么有明显的阶层断点」。先按运行记录里的驱动原样
+复算，min/max/mean 与界面完全一致（3.970928e-12 / 1.111478e-11 / 6.879221e-12），排除
+取数与渲染问题；再逐列比对实际 ap 数组与 `utils.get_f107_ap(..., interpolate=False)`，
+最大绝对差为 0。断点因此是模型对 3 小时分档 ap 与日值的瞬时响应：档边界跳变中位
+0.0084 dex、p95 0.0493、最大 0.0739（约 18.6%），档内中位 0.0019，最大几次跳变与 ap
+变化一一对应（如 01-01 15:00 ap 111→207 对应 18.6%）。同样影响定点时间序列。
+
+- 核心：`core/schemas.py` 新增 `DriverInterpolation`（`step` 默认、`linear`）并作为
+  `SimulationRequest` 字段；`GridRequest`、`PointTimeSeriesRequest`、
+  `SectionTimeSeriesRequest` 透传。`models/base.py` 的 `ModelMetadata` 新增
+  `driver_interpolations`，`nrlmsis21` 声明两种，`resolver.py` 在分派前拦截未声明能力
+  的模型，`drivers/manual.py` 拒绝线性（驱动已按模型时标给出）。
+- 插值：新增 `models/drivers/interpolation.py`，只放 `day_fraction`、`bin_fraction`、
+  `blend`、`blend_each` 与 `BIN`/`DAY`。语义统一为「在相邻两个已发布样本之间按请求时刻
+  的进度求值」：`ap_history` 的第 2–4 列等于同一连续函数在 `t−3h`、`t−6h`、`t−9h` 的
+  取值，第 5–6 列因均值是线性运算而等价于先混合再平均，一条规则覆盖六列。
+- Automatic：线性时额外调用 `utils.get_f107_ap(dates, interpolate=True)`，再用本地 CSV
+  行独立复算三个日值与六个历史列逐项核对。新增 `effective_flux`（含 >400 sfu 射电暴
+  替换）、`ap_value`、`next_ap_value`。`interpolation_status` 记 `time_linear`，
+  `method` 前缀 `linear time interpolation between the two bracketing samples;`，并为
+  F10.7/Ap 补基础说明，使线性路径始终有文案。
+- Database：线性时多读次日 F10.7/Ap 与下一个 3 h bin，用 `blend(..., day_fraction(time))`
+  与 `blend(..., bin_fraction(time))` 求值；`methods` 补对应文案。
+- 接入：`ModelService.calculate`、`history_service.request_from_run`（旧记录缺字段按
+  `step` 读）、`repositories/model_runs.parameters`、`web/state.py` 的三个请求构造器与
+  能力校验、`app/simulation_cli.py` 的 `--driver-interpolation {step,linear}`、
+  `web/static/index.html` 的下拉与说明、`app.js` 的载荷字段。缓存键仅在非默认时纳入该
+  字段，避免为既有缓存制造无意义的新条目。
+- 排障：真实数据端到端首跑在 `linear` 路径抛
+  `Native linear ap history disagrees with the cache at 2025-01-01T12:12:00+00:00`。
+  逐列比对发现差异恰为 1e-9 量级、语义无误：pymsis 用「自文件起点累计小时数」取模算
+  插值比例，该数已达 6×10⁵ 量级，float64 分辨率使其与精确 UTC 算术相差至多约 2×10⁻⁹。
+  实测 2024-12 与 2026-12 两段各 961 个时刻，最大偏差为 2.1e-10（日值）与 1.8e-9
+  （ap 历史列），原 `atol=1e-9` 正好卡在边界。改为常量 `BLEND_TOLERANCE = 1e-6`：高于
+  算术噪声三个数量级，低于任何取错样本、错列或错模式的 O(1) 偏差六个数量级。
+- 测试：新增 `tests/unit/test_driver_interpolation.py`（11 项：进度与混合、请求默认值与
+  非法值、三种请求对象透传、解析器拒绝未声明能力、仅 NRLMSIS 声明线性、Manual 拒绝、
+  Database Provider 的两种取值）；`tests/integration/test_nrlmsis_drivers.py` 新增
+  `varying_ap_csv` 与 `varying_bin_csv` 两个 fixture，前者核对日值与 3 h 档混合，后者
+  断言线性下每 6 分钟恒定推进 1 ap、03:00 边界无台阶、边界样本与阶梯模式完全一致。
+  控制台测试补载荷键、面板下拉与两个拒绝路径。
+- 结果：`pytest -q -m "not native_model"` **247 通过、0 失败、27 取消选择**（48.66 s）；
+  `pytest -q -m native_model` **27 通过**；`ruff check .`、`ruff format --check .`
+  （168 文件）、`mypy src/thermodensity scripts`（105 文件）通过。
+- 真实数据证据（400 km、120°E、2024-12-30 12:00 UTC 起 6 min 步长 × 91 个纬度，
+  961×91，32/960 个相邻样本跨 3 h 边界）：`step` 边界 log₁₀ 变化中位 0.0084、p95
+  0.0493、最大 0.0739，档内中位 0.0019，比值 4.36；`linear` 边界中位 0.0018、p95
+  0.0051、最大 0.0070，档内 0.0019，比值 0.93，竖直缝消失。两模式密度差异中位 0.0062、
+  最大 0.0728 dex，集中在边界附近的过渡区间。
+- 文档：REQUIREMENTS 增补开关语义与限制、ARCHITECTURE 记录能力声明/取数/核对/缓存键、
+  MODEL_VALIDATION 新增「驱动时间插值」小节（含公式、容差依据与实测影响）、
+  DATA_DICTIONARY 说明请求字段与缓存键、USER_GUIDE 新增操作表、ACCEPTANCE 补测试项与
+  实测证据、DECISIONS 记录五条取舍、CHANGELOG「未发布」新增条目。
+- 未做：未改动 JB2008 与 DTM 的驱动处理（前者未声明该能力，后者尚未接入）；浏览器内的
+  人工交互复核未在本次执行，`tests/web` 已覆盖 HTTP 与静态资源断言。

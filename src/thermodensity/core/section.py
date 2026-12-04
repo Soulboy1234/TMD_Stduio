@@ -10,6 +10,7 @@ import numpy as np
 
 from thermodensity.core.grid import GlobalGrid
 from thermodensity.core.schemas import (
+    DriverInterpolation,
     DriverMode,
     FloatArray,
     QualityPolicy,
@@ -42,6 +43,7 @@ class SectionTimeSeriesRequest:
     resolution_deg: int = 2
     driver_mode: DriverMode | str = DriverMode.AUTOMATIC
     quality_policy: QualityPolicy = field(default_factory=QualityPolicy)
+    driver_interpolation: DriverInterpolation | str = DriverInterpolation.STEP
     synchronize: bool = True
     chunk_size: int = 16_384
     model_options: Mapping[str, str] = field(default_factory=dict)
@@ -79,6 +81,7 @@ class SectionTimeSeriesRequest:
             longitude=fixed if axis == "latitude" else 0.0,
             driver_mode=self.driver_mode,
             quality_policy=self.quality_policy,
+            driver_interpolation=self.driver_interpolation,
             synchronize=self.synchronize,
             chunk_size=self.chunk_size,
             model_options=self.model_options,
@@ -89,6 +92,7 @@ class SectionTimeSeriesRequest:
         object.__setattr__(self, "fixed", fixed)
         object.__setattr__(self, "altitude_km", float(scalar.altitude_km.item()))
         object.__setattr__(self, "driver_mode", scalar.driver_mode)
+        object.__setattr__(self, "driver_interpolation", scalar.driver_interpolation)
         object.__setattr__(self, "model_options", MappingProxyType(dict(scalar.model_options)))
         object.__setattr__(self, "times_utc", times)
         object.__setattr__(self, "axis_values", values)
@@ -123,6 +127,7 @@ class SectionTimeSeriesRequest:
             longitude=longitude,
             driver_mode=self.driver_mode,
             quality_policy=self.quality_policy,
+            driver_interpolation=self.driver_interpolation,
             synchronize=self.synchronize,
             chunk_size=self.chunk_size,
             model_options=self.model_options,

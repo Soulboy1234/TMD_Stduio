@@ -397,6 +397,7 @@ function simulationPayload() {
     models: readSimulationModels().filter((item) => item.checked)
       .map((item) => ({ model: item.model, mode: item.mode, options: item.options })),
     synchronize: $("sync").checked,
+    driver_interpolation: $("driver-interpolation").value,
     quality: {
       allow_provisional: $("q-provisional").checked,
       allow_unknown: $("q-unknown").checked,

@@ -65,6 +65,7 @@ class ModelRunRepository:
             "latitude_deg": request.latitude_deg.tolist(),
             "longitude_deg": request.longitude_deg.tolist(),
             "driver_mode": request.driver_mode,
+            "driver_interpolation": request.driver_interpolation,
             "quality_policy": asdict(request.quality_policy),
             "synchronize": request.synchronize,
             "chunk_size": request.chunk_size,

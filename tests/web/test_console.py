@@ -12,7 +12,7 @@ import pytest
 from conftest import TIME, Console, ExampleAdapter, grid_payload, mock_http, wait_job
 
 from thermodensity.core.config import AppSettings
-from thermodensity.core.schemas import DriverMode
+from thermodensity.core.schemas import DriverInterpolation, DriverMode
 from thermodensity.data.types import TimeWindow, parse_utc
 from thermodensity.web.state import MODE_HELP, MODEL_MODE_NOTES, MODEL_OPTION_HELP
 
@@ -920,8 +920,17 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     strategy = markup.split('<section class="strategy"', 1)[1].split("</section>", 1)[0]
     assert "驱动参数策略" in strategy and "数据质量策略" in strategy
     assert "<details" not in strategy and "<summary" not in strategy
-    for identifier in ("sync", "q-provisional", "q-unknown", "q-interpolated", "q-predicted"):
+    for identifier in (
+        "sync",
+        "q-provisional",
+        "q-unknown",
+        "q-interpolated",
+        "q-predicted",
+        "driver-interpolation",
+    ):
         assert f'id="{identifier}"' in strategy
+    assert 'value="step"' in strategy and 'value="linear"' in strategy
+    assert "3 小时 ap" in strategy
 
 
 def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> None:
@@ -952,6 +961,7 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
         "resolution_deg",
         "models",
         "synchronize",
+        "driver_interpolation",
         "quality",
         "manual",
     ):
@@ -1017,3 +1027,62 @@ def test_static_assets_reference_existing_elements() -> None:
     assert referenced - identifiers == set()
     assert "fetch(" in script
     assert "/api/bootstrap" in script
+
+
+def test_driver_interpolation_flows_through_the_console(
+    console_factory: Callable[..., Console],
+) -> None:
+    adapter = ExampleAdapter(
+        "first", interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR)
+    )
+    console = console_factory(adapters=(adapter,))
+
+    status, job = console.client.post(
+        "/api/simulation",
+        grid_payload(
+            models=[{"model": "first", "mode": "automatic"}], driver_interpolation="linear"
+        ),
+    )
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    record = finished["result"]["records"][0]
+    assert record["request"]["driver_interpolation"] == "linear"
+    assert console.state.grid.fields[0].request.driver_interpolation is (  # type: ignore[union-attr]
+        DriverInterpolation.LINEAR
+    )
+
+
+def test_unsupported_driver_interpolation_is_rejected(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    models = [{"model": "first", "mode": "automatic"}]
+
+    status, body = console.client.post(
+        "/api/simulation", grid_payload(models=models, driver_interpolation="linear")
+    )
+    assert status == 400 and "不支持驱动时间插值" in body["error"]
+
+    status, body = console.client.post(
+        "/api/simulation", grid_payload(models=models, driver_interpolation="spline")
+    )
+    assert status == 400 and "只支持 step 或 linear" in body["error"]
+
+    capable = console_factory(
+        adapters=[
+            ExampleAdapter(
+                "first", interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR)
+            )
+        ]
+    )
+    manual = {"first": {"flux": {"values": 10, "unit": "sfu", "time_tags": TIME}}}
+    status, body = capable.client.post(
+        "/api/simulation",
+        grid_payload(
+            models=[{"model": "first", "mode": "manual"}],
+            driver_interpolation="linear",
+            manual={"filename": "drives.json", "content": json.dumps(manual)},
+        ),
+    )
+    assert status == 400 and "Manual 模式请直接提供插值后的驱动值" in body["error"]
