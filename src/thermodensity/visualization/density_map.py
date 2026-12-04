@@ -21,13 +21,11 @@ from thermodensity.core.result import encode_json
 from thermodensity.core.schemas import DensityField, FloatArray
 
 Scale = Literal["log10", "linear"]
-Projection = Literal["plate_carree", "robinson", "orthographic"]
+#: 二维地图投影。交互式球面不是这里的一种投影：它由 `globe.py` 的纹理加浏览器渲染。
+Projection = Literal["plate_carree", "robinson"]
 ColorLimits = tuple[float, float]
 MAP_COLORMAP = "jet"
 COASTLINE_WARNING = "Natural Earth 1:110m coastline unavailable. Graticule shown offline."
-#: 正射球面的观察中心。只显示近半球，旋转留待后续交互视图实现。
-GLOBE_CENTRAL_LONGITUDE = 0.0
-GLOBE_CENTRAL_LATITUDE = 0.0
 _plot_lock = Lock()
 logger = logging.getLogger(__name__)
 
@@ -87,21 +85,13 @@ def draw_map(
     """Build a standalone figure for Agg or a later Qt canvas."""
     if len(fields) not in (1, 2) or (difference is not None and len(fields) != 2):
         raise ValueError("A map requires one or two density fields or a two-model difference")
-    if projection not in ("plate_carree", "robinson", "orthographic") or scale not in (
+    if projection not in ("plate_carree", "robinson") or scale not in (
         "log10",
         "linear",
     ):
         raise ValueError("Unsupported map projection or density scale")
     plates = ccrs.PlateCarree()
-    if projection == "orthographic":
-        map_crs = ccrs.Orthographic(
-            central_longitude=GLOBE_CENTRAL_LONGITUDE,
-            central_latitude=GLOBE_CENTRAL_LATITUDE,
-        )
-    elif projection == "robinson":
-        map_crs = ccrs.Robinson()
-    else:
-        map_crs = plates
+    map_crs = ccrs.Robinson() if projection == "robinson" else plates
     coastlines, warnings = _coastline()
     names = [field.calculation_metadata.get("model_name", field.model_id) for field in fields]
     timestamp = request.time_utc.isoformat().replace("+00:00", "Z")
@@ -132,10 +122,7 @@ def draw_map(
             lower, upper = validate_color_limits(color_limits)
         norm = Normalize(lower, upper)
 
-    # A globe is square: a wide panel would leave half the canvas blank.
-    panel_width = 5.6 if projection == "orthographic" else 7.6
-    panel_height = 5.2 if projection == "orthographic" else 4.9
-    figure = Figure(figsize=(panel_width * len(values), panel_height), layout="constrained")
+    figure = Figure(figsize=(7.6 * len(values), 4.9), layout="constrained")
     figure.suptitle(f"{timestamp}   |   {request.altitude_km:g} km geometric altitude", fontsize=12)
     axes: list[Axes] = []
     longitudes = _edges(np.append(request.grid.longitude, 180), -180, 180)

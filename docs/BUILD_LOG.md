@@ -1101,3 +1101,35 @@ D.7 不勾选；本次工程复验不改变其状态。
   「三维球面视图」小节，`ACCEPTANCE.md` 界面测试增加球面浮层的交互与自适应条目，
   `RELEASE_RIGHTS.md` 增加 three.js r155 的 MIT 条目与随包许可说明，CHANGELOG 未发布段
   新增本条。
+
+## 2026-12-04 · 球面改为主显示区内嵌视图，撤掉正射投影
+
+- 需求：取消「3D 球面」按钮的弹窗交互；投影选择器选「球面」后直接在主显示区显示可拖动
+  旋转的球面并在该区域内交互；移除「球面（正射）」选项及其逻辑，其余投影行为不变。
+- 后端：`Projection` 回到 `plate_carree`、`robinson` 两种，删除 `GLOBE_CENTRAL_*` 常量、
+  正射分支与 5.6×5.2 画布特例，画布尺寸恢复 7.6×4.9；`simulation_cli --projection`
+  同步收窄。`/api/map` 与 `/api/export` 对 `globe` 及其他未知值返回 400 并说明只接受平面
+  投影，避免落到 500 或静默换投影。
+- 前端：投影选择器以「球面」替换「球面（正射）」，选中即切换主显示区（色标与手动上下限
+  仍由「应用地图设置」提交）；`.figure-frame` 内新增 `#globe-view`（舞台、画布、复位、
+  色标、注记），删除 `#globe-open`、`#globe-overlay` 与整套浮层样式。`loadMap` 按投影
+  分流到 `loadGlobe`，两者共用一个 `mapToken` 丢弃迟到响应：首屏 `/api/map` 晚于球面返回
+  时曾把诊断行与 PNG 盖回球面，现已修复。导出在球面视图下提示切回平面投影。
+- 样式：球面舞台高度 `clamp(320px, 52vh, 560px)`，画布绝对定位，避免 canvas 的 `width`
+  属性把面板撑宽；≤720 px 侧栏改顶部横条、隐藏顶栏路径、工具条换行、状态栏分行，主显示
+  区因此获得整宽。
+- 测试：`tests/unit/test_map_projection.py` 改为断言两种平面投影的 CRS 与共用色标，并断言
+  `globe` 不是 matplotlib 投影；`tests/web/test_globe.py` 改为断言主显示区元素、页面不含
+  浮层与 `orthographic`，并新增 `/api/map`、`/api/export` 拒绝球面投影的 400。全量
+  `pytest -m "not native_model"` **215 通过、25 跳过**；`ruff check`、`ruff format --check`
+  （142 文件）、`mypy src/thermodensity`（93 文件）通过。
+- 实测（`.workbuddy/tmp/e2e/verify_inline.js`，未入库）：无头 Chrome 158 加隔离数据根。
+  投影选项为 `plate_carree, robinson, globe`，页面已无 `#globe-overlay` 与 `#globe-open`；
+  three.js 在切到球面前未加载、之后加载。桌面 1280×900 画布 646×466，鼠标拖动由
+  `{yaw:-1.5708, pitch:0.12}` 变为 `{yaw:-0.0908, pitch:0.3667}`；复位精确回位；切回
+  Plate Carrée 后 `#map-image` 恢复 data URL 且球面隐藏；点导出弹出「球面视图不支持
+  导出…」。移动端 390×844 画布 320×488、面板 370 宽无横向溢出，触屏拖动为
+  `{yaw:-0.2888, pitch:0.2909}`，指针事件计数 down/move/up = 1/14/1，`errors: []`。
+- 文档：REQUIREMENTS 地图段改为内嵌球面与导出限制，USER_GUIDE 重写「三维球面视图」并更新
+  投影步骤，ARCHITECTURE 增加主显示区分流与画布定位契约、去掉正射描述，ACCEPTANCE 界面
+  测试改为内嵌断言，DECISIONS 记录撤掉正射的理由与代价，CHANGELOG 合并两条未发布条目。

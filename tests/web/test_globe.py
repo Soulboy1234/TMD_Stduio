@@ -2,6 +2,7 @@
 
 import base64
 from collections.abc import Callable
+from pathlib import Path
 
 from conftest import Console, grid_payload, wait_job
 
@@ -84,6 +85,29 @@ def test_globe_assets_are_served_and_wired_into_the_page(
     assert len(vendor) > 500_000 and "WebGLRenderer" in vendor
 
     status, _, page = console.client.get_raw("/")
-    assert 'id="globe-open"' in page
+    # The globe is a view of the main display area, not a separate window.
+    assert 'id="globe-view"' in page
     assert 'id="globe-canvas"' in page
     assert 'id="globe-legend-bar"' in page
+    assert 'id="globe-reset"' in page
+    assert 'id="globe-overlay"' not in page
+    assert 'id="globe-open"' not in page
+    assert '<option value="globe">' in page
+    assert "orthographic" not in page
+
+
+def test_the_flat_map_and_export_reject_the_globe_projection(
+    console_factory: Callable[..., Console], tmp_path: Path
+) -> None:
+    console = console_factory()
+    _finished_grid(console)
+
+    status, body = console.client.get("/api/map?page=grid&view=0&projection=globe")
+    assert status == 400
+    assert "Plate Carrée" in body["error"]
+
+    status, body = console.client.post(
+        "/api/export", {"directory": str(tmp_path / "exports"), "projection": "globe"}
+    )
+    assert status == 400
+    assert "不支持导出" in body["error"]

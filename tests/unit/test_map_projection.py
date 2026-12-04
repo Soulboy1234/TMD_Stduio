@@ -1,11 +1,10 @@
-"""The orthographic globe rides on the existing map pipeline, not a parallel one."""
+"""Flat map projections stay in the matplotlib pipeline; the globe is not one of them."""
 
 from datetime import UTC, datetime
 
 import cartopy.crs as ccrs
 import numpy as np
 import pytest
-from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.schemas import DensityField
@@ -30,34 +29,33 @@ def _request_and_field() -> tuple[GridRequest, DensityField]:
     return request, field
 
 
-def test_orthographic_projection_draws_a_globe_with_empty_corners() -> None:
+def test_flat_projections_keep_their_cartopy_crs() -> None:
     request, field = _request_and_field()
 
-    figure, _ = draw_map(request, [field], projection="orthographic")
-
-    axis = figure.axes[0]
-    assert isinstance(axis.projection, ccrs.Orthographic)
-    assert axis.projection.proj4_params["lon_0"] == 0.0
-
-    canvas = FigureCanvasAgg(figure)
-    canvas.draw()
-    pixels = np.asarray(canvas.buffer_rgba())
-    colored = pixels[..., :3].min(axis=2) < 245
-    # A globe covers a circle, not the rectangle: corners stay blank.
-    assert not colored[0, 0]
-    assert not colored[-1, -1]
-    assert colored.mean() > 0.15
-
-
-def test_orthographic_matches_the_plate_carree_color_scale() -> None:
-    request, field = _request_and_field()
-
-    globe, _ = draw_map(request, [field], projection="orthographic")
     plate, _ = draw_map(request, [field], projection="plate_carree")
+    robinson, _ = draw_map(request, [field], projection="robinson")
 
-    globe_norm = globe.axes[0].collections[0].norm
+    assert isinstance(plate.axes[0].projection, ccrs.PlateCarree)
+    assert isinstance(robinson.axes[0].projection, ccrs.Robinson)
+
+
+def test_both_flat_projections_share_one_color_scale() -> None:
+    request, field = _request_and_field()
+
+    plate, _ = draw_map(request, [field], projection="plate_carree")
+    robinson, _ = draw_map(request, [field], projection="robinson")
+
     plate_norm = plate.axes[0].collections[0].norm
-    assert (globe_norm.vmin, globe_norm.vmax) == (plate_norm.vmin, plate_norm.vmax)
+    robinson_norm = robinson.axes[0].collections[0].norm
+    assert (robinson_norm.vmin, robinson_norm.vmax) == (plate_norm.vmin, plate_norm.vmax)
+
+
+def test_the_globe_is_not_a_matplotlib_projection() -> None:
+    request, field = _request_and_field()
+
+    # The interactive globe is a texture plus WebGL, so the PNG pipeline rejects it.
+    with pytest.raises(ValueError, match="Unsupported map projection"):
+        draw_map(request, [field], projection="globe")  # type: ignore[arg-type]
 
 
 def test_unknown_projection_is_rejected() -> None:

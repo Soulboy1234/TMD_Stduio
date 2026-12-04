@@ -51,9 +51,9 @@ def main() -> int:
     parser.add_argument("--scale", choices=("log10", "linear"), default="log10")
     parser.add_argument(
         "--projection",
-        choices=("plate_carree", "robinson", "orthographic"),
+        choices=("plate_carree", "robinson"),
         default="plate_carree",
-        help="Map projection; orthographic renders the near hemisphere as a globe",
+        help="Map projection for the exported PNG",
     )
     parser.add_argument("--progress", action="store_true")
     args = parser.parse_args()

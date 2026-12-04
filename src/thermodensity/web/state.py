@@ -664,7 +664,11 @@ class StudioState:
         if view in {"both"} or view.startswith("diff:"):
             request = outcome.request(0)
         scale = cast(Scale, query.get("scale", "log10"))
-        projection = cast(Projection, query.get("projection", "plate_carree"))
+        requested_projection = query.get("projection", "plate_carree")
+        if requested_projection not in ("plate_carree", "robinson"):
+            # 球面由前端画布渲染，二维地图接口只接受平面投影。
+            raise ApiError("二维地图只支持 Plate Carrée 或 Robinson 投影")
+        projection = cast(Projection, requested_projection)
         limits = self._limits(query)
         payload = map_view(
             request,
@@ -773,7 +777,10 @@ class StudioState:
             raise ApiError("暂无可导出的全球结果")
         directory = self._export_directory(payload, "grid")
         scale = cast(Scale, str(payload.get("scale", "log10")))
-        projection = cast(Projection, str(payload.get("projection", "plate_carree")))
+        requested_projection = str(payload.get("projection", "plate_carree"))
+        if requested_projection not in ("plate_carree", "robinson"):
+            raise ApiError("球面视图不支持导出，请选择 Plate Carrée 或 Robinson")
+        projection = cast(Projection, requested_projection)
         limits = payload.get("limits")
         color_limits = None
         if isinstance(limits, (list, tuple)) and len(limits) == 2:
