@@ -208,13 +208,22 @@ class ModelService:
         manual_drivers: Mapping[str, ManualValue] | None = None,
     ) -> DensityField:
         with self.logging_context():
+            return self._run(request, manual_drivers)[0]
+
+    def run_with_drivers(
+        self,
+        request: SimulationRequest,
+        manual_drivers: Mapping[str, ManualValue] | None = None,
+    ) -> tuple[DensityField, ResolvedDrivers]:
+        """Same run as :meth:`run`, also returning the drivers the kernel received."""
+        with self.logging_context():
             return self._run(request, manual_drivers)
 
     def _run(
         self,
         request: SimulationRequest,
         manual_drivers: Mapping[str, ManualValue] | None = None,
-    ) -> DensityField:
+    ) -> tuple[DensityField, ResolvedDrivers]:
         with workspace_lock(database_root(self.history.database_path)):
             adapter = self.registry.get(request.model)
             metadata = adapter.get_metadata()
@@ -278,4 +287,5 @@ class ModelService:
                 runtime_seconds=perf_counter() - start,
             )
             logger.info("Model %s completed", metadata.model_id, extra={"task_id": run_id})
-            return result
+            assert drivers is not None
+            return result, drivers

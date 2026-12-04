@@ -106,6 +106,23 @@ class DriverProvenance:
         return self.sources[0].source_version
 
 
+@dataclass(frozen=True)
+class DriverTrace:
+    """One resolved driver as the model actually consumed it.
+
+    ``times`` carries one UTC entry per request sample; ``values`` keeps the
+    model-facing width, so a vector driver such as the NRLMSIS 3 h ap history
+    has shape ``(samples, width)``. The trace exists for display and audit: it
+    is the same array the kernel received, not a re-read of the source.
+    """
+
+    model: str
+    parameter: str
+    unit: str
+    times: TimeArray
+    values: FloatArray
+
+
 def utc_array(value: Any) -> TimeArray:
     """Parse timezone-aware inputs. NumPy datetime64 represents UTC by contract."""
     items = np.asarray(value)

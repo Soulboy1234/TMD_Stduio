@@ -1,0 +1,215 @@
+"""Quiet-reference runs and density perturbation on an existing time axis.
+
+扰动值定义为当前结果减去平静参考结果。参考运行不复制、不插值当前驱动：
+它把同一 ``SimulationRequest`` 的时空坐标原样保留，只把驱动模式换成 Manual，
+把该模型实际使用的每个空间环境参数填成用户给定的常数，再让同一个模型内核
+重新计算。这样参考结果与当前结果的差异只来自驱动，且参考运行按 Manual 常量
+驱动单独登记在运行历史里，可逐项复查。
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any
+
+import numpy as np
+
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverInterpolation,
+    DriverMode,
+    DriverTrace,
+    FloatArray,
+    SimulationRequest,
+    SourceRecord,
+)
+from thermodensity.models.base import DriverRequirement, ModelMetadata
+from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.services.model_service import ModelService
+
+#: 用户给定的常数不是观测，也不是预报或插值；质量策略不应把它当作缺测拦截。
+QUIET_SOURCE = SourceRecord(
+    "user",
+    "quiet-reference",
+    source_version="manual constant",
+    quality_flags=("synthetic", "not_predicted", "not_interpolated"),
+    interpolation_status="none",
+    prediction_status="not_predicted",
+)
+#: 用户常数默认取窗口内中位数，dTc 的平静值按无磁暴修正取 0。
+QUIET_ZERO_DRIVERS = frozenset({"dTc"})
+
+
+@dataclass(frozen=True)
+class ReferenceInput:
+    """One space-environment input of the quiet reference, with its default."""
+
+    name: str
+    unit: str
+    description: str
+    minimum: float
+    maximum: float
+    width: int
+    value: float
+
+
+@dataclass(frozen=True)
+class PerturbationStats:
+    minimum: float
+    maximum: float
+    mean: float
+    median: float
+    rms: float
+
+
+@dataclass(frozen=True)
+class ReferenceRun:
+    field: DensityField
+    inputs: tuple[ReferenceInput, ...]
+
+
+def requirements(metadata: ModelMetadata) -> dict[str, DriverRequirement]:
+    return {item.name: item for item in (*metadata.required_drivers, *metadata.optional_drivers)}
+
+
+def used_drivers(field: DensityField) -> tuple[str, ...]:
+    """Parameters the kernel actually received, in provenance order."""
+    return tuple(trace.parameter for trace in field.driver_metadata)
+
+
+def reference_inputs(
+    field: DensityField,
+    traces: tuple[DriverTrace, ...],
+    metadata: ModelMetadata,
+) -> tuple[ReferenceInput, ...]:
+    """One editable constant per driver the current run used, defaulted to its median."""
+    declared = requirements(metadata)
+    observed = {trace.parameter: trace for trace in traces if trace.model == field.model_id}
+    inputs = []
+    for name in used_drivers(field):
+        requirement = declared[name]
+        trace = observed.get(name)
+        default = float(np.median(np.asarray(trace.values, dtype=float))) if trace else 0.0
+        if name in QUIET_ZERO_DRIVERS:
+            default = 0.0
+        default = min(max(default, requirement.minimum), requirement.maximum)
+        inputs.append(
+            ReferenceInput(
+                name=name,
+                unit=requirement.unit,
+                description=requirement.description,
+                minimum=requirement.minimum,
+                maximum=requirement.maximum,
+                width=requirement.width,
+                value=float(f"{default:.6g}"),
+            )
+        )
+    return tuple(inputs)
+
+
+def quiet_request(request: SimulationRequest) -> SimulationRequest:
+    """Keep every coordinate and switch only the driver mode and mapping.
+
+    ``storm_interp`` exists to blend two published samples; with constant drivers
+    the blend is a no-op, so the reference keeps the same geomagnetic input as
+    ``storm`` instead of claiming an interpolation that no longer happens.
+    """
+    options = dict(request.model_options)
+    if options.get("geomagnetic_activity") == "storm_interp":
+        options["geomagnetic_activity"] = "storm"
+    return SimulationRequest(
+        model=request.model,
+        time=request.time_utc,
+        altitude_km=request.altitude_km,
+        latitude=request.latitude_deg,
+        longitude=request.longitude_deg,
+        driver_mode=DriverMode.MANUAL,
+        quality_policy=request.quality_policy,
+        driver_interpolation=DriverInterpolation.STEP,
+        synchronize=False,
+        chunk_size=request.chunk_size,
+        model_options=options,
+    )
+
+
+def _constant(value: Any, item: ReferenceInput) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{item.name} 的参考值不是数字") from error
+    if not np.isfinite(number):
+        raise ValueError(f"{item.name} 的参考值必须是有限数值")
+    if not item.minimum <= number <= item.maximum:
+        raise ValueError(
+            f"{item.name} 的参考值需在 {item.minimum:g}–{item.maximum:g} {item.unit} 之间"
+        )
+    if item.name in QUIET_ZERO_DRIVERS and number != round(number):
+        raise ValueError(f"{item.name} 的参考值须为整数 {item.unit}")
+    return number
+
+
+def resolve_inputs(
+    inputs: tuple[ReferenceInput, ...], values: Mapping[str, Any]
+) -> tuple[ReferenceInput, ...]:
+    """Validate the posted numbers and return inputs carrying the values actually used."""
+    missing = [item.name for item in inputs if item.name not in values]
+    if missing:
+        raise ValueError(f"缺少参考值：{'、'.join(missing)}")
+    return tuple(replace(item, value=_constant(values[item.name], item)) for item in inputs)
+
+
+def manual_values(
+    request: SimulationRequest,
+    metadata: ModelMetadata,
+    inputs: tuple[ReferenceInput, ...],
+) -> dict[str, ManualValue]:
+    """Build constant Manual drivers on the model's own time tags."""
+    declared = requirements(metadata)
+    supplied: dict[str, ManualValue] = {}
+    for item in inputs:
+        requirement = declared[item.name]
+        shape = request.shape + ((item.width,) if item.width > 1 else ())
+        supplied[item.name] = ManualValue(
+            np.full(shape, item.value, dtype=np.float64),
+            item.unit,
+            requirement.expected_tags(request),
+            QUIET_SOURCE,
+        )
+    return supplied
+
+
+def perturbation_delta(current: DensityField, reference: DensityField) -> FloatArray:
+    """Δρ = ρ − ρ_ref on identical coordinates."""
+    if current.request.shape != reference.request.shape:
+        raise ValueError("扰动计算要求当前结果与参考结果形状一致")
+    for name in ("time_utc", "altitude_km", "latitude_deg", "longitude_deg"):
+        if not np.array_equal(getattr(current.request, name), getattr(reference.request, name)):
+            raise ValueError("扰动计算要求当前结果与参考结果使用同一 UTC 轴和空间坐标")
+    if current.model_id != reference.model_id:
+        raise ValueError("扰动计算要求当前结果与参考结果来自同一模型")
+    return np.asarray(current.density_kg_m3, dtype=np.float64) - np.asarray(
+        reference.density_kg_m3, dtype=np.float64
+    )
+
+
+def perturbation_stats(delta: FloatArray) -> PerturbationStats:
+    values = np.asarray(delta, dtype=np.float64).ravel()
+    return PerturbationStats(
+        minimum=float(values.min()),
+        maximum=float(values.max()),
+        mean=float(values.mean()),
+        median=float(np.median(values)),
+        rms=float(np.sqrt(np.mean(values**2))),
+    )
+
+
+def run_reference(
+    models: ModelService,
+    field: DensityField,
+    inputs: tuple[ReferenceInput, ...],
+) -> ReferenceRun:
+    """Recompute the same request with constant drivers and record it as a run."""
+    metadata = models.registry.get(field.model_id).get_metadata()
+    request = quiet_request(field.request)
+    supplied = manual_values(request, metadata, inputs)
+    reference, _ = models.run_with_drivers(request, supplied)
+    return ReferenceRun(reference, inputs)

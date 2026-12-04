@@ -6,6 +6,7 @@ from typing import Protocol
 
 from thermodensity.core.schemas import DensityField, SimulationRequest
 from thermodensity.core.time_series import PointTimeSeriesRequest
+from thermodensity.models.base import driver_traces
 from thermodensity.models.drivers.manual import ManualValue, snapshot_manual_value
 from thermodensity.services.model_service import ModelService
 from thermodensity.workers.compute_worker import Progress, SimulationTask
@@ -49,7 +50,9 @@ def create_series_task(
         for job in jobs:
             task.check_cancelled()
             task.report("resolving_drivers", completed, job.model)
-            field = models.run(job.sampling_request(), supplied.get(job.model))
+            request = job.sampling_request()
+            field, drivers = models.run_with_drivers(request, supplied.get(job.model))
+            task.add_driver_traces(driver_traces(job.model, request, drivers))
             completed += job.sample_count
             task.add_field(field)
             task.report("model_completed", completed, job.model, field.run_id)

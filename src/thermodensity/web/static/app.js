@@ -24,6 +24,9 @@ const S = {
   browseResult: null,
   browseView: null,
   browseProbeSeq: 0,
+  perturb: null,
+  perturbView: null,
+  perturbHover: null,
   toastTimer: null,
   pollTimer: null,
 };
@@ -462,6 +465,9 @@ function updateBusy() {
   }
   $("cancel").disabled = !running;
   $("cancel").textContent = running ? "取消当前任务" : "取消当前任务";
+  for (const button of document.querySelectorAll("#perturb-forms button")) {
+    button.disabled = running;
+  }
   $("browse-query").textContent =
     running && S.job && S.job.kind === "browse" ? "正在查询…" : "查询记录";
 }
@@ -517,6 +523,9 @@ async function pollJob(id) {
 }
 
 async function afterJob(job) {
+  if (job.kind === "perturbation") {
+    for (const status of document.querySelectorAll(".perturb-form-status")) status.textContent = "";
+  }
   if (job.kind === "sync") {
     // A failed or cancelled batch can still have written earlier products, so
     // always re-read the local coverage instead of keeping the previous chart.
@@ -535,6 +544,8 @@ async function afterJob(job) {
   const kind = job.kind;
   if (["grid", "series", "section", "open", "rerun"].includes(kind)) {
     await refreshResults(["series", "section"].includes(kind) ? kind : "grid");
+  } else if (kind === "perturbation") {
+    renderPerturbResult(job.result || null);
   } else if (kind === "export") {
     const result = job.result || {};
     $("export-status").textContent = `导出位置 ${result.path} · ${result.count || 0} 个文件`;
@@ -587,6 +598,16 @@ function renderSimulation() {
     hideGlobe();
   }
   $("export-status").textContent = "";
+  const timeSeries = Boolean(series || section);
+  $("perturbation").hidden = !timeSeries;
+  if (timeSeries) {
+    loadPerturbation();
+  } else {
+    S.perturb = null;
+    S.perturbView = null;
+    S.perturbHover = null;
+    $("perturb-tooltip").hidden = true;
+  }
   if (grid) {
     fillViewSelect($("view-select"), result.views, S.map.view);
     S.map.view = $("view-select").value;
@@ -1449,6 +1470,402 @@ function formatBrowseValue(value) {
   return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
 }
 
+/* ------------------------------------------------------------- perturbation */
+
+const PERTURB_COLORS = ["#1f5f8b", "#a63a33", "#226b5c", "#8a6417", "#5b4b8a", "#0f6d8c"];
+const PERTURB_INK = "#1b2430";
+const PERTURB_MUTED = "#5f6b7a";
+const PERTURB_LINE = "#d9dee5";
+const PERTURB_GRID = "#eef1f4";
+
+function perturbColor(index) {
+  return PERTURB_COLORS[index % PERTURB_COLORS.length];
+}
+
+async function loadPerturbation() {
+  try {
+    const data = await api("/api/perturbation/inputs");
+    S.perturb = data;
+    renderPerturbation(data);
+  } catch (error) {
+    S.perturb = null;
+    S.perturbView = null;
+    $("perturb-legend").innerHTML = "";
+    $("perturb-forms").innerHTML = "";
+    $("perturb-result").hidden = true;
+    $("perturb-window").textContent = "";
+    $("perturb-note").textContent = "";
+    $("perturb-canvas").hidden = true;
+    $("perturb-empty").hidden = false;
+    $("perturb-empty").textContent = error.message;
+  }
+}
+
+function renderPerturbation(data) {
+  const start = Date.parse(data.window.start);
+  const end = Date.parse(data.window.end);
+  const samples = Number(data.window.samples).toLocaleString("zh-CN");
+  const span = Number.isFinite(start) && Number.isFinite(end)
+    ? (start === end
+      ? `${formatPerturbTime(start)} · `
+      : `${formatPerturbTime(start)} → ${formatPerturbTime(end)} · `)
+    : "";
+  $("perturb-window").textContent = `${span}${samples} 个 UTC 采样点`;
+  const notes = [];
+  if (data.truncated) notes.push("曲线点数超出上限，已等步长抽稀");
+  const vectors = data.models.flatMap((model) =>
+    model.curves.filter((curve) => curve.components > 1));
+  if (vectors.length) {
+    notes.push("向量驱动按第 1 个分量绘制曲线，参考值对全部分量取同一常数");
+  }
+  $("perturb-note").textContent = notes.join("；");
+
+  $("perturb-legend").innerHTML = data.models.map((model, index) => `
+    <span class="item"><span class="swatch" style="color:${perturbColor(index)}"></span>
+    ${escapeHtml(model.model_name)}</span>`).join("");
+
+  const rows = [];
+  data.models.forEach((model, index) => {
+    for (const curve of model.curves) {
+      let row = rows.find((item) => item.name === curve.name);
+      if (!row) {
+        row = { name: curve.name, unit: curve.unit, series: [] };
+        rows.push(row);
+      }
+      row.series.push({
+        model: model.model_id,
+        label: model.model_name,
+        color: perturbColor(index),
+        times: curve.times,
+        values: curve.values,
+      });
+    }
+  });
+  S.perturbView = rows.length && Number.isFinite(start) && Number.isFinite(end)
+    ? { start, end, rows }
+    : null;
+  renderPerturbForms(data);
+  $("perturb-empty").hidden = Boolean(S.perturbView);
+  $("perturb-canvas").hidden = !S.perturbView;
+  drawPerturbChart();
+  renderPerturbResult(data.result);
+}
+
+function renderPerturbForms(data) {
+  const container = $("perturb-forms");
+  container.innerHTML = "";
+  data.models.forEach((model, index) => {
+    const card = document.createElement("div");
+    card.className = "perturb-form";
+    card.dataset.model = model.model_id;
+    const inputs = model.reference.map((item) => `
+      <label title="${escapeHtml(item.description)}">
+        ${escapeHtml(item.name)} <span class="unit">${escapeHtml(item.unit)}</span>
+        <input type="number" step="any" min="${item.minimum}" max="${item.maximum}"
+          value="${Number(item.value)}" data-driver="${escapeHtml(item.name)}">
+      </label>`).join("");
+    card.innerHTML = `
+      <div class="perturb-form-head">
+        <span class="swatch" style="background:${perturbColor(index)}"></span>
+        <strong>${escapeHtml(model.model_name)}</strong>
+        <span class="hint">${escapeHtml(model.driver_mode)} · ${model.reference.length} 个输入</span>
+      </div>
+      <div class="perturb-inputs">${inputs}</div>
+      <div class="perturb-form-actions">
+        <span class="perturb-form-status" data-status></span>
+        <button type="button" class="secondary" data-fill>窗口中位数</button>
+        <button type="button" class="primary" data-compute>计算</button>
+      </div>`;
+    card.querySelector("[data-fill]").addEventListener("click", () => {
+      for (const input of card.querySelectorAll("[data-driver]")) {
+        const item = model.reference.find((entry) => entry.name === input.dataset.driver);
+        if (item) input.value = String(Number(item.value));
+      }
+      card.querySelector("[data-status]").textContent = "已填入窗口中位数";
+    });
+    card.querySelector("[data-compute]").addEventListener("click", () => computePerturbation(model));
+    container.appendChild(card);
+  });
+}
+
+async function computePerturbation(model) {
+  const card = [...document.querySelectorAll(".perturb-form")]
+    .find((item) => item.dataset.model === model.model_id);
+  if (!card) return;
+  const reference = {};
+  for (const input of card.querySelectorAll("[data-driver]")) {
+    const value = Number(input.value);
+    if (!input.value.trim() || !Number.isFinite(value)) {
+      toast(`${input.dataset.driver} 需要填写数值`, true);
+      input.focus();
+      return;
+    }
+    reference[input.dataset.driver] = value;
+  }
+  const status = card.querySelector("[data-status]");
+  status.textContent = "已提交…";
+  try {
+    trackJob(await api("/api/perturbation", { model: model.model_id, reference }));
+  } catch (error) {
+    status.textContent = "";
+    toast(error.message, true);
+  }
+}
+
+function renderPerturbResult(result) {
+  if (!result || !result.image) {
+    $("perturb-result").hidden = true;
+    $("perturb-image").removeAttribute("src");
+    return;
+  }
+  $("perturb-image").src = result.image;
+  $("perturb-result").hidden = false;
+  $("perturb-result-note").textContent = `${result.rows.length} 个模型 · Δρ 单位 kg/m³`;
+  $("perturb-diagnostics").textContent = (result.diagnostics || []).join("\n");
+  fillTable($("perturb-table"), result.columns, result.rows);
+}
+
+function perturbLayout() {
+  const view = S.perturbView;
+  const box = $("perturb-chart-box");
+  if (!view || !box.clientWidth) return null;
+  const width = Math.max(320, box.clientWidth - 12);
+  const rowHeight = 62;
+  const gap = 14;
+  const top = 6;
+  const bottom = 24;
+  const left = 62;
+  const right = 14;
+  const height = top + view.rows.length * (rowHeight + gap) - gap + bottom;
+  return { width, height, rowHeight, gap, top, bottom, left, right };
+}
+
+function perturbX(layout, time) {
+  const view = S.perturbView;
+  const span = view.end - view.start || 1;
+  return layout.left + ((time - view.start) / span) * (layout.width - layout.left - layout.right);
+}
+
+function perturbDomain(row) {
+  let lower = Infinity;
+  let upper = -Infinity;
+  for (const series of row.series) {
+    for (const value of series.values) {
+      if (!Number.isFinite(value)) continue;
+      lower = Math.min(lower, value);
+      upper = Math.max(upper, value);
+    }
+  }
+  if (!Number.isFinite(lower) || !Number.isFinite(upper)) return [0, 1];
+  if (upper - lower < 1e-12) {
+    const padding = Math.max(Math.abs(upper) * 0.05, 1e-12);
+    return [lower - padding, upper + padding];
+  }
+  const padding = (upper - lower) * 0.08;
+  return [lower - padding, upper + padding];
+}
+
+function perturbY(layout, rowTop, domain, value) {
+  const plotTop = rowTop + 16;
+  const plotHeight = layout.rowHeight - 16;
+  const span = domain[1] - domain[0] || 1;
+  return plotTop + plotHeight - ((value - domain[0]) / span) * plotHeight;
+}
+
+function drawPerturbChart() {
+  const view = S.perturbView;
+  const layout = perturbLayout();
+  const canvas = $("perturb-canvas");
+  if (!view || !layout) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(layout.width * dpr);
+  canvas.height = Math.round(layout.height * dpr);
+  canvas.style.height = `${layout.height}px`;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, layout.width, layout.height);
+  ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
+
+  const hover = S.perturbHover;
+  if (hover) {
+    const x = perturbX(layout, hover.time);
+    ctx.strokeStyle = "#9fb0c2";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, layout.top);
+    ctx.lineTo(x, layout.height - layout.bottom + 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  view.rows.forEach((row, index) => {
+    const rowTop = layout.top + index * (layout.rowHeight + layout.gap);
+    const domain = perturbDomain(row);
+    const plotTop = rowTop + 16;
+    const plotBottom = rowTop + layout.rowHeight;
+    ctx.fillStyle = PERTURB_INK;
+    ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(`${row.name} · ${row.unit}`, layout.left, rowTop + 9);
+    ctx.font = "10px " + getComputedStyle(document.body).fontFamily;
+    ctx.fillStyle = PERTURB_MUTED;
+    ctx.textAlign = "right";
+    ctx.fillText(formatPerturbValue(domain[1]), layout.left - 6, plotTop + 4);
+    ctx.fillText(formatPerturbValue(domain[0]), layout.left - 6, plotBottom);
+    for (const fraction of [0, 0.5, 1]) {
+      const y = plotTop + (plotBottom - plotTop) * fraction;
+      ctx.strokeStyle = fraction === 0 || fraction === 1 ? PERTURB_LINE : PERTURB_GRID;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(layout.left, y);
+      ctx.lineTo(layout.width - layout.right, y);
+      ctx.stroke();
+    }
+    for (const series of row.series) {
+      ctx.strokeStyle = series.color;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      series.times.forEach((time, point) => {
+        const x = perturbX(layout, time);
+        const y = perturbY(layout, rowTop, domain, series.values[point]);
+        if (point === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      if (hover && hover.row === index) {
+        const point = nearestIndex(series.times, hover.time);
+        const x = perturbX(layout, series.times[point]);
+        const y = perturbY(layout, rowTop, domain, series.values[point]);
+        ctx.fillStyle = series.color;
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  });
+
+  const axisY = layout.height - layout.bottom + 4;
+  ctx.strokeStyle = PERTURB_LINE;
+  ctx.beginPath();
+  ctx.moveTo(layout.left, axisY);
+  ctx.lineTo(layout.width - layout.right, axisY);
+  ctx.stroke();
+  ctx.fillStyle = PERTURB_MUTED;
+  ctx.font = "10px " + getComputedStyle(document.body).fontFamily;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  const ticks = 4;
+  for (let tick = 0; tick <= ticks; tick += 1) {
+    const time = view.start + ((view.end - view.start) * tick) / ticks;
+    const x = perturbX(layout, time);
+    ctx.beginPath();
+    ctx.moveTo(x, axisY);
+    ctx.lineTo(x, axisY + 4);
+    ctx.stroke();
+    const label = perturbTickLabel(time, view.end - view.start);
+    ctx.textAlign = tick === 0 ? "left" : tick === ticks ? "right" : "center";
+    ctx.fillText(label, x, axisY + 6);
+  }
+}
+
+function perturbTickLabel(time, span) {
+  const moment = new Date(time);
+  const pad = (value) => String(value).padStart(2, "0");
+  const clock = `${pad(moment.getUTCHours())}:${pad(moment.getUTCMinutes())}`;
+  const day = `${pad(moment.getUTCMonth() + 1)}-${pad(moment.getUTCDate())}`;
+  return span >= 2 * 86400000 ? day : `${day} ${clock}`;
+}
+
+function formatPerturbValue(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  if (number === 0) return "0";
+  const magnitude = Math.abs(number);
+  if (magnitude >= 1000 || magnitude < 0.01) return number.toExponential(2);
+  return String(Number(number.toPrecision(4)));
+}
+
+function formatPerturbTime(ms) {
+  const moment = new Date(ms);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${moment.getUTCFullYear()}-${pad(moment.getUTCMonth() + 1)}-${pad(moment.getUTCDate())} ` +
+    `${pad(moment.getUTCHours())}:${pad(moment.getUTCMinutes())} UTC`;
+}
+
+function nearestIndex(times, target) {
+  let low = 0;
+  let high = times.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (times[middle] < target) low = middle + 1;
+    else high = middle;
+  }
+  if (low > 0 && Math.abs(times[low - 1] - target) <= Math.abs(times[low] - target)) return low - 1;
+  return low;
+}
+
+function perturbHover(event) {
+  const view = S.perturbView;
+  const layout = perturbLayout();
+  if (!view || !layout) return;
+  const rect = $("perturb-canvas").getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  const index = view.rows.findIndex((_row, position) => {
+    const top = layout.top + position * (layout.rowHeight + layout.gap);
+    return y >= top && y <= top + layout.rowHeight;
+  });
+  if (index < 0 || x < layout.left || x > layout.width - layout.right) {
+    hidePerturbHover();
+    return;
+  }
+  const row = view.rows[index];
+  const first = row.series[0];
+  if (!first) {
+    hidePerturbHover();
+    return;
+  }
+  const fraction = (x - layout.left) / (layout.width - layout.left - layout.right);
+  const time = view.start + fraction * (view.end - view.start);
+  const point = nearestIndex(first.times, time);
+  S.perturbHover = { row: index, time: first.times[point] };
+  drawPerturbChart();
+  showPerturbTooltip(event, row, S.perturbHover.time);
+}
+
+function hidePerturbHover() {
+  if (!S.perturbHover) return;
+  S.perturbHover = null;
+  $("perturb-tooltip").hidden = true;
+  drawPerturbChart();
+}
+
+function showPerturbTooltip(event, row, time) {
+  const lines = row.series.map((series) => {
+    const point = nearestIndex(series.times, time);
+    return `<div class="tt-row"><span class="tt-label">` +
+      `<span class="swatch" style="display:inline-block;width:8px;height:8px;border-radius:2px;` +
+      `margin-right:5px;background:${series.color}"></span>${escapeHtml(series.label)}</span>` +
+      `<span class="tt-value">${formatPerturbValue(series.values[point])}</span></div>`;
+  });
+  const tooltip = $("perturb-tooltip");
+  tooltip.innerHTML =
+    `<div class="tt-title">${escapeHtml(row.name)} <span class="tt-unit">${escapeHtml(row.unit)}</span></div>` +
+    `<div class="tt-time">${formatPerturbTime(time)}</div>` + lines.join("");
+  tooltip.hidden = false;
+  const box = $("perturb-chart-box").getBoundingClientRect();
+  const point = { x: event.clientX - box.left, y: event.clientY - box.top };
+  let left = point.x + 14;
+  if (left + tooltip.offsetWidth > box.width - 4) left = point.x - tooltip.offsetWidth - 14;
+  let top = point.y + 14;
+  if (top + tooltip.offsetHeight > box.height - 4) top = point.y - tooltip.offsetHeight - 14;
+  tooltip.style.left = `${Math.max(4, left)}px`;
+  tooltip.style.top = `${Math.max(4, top)}px`;
+}
+
 /* ---------------------------------------------------------------------- sync */
 
 const SYNC_MODE_LABELS = { full: "全量下载", missing: "补全缺失", check: "仅检查覆盖" };
@@ -2051,6 +2468,18 @@ function bindEvents() {
   $("browse-export").addEventListener("click", exportBrowse);
   $("browse-image").addEventListener("mousemove", browseHover);
   $("browse-image").addEventListener("mouseleave", hideBrowseHover);
+  $("perturb-canvas").addEventListener("mousemove", perturbHover);
+  $("perturb-canvas").addEventListener("mouseleave", hidePerturbHover);
+  // 只在宽度变化时重绘：设置画布高度也会触发尺寸观察，按宽度比较可避免自激循环。
+  let perturbWidth = 0;
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver((entries) => {
+      const width = entries[0].contentRect.width;
+      if (Math.abs(width - perturbWidth) < 1) return;
+      perturbWidth = width;
+      if (S.perturbView) window.requestAnimationFrame(drawPerturbChart);
+    }).observe($("perturb-chart-box"));
+  }
   $("browse-param-search").addEventListener("input", filterBrowseParameters);
   $("browse-param-search").addEventListener("keydown", (event) => {
     if (event.key === "Enter") startBrowse();

@@ -1278,3 +1278,63 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 文档：REQUIREMENTS 把开关改写为 `storm_interp` 语义、ARCHITECTURE 记录推导位置、
   MODEL_VALIDATION 补入口与一致性校验、USER_GUIDE 换成三选一表格、ACCEPTANCE 更新证据与
   测试项、DECISIONS 新增「并入地磁活动选项」的取舍、CHANGELOG 条目重写。
+
+## 2026-12-04 · 扰动值展示面板
+
+密度模拟页的三种时变结果（定点时间序列、固定经度剖面、固定纬度剖面）下方新增「扰动值」
+面板，回答「这段时间里密度有多少来自空间环境扰动」。扰动值定义为当前结果减去平静参考；
+平静参考不复制也不插值当前驱动，而是保留同一 `SimulationRequest` 的 UTC 轴、高度与经纬度，
+只把驱动换成用户给定的常数，按 Manual 模式让同一模型内核重算，因此差异只来自驱动，且参考
+运行作为独立 Manual 记录可复查。
+
+- 模型层：`core/schemas.py` 新增 `DriverTrace`（模型、参数、单位、时间轴、原始宽度值），
+  `models/base.py` 新增 `driver_traces()` 把广播驱动压成沿 UTC 的曲线并保留向量驱动尾轴
+  （`ap_history` → `(samples, 6)`）。`ModelService.run()` 行为不变，新增
+  `run_with_drivers()` 返回 `(DensityField, ResolvedDrivers)`，`_run()` 一并返回解析结果。
+  `SimulationTask` 增加线程安全的 `add_driver_traces()`，定点序列与剖面在计算后把曲线挂到
+  同一任务上，页面无需再算一次驱动。
+- 参考运行：新增 `services/perturbation_service.py`。`reference_inputs()` 只取当前运行实际
+  用过的参数（来自 `field.driver_metadata`），默认取曲线中位数并夹到模型声明范围，`dTc` 取 0；
+  `resolve_inputs()` 校验提交值并回写实际取值，`manual_values()` 按 `expected_tags` 在模型
+  自己的时标上铺常量；`quiet_request()` 保留全部坐标，只改驱动模式、插值与同步，并把
+  `storm_interp` 还原为 `storm`（常量驱动下混合没有意义，不应声称插过值）。`run_reference()`
+  经 `run_with_drivers()` 重算，`perturbation_delta()` 先核对形状、UTC 轴、空间坐标与模型
+  再相减。常量来源记为 `data_source=user`、`product_id=quiet-reference`、`quality_flags`
+  为 `synthetic`、`not_predicted`、`not_interpolated`，既说明它不是观测，也避免被缺测/
+  预测策略拦截。
+- 控制台：`web/perturbation.py` 把曲线压成载荷，阶梯驱动只保留每个平台的首尾端点（否则
+  3 小时档的常量序列会有上千个重复点），超过 1500 点按等步长抽稀并置 `truncated`。
+  `StudioState` 新增 `PerturbationRecord` 与 `self.perturbations`，`perturbation_inputs()`
+  返回窗口、每模型曲线与参考值默认值，`start_perturbation()` 在提交线程先校验再交给 `Job`，
+  `_perturbation_payload()` 合并已算模型、PNG 与统计表。网格、序列、剖面、历史打开与重跑、
+  切换数据根都清空已算扰动值，避免旧结果配到新结果上。新增
+  `GET /api/perturbation/inputs`、`POST /api/perturbation`（202）。
+- 绘图：`visualization/perturbation.py` 的 `draw_perturbation()` 一维画 Δρ 曲线并加 0 基准线，
+  二维按模型各画一栏 `pcolormesh`，共用对称 `RdBu_r` 色标；`web/render.py` 未改动，仍用
+  `png_data_url()` 编码。
+- 前端：`index.html` 在 `#empty-figure` 与 `#sample-area` 之间插入 `#perturbation` 区；
+  `app.js` 新增 `loadPerturbation()`、`renderPerturbation()`、`renderPerturbForms()`、
+  `computePerturbation()`、`renderPerturbResult()` 与 Canvas 2D 手绘的
+  `drawPerturbChart()`，图表按参数分行（行首标注参数名与单位），同一行内每个模型一种颜色、
+  图例按模型给出色块；悬停用 `nearestIndex()` 找最近采样并以浮窗显示时刻、模型、参数与
+  数值，`ResizeObserver` 负责重绘；`updateBusy()` 在后台任务期间禁用面板按钮。
+- 测试：新增 `tests/unit/test_perturbation.py`（20 项）与
+  `tests/web/test_perturbation_console.py`（7 项，因 `tests` 无 `__init__.py` 且 pytest 用
+  `prepend` 导入，控制台侧文件名加 `_console` 后缀避免与单元测试同名冲突）。覆盖驱动曲线
+  折叠、参考值默认值、`quiet_request`、`resolve_inputs`/`manual_values` 的合法与非法输入、
+  Δρ 与统计、`run_reference` 的 Manual 常量重算、曲线压缩与抽稀、一维/二维绘图、接口往返、
+  多模型各一行、剖面结果、结果变更后清空。
+- 结果：`pytest -q -m "not native_model"` **275 通过、0 失败、27 取消选择**（46.64 s）；
+  `-m native_model` **27 通过**（8.06 s）；`ruff check .`、`ruff format --check .`
+  （173 文件）、`mypy src/thermodensity scripts`（108 文件）通过。
+- 界面复核：用临时合成模型起本地服务，无头 Chrome 截图确认面板位置、窗口标签
+  （`2026-12-02 16:00 UTC → 2026-12-04 04:00 UTC · 37 个 UTC 采样点`）、按参数分行的
+  驱动图、图例与卡片布局，以及悬停浮窗（时刻、模型、参数名、数值）；把 F10.7 参考值由
+  默认中位数 145.341 改为 140 后点「计算」，统计表均值由 7.094709e-14 变为 5.044740e-14，
+  诊断行同步显示新常量与参考运行 ID，浏览器控制台无报错。合成模型只验界面链路，不代表
+  任何模型的科学结果。
+- 文档：REQUIREMENTS 增补扰动值要求与合成输入标注、ARCHITECTURE 记录服务/压缩/状态清理、
+  DATA_DICTIONARY 新增「平静参考运行」小节、USER_GUIDE 新增操作步骤、ACCEPTANCE 补界面
+  测试项与实测证据、CHANGELOG「未发布」新增条目。
+- 未做：真实数据下的 Δρ 未核对（本次只有合成模型与离线 fixture）；Δρ 与统计不落库、不
+  进缓存，也不提供导出；参考值不随历史结果保存，重新打开历史需重新计算。

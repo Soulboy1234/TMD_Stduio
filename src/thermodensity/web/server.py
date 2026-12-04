@@ -171,6 +171,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.series_payload(query))
         elif method == "GET" and path == "/api/section":
             self._send_json(state.section_payload(query))
+        elif method == "GET" and path == "/api/perturbation/inputs":
+            self._send_json(state.perturbation_inputs())
         elif method == "GET" and path == "/api/overview":
             self._send_json(state.overview())
         elif method == "GET" and path == "/api/history":
@@ -187,6 +189,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.browse_probe(query))
         elif method == "POST" and path == "/api/simulation":
             self._send_json(state.start_simulation(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/perturbation":
+            self._send_json(state.start_perturbation(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/manual/preview":
             self._send_json(state.preview_manual(payload))
         elif method == "POST" and path == "/api/job/cancel":
