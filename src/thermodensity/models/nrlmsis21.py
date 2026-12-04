@@ -45,6 +45,13 @@ def ap_bins(stamp: datetime) -> tuple[datetime, ...]:
     return tuple(start - timedelta(hours=3 * i) for i in range(20))
 
 
+# ``storm_interp`` is the storm-time ap history with the driver time axis blended
+# between published samples instead of held until the next boundary. It is the only
+# option that pairs a geomagnetic mode with a driver time mapping, so it is declared
+# as one value here rather than as a second, model-independent switch.
+STORM_ACTIVITY = frozenset({"storm", "storm_interp"})
+
+
 MSIS_REQUIREMENTS = (
     DriverRequirement("F10.7", "sfu", "Previous day's observed F10.7", flux_day, 1, 400),
     DriverRequirement("F10.7_81d", "sfu", "Observed flux, centered on request day", daily, 1, 400),
@@ -74,7 +81,7 @@ SPECIES = {
 
 
 def use_storm_history(request: SimulationRequest) -> bool:
-    return request.model_options.get("geomagnetic_activity", "storm") == "storm"
+    return request.model_options.get("geomagnetic_activity", "storm") in STORM_ACTIVITY
 
 
 def numpy_dates(times: TimeArray) -> np.ndarray[tuple[int], np.dtype[np.datetime64]]:
@@ -104,7 +111,7 @@ class Nrlmsis21:
             native_automatic_supported=True,
             driver_provider="pymsis / DuckDB GFZ Fobs, Ap, ap / manual",
             driver_interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
-            model_options={"geomagnetic_activity": ("daily", "storm")},
+            model_options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
         )
 
     def validate_inputs(
@@ -117,7 +124,14 @@ class Nrlmsis21:
         history_available = "ap_history" in drivers.values
         if explicit == "daily" and history_available:
             return ValidationReport(("NRLMSIS daily mode accepts daily Ap only",))
-        needs_history = explicit == "storm" or (
+        if (
+            explicit == "storm_interp"
+            and request.driver_interpolation != DriverInterpolation.LINEAR
+        ):
+            return ValidationReport(
+                ("NRLMSIS storm_interp requires linear driver time interpolation",)
+            )
+        needs_history = explicit in STORM_ACTIVITY or (
             request.driver_mode != DriverMode.MANUAL and use_storm_history(request)
         )
         if needs_history and not history_available:

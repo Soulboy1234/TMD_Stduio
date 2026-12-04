@@ -23,7 +23,7 @@
 - 差值和百分比计算。
 - 时间轴、剖面坐标与二维采样形状（起止时刻含端点、步长整除、采样与总点数上限、固定经度或纬度范围、剖面格点分辨率）。
 - 剖面绘图的时间与空间边界、轴标签、共用色标和 log₁₀ 与线性色标。
-- 驱动时间插值：日与 3 h 档的进度、两点混合、请求默认值与非法值拒绝、三种请求对象透传、解析器拒绝未声明能力的模型、Manual 拒绝、Database Provider 的阶梯与线性取值。
+- 驱动时间插值：日与 3 h 档的进度、两点混合、请求默认值与非法值拒绝、三种请求对象透传、解析器拒绝未声明能力的模型、Manual 拒绝、`storm_interp` 的地磁活动声明与「必须搭配线性」的一致性校验、Database Provider 的阶梯与线性取值。
 
 ### 集成测试
 
@@ -170,20 +170,21 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 ### 2026-12-04 · 驱动时间插值开关
 
-新增 `driver_interpolation`（`step` 默认、`linear` 显式）。`step` 保持已发布样本直到下一个边界，`linear` 在相邻两个样本之间按时刻进度求值，`interpolation_status` 记为 `time_linear`。Manual 与 JB2008 明确拒绝，缓存键仅在 `linear` 时纳入该字段。
+NRLMSIS 的地磁活动选项新增 `storm_interp`：磁活动输入与 `storm` 相同，驱动按 `linear` 在相邻两个已发布样本之间求值，`interpolation_status` 记为 `time_linear`。控制台不再单独提供插值下拉，`StudioState` 按模型选项推导请求字段；命令行用 `--driver-interpolation` 覆盖，缺省时同样按选项推导。Manual 与 JB2008 明确拒绝，`storm_interp` 与 `step` 同时出现也直接报错。缓存键仅在 `linear` 时纳入该字段。
 
 | 核验 | 结果 |
 | --- | --- |
-| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 247 通过、0 失败、27 取消选择（48.66 s） |
+| `env -u PYTHONPATH .venv/bin/pytest -q -m "not native_model"` | 248 通过、0 失败、27 取消选择（47.38 s） |
 | `env -u PYTHONPATH .venv/bin/pytest -q -m native_model` | 27 通过、0 失败 |
 | `ruff check .`、`ruff format --check .` | 通过，168 个文件格式正确 |
 | `mypy src/thermodensity scripts` | 通过，105 个源文件 |
-| 真实 CelesTrak 缓存上的剖面复算（400 km、120°E、961×91、6 min） | `step` 复现用户原始运行的 min/max/mean（3.970928e-12 / 1.111478e-11 / 6.879221e-12）；`linear` 为 3.630213e-12 / 1.114849e-11 / 6.813098e-12 |
+| 真实 CelesTrak 缓存上的剖面复算（400 km、120°E、961×91、6 min） | `storm` 复现用户原始运行的 min/max/mean（3.970928e-12 / 1.111478e-11 / 6.879221e-12）；`storm_interp` 为 3.630213e-12 / 1.114849e-11 / 6.813098e-12，与 `driver_interpolation=linear` 的结果逐元素相同 |
 | 3 h 档边界台阶（同上，32/960 个相邻样本跨边界） | `step` 边界 log₁₀ 变化中位 0.0084、p95 0.0493、最大 0.0739 dex，档内中位 0.0019，比值 4.36；`linear` 边界中位 0.0018、p95 0.0051、最大 0.0070，档内 0.0019，比值 0.93 |
 | 两模式密度差异（同上） | 中位 0.0062、p95 0.0346、最大 0.0728 dex，集中在边界附近的过渡区间 |
+| `storm_interp` 与 `step` 同时出现 | `ModelError: NRLMSIS storm_interp requires linear driver time interpolation`，不做静默改写 |
 | pymsis 混合比例精度 | 用本地 CSV 独立复算与 `get_f107_ap(interpolate=True)` 逐项比对，2024-12 段最大偏差 2.1e-10（日值）与 1.8e-9（ap 历史列），2026-12 段为 4.1e-11 与 2.0e-10；核对容差取 `1e-6` |
 
-`tests/unit/test_driver_interpolation.py` 覆盖进度、混合、默认值与非法值、三种请求对象透传、解析器拒绝未声明能力、Manual 拒绝与 Database Provider 的两种取值；`tests/integration/test_nrlmsis_drivers.py` 用合成 CSV 核对 Automatic 的日值与 3 h 档混合，并断言 `linear` 下 3 h 档内每 6 分钟恒定推进 1 ap、边界无台阶，且边界样本与 `step` 完全一致。
+`tests/unit/test_driver_interpolation.py` 覆盖进度、混合、默认值与非法值、三种请求对象透传、解析器拒绝未声明能力、Manual 拒绝、`storm_interp` 的声明与一致性校验，以及 Database Provider 的两种取值；`tests/integration/test_nrlmsis_drivers.py` 用合成 CSV 核对 Automatic 的日值与 3 h 档混合，并断言 `linear` 下 3 h 档内每 6 分钟恒定推进 1 ap、边界无台阶，且边界样本与 `step` 完全一致；控制台测试覆盖 `storm_interp` 的推导、能力拒绝与 Manual 拒绝。
 
 ### 2026-11-24 · v1.2.0 Windows 迁移与浏览器控制台
 

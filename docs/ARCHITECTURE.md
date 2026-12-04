@@ -59,7 +59,7 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型专属驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
 
-驱动时间插值由 `SimulationRequest.driver_interpolation` 携带，`DriverResolver` 在分派前核对该值是否在模型元数据的 `driver_interpolations` 内，Provider 再按值决定取数窗口。`step` 保持已发布样本直到下一个边界；`linear` 需要额外的后继样本，故 Provider 会多读一日 F10.7 与 Ap、多读一个 3 h bin，并按 `models/drivers/interpolation.py` 的 `day_fraction`、`bin_fraction`、`blend` 求值。Automatic 直接采用 pymsis `interpolate=True` 的结果，再用本地 CSV 行独立复算逐项核对，偏差超过 `BLEND_TOLERANCE` 即报错；该容差只吸收 pymsis 以累计小时数取模造成的浮点噪声。Manual 的驱动已是模型时标上的值，要求 `step`；JB2008 未声明该能力。启用线性时，各参数来源的 `interpolation_status` 记为 `time_linear`，`method` 以「linear time interpolation between the two bracketing samples;」开头并保留原参数说明。缓存键仅在取值为 `linear` 时纳入该字段，默认阶梯继续沿用旧键。
+驱动时间插值由 `SimulationRequest.driver_interpolation` 携带，`DriverResolver` 在分派前核对该值是否在模型元数据的 `driver_interpolations` 内，Provider 再按值决定取数窗口。控制台不单独提供该开关：NRLMSIS 把 `storm` 与线性映射合成一个地磁活动取值 `storm_interp`，由 `StudioState` 按模型选项推导请求字段，模型层再用 `validate_inputs` 确认两者一致；命令行用 `--driver-interpolation` 覆盖，缺省时同样按选项推导。`step` 保持已发布样本直到下一个边界；`linear` 需要额外的后继样本，故 Provider 会多读一日 F10.7 与 Ap、多读一个 3 h bin，并按 `models/drivers/interpolation.py` 的 `day_fraction`、`bin_fraction`、`blend` 求值。Automatic 直接采用 pymsis `interpolate=True` 的结果，再用本地 CSV 行独立复算逐项核对，偏差超过 `BLEND_TOLERANCE` 即报错；该容差只吸收 pymsis 以累计小时数取模造成的浮点噪声。Manual 的驱动已是模型时标上的值，要求 `step`；JB2008 未声明该能力。启用线性时，各参数来源的 `interpolation_status` 记为 `time_linear`，`method` 以「linear time interpolation between the two bracketing samples;」开头并保留原参数说明。缓存键仅在取值为 `linear` 时纳入该字段，默认阶梯继续沿用旧键。
 
 ## 全球任务与导出
 

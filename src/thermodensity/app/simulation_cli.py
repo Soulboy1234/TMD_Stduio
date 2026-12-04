@@ -49,8 +49,11 @@ def main() -> int:
     parser.add_argument(
         "--driver-interpolation",
         choices=("step", "linear"),
-        default="step",
-        help="Hold each published driver sample until the next boundary, or blend between them",
+        default=None,
+        help=(
+            "Driver time mapping. Defaults to linear for geomagnetic_activity=storm_interp "
+            "and to step otherwise"
+        ),
     )
     parser.add_argument("--resolution", type=int, choices=(5, 2, 1), default=2)
     parser.add_argument("--chunk-size", type=int, default=1024, help="Grid points per kernel block")
@@ -75,6 +78,10 @@ def main() -> int:
         jobs = []
         for spec in model_specs:
             model, _, mode = spec.partition(":")
+            model_options = options.pop(model, {})
+            interpolation = args.driver_interpolation or (
+                "linear" if model_options.get("geomagnetic_activity") == "storm_interp" else "step"
+            )
             jobs.append(
                 GridRequest(
                     model,
@@ -82,10 +89,10 @@ def main() -> int:
                     args.altitude,
                     GlobalGrid(args.resolution),
                     driver_mode=DriverMode(mode or "automatic"),
-                    driver_interpolation=args.driver_interpolation,
+                    driver_interpolation=interpolation,
                     synchronize=not args.local_only,
                     chunk_size=args.chunk_size,
-                    model_options=options.pop(model, {}),
+                    model_options=model_options,
                 )
             )
         if options:

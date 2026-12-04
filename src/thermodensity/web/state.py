@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -123,7 +123,15 @@ MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
                 "storm": (
                     "风暴模式：用当前及之前约 60 小时的 20 个连续 3 小时 ap（pymsis "
                     "开关 −1），能反映短时磁活动，适合磁暴与扰动期；与 daily 的区别是"
-                    "使用 3 小时序列而非单个日值，缺 20 个 bin 会失败。"
+                    "使用 3 小时序列而非单个日值，缺 20 个 bin 会失败。驱动仍按发布分档"
+                    "保持到下一个边界，采样间隔小于 3 小时时边界处会有台阶。"
+                ),
+                "storm_interp": (
+                    "风暴模式 + 驱动时间插值：磁活动输入与 storm 完全相同（pymsis "
+                    "开关 −1），但把 F10.7、F10.7_81d、日 Ap 与 20 个 3 小时 ap 在相邻"
+                    "两个已发布样本之间按请求时刻的进度过渡，采样间隔小于 3 小时时边界"
+                    "台阶消失。这是建模选择而非观测，运行记录把各驱动标为 time_linear "
+                    "并写明方法；它不放宽缺测、预测与质量策略的判定。"
                 ),
             },
         }
@@ -397,23 +405,22 @@ class StudioState:
             allow_predicted=bool(quality.get("allow_predicted", False)),
         )
 
-    def _interpolation(self, payload: dict[str, Any]) -> DriverInterpolation:
-        raw = payload.get("driver_interpolation", DriverInterpolation.STEP)
-        try:
-            return DriverInterpolation(str(raw))
-        except ValueError as error:
-            raise ApiError("驱动时间插值只支持 step 或 linear") from error
+    @staticmethod
+    def _interpolation(options: Mapping[str, str]) -> DriverInterpolation:
+        """NRLMSIS carries its driver time mapping in the geomagnetic activity option."""
+        if options.get("geomagnetic_activity") == "storm_interp":
+            return DriverInterpolation.LINEAR
+        return DriverInterpolation.STEP
 
     def _selected_models(
         self, payload: dict[str, Any], *, manual_only: bool = False
-    ) -> list[tuple[str, DriverMode, dict[str, str], float]]:
+    ) -> list[tuple[str, DriverMode, dict[str, str], float, DriverInterpolation]]:
         entries = payload.get("models")
         if not isinstance(entries, list) or not entries:
             raise ApiError("请选择至少一个模型")
         metadata = self._metadata()
         disabled = self.preferences.disabled("models")
         altitude = float(payload.get("altitude_km", 400.0))
-        interpolation = self._interpolation(payload)
         selected = []
         for entry in entries:
             if not isinstance(entry, dict):
@@ -432,27 +439,25 @@ class StudioState:
                 raise ApiError(f"{meta.model_name} 不支持 {mode} 模式")
             if manual_only and mode != DriverMode.MANUAL:
                 continue
+            options = (
+                {str(k): str(v) for k, v in entry["options"].items()}
+                if isinstance(entry.get("options"), dict)
+                else {}
+            )
+            interpolation = self._interpolation(options)
             if interpolation not in meta.driver_interpolations:
                 raise ApiError(f"{meta.model_name} 不支持驱动时间插值（{interpolation}）")
             if interpolation != DriverInterpolation.STEP and mode == DriverMode.MANUAL:
-                raise ApiError(f"{meta.model_name} 的 Manual 模式请直接提供插值后的驱动值")
+                raise ApiError(
+                    f"{meta.model_name} 的 Manual 模式不使用 storm_interp，请直接提供插值后的驱动值"
+                )
             bounds = meta.valid_altitude_range
             if bounds and not bounds[0] <= altitude <= bounds[1]:
                 raise ApiError(
                     f"{meta.model_name} 高度为 {altitude:g} km，"
                     f"允许范围 {bounds[0]:g}–{bounds[1]:g} km"
                 )
-            options = entry.get("options")
-            selected.append(
-                (
-                    model_id,
-                    mode,
-                    {str(k): str(v) for k, v in options.items()}
-                    if isinstance(options, dict)
-                    else {},
-                    altitude,
-                )
-            )
+            selected.append((model_id, mode, options, altitude, interpolation))
         if not selected:
             raise ApiError("请选择使用 Manual 的模型" if manual_only else "请选择至少一个模型")
         if len({item[0] for item in selected}) != len(selected):
@@ -479,7 +484,6 @@ class StudioState:
         time = parse_utc(str(payload.get("time", "")))
         resolution = int(payload.get("resolution_deg", 2))
         policy = self._quality(payload)
-        interpolation = self._interpolation(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = [
             GridRequest(
@@ -493,7 +497,7 @@ class StudioState:
                 synchronize=mode == DriverMode.DATABASE and allow_sync,
                 model_options=options,
             )
-            for model, mode, options, altitude in self._selected_models(payload)
+            for model, mode, options, altitude, interpolation in self._selected_models(payload)
         ]
         if (manual := [item for item in requests if item.driver_mode == DriverMode.MANUAL]) and (
             path is None
@@ -516,10 +520,9 @@ class StudioState:
         latitude = float(series.get("latitude", 0.0))
         longitude = float(series.get("longitude", 0.0))
         policy = self._quality(payload)
-        interpolation = self._interpolation(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = []
-        for model, mode, options, altitude in self._selected_models(payload):
+        for model, mode, options, altitude, interpolation in self._selected_models(payload):
             try:
                 requests.append(
                     PointTimeSeriesRequest(
@@ -561,10 +564,9 @@ class StudioState:
         start = parse_utc(str(payload.get("time", "")))
         axis: SectionAxis = "latitude" if output == "latitude_time" else "longitude"
         policy = self._quality(payload)
-        interpolation = self._interpolation(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = []
-        for model, mode, options, altitude in self._selected_models(payload):
+        for model, mode, options, altitude, interpolation in self._selected_models(payload):
             try:
                 requests.append(
                     SectionTimeSeriesRequest(

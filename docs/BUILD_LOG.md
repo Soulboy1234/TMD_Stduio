@@ -1244,3 +1244,37 @@ D.7 不勾选；本次工程复验不改变其状态。
   实测证据、DECISIONS 记录五条取舍、CHANGELOG「未发布」新增条目。
 - 未做：未改动 JB2008 与 DTM 的驱动处理（前者未声明该能力，后者尚未接入）；浏览器内的
   人工交互复核未在本次执行，`tests/web` 已覆盖 HTTP 与静态资源断言。
+
+## 2026-12-04 · 把驱动时间插值并入 NRLMSIS 的地磁活动选项
+
+上一版把插值做成共用「驱动参数策略」面板里的独立下拉，但只有 NRLMSIS 声明该能力，JB2008
+选了必然报错。按反馈改为 NRLMSIS「地磁活动」下拉的第三个取值 `storm_interp`：磁活动输入与
+`storm` 相同，驱动改为在相邻两个已发布样本之间过渡。
+
+- 模型层：`nrlmsis21` 新增 `STORM_ACTIVITY = {"storm", "storm_interp"}`，`use_storm_history`
+  与 `validate_inputs` 改用该集合，`model_options` 增加第三个取值。`validate_inputs` 追加
+  一致性校验：`storm_interp` 必须搭配 `linear`，否则报
+  `NRLMSIS storm_interp requires linear driver time interpolation`，不静默改写。
+- 控制台：`StudioState._interpolation(options)` 改为按模型选项推导（`storm_interp` → `linear`，
+  其余 `step`），`_selected_models` 的返回值增加该字段，三个请求构造器各自使用自己的取值，
+  不再从载荷读全局 `driver_interpolation`。Manual 拒绝文案改为
+  「Manual 模式不使用 storm_interp，请直接提供插值后的驱动值」。
+- 前端：删掉「驱动参数策略」里的下拉与说明段落，`simulationPayload()` 去掉
+  `driver_interpolation` 键。下拉选项由 `/api/bootstrap` 的 `options` 自动渲染，
+  `MODEL_OPTION_HELP` 补 `storm_interp` 条目，并给 `storm` 补一句「驱动仍按发布分档」。
+- 命令行：`--driver-interpolation` 默认改为 `None`，缺省时按该模型的
+  `geomagnetic_activity=storm_interp` 推导，显式传入仍可覆盖（用于 daily + 线性等组合），
+  避免用户选了选项却还要另加一个 flag。
+- 测试：`ExampleAdapter` 新增 `options` 参数；控制台两个用例改为 `storm_interp` 推导与
+  拒绝路径；面板测试改为断言策略面板里不再有插值控件；新增
+  `test_storm_interp_is_a_storm_option_that_requires_linear`。插值单元测试 12 项、控制台
+  51 项通过。
+- 真实数据复验（400 km、120°E、961×91、6 min）：`storm` 仍为用户原始运行的
+  3.970928e-12 / 1.111478e-11 / 6.879221e-12；`storm_interp` 为 3.630213e-12 /
+  1.114849e-11 / 6.813098e-12，与 `driver_interpolation=linear` 的结果**逐元素相同**，
+  来源状态为 `time_linear`。
+- 结果：`pytest -q -m "not native_model"` **248 通过、0 失败、27 取消**（47.38 s）；
+  `-m native_model` 27 通过；ruff（168 文件）、mypy（105 文件）通过。
+- 文档：REQUIREMENTS 把开关改写为 `storm_interp` 语义、ARCHITECTURE 记录推导位置、
+  MODEL_VALIDATION 补入口与一致性校验、USER_GUIDE 换成三选一表格、ACCEPTANCE 更新证据与
+  测试项、DECISIONS 新增「并入地磁活动选项」的取舍、CHANGELOG 条目重写。

@@ -137,14 +137,6 @@
             <label class="checkbox"><input id="q-interpolated" type="checkbox"> 接受标为插值的驱动</label>
             <label class="checkbox"><input id="q-predicted" type="checkbox"> 接受预报驱动</label>
             <p class="hint">不符合所选策略的驱动会使运行明确失败。</p>
-            <p class="strategy-label">驱动时间插值</p>
-            <label>时间插值
-              <select id="driver-interpolation">
-                <option value="step" selected>阶梯 · 按发布分档（默认）</option>
-                <option value="linear">线性 · 相邻两档之间过渡</option>
-              </select>
-            </label>
-            <p class="hint">阶梯保持每档值不变，3 小时 ap 与日值会在边界处形成台阶；线性在相邻两档之间过渡，结果更平滑，属建模选择并记入运行记录。Manual 模式与 JB2008 暂不支持。</p>
           </section>
 
           <div class="form-actions">

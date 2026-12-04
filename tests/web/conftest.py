@@ -39,6 +39,7 @@ class ExampleAdapter:
         name: str,
         delay: float = 0.02,
         interpolations: tuple[DriverInterpolation, ...] = (DriverInterpolation.STEP,),
+        options: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.calls = 0
         self.fail = False
@@ -55,6 +56,7 @@ class ExampleAdapter:
             (DriverRequirement("flux", "sfu", "fixture", lambda stamp: (stamp,), 1, 500),),
             frozenset(DriverMode),
             driver_interpolations=interpolations,
+            model_options=options or {},
         )
 
     def get_metadata(self) -> ModelMetadata:

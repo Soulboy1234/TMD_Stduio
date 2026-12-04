@@ -926,11 +926,9 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
         "q-unknown",
         "q-interpolated",
         "q-predicted",
-        "driver-interpolation",
     ):
         assert f'id="{identifier}"' in strategy
-    assert 'value="step"' in strategy and 'value="linear"' in strategy
-    assert "3 小时 ap" in strategy
+    assert "驱动时间插值" not in strategy and "driver-interpolation" not in strategy
 
 
 def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> None:
@@ -961,7 +959,6 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
         "resolution_deg",
         "models",
         "synchronize",
-        "driver_interpolation",
         "quality",
         "manual",
     ):
@@ -979,11 +976,14 @@ def test_model_option_help_explains_daily_and_storm() -> None:
     activity = MODEL_OPTION_HELP["nrlmsis21"]["geomagnetic_activity"]
     assert activity["default"] == "storm"
     assert "Manual" in activity["default_text"]
-    assert set(activity["values"]) == {"daily", "storm"}
+    assert set(activity["values"]) == {"daily", "storm", "storm_interp"}
     assert all(activity["values"].values())
     daily, storm = activity["values"]["daily"], activity["values"]["storm"]
     assert "日 Ap" in daily and "storm" in daily
     assert "3 小时" in storm and "daily" in storm and "60 小时" in storm
+    interp = activity["values"]["storm_interp"]
+    assert "storm" in interp and "time_linear" in interp
+    assert "建模选择" in interp and "台阶" in interp
 
 
 def test_mode_help_is_shared_and_model_notes_are_specific() -> None:
@@ -1029,50 +1029,55 @@ def test_static_assets_reference_existing_elements() -> None:
     assert "/api/bootstrap" in script
 
 
-def test_driver_interpolation_flows_through_the_console(
+def test_storm_interp_selects_linear_driver_interpolation(
     console_factory: Callable[..., Console],
 ) -> None:
     adapter = ExampleAdapter(
-        "first", interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR)
+        "first",
+        interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
+        options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
     )
     console = console_factory(adapters=(adapter,))
+    models = [
+        {
+            "model": "first",
+            "mode": "automatic",
+            "options": {"geomagnetic_activity": "storm_interp"},
+        }
+    ]
 
-    status, job = console.client.post(
-        "/api/simulation",
-        grid_payload(
-            models=[{"model": "first", "mode": "automatic"}], driver_interpolation="linear"
-        ),
-    )
+    status, job = console.client.post("/api/simulation", grid_payload(models=models))
     assert status == 202, job
     finished = wait_job(console.client, job["id"])
     assert finished["status"] == "completed", finished
     record = finished["result"]["records"][0]
     assert record["request"]["driver_interpolation"] == "linear"
+    assert record["request"]["model_options"] == {"geomagnetic_activity": "storm_interp"}
     assert console.state.grid.fields[0].request.driver_interpolation is (  # type: ignore[union-attr]
         DriverInterpolation.LINEAR
     )
 
 
-def test_unsupported_driver_interpolation_is_rejected(
+def test_storm_interp_is_refused_without_a_capable_model_or_manual_drivers(
     console_factory: Callable[..., Console],
 ) -> None:
     console = console_factory()
-    models = [{"model": "first", "mode": "automatic"}]
-
-    status, body = console.client.post(
-        "/api/simulation", grid_payload(models=models, driver_interpolation="linear")
-    )
+    models = [
+        {
+            "model": "first",
+            "mode": "automatic",
+            "options": {"geomagnetic_activity": "storm_interp"},
+        }
+    ]
+    status, body = console.client.post("/api/simulation", grid_payload(models=models))
     assert status == 400 and "不支持驱动时间插值" in body["error"]
-
-    status, body = console.client.post(
-        "/api/simulation", grid_payload(models=models, driver_interpolation="spline")
-    )
-    assert status == 400 and "只支持 step 或 linear" in body["error"]
 
     capable = console_factory(
         adapters=[
             ExampleAdapter(
-                "first", interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR)
+                "first",
+                interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
+                options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
             )
         ]
     )
@@ -1080,9 +1085,14 @@ def test_unsupported_driver_interpolation_is_rejected(
     status, body = capable.client.post(
         "/api/simulation",
         grid_payload(
-            models=[{"model": "first", "mode": "manual"}],
-            driver_interpolation="linear",
+            models=[
+                {
+                    "model": "first",
+                    "mode": "manual",
+                    "options": {"geomagnetic_activity": "storm_interp"},
+                }
+            ],
             manual={"filename": "drives.json", "content": json.dumps(manual)},
         ),
     )
-    assert status == 400 and "Manual 模式请直接提供插值后的驱动值" in body["error"]
+    assert status == 400 and "Manual 模式不使用 storm_interp" in body["error"]

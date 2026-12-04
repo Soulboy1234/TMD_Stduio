@@ -90,7 +90,7 @@ Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geom
 
 #### 驱动时间插值
 
-四个驱动的原生分辨率分别为日（`F10.7`、`F10.7_81d`、`Ap`）与 3 h（`ap_history`）。请求时刻通常不落在这些边界上，`driver_interpolation` 决定如何映射。
+四个驱动的原生分辨率分别为日（`F10.7`、`F10.7_81d`、`Ap`）与 3 h（`ap_history`）。请求时刻通常不落在这些边界上，`driver_interpolation` 决定如何映射。控制台把它并入地磁活动选项：`storm_interp` 等于 `storm` 加线性映射，`daily`、`storm` 保持阶梯；命令行用 `--driver-interpolation`，缺省时同样按该选项推导。
 
 | 取值 | 语义 | 记录 |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geom
 
 pymsis 用「自文件起点累计小时数」取模计算插值比例，该小时数已达 6×10⁵ 量级，float64 分辨率使其与精确 UTC 算术相差至多约 2×10⁻⁹（400 sfu / 400 ap 量级，实测 2024-12 与 2026-12 两段各 961 个时刻的最大偏差为 2.1×10⁻¹⁰ 与 1.8×10⁻⁹）。核对因此使用 `BLEND_TOLERANCE = 1e-6`：比算术噪声高三个数量级，比任何取错样本、错列或错模式造成的 O(1) 以上偏差低六个数量级。
 
-线性是建模选择，不是观测。它不改变缺测、预测与质量策略的判定：CSV 标为 `INT` 或 `PRD` 的样本仍分别要求 `allow_interpolated`、`allow_predicted`；`step` 与 `linear` 都不填补缺失行。Manual 的驱动已按模型时标给出，要求 `step`，需插值时应直接提供插值后的值；JB2008 的驱动窗口由 SET 时滞决定，未声明该能力，两者都会明确报错。
+线性是建模选择，不是观测。它不改变缺测、预测与质量策略的判定：CSV 标为 `INT` 或 `PRD` 的样本仍分别要求 `allow_interpolated`、`allow_predicted`；`step` 与 `linear` 都不填补缺失行。Manual 的驱动已按模型时标给出，要求 `step`，需插值时应直接提供插值后的值；JB2008 的驱动窗口由 SET 时滞决定，未声明该能力，两者都会明确报错。`storm_interp` 与 `step` 同时出现视为矛盾，`validate_inputs` 直接拒绝，不做静默改写。
 
 实测影响（400 km、120°E、2024-12-30 12:00 UTC 起 6 min 步长 × 91 个纬度，961×91，CelesTrak 真实缓存）：`step` 在 3 h 档边界的相邻样本 log₁₀ 变化中位 0.0084 dex、p95 0.0493、最大 0.0739，档内中位 0.0019，边界/档内比值 4.36；`linear` 把边界变化降到中位 0.0018、p95 0.0051、最大 0.0070，与档内 0.0019 一致，比值 0.93，竖直台阶消失。两种模式的密度差异中位 0.0062 dex、最大 0.0728 dex，均来自边界附近的过渡区间。
 

@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+import numpy as np
 import pytest
 
 from thermodensity.core.exceptions import DriverError
@@ -7,12 +8,13 @@ from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.schemas import (
     DriverInterpolation,
     DriverMode,
+    ProvenanceStatus,
     SimulationRequest,
     SourceRecord,
 )
 from thermodensity.core.section import SectionTimeSeriesRequest
 from thermodensity.core.time_series import PointTimeSeriesRequest
-from thermodensity.models.base import DriverRequirement, ModelMetadata
+from thermodensity.models.base import DriverRequirement, ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.database import IndexedValues
 from thermodensity.models.drivers.interpolation import (
     BIN,
@@ -28,7 +30,7 @@ from thermodensity.models.drivers.nrlmsis_database import (
 )
 from thermodensity.models.drivers.resolver import DriverResolver
 from thermodensity.models.jb2008 import Jb2008
-from thermodensity.models.nrlmsis21 import Nrlmsis21, ap_bins
+from thermodensity.models.nrlmsis21 import Nrlmsis21, ap_bins, use_storm_history
 
 
 def request(**overrides):
@@ -151,6 +153,40 @@ def test_resolver_rejects_a_model_without_the_capability():
 def test_only_nrlmsis_declares_linear_support():
     assert DriverInterpolation.LINEAR in Nrlmsis21().get_metadata().driver_interpolations
     assert Jb2008().get_metadata().driver_interpolations == (DriverInterpolation.STEP,)
+
+
+def test_storm_interp_is_a_storm_option_that_requires_linear():
+    metadata_ = Nrlmsis21().get_metadata()
+    assert metadata_.model_options["geomagnetic_activity"] == ("daily", "storm", "storm_interp")
+    assert use_storm_history(request(model_options={"geomagnetic_activity": "storm_interp"}))
+    assert not use_storm_history(request(model_options={"geomagnetic_activity": "daily"}))
+
+    model = Nrlmsis21()
+    drivers = ResolvedDrivers(
+        values={
+            "F10.7": np.float64(150.0),
+            "F10.7_81d": np.float64(150.0),
+            "Ap": np.float64(4.0),
+            "ap_history": np.array([[10.0, 9.0, 8.0, 7.0, 8.0, 7.0]]),
+        },
+        mode=DriverMode.AUTOMATIC,
+        provider_id="fixture",
+        provenance=(),
+        provenance_status=ProvenanceStatus.PARTIAL,
+    )
+    aligned = request(
+        model_options={"geomagnetic_activity": "storm_interp"},
+        driver_interpolation="linear",
+    )
+    assert model.validate_inputs(aligned, drivers).allowed
+
+    mismatched = request(
+        model_options={"geomagnetic_activity": "storm_interp"},
+        driver_interpolation="step",
+    )
+    report = model.validate_inputs(mismatched, drivers)
+    assert not report.allowed
+    assert "storm_interp requires linear" in report.errors[0]
 
 
 def test_manual_drivers_cannot_ask_the_model_to_interpolate():
