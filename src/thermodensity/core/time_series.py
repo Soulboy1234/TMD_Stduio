@@ -13,6 +13,29 @@ from thermodensity.core.schemas import DriverMode, QualityPolicy, SimulationRequ
 MAX_TIME_SERIES_SAMPLES = 10_000
 
 
+def inclusive_time_axis(
+    start: datetime | str,
+    end: datetime | str,
+    step: timedelta,
+    *,
+    label: str = "时间序列",
+) -> tuple[datetime, datetime, tuple[datetime, ...]]:
+    """Parse an inclusive UTC axis; the end sample is always part of it."""
+    start_time = cast(datetime, utc_array(start).item())
+    end_time = cast(datetime, utc_array(end).item())
+    if end_time < start_time:
+        raise ValueError("结束时间不能早于开始时间")
+    if not isinstance(step, timedelta) or step <= timedelta(0):
+        raise ValueError("时间步长必须大于 0")
+    duration = end_time - start_time
+    if duration % step:
+        raise ValueError("起止时间差必须能被时间步长整除")
+    sample_count = duration // step + 1
+    if sample_count > MAX_TIME_SERIES_SAMPLES:
+        raise ValueError(f"单次{label}不能超过 {MAX_TIME_SERIES_SAMPLES:,} 个采样点")
+    return start_time, end_time, tuple(start_time + index * step for index in range(sample_count))
+
+
 @dataclass(frozen=True)
 class PointTimeSeriesRequest:
     model: str
@@ -30,18 +53,7 @@ class PointTimeSeriesRequest:
     times_utc: tuple[datetime, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        start = cast(datetime, utc_array(self.start).item())
-        end = cast(datetime, utc_array(self.end).item())
-        if end < start:
-            raise ValueError("结束时间不能早于开始时间")
-        if not isinstance(self.step, timedelta) or self.step <= timedelta(0):
-            raise ValueError("时间步长必须大于 0")
-        duration = end - start
-        if duration % self.step:
-            raise ValueError("起止时间差必须能被时间步长整除")
-        sample_count = duration // self.step + 1
-        if sample_count > MAX_TIME_SERIES_SAMPLES:
-            raise ValueError(f"单次时间序列不能超过 {MAX_TIME_SERIES_SAMPLES:,} 个采样点")
+        start, end, times = inclusive_time_axis(self.start, self.end, self.step)
 
         scalar = SimulationRequest(
             model=self.model,
@@ -55,7 +67,6 @@ class PointTimeSeriesRequest:
             chunk_size=self.chunk_size,
             model_options=self.model_options,
         )
-        times = tuple(start + index * self.step for index in range(sample_count))
         object.__setattr__(self, "start", start)
         object.__setattr__(self, "end", end)
         object.__setattr__(self, "altitude_km", float(scalar.altitude_km.item()))

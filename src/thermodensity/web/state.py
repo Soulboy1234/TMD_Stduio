@@ -18,6 +18,7 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.operation import operation_context
 from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy
+from thermodensity.core.section import SectionAxis, SectionTimeSeriesRequest
 from thermodensity.core.time_series import PointTimeSeriesRequest
 from thermodensity.data.coverage import CoverageState
 from thermodensity.data.synchronization import SyncMode, SyncResult
@@ -38,6 +39,7 @@ from thermodensity.visualization.density_map import (
     nearest_grid_point,
     validate_color_limits,
 )
+from thermodensity.visualization.density_section import SectionScale
 from thermodensity.visualization.density_time_series import TimeSeriesScale
 from thermodensity.web.jobs import Job
 from thermodensity.web.preferences import Preferences
@@ -46,6 +48,7 @@ from thermodensity.web.render import (
     browse_view,
     globe_view,
     map_view,
+    section_view,
     series_view,
 )
 
@@ -191,6 +194,15 @@ class SeriesOutcome:
     records: tuple[dict[str, Any], ...]
 
 
+@dataclass(frozen=True)
+class SectionOutcome:
+    fields: tuple[DensityField, ...]
+    records: tuple[dict[str, Any], ...]
+    axis: SectionAxis
+    fixed: float
+    resolution_deg: int
+
+
 def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any]:
     values = np.asarray(field.density_kg_m3)
     metadata = field.calculation_metadata
@@ -226,6 +238,7 @@ class StudioState:
         self.workspace = workspace
         self.grid: GridOutcome | None = None
         self.series: SeriesOutcome | None = None
+        self.section: SectionOutcome | None = None
         self.browse_result: BrowseResult | None = None
         self._job: Job | None = None
         self._lock = RLock()
@@ -511,6 +524,50 @@ class StudioState:
             raise ApiError(f"{len(manual)} 个模型使用 Manual 模式，需要导入驱动 JSON")
         return requests
 
+    def _section_requests(
+        self, payload: dict[str, Any], path: Path | None, output: str
+    ) -> list[SectionTimeSeriesRequest]:
+        section = payload.get("section")
+        if not isinstance(section, dict):
+            raise ApiError("缺少时变剖面参数")
+        try:
+            end = parse_utc(str(section.get("end", "")))
+            step = timedelta(hours=float(section.get("step_hours", 1)))
+            fixed = float(section.get("fixed", 0.0))
+            resolution = int(section.get("resolution_deg", 2))
+        except (TypeError, ValueError) as error:
+            raise ApiError(f"时变剖面参数无效：{error}") from error
+        start = parse_utc(str(payload.get("time", "")))
+        axis: SectionAxis = "latitude" if output == "latitude_time" else "longitude"
+        policy = self._quality(payload)
+        allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
+        requests = []
+        for model, mode, options, altitude in self._selected_models(payload):
+            try:
+                requests.append(
+                    SectionTimeSeriesRequest(
+                        model,
+                        start,
+                        end,
+                        step,
+                        altitude,
+                        axis,
+                        fixed,
+                        resolution,
+                        driver_mode=mode,
+                        quality_policy=policy,
+                        synchronize=mode == DriverMode.DATABASE and allow_sync,
+                        model_options=options,
+                    )
+                )
+            except ValueError as error:
+                raise ApiError(f"{model}: {error}") from error
+        if (manual := [item for item in requests if item.driver_mode == DriverMode.MANUAL]) and (
+            path is None
+        ):
+            raise ApiError(f"{len(manual)} 个模型使用 Manual 模式，需要导入驱动 JSON")
+        return requests
+
     # ------------------------------------------------------------- simulation
 
     def start_simulation(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -519,6 +576,9 @@ class StudioState:
         if output == "time_series":
             series = self._series_requests(payload, path)
             job = self._start("series", self._series_operation(series, path))
+        elif output in {"latitude_time", "longitude_time"}:
+            section = self._section_requests(payload, path, output)
+            job = self._start("section", self._section_operation(section, path))
         else:
             grid = self._grid_requests(payload, path)
             job = self._start("grid", self._grid_operation(grid, path))
@@ -528,8 +588,11 @@ class StudioState:
         path = self._manual_path(payload)
         if path is None:
             raise ApiError("请先选择驱动 JSON")
-        if str(payload.get("output", "global_grid")) == "time_series":
+        output = str(payload.get("output", "global_grid"))
+        if output == "time_series":
             requests: list[Any] = self._series_requests(payload, path)
+        elif output in {"latitude_time", "longitude_time"}:
+            requests = self._section_requests(payload, path, output)
         else:
             requests = self._grid_requests(payload, path)
         manual, preview = prepare_manual(self.workspace.simulation.models, requests, path)
@@ -580,6 +643,35 @@ class StudioState:
 
         return operation
 
+    def _section_operation(
+        self, requests: list[SectionTimeSeriesRequest], path: Path | None
+    ) -> Any:
+        workspace = self.workspace
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            manual, _ = prepare_manual(workspace.simulation.models, requests, path)
+            task = workspace.section.create_task(
+                requests, manual, progress=report, cancellation=cancelled
+            )
+            report(task)
+            with operation_context(report, cancelled):
+                if cancelled.is_set():
+                    task.cancel()
+                task.run()
+            fields = task.completed_fields
+            records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
+            self.section = SectionOutcome(
+                fields,
+                records,
+                cast(SectionAxis, requests[0].axis),
+                requests[0].fixed,
+                requests[0].resolution_deg,
+            )
+            self.last_output = "section"
+            return self._section_payload()
+
+        return operation
+
     # ----------------------------------------------------------------- results
 
     def _grid_payload(self) -> dict[str, Any]:
@@ -609,6 +701,29 @@ class StudioState:
             "records": list(outcome.records),
         }
 
+    def _section_payload(self) -> dict[str, Any]:
+        outcome = self.section
+        if outcome is None:
+            return {
+                "kind": None,
+                "fields": [],
+                "records": [],
+                "axis": None,
+                "fixed": None,
+                "resolution_deg": None,
+            }
+        return {
+            "kind": "section",
+            "fields": [
+                _field_summary(field, record)
+                for field, record in zip(outcome.fields, outcome.records, strict=True)
+            ],
+            "records": list(outcome.records),
+            "axis": outcome.axis,
+            "fixed": outcome.fixed,
+            "resolution_deg": outcome.resolution_deg,
+        }
+
     def results(self, page: str) -> dict[str, Any]:
         if page == "comparison":
             payload = self._grid_payload()
@@ -616,9 +731,15 @@ class StudioState:
             return payload
         if page == "series":
             return self._series_payload()
+        if page == "section":
+            return self._section_payload()
         if page == "grid":
             return self._grid_payload()
-        return self._series_payload() if self.last_output == "series" else self._grid_payload()
+        if self.last_output == "series":
+            return self._series_payload()
+        if self.last_output == "section":
+            return self._section_payload()
+        return self._grid_payload()
 
     def _views(self, page: str) -> list[dict[str, str]]:
         outcome = self.grid
@@ -729,6 +850,19 @@ class StudioState:
             raise ApiError("暂无时间序列结果")
         scale = cast(TimeSeriesScale, query.get("scale", "log"))
         return series_view(outcome.fields, scale=scale)
+
+    def section_payload(self, query: dict[str, str]) -> dict[str, Any]:
+        outcome = self.section
+        if outcome is None or not outcome.fields:
+            raise ApiError("暂无时变剖面结果")
+        scale = query.get("scale", "log10")
+        if scale not in ("log10", "linear"):
+            raise ApiError("时变剖面只支持 log10 或线性密度色标")
+        return section_view(
+            outcome.fields,
+            axis=outcome.axis,
+            scale=cast(SectionScale, scale),
+        )
 
     def sample(self, payload: dict[str, Any]) -> dict[str, Any]:
         outcome = self.grid
@@ -868,6 +1002,7 @@ class StudioState:
             records = tuple(workspace.history.details(run_id) for run_id in ids)
             self.grid = GridOutcome(fields, records)
             self.series = None
+            self.section = None
             self.last_output = "grid"
             return self._grid_payload()
 
@@ -913,6 +1048,7 @@ class StudioState:
         records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
         self.grid = GridOutcome(fields, records)
         self.series = None
+        self.section = None
         self.last_output = "grid"
         return self._grid_payload()
 
@@ -1399,6 +1535,7 @@ class StudioState:
             self.settings = workspace.settings
             self.grid = None
             self.series = None
+            self.section = None
             self.browse_result = None
             self._map_request = None
             self._map_fields = ()

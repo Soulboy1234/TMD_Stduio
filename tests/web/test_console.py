@@ -195,6 +195,87 @@ def test_time_series_runs_and_renders(console_factory: Callable[..., Console]) -
     assert results["kind"] == "series"
 
 
+def test_section_views_run_and_render(console_factory: Callable[..., Console]) -> None:
+    console = console_factory()
+    payload = grid_payload(
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 121.4737,
+            "resolution_deg": 5,
+        },
+    )
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    result = finished["result"]
+    assert result["kind"] == "section"
+    assert result["axis"] == "latitude"
+    assert result["fixed"] == pytest.approx(121.4737)
+    assert result["resolution_deg"] == 5
+    assert [field["shape"] for field in result["fields"]] == [[4, 37], [4, 37]]
+
+    status, view = console.client.get("/api/section?scale=log10")
+    assert status == 200, view
+    assert image_bytes(view).startswith(PNG_SIGNATURE)
+    diagnostics = "\n".join(view["diagnostics"])
+    assert "4 个 UTC 采样点" in diagnostics
+    assert "37 个纬度格点" in diagnostics
+    status, linear = console.client.get("/api/section?scale=linear")
+    assert status == 200 and image_bytes(linear).startswith(PNG_SIGNATURE)
+    status, body = console.client.get("/api/section?scale=bad")
+    assert status == 400 and "色标" in body["error"]
+
+    status, results = console.client.get("/api/results?page=simulation")
+    assert results["kind"] == "section" and results["axis"] == "latitude"
+    status, results = console.client.get("/api/results?page=section")
+    assert results["kind"] == "section"
+
+    payload = grid_payload(
+        models=[{"model": "first", "mode": "database", "options": {}}],
+        output="longitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 31.2304,
+            "resolution_deg": 5,
+        },
+    )
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    assert finished["result"]["axis"] == "longitude"
+    assert [field["shape"] for field in finished["result"]["fields"]] == [[4, 72]]
+    status, view = console.client.get("/api/section?scale=log10")
+    assert status == 200
+    assert "72 个经度格点" in "\n".join(view["diagnostics"])
+
+    invalid = grid_payload(
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 200,
+            "resolution_deg": 5,
+        },
+    )
+    status, body = console.client.post("/api/simulation", invalid)
+    assert status == 400 and "固定经度" in body["error"]
+    invalid["section"] = {
+        "end": "2025-01-01T15:00:00Z",
+        "step_hours": 1,
+        "fixed": 0,
+        "resolution_deg": 3,
+    }
+    status, body = console.client.post("/api/simulation", invalid)
+    assert status == 400 and "分辨率" in body["error"]
+    status, body = console.client.post("/api/simulation", grid_payload(output="latitude_time"))
+    assert status == 400 and "缺少时变剖面参数" in body["error"]
+
+
 def test_manual_validation_altitude_guard_and_cancellation(
     console_factory: Callable[..., Console], tmp_path: Path
 ) -> None:
@@ -805,14 +886,28 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
     markup = (static / "index.html").read_text(encoding="utf-8")
 
+    assert markup.count('value="latitude_time"') == 1
+    assert markup.count('value="longitude_time"') == 1
+    for identifier in ("section-toolbar", "section-scale", "section-image"):
+        assert f'id="{identifier}"' in markup
+
     time_group = markup.split("<legend>时间</legend>", 1)[1].split("</fieldset>", 1)[0]
     for identifier in ("time", "series-end", "series-step"):
         assert f'id="{identifier}"' in time_group
 
     space_group = markup.split("<legend>空间</legend>", 1)[1].split("</fieldset>", 1)[0]
-    for identifier in ("altitude", "resolution", "latitude", "longitude"):
+    for identifier in (
+        "altitude",
+        "resolution",
+        "latitude",
+        "longitude",
+        "section-longitude",
+        "section-latitude",
+        "section-resolution",
+    ):
         assert f'id="{identifier}"' in space_group
     assert "可选" in space_group
+    assert "固定经度" in space_group and "固定纬度" in space_group
 
     model_group = markup.split("<legend>模型与驱动模式</legend>", 1)[1].split("</fieldset>", 1)[0]
     assert 'id="model-rows"' in model_group
@@ -837,8 +932,15 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
         "function updateManualVisibility()", 1
     )[0]
     assert "setFieldActive" in visibility
-    assert 'querySelectorAll(".grid-only")' in visibility
-    assert 'querySelectorAll(".series-only")' in visibility
+    for selector in (
+        ".grid-only",
+        ".point-only",
+        ".time-range-only",
+        ".section-only",
+        ".latitude-time-only",
+        ".longitude-time-only",
+    ):
+        assert f'querySelectorAll("{selector}")' in visibility
 
     payload = script.split("function simulationPayload()", 1)[1].split(
         "async function startSimulation", 1
@@ -855,6 +957,8 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
     ):
         assert f"{key}:" in payload
     assert "payload.series" in payload
+    assert "payload.section" in payload
+    assert "固定经度" in script and "固定纬度" in script
     assert "请选择至少一个模型" in script
     assert "一至两个模型" not in script
     assert "prepareSetWindows" not in script

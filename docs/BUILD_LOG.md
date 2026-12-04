@@ -1133,3 +1133,55 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 文档：REQUIREMENTS 地图段改为内嵌球面与导出限制，USER_GUIDE 重写「三维球面视图」并更新
   投影步骤，ARCHITECTURE 增加主显示区分流与画布定位契约、去掉正射描述，ACCEPTANCE 界面
   测试改为内嵌断言，DECISIONS 记录撤掉正射的理由与代价，CHANGELOG 合并两条未发布条目。
+
+## 2026-12-04 · 二维时变剖面（纬度–时间 / 经度–时间）
+
+- 需求：在既有密度模拟输出上新增两种二维时变视图。固定经度时横轴为时间、纵轴为纬度；
+  固定纬度时横轴为时间、纵轴为经度；颜色表示密度；固定坐标与剖面格点可设置；标题、轴标签
+  与色标须清晰，格式与既有输出一致。
+- 领域层：新增 `core/section.py`。`SectionTimeSeriesRequest` 持有模型、固定经度或纬度、
+  几何高度、剖面格点分辨率与显式 UTC 轴，校验方向、分辨率（1/2/5，拒绝 `bool`）、固定
+  坐标范围、时间轴整除与 10,000 上限、总点数 200,000 上限，再以 `(time, axis)` 广播出
+  `SimulationRequest`。时间轴校验从 `PointTimeSeriesRequest` 抽成
+  `core/time_series.inclusive_time_axis`，两者共用同一套规则与报错文案。
+- 服务层：`services/section_service.py` 提供 `SectionService.create_task`/`run`；
+  `time_series_service` 抽出 `SeriesRequest` 协议与共享 `create_series_task`，定点序列与
+  剖面走同一任务构造路径。`DesktopWorkspace` 增加 `section`，`manual_preview` 的采样分支
+  同时接受两种序列请求。
+- 绘图：`visualization/density_section.py` 每模型一栏，`pcolormesh` 以半步长构造的时间
+  边界与 ±90°/±180° 端点作坐标边界，避免时间点落在格心造成半格错位；`suptitle` 为
+  「起 → 止 UTC | 固定经度/纬度, 高度」，面板标题、`UTC`/`Geographic latitude [°]` 或
+  `Geographic longitude [°]`、横向色标 `log₁₀(ρ / kg m⁻³)` 或 `Mass density [kg m⁻³]`
+  与 `draw_map` 保持同一版式，沿用 `MAP_COLORMAP` 与 `validate_color_limits`。单栏时
+  标题分两行（日期时间一行、固定坐标与高度一行），因为 7.6 in 宽的画布放不下整行，实测
+  会被左右裁掉；两栏及以上仍为一行。
+- 控制台：`web/render.section_view` 生成 PNG data URL 与诊断；`web/state.py` 新增
+  `SectionOutcome`、`_section_requests`、`_section_operation`、`section_payload`，`kind`
+  为 `section`，历史记 `last_output="section"`；`GET /api/section` 只接受 `log10` 与
+  `linear`。模拟输出下拉新增两个选项，「空间」组新增固定经度、固定纬度与剖面格点，
+  按模式置灰无关字段，工具栏提供 log₁₀/线性切换。
+- 测试：新增 `tests/unit/test_section.py`（广播形状、参数化拒绝、绘图标题/轴标签/共用
+  色标/线性标签/单栏标题折行、错位与错误轴拒绝）、`tests/integration/test_section_tasks.py`
+  （`(4, 37)` 广播、进度总数、历史坐标与固定经度、驱动值广播）与
+  `tests/web/test_console.py::test_section_views_run_and_render`（两种剖面跑通、形状、
+  PNG 与诊断、非法色标 400、`/api/results?page=section`、缺参与固定经度越界）。
+  面板与脚本测试改为断言六个选择器与 `payload.section`。
+- 结果：相关三文件 45 项通过；`pytest -q -m "not native_model"` **233 通过、1 失败、
+  25 取消选择**（49.91 s）；`ruff check .`、`ruff format --check .`（166 文件）、
+  `mypy src/thermodensity scripts`（104 文件）通过。唯一失败为
+  `tests/integration/test_backup.py::test_backup_uses_filesystem_spelling_for_ap_paths`：
+  大小写不敏感文件系统上 `mkdir .../raw/gfz/ap` 在沙箱代理下报 `EEXIST`（沙箱的 `mkdir`
+  对已存在目录不返回 `exist_ok` 语义，本次渲染脚本的 `mkdir(exist_ok=True)` 也复现了同一
+  现象），该用例与本次改动无关，改动前的基线运行同样失败。
+- 目视核查（`.workbuddy/tmp/section_preview*.py`，未入库）：用合成场渲染纬度/经度两种
+  方向、log₁₀/线性两种色标、单栏 24 小时与三模型并列共 6 张图，逐张核对标题、轴标签、
+  色标方向与刻度。除单栏标题溢出（已改为两行）外，多栏共用色标、经度纵轴 ±180° 端点、
+  时间边界与 15.2/22.8 in 版式均正常。
+- 文档：REQUIREMENTS 增补两种剖面与上限、ARCHITECTURE 记录请求对象/服务/绘图/路由、
+  DATA_DICTIONARY 说明剖面运行按普通广播请求保存且不进入网格缓存、USER_GUIDE 新增
+  「二维时变剖面」操作步骤、ACCEPTANCE 补单元/集成/界面测试项、DECISIONS 记录复用广播
+  请求与不导出的取舍、CHANGELOG「未发布」新增条目；NEXT_PHASE_PLAN 的候选改为「垂直高度
+  剖面与时高立方体」，PROJECT_HANDOVER 的能力评估补上经纬向剖面。
+- 未做：浏览器内的人工交互复核（切换输出模式、切色标、窄屏布局）未在本次执行，`tests/web`
+  已覆盖 HTTP 与静态资源断言；剖面仍无导出格式，需要长期保存时按同一请求重跑或改用全球
+  网格导出。

@@ -58,6 +58,8 @@
 - `--start` 复用已有实例而不是再开一个：控制台是单用户单实例的本地服务，重复启动只会换端口并让用户困惑；复用判断同时看记录与 `/api/bootstrap` 探测，避免崩溃留下的过期记录挡住启动。
 - macOS 一侧用 `.command`（Terminal 可直接执行、可加可执行位），Windows 一侧用纯 ASCII + CRLF 的 `.cmd`；平台差异（`pythonw.exe`、`DETACHED_PROCESS`、`taskkill`）全部收在 Python 里，脚本只做 `cd` 加一次调用。
 - 原 Phase 4 的 `verify_phase4.py` 由 `scripts/acceptance/verify_web_console.py` 取代：同样的计算、地图、采样、导出与历史重开检查改由 HTTP 覆盖，并新增 Host 守卫、偏好落盘与停服检查。
+- 二维时变剖面复用“请求对象 → 广播 `SimulationRequest` → 共享后台任务”的既有路径，不为剖面在模型内核里加分支。剖面本身就是一组定点在 `(time, latitude)` 或 `(time, longitude)` 上的规则采样，形状即采样：模型 `calculate` 的 `ravel`/`reshape(request.shape)` 与驱动 `expected_tags` 按形状广播都能直接适用，`ModelService`、驱动解析和历史 schema 无需改动。代价是剖面必须与定点序列共用同一套时间轴规则（含端点、步长整除、10,000 上限），因此把该校验抽成 `inclusive_time_axis` 供两者调用，避免两处规则各自漂移。
+- 剖面不进入全球网格缓存，也不提供 NetCDF、CSV、Parquet 或 PNG 导出。`grid_resolution_deg` 与 `cache_key` 对剖面没有意义，若沿用网格语义，“打开结果”与导出目录会出现没有坐标系的伪网格。历史仍按普通广播请求保存完整坐标与驱动值，可据 `result_hash` 复核同条件重算；需要长期保存时重新运行或改用全球经纬度图导出。
 
 ## 代理指引与技术文档
 

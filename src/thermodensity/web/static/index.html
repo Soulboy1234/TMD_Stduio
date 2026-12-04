@@ -45,6 +45,8 @@
             <select id="output">
               <option value="global_grid">全球经纬度图</option>
               <option value="time_series">定点密度时间序列</option>
+              <option value="latitude_time">固定经度 · 纬度–时间剖面</option>
+              <option value="longitude_time">固定纬度 · 经度–时间剖面</option>
             </select>
           </label>
 
@@ -55,11 +57,11 @@
                 <span id="time-label">模拟时刻 (UTC)</span>
                 <input id="time" type="text" spellcheck="false" placeholder="2025-01-01T12:00:00Z">
               </label>
-              <label class="wide series-only">
+              <label class="wide time-range-only">
                 <span>终止时间 (UTC)</span>
                 <input id="series-end" type="text" spellcheck="false" placeholder="2025-01-02T12:00:00Z">
               </label>
-              <label class="series-only">
+              <label class="time-range-only">
                 <span>步长 (h)</span>
                 <input id="series-step" type="number" min="1" max="8760" step="1">
               </label>
@@ -80,13 +82,28 @@
                   <option value="1">1°</option>
                 </select>
               </label>
-              <label class="series-only">
+              <label class="point-only">
                 <span class="label-line">地理纬度 (°)<span class="opt">可选</span></span>
                 <input id="latitude" type="number" min="-90" max="90" step="0.0001">
               </label>
-              <label class="series-only">
+              <label class="point-only">
                 <span class="label-line">地理经度 (°)<span class="opt">可选</span></span>
                 <input id="longitude" type="number" min="-180" max="180" step="0.0001">
+              </label>
+              <label class="section-only latitude-time-only">
+                <span>固定经度 (°)</span>
+                <input id="section-longitude" type="number" min="-180" max="180" step="0.0001">
+              </label>
+              <label class="section-only longitude-time-only">
+                <span>固定纬度 (°)</span>
+                <input id="section-latitude" type="number" min="-90" max="90" step="0.0001">
+              </label>
+              <label class="section-only">剖面格点
+                <select id="section-resolution">
+                  <option value="5">5°</option>
+                  <option value="2" selected>2°</option>
+                  <option value="1">1°</option>
+                </select>
               </label>
             </div>
             <p id="space-hint" class="hint group-hint">全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。</p>
@@ -155,6 +172,14 @@
               </select>
             </label>
           </div>
+          <div class="toolbar" id="section-toolbar" hidden>
+            <label>色标
+              <select id="section-scale">
+                <option value="log10">log₁₀ 密度</option>
+                <option value="linear">线性密度</option>
+              </select>
+            </label>
+          </div>
 
           <div id="view-bar" class="toolbar">
             <label>视图 <select id="view-select"></select></label>
@@ -164,6 +189,7 @@
           <div class="figure-frame">
             <img id="map-image" alt="全球密度图" hidden>
             <img id="series-image" alt="密度时间序列" hidden>
+            <img id="section-image" alt="密度时变剖面" hidden>
             <div id="globe-view" class="globe-view" hidden>
               <div id="globe-stage" class="globe-stage">
                 <canvas id="globe-canvas" tabindex="0" aria-label="三维球面密度视图，拖动或方向键旋转"></canvas>

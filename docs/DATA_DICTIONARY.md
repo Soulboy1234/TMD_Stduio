@@ -92,6 +92,10 @@ Schema v2 复用 `model_runs` 和 `model_run_inputs`。一次广播请求的完�
 
 DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和 NPZ 文件 SHA-256。 `model_run_artifacts` 保存每次运行的制品路径、格式和文件 SHA-256，比较制品关联两条运行。全球规则网格和实际驱动的精简格式见 [模型运行追溯](#模型运行追溯)。
 
+### 时变剖面运行
+
+`SectionTimeSeriesRequest` 的一次运行保存为普通广播请求，不进入全球网格缓存。`model_runs.request` 含完整 `(time, latitude)` 或 `(time, longitude)` 坐标、固定经度或纬度、高度、驱动模式、质量策略和模型选项；`grid_resolution_deg`、`cache_key` 与输出路径为空。`model_run_inputs` 按广播形状保存每个时刻实际使用的驱动值，时标仍为模型声明的原始 UTC 标签。`result_hash` 记录密度数组，便于核对同条件重算；剖面没有 NetCDF、CSV、Parquet 或 PNG 导出，需要长期保存时按同一请求重新运行或另行导出。
+
 ## 模型运行追溯
 
 调用成功返回 `DensityField.run_id`。运行期失败的异常带 `run_id`，已识别模型的失败记录与计算完成记录均可用 `service.history.get(run_id)` 查询。输入构造失败及未知模型在调用入口拒绝。
