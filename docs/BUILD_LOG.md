@@ -1278,3 +1278,148 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 文档：REQUIREMENTS 把开关改写为 `storm_interp` 语义、ARCHITECTURE 记录推导位置、
   MODEL_VALIDATION 补入口与一致性校验、USER_GUIDE 换成三选一表格、ACCEPTANCE 更新证据与
   测试项、DECISIONS 新增「并入地磁活动选项」的取舍、CHANGELOG 条目重写。
+
+## 2026-12-04 · 扰动值展示面板
+
+密度模拟页的三种时变结果（定点时间序列、固定经度剖面、固定纬度剖面）下方新增「扰动值」
+面板，回答「这段时间里密度有多少来自空间环境扰动」。扰动值定义为当前结果减去平静参考；
+平静参考不复制也不插值当前驱动，而是保留同一 `SimulationRequest` 的 UTC 轴、高度与经纬度，
+只把驱动换成用户给定的常数，按 Manual 模式让同一模型内核重算，因此差异只来自驱动，且参考
+运行作为独立 Manual 记录可复查。
+
+- 模型层：`core/schemas.py` 新增 `DriverTrace`（模型、参数、单位、时间轴、原始宽度值），
+  `models/base.py` 新增 `driver_traces()` 把广播驱动压成沿 UTC 的曲线并保留向量驱动尾轴
+  （`ap_history` → `(samples, 6)`）。`ModelService.run()` 行为不变，新增
+  `run_with_drivers()` 返回 `(DensityField, ResolvedDrivers)`，`_run()` 一并返回解析结果。
+  `SimulationTask` 增加线程安全的 `add_driver_traces()`，定点序列与剖面在计算后把曲线挂到
+  同一任务上，页面无需再算一次驱动。
+- 参考运行：新增 `services/perturbation_service.py`。`reference_inputs()` 只取当前运行实际
+  用过的参数（来自 `field.driver_metadata`），默认取曲线中位数并夹到模型声明范围，`dTc` 取 0；
+  `resolve_inputs()` 校验提交值并回写实际取值，`manual_values()` 按 `expected_tags` 在模型
+  自己的时标上铺常量；`quiet_request()` 保留全部坐标，只改驱动模式、插值与同步，并把
+  `storm_interp` 还原为 `storm`（常量驱动下混合没有意义，不应声称插过值）。`run_reference()`
+  经 `run_with_drivers()` 重算，`perturbation_delta()` 先核对形状、UTC 轴、空间坐标与模型
+  再相减。常量来源记为 `data_source=user`、`product_id=quiet-reference`、`quality_flags`
+  为 `synthetic`、`not_predicted`、`not_interpolated`，既说明它不是观测，也避免被缺测/
+  预测策略拦截。
+- 控制台：`web/perturbation.py` 把曲线压成载荷，阶梯驱动只保留每个平台的首尾端点（否则
+  3 小时档的常量序列会有上千个重复点），超过 1500 点按等步长抽稀并置 `truncated`。
+  `StudioState` 新增 `PerturbationRecord` 与 `self.perturbations`，`perturbation_inputs()`
+  返回窗口、每模型曲线与参考值默认值，`start_perturbation()` 在提交线程先校验再交给 `Job`，
+  `_perturbation_payload()` 合并已算模型、PNG 与统计表。网格、序列、剖面、历史打开与重跑、
+  切换数据根都清空已算扰动值，避免旧结果配到新结果上。新增
+  `GET /api/perturbation/inputs`、`POST /api/perturbation`（202）。
+- 绘图：`visualization/perturbation.py` 的 `draw_perturbation()` 一维画 Δρ 曲线并加 0 基准线，
+  二维按模型各画一栏 `pcolormesh`，共用对称 `RdBu_r` 色标；`web/render.py` 未改动，仍用
+  `png_data_url()` 编码。
+- 前端：`index.html` 在 `#empty-figure` 与 `#sample-area` 之间插入 `#perturbation` 区；
+  `app.js` 新增 `loadPerturbation()`、`renderPerturbation()`、`renderPerturbForms()`、
+  `computePerturbation()`、`renderPerturbResult()` 与 Canvas 2D 手绘的
+  `drawPerturbChart()`，图表按参数分行（行首标注参数名与单位），同一行内每个模型一种颜色、
+  图例按模型给出色块；悬停用 `nearestIndex()` 找最近采样并以浮窗显示时刻、模型、参数与
+  数值，`ResizeObserver` 负责重绘；`updateBusy()` 在后台任务期间禁用面板按钮。
+- 测试：新增 `tests/unit/test_perturbation.py`（20 项）与
+  `tests/web/test_perturbation_console.py`（7 项，因 `tests` 无 `__init__.py` 且 pytest 用
+  `prepend` 导入，控制台侧文件名加 `_console` 后缀避免与单元测试同名冲突）。覆盖驱动曲线
+  折叠、参考值默认值、`quiet_request`、`resolve_inputs`/`manual_values` 的合法与非法输入、
+  Δρ 与统计、`run_reference` 的 Manual 常量重算、曲线压缩与抽稀、一维/二维绘图、接口往返、
+  多模型各一行、剖面结果、结果变更后清空。
+- 结果：`pytest -q -m "not native_model"` **275 通过、0 失败、27 取消选择**（46.64 s）；
+  `-m native_model` **27 通过**（8.06 s）；`ruff check .`、`ruff format --check .`
+  （173 文件）、`mypy src/thermodensity scripts`（108 文件）通过；
+  `scripts/acceptance/verify_web_console.py --clean` **11 项通过**（新增 `perturbation`
+  检查：参考值越界返回 400，默认常量返回 Δρ 图与参考运行 ID）。
+- 界面复核：用临时合成模型起本地服务，无头 Chrome 截图确认面板位置、窗口标签
+  （`2026-12-02 16:00 UTC → 2026-12-04 04:00 UTC · 37 个 UTC 采样点`）、按参数分行的
+  驱动图、图例与卡片布局，以及悬停浮窗（时刻、模型、参数名、数值）；把 F10.7 参考值由
+  默认中位数 145.341 改为 140 后点「计算」，统计表均值由 7.094709e-14 变为 5.044740e-14，
+  诊断行同步显示新常量与参考运行 ID，浏览器控制台无报错。合成模型只验界面链路，不代表
+  任何模型的科学结果。
+- 文档：REQUIREMENTS 增补扰动值要求与合成输入标注、ARCHITECTURE 记录服务/压缩/状态清理、
+  DATA_DICTIONARY 新增「平静参考运行」小节、USER_GUIDE 新增操作步骤、ACCEPTANCE 补界面
+  测试项与实测证据、CHANGELOG「未发布」新增条目。
+- 未做：真实数据下的 Δρ 未核对（本次只有合成模型与离线 fixture）；Δρ 与统计不落库、不
+  进缓存，也不提供导出；参考值不随历史结果保存，重新打开历史需重新计算。
+
+## 2026-12-04 · 扰动图纵轴刻度与 MSIS ap 七列核对
+
+- 问题一：扰动值面板的驱动图把「数据范围上下各留 8% 余量」的边界直接当刻度标签。
+  实测 `Ap` 数据 11.0–29.0 时标签为 `-0.52` 与 `21.52`，`F10.7` 为 `127.9` 与 `187.1`，
+  既不是数据值，ap 还出现负值，读数无法与曲线对应。根因在 `app.js` 的 `perturbDomain()`：
+  它返回带余量的绘图范围，绘图循环却把这个范围的两端当成刻度文字。
+- 修复：拆成 `perturbRange()`（只取真实最小/最大值）与 `perturbTicks()`（按 1/2/5×10ⁿ
+  取整，最多 4 个刻度），绘图范围改取首末刻度，每个刻度各画一条网格线并在同一 y 位置
+  标注数值；`perturbY()` 与标签共用同一 domain，显示值与线位置严格对应。实测 F10.7 数据
+  125.0–182.9 得到 `120 / 160 / 200`，Ap 11.0–29.0 得到 `10 / 20 / 30`。
+- 问题二：MSIS 的 `aps` 应为 7 列（日 Ap；当前、前 3/6/9 小时各 1 个 3 h ap；
+  12–33 h 与 36–57 h 各 8 个 bin 的均值）。核对结论是**代码没有简化成单值**：
+  `history_columns()` 产出 6 个历史分量，`Nrlmsis21.calculate()` 用
+  `ap = repeat(Ap, 7)` 后写入第 1–6 列，`geomagnetic_activity` 只在有无历史时取 1/−1。
+  用真实 GFZ ap 复算 2024-05-10 12:00 UTC：20 个 bin 前 8 个为
+  `[22, 7, 9, 12, 12, 7, 9, 4]`，6 个历史分量为 `[22, 7, 9, 12, 6.125, 5.125]`，
+  截获 pymsis 入参为 `[[12, 22, 7, 9, 12, 6.125, 5.125]]`，7 列、6 个不同值。
+  daily 模式按 pymsis 要求把日 Ap 复制到 7 列；平静参考把用户常数填入 6 个历史分量，
+  日 Ap 由独立输入提供，三者语义都正确。
+- 显示澄清：`ap_history` 行标题加「6 个分量」，参考值卡片注明常数填入全部分量，
+  NRLMSIS 另注明「共收到 7 个 ap 输入」；此时面板只画第 1 个分量，下一节改为逐分量绘制。
+- 测试：`tests/unit/test_model_contract.py` 新增
+  `test_daily_mode_repeats_daily_ap_across_all_seven_columns`（daily 模式 7 列均为日 Ap），
+  与既有 `test_storm_history_preserves_explicit_components`（6 个分量原样进入 `aps`）互补。
+- 结果：`pytest -q -m "not native_model"` **276 通过、0 失败、27 取消**（48.40 s）；
+  `-m native_model` **27 通过**（8.94 s）；`ruff check .`、`ruff format --check .`
+  （173 文件）、`mypy src/thermodensity scripts`（108 文件）通过；无头 Chrome 复核刻度与
+  说明文案，控制台无报错。
+- 文档：USER_GUIDE 说明取整刻度与 7 个 ap 输入、ACCEPTANCE 新增本节证据、CHANGELOG 增补修复条目。
+
+## 2026-12-04 · 扰动图按分量绘制
+
+上一版只画向量驱动的第 1 个分量：`web/perturbation.py` 的 `curve_payload()` 取了
+`values[:, 0]`，前端每个模型也只生成一条 series，所以 6 个 ap 历史分量在图上仍是一条线。
+
+- 后端：`curve_payload()` 改为保留全部分量，新增 `component_values`（6 × 点数），
+  `values` 仍为第 1 个分量以兼容既有调用；阶梯压缩与抽稀改为先算索引再切片，
+  保证各分量共用同一时间轴。`_compress_indices()` 在**任一**分量变化时保留该点，
+  避免只按第 1 个分量压缩而丢掉其他分量的台阶。
+- 前端：每个分量生成一条 series，颜色区分模型、线型区分分量（实线、`7 4`、`2 3`、
+  `9 3 2 3`、`14 4`、`9 3 2 3 2 3`）；图例在模型色块后增加「分量 1–6」线型样例
+  （内联 SVG，按 `currentColor` 着色）；浮窗按模型分组，列出 `#1 … #6` 六个数值；
+  向量行高按 `62 + 10 × (分量数 − 1)`（上限 124）增高，标量行仍为 62。
+- 验证：无头 Chrome + 两个合成模型（各 6 个分量）确认 `ap_history` 行绘制 12 条线
+  （2 × 6），6 种线型齐全，图例列出模型与分量，浮窗显示每个分量的不同数值，
+  控制台无报错；刻度仍为 0/20/40 一类的整值。
+- 测试：`tests/unit/test_perturbation.py` 新增
+  `test_curve_payload_keeps_a_change_in_a_later_component`（第 2 个分量出现尖峰时不得被压缩掉），
+  并把向量载荷断言扩展到 `component_values` 的三行数值。
+- 结果：`pytest -q -m "not native_model"` **277 通过、0 失败、27 取消**（46.45 s）；
+  `ruff check .`、`ruff format --check .`（173 文件）、`mypy src/thermodensity scripts`
+  （108 文件）通过。
+- 文档：REQUIREMENTS 补分量绘制要求、ARCHITECTURE 记录载荷与压缩索引、USER_GUIDE 改写
+  分量说明、ACCEPTANCE 更新实测证据、CHANGELOG 增补条目。
+
+## 2026-12-04 · 平静参考的 ap 历史改为随日 Ap 推导
+
+- 需求：计算 MSIS 平静参考时不再输入 ap 历史。理由是该参考表达稳定的平均活动水平，
+  六个 3 h 分量没有独立信息，逐个填写既无观测依据也容易误填成某段暴时过程。
+- 声明：`DriverRequirement` 新增 `quiet_reference_from`。NRLMSIS 的 `ap_history`
+  声明 `quiet_reference_from="Ap"`，派生关系留在模型元数据里，服务与前端都不写死模型名。
+- 服务：`reference_inputs()` 先算各驱动默认值，再把派生分量复制成源驱动的默认值
+  （两轮计算，与驱动在 provenance 中的顺序无关）；源驱动不在本次运行中时退回独立输入。
+  `resolve_inputs()` 不再要求派生分量提交，旧客户端提交同值仍接受、提交不同值报
+  「ap_history 由 Ap 推导，不接受单独指定的参考值」，不静默忽略。`manual_values()`
+  把派生分量的来源版本记为 `manual constant from Ap`，其余质量标识不变。
+- 界面：参考值卡片只渲染独立输入（MSIS 为 F10.7、F10.7_81d、Ap），派生分量只留
+  一行说明「ap_history 含 6 个分量，不再单独输入，全部取 Ap 常数」，标题计数改为
+  「3 个输入 · 1 项随源驱动」；诊断行写成 `ap_history=11（随 Ap）`。
+- 核对：真实 MSIS 元数据 + 合成驱动下，只提交三个值即可解析，`ap_history` 形状 (3, 6)
+  且全等于 Ap；monkeypatch 捕获 pymsis 入参为 7 列同值 `[11]*7`，`geomagnetic_activity=-1`，
+  即日 Ap 与六个历史分量同值，storm 开关与列序未变。
+- 结果：`pytest -q -m "not native_model"` **281 通过、0 失败、27 取消**（48.29 s），
+  其中 `tests/unit/test_perturbation.py` 24 通过、`tests/unit/test_model_contract.py` 31 通过；
+  `scripts/acceptance/verify_web_console.py --clean` 11 项通过；
+  `ruff check .`、`ruff format --check .`（154 文件）、`mypy src/thermodensity scripts`
+  （108 文件）通过。
+- 文档：REQUIREMENTS 补派生分量要求、ARCHITECTURE 记录两轮默认值与提交校验、
+  DATA_DICTIONARY 补常量来源两类与 `manual constant from Ap`、MODEL_VALIDATION 说明
+  这是合成参考假设而非观测简化、USER_GUIDE 改写卡片与 ap 输入说明、ACCEPTANCE 新增
+  实测证据并标注旧结论被取代、DECISIONS 记录取舍、CHANGELOG 增补条目。
+- 未做：真实数据下的 Δρ 未在本次重算；参考运行仍不保存到可重放的 UI 状态，重开历史需重算。

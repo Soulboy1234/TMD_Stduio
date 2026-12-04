@@ -86,7 +86,7 @@ Automatic 调用 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=False)`
 
 Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ Fobs 日样本，从同一窗口取前一日 F10.7。日 F10.7 的来源只记录该日样本，81 日均值记录全部 81 个实际样本及各自修订。另独立读取 GFZ 日 Ap，风暴模式同时要求连续 20 个 3 h ap 源样本。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错；在线模式补齐和刷新后仍缺失或过期时，默认停止计算并报告错误及 UTC 窗口。
 
-Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，任何非零亚微秒或微秒输入会被显式拒绝；额外的零精度位可归一化为整秒。
+Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。控制台的平静参考是 Manual 的一类特殊用法：它按 `DriverRequirement.quiet_reference_from="Ap"` 把日 Ap 常数复制到全部六列，不再单独索取 3 h 历史输入。这是合成参考对「该时段活动水平稳定」的建模假设，不是对观测历史的简化，Automatic 与 Database 的暴时历史仍按 20 个 bin 逐项解析与核对。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，任何非零亚微秒或微秒输入会被显式拒绝；额外的零精度位可归一化为整秒。
 
 #### 驱动时间插值
 

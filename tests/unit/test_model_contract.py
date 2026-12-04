@@ -205,6 +205,14 @@ def test_prediction_quality_rejects_conflicting_evidence():
         )
 
 
+def test_quiet_reference_derives_the_ap_history_from_daily_ap():
+    declared = {rule.name: rule for rule in MSIS_REQUIREMENTS}
+    # 合成参考按稳定平均活动水平处理：3 h 历史六列取日 Ap 常数，不单独输入。
+    assert declared["ap_history"].quiet_reference_from == "Ap"
+    assert declared["ap_history"].quiet_reference_from in declared
+    assert [rule.name for rule in MSIS_REQUIREMENTS if rule.quiet_reference_from] == ["ap_history"]
+
+
 @pytest.mark.parametrize("bad", [8, [8]])
 def test_storm_history_requires_six_explicit_physical_components(bad):
     sampling = request(model="nrlmsis21", model_options={"geomagnetic_activity": "storm"})
@@ -257,6 +265,35 @@ def test_storm_history_preserves_explicit_components(monkeypatch, history):
     adapter.calculate(sampling, drivers)
     expected = np.array([[100, *history], [100, *history]])
     np.testing.assert_array_equal(calls[0], expected)
+
+
+def test_daily_mode_repeats_daily_ap_across_all_seven_columns(monkeypatch):
+    sampling = request(
+        model="nrlmsis21",
+        model_options={"geomagnetic_activity": "daily"},
+    )
+    values = {
+        rule.name: ManualValue(
+            7 if rule.name == "Ap" else 100,
+            rule.unit,
+            rule.time_tags(sampling.time_utc.item())[0],
+        )
+        for rule in MSIS_REQUIREMENTS[:3]
+    }
+    adapter = Nrlmsis21()
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), sampling, values)
+    calls = []
+
+    def kernel(*args, **kwargs):
+        calls.append(kwargs["aps"].copy())
+        result = np.ones((1, 11), dtype=float)
+        result[:, 0] = 1e-12
+        return result
+
+    monkeypatch.setattr("thermodensity.models.nrlmsis21.pymsis.calculate", kernel)
+    assert adapter.validate_inputs(sampling, drivers).allowed
+    adapter.calculate(sampling, drivers)
+    np.testing.assert_array_equal(calls[0], np.full((1, 7), 7.0))
 
 
 def test_nrlmsis_rejects_microseconds_before_native_call():

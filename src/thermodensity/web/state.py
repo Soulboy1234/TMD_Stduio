@@ -16,11 +16,13 @@ from thermodensity import APP_NAME, __version__
 from thermodensity.compute.comparison import require_aligned
 from thermodensity.core.config import AppSettings
 from thermodensity.core.grid import GlobalGrid, GridRequest
-from thermodensity.core.operation import operation_context
+from thermodensity.core.operation import checkpoint, operation_context
 from thermodensity.core.schemas import (
     DensityField,
     DriverInterpolation,
     DriverMode,
+    DriverTrace,
+    FloatArray,
     QualityPolicy,
 )
 from thermodensity.core.section import SectionAxis, SectionTimeSeriesRequest
@@ -36,6 +38,17 @@ from thermodensity.services.desktop_data import (
 )
 from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.manual_preview import prepare_manual
+from thermodensity.services.perturbation_service import (
+    PerturbationStats,
+    ReferenceInput,
+    manual_values,
+    perturbation_delta,
+    perturbation_stats,
+    quiet_request,
+    reference_inputs,
+    resolve_inputs,
+    run_reference,
+)
 from thermodensity.services.simulation_service import ManualDriversByModel
 from thermodensity.visualization.density_map import (
     ColorLimits,
@@ -46,13 +59,16 @@ from thermodensity.visualization.density_map import (
 )
 from thermodensity.visualization.density_section import SectionScale
 from thermodensity.visualization.density_time_series import TimeSeriesScale
+from thermodensity.visualization.perturbation import draw_perturbation
 from thermodensity.web.jobs import Job
+from thermodensity.web.perturbation import curve_payload
 from thermodensity.web.preferences import Preferences
 from thermodensity.web.render import (
     DIFFERENCE_LABELS,
     browse_view,
     globe_view,
     map_view,
+    png_data_url,
     section_view,
     series_view,
 )
@@ -205,6 +221,7 @@ class GridOutcome:
 class SeriesOutcome:
     fields: tuple[DensityField, ...]
     records: tuple[dict[str, Any], ...]
+    drivers: tuple[DriverTrace, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -214,6 +231,18 @@ class SectionOutcome:
     axis: SectionAxis
     fixed: float
     resolution_deg: int
+    drivers: tuple[DriverTrace, ...] = ()
+
+
+@dataclass(frozen=True)
+class PerturbationRecord:
+    """One model's quiet reference, kept so several models share one figure."""
+
+    field: DensityField
+    reference: DensityField
+    delta: FloatArray
+    inputs: tuple[ReferenceInput, ...]
+    stats: PerturbationStats
 
 
 def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any]:
@@ -252,6 +281,7 @@ class StudioState:
         self.grid: GridOutcome | None = None
         self.series: SeriesOutcome | None = None
         self.section: SectionOutcome | None = None
+        self.perturbations: dict[str, PerturbationRecord] = {}
         self.browse_result: BrowseResult | None = None
         self._job: Job | None = None
         self._lock = RLock()
@@ -642,6 +672,7 @@ class StudioState:
             fields = task.completed_fields
             records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
             self.grid = GridOutcome(fields, records)
+            self.perturbations.clear()
             self.last_output = "grid"
             return self._grid_payload()
 
@@ -662,7 +693,9 @@ class StudioState:
                 task.run()
             fields = task.completed_fields
             records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
-            self.series = SeriesOutcome(fields, records)
+            self.series = SeriesOutcome(fields, records, task.driver_traces)
+            self.section = None
+            self.perturbations.clear()
             self.last_output = "series"
             return self._series_payload()
 
@@ -691,7 +724,10 @@ class StudioState:
                 cast(SectionAxis, requests[0].axis),
                 requests[0].fixed,
                 requests[0].resolution_deg,
+                task.driver_traces,
             )
+            self.series = None
+            self.perturbations.clear()
             self.last_output = "section"
             return self._section_payload()
 
@@ -889,6 +925,156 @@ class StudioState:
             scale=cast(SectionScale, scale),
         )
 
+    # ------------------------------------------------------------ perturbation
+
+    def _time_outcome(self) -> tuple[SeriesOutcome | SectionOutcome, str]:
+        """The time-varying result the page is showing, never a stale one."""
+        if self.last_output == "series" and self.series is not None and self.series.fields:
+            return self.series, "series"
+        if self.last_output == "section" and self.section is not None and self.section.fields:
+            return self.section, "section"
+        raise ApiError("扰动值需要当前显示的定点时间序列或时变剖面结果")
+
+    @staticmethod
+    def _traces(outcome: SeriesOutcome | SectionOutcome, model_id: str) -> tuple[DriverTrace, ...]:
+        return tuple(trace for trace in outcome.drivers if trace.model == model_id)
+
+    def perturbation_inputs(self) -> dict[str, Any]:
+        """Driver curves as used and the default quiet constants per model."""
+        outcome, kind = self._time_outcome()
+        metadata = self._metadata()
+        models = []
+        truncated = False
+        for field in outcome.fields:
+            meta = metadata[field.model_id]
+            traces = self._traces(outcome, field.model_id)
+            inputs = reference_inputs(field, traces, meta)
+            curves = [curve_payload(trace) for trace in traces]
+            truncated = truncated or any(bool(curve["truncated"]) for curve in curves)
+            models.append(
+                {
+                    "model_id": field.model_id,
+                    "model_name": str(field.calculation_metadata.get("model_name", field.model_id)),
+                    "driver_mode": str(field.request.driver_mode),
+                    "run_id": field.run_id,
+                    "reference": [asdict(item) for item in inputs],
+                    "curves": curves,
+                }
+            )
+        reference = outcome.fields[0]
+        times = np.asarray(reference.request.time_utc).reshape(reference.request.shape[0], -1)[:, 0]
+        return {
+            "kind": kind,
+            "window": {
+                "start": _utc_text(cast(datetime, times[0])),
+                "end": _utc_text(cast(datetime, times[-1])),
+                "samples": int(times.size),
+            },
+            "models": models,
+            "truncated": truncated,
+            "result": self._perturbation_payload() if self.perturbations else None,
+        }
+
+    def start_perturbation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Recompute one model with constant drivers and keep Δρ for comparison."""
+        outcome, _kind = self._time_outcome()
+        model_id = str(payload.get("model", ""))
+        field = next((item for item in outcome.fields if item.model_id == model_id), None)
+        if field is None:
+            raise ApiError("当前结果不包含该模型")
+        values = payload.get("reference")
+        if not isinstance(values, dict):
+            raise ApiError("缺少平静参考值")
+        metadata = self._metadata()[model_id]
+        inputs = reference_inputs(field, self._traces(outcome, model_id), metadata)
+        try:
+            resolved = resolve_inputs(inputs, values)
+            request = quiet_request(field.request)
+            manual_values(request, metadata, resolved)
+        except ValueError as error:
+            raise ApiError(str(error)) from error
+        models = self.workspace.simulation.models
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            with operation_context(report, cancelled):
+                report("计算平静参考")
+                run = run_reference(models, field, resolved)
+                checkpoint()
+                delta = perturbation_delta(field, run.field)
+            self.perturbations[model_id] = PerturbationRecord(
+                field, run.field, delta, resolved, perturbation_stats(delta)
+            )
+            return self._perturbation_payload()
+
+        return self._start("perturbation", operation).view()
+
+    def _perturbation_payload(self) -> dict[str, Any]:
+        outcome, kind = self._time_outcome()
+        records = [
+            (field, self.perturbations[field.model_id])
+            for field in outcome.fields
+            if field.model_id in self.perturbations
+        ]
+        empty: dict[str, Any] = {
+            "image": None,
+            "width": 0,
+            "height": 0,
+            "rows": [],
+            "columns": [],
+            "kind": kind,
+        }
+        if not records:
+            return {**empty, "diagnostics": ["尚无扰动值结果"]}
+        figure = draw_perturbation(
+            [field for field, _record in records],
+            [record.reference for _field, record in records],
+            axis=outcome.axis if isinstance(outcome, SectionOutcome) else None,
+        )
+        image, width, height = png_data_url(figure)
+        lines = [
+            "Δρ = 当前结果 − 平静参考：参考运行保留同一 UTC 轴与空间位置，"
+            "只把该模型实际使用的空间环境驱动换成下方常量，按 Manual 模式重新计算并单独登记。"
+        ]
+        rows = []
+        for field, record in records:
+            name = str(field.calculation_metadata.get("model_name", field.model_id))
+            reference_id = record.reference.run_id or "未登记"
+            drivers = "、".join(
+                f"{item.name}={item.value:g}"
+                if item.derived_from is None
+                else f"{item.name}={item.value:g}（随 {item.derived_from}）"
+                for item in record.inputs
+            )
+            lines.append(f"{name} · 参考运行 {reference_id} · 常量驱动 {drivers}")
+            rows.append(
+                [
+                    name,
+                    reference_id,
+                    f"{record.stats.minimum:.6e}",
+                    f"{record.stats.maximum:.6e}",
+                    f"{record.stats.mean:.6e}",
+                    f"{record.stats.median:.6e}",
+                    f"{record.stats.rms:.6e}",
+                ]
+            )
+        return {
+            "kind": kind,
+            "image": image,
+            "width": width,
+            "height": height,
+            "columns": [
+                "模型",
+                "参考运行 ID",
+                "最小 Δρ",
+                "最大 Δρ",
+                "均值 Δρ",
+                "中位数 Δρ",
+                "RMS Δρ",
+            ],
+            "rows": rows,
+            "diagnostics": lines,
+        }
+
     def sample(self, payload: dict[str, Any]) -> dict[str, Any]:
         outcome = self.grid
         if outcome is None or not outcome.fields:
@@ -1028,6 +1214,7 @@ class StudioState:
             self.grid = GridOutcome(fields, records)
             self.series = None
             self.section = None
+            self.perturbations.clear()
             self.last_output = "grid"
             return self._grid_payload()
 
@@ -1074,6 +1261,7 @@ class StudioState:
         self.grid = GridOutcome(fields, records)
         self.series = None
         self.section = None
+        self.perturbations.clear()
         self.last_output = "grid"
         return self._grid_payload()
 
@@ -1561,6 +1749,7 @@ class StudioState:
             self.grid = None
             self.series = None
             self.section = None
+            self.perturbations.clear()
             self.browse_result = None
             self._map_request = None
             self._map_fields = ()

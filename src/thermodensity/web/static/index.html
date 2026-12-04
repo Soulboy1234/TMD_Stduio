@@ -207,6 +207,49 @@
             <p id="empty-figure" class="empty">尚无结果</p>
           </div>
 
+          <section id="perturbation" class="perturbation" aria-labelledby="perturbation-title" hidden>
+            <div class="perturb-head">
+              <div>
+                <h3 id="perturbation-title">扰动值展示</h3>
+                <p class="hint">扰动值 Δρ = 当前时间段结果 − 平静参考结果。平静参考保持时间与空间不变，只把该模型实际使用的空间环境驱动换成下方固定值，再用同一个模型内核重新计算。</p>
+              </div>
+              <span id="perturb-window" class="chip"></span>
+            </div>
+
+            <div class="perturb-block">
+              <div class="perturb-block-head">
+                <h4>输入空间环境</h4>
+                <span id="perturb-note" class="hint"></span>
+              </div>
+              <div id="perturb-legend" class="perturb-legend"></div>
+              <div id="perturb-chart-box" class="perturb-chart-box">
+                <canvas id="perturb-canvas" aria-label="各模型输入空间环境随 UTC 的变化"></canvas>
+                <div id="perturb-tooltip" class="chart-tooltip" hidden></div>
+                <p id="perturb-empty" class="empty">运行定点时间序列或时变剖面后显示驱动曲线</p>
+              </div>
+            </div>
+
+            <div class="perturb-block">
+              <div class="perturb-block-head">
+                <h4>平静参考值</h4>
+                <span class="hint">按 Manual 常量驱动单独登记一次参考运行；时间轴与空间位置沿用当前结果。</span>
+              </div>
+              <div id="perturb-forms" class="perturb-forms"></div>
+            </div>
+
+            <div id="perturb-result" class="perturb-block" hidden>
+              <div class="perturb-block-head">
+                <h4>扰动值结果</h4>
+                <span id="perturb-result-note" class="hint"></span>
+              </div>
+              <div class="figure-frame short">
+                <img id="perturb-image" alt="扰动值 Δρ 图">
+              </div>
+              <p id="perturb-diagnostics" class="diagnostics"></p>
+              <div class="table-scroll"><table id="perturb-table" class="table compact"></table></div>
+            </div>
+          </section>
+
           <div id="sample-area">
             <div class="toolbar">
               <label>纬度 <input id="sample-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>

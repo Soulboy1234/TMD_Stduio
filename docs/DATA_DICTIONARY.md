@@ -96,6 +96,16 @@ DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和
 
 `SectionTimeSeriesRequest` 的一次运行保存为普通广播请求，不进入全球网格缓存。`model_runs.request` 含完整 `(time, latitude)` 或 `(time, longitude)` 坐标、固定经度或纬度、高度、驱动模式、质量策略和模型选项；`grid_resolution_deg`、`cache_key` 与输出路径为空。`model_run_inputs` 按广播形状保存每个时刻实际使用的驱动值，时标仍为模型声明的原始 UTC 标签。`result_hash` 记录密度数组，便于核对同条件重算；剖面没有 NetCDF、CSV、Parquet 或 PNG 导出，需要长期保存时按同一请求重新运行或另行导出。
 
+### 平静参考运行
+
+扰动面板的参考运行是一次独立的 Manual 运行，与当前结果共用完整 UTC 轴、高度和空间坐标，差别只在驱动：请求的 `driver_mode` 为 `manual`、`driver_interpolation` 为 `step`、`synchronize` 为 `false`，`model_options` 中的 `storm_interp` 还原为 `storm`。`model_run_inputs` 为每个实际参数保存常量数组，形状为该参数在模型时标上的广播宽度（向量驱动保留尾轴），标签由模型声明的 `expected_tags` 给出。
+
+常量来源分两类。独立参数由用户填写。模型在 `DriverRequirement.quiet_reference_from` 中声明为派生的参数不单独索取，而是整列取源驱动的同一常数：NRLMSIS 的 `ap_history` 取自 `Ap`，六个分量完全相同，表示该时段稳定的平均活动水平，而不是实际观测到的 3 h 历史；这类分量在面板上只说明推导关系，其来源版本记为 `manual constant from Ap`。派生值仍写入 `model_run_inputs`，可据参考运行的 `run_id` 复查。
+
+来源对象固定为 `data_source=user`、`product_id=quiet-reference`，`source_version` 对独立参数为 `manual constant`、对派生分量为 `manual constant from <源驱动>`，`quality_flags` 为 `synthetic`、`not_predicted`、`not_interpolated`，`interpolation_status=none`、`prediction_status=not_predicted`。这组标记说明该值由用户给定、既非观测也非预报，同时避免被缺测、预测与插值策略拦截；它不表示数据可信度，不得当作观测证据引用。
+
+Δρ = 当前结果 − 参考结果，只要求两者形状、UTC 轴、空间坐标与模型一致；Δρ 的最小值、最大值、均值、中位数与 RMS 在内存中计算，用于面板表格与诊断文案，不写入 `model_runs`、不进入网格缓存，也不产生导出文件。参考运行本身的密度结果按普通 Manual 运行登记，`run_id` 显示在面板诊断行，可经运行历史复查其常量与来源。当前结果被替换或重新打开历史时，已算出的扰动值一并清除。
+
 ## 模型运行追溯
 
 调用成功返回 `DensityField.run_id`。运行期失败的异常带 `run_id`，已识别模型的失败记录与计算完成记录均可用 `service.history.get(run_id)` 查询。输入构造失败及未知模型在调用入口拒绝。

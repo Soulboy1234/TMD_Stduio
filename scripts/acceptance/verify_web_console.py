@@ -335,6 +335,41 @@ def check_series_workflow(client: Client) -> dict[str, Any]:
     return {"samples": 4, "scale": "log"}
 
 
+def check_perturbation(client: Client) -> dict[str, Any]:
+    status, inputs = client.get("/api/perturbation/inputs")
+    assert status == 200, inputs
+    assert inputs["kind"] == "series", inputs
+    model = inputs["models"][0]
+    assert model["curves"], "no driver curves in the perturbation panel"
+    defaults = {item["name"]: item["value"] for item in model["reference"]}
+    assert defaults, "no quiet-reference inputs"
+
+    first = sorted(defaults)[0]
+    status, error = client.post(
+        "/api/perturbation",
+        {"model": model["model_id"], "reference": {**defaults, first: 1e9}},
+    )
+    assert status == 400 and "参考值" in str(error.get("error", "")), error
+
+    status, job = client.post(
+        "/api/perturbation", {"model": model["model_id"], "reference": defaults}
+    )
+    assert status == 202, job
+    finished = wait_job(client, job["id"])
+    assert finished["status"] == "completed", finished
+    result = finished["result"]
+    assert image_bytes(result).startswith(PNG_SIGNATURE)
+    assert len(result["rows"]) == 1, result["rows"]
+    reference_id = str(result["rows"][0][1])
+    assert reference_id and reference_id != "未登记", result["rows"]
+    assert any("常量驱动" in line for line in result["diagnostics"]), result["diagnostics"]
+    return {
+        "model": model["model_id"],
+        "drivers": sorted(defaults),
+        "reference_run_id": reference_id,
+    }
+
+
 def check_export(client: Client, directory: Path) -> dict[str, Any]:
     status, job = client.post("/api/simulation", grid_payload())
     assert status == 202, job
@@ -506,6 +541,7 @@ def main() -> int:
 
         report.run("grid_workflow", grid_step)
         report.run("series_workflow", lambda: check_series_workflow(console.client))
+        report.run("perturbation", lambda: check_perturbation(console.client))
         report.run("export", lambda: check_export(console.client, scratch / "exports"))
         if grid:
             report.run("history", lambda: check_history(console.client, grid))

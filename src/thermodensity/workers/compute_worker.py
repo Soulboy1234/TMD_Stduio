@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.core.operation import operation_context
-from thermodensity.core.schemas import DensityField
+from thermodensity.core.schemas import DensityField, DriverTrace
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ class SimulationTask:
         self._lock = Lock()
         self._snapshot = Progress("pending", 0, total)
         self._completed_fields: list[DensityField] = []
+        self._driver_traces: list[DriverTrace] = []
         self._execute = execute
         self._progress = progress
         self._future: Future[tuple[DensityField, ...]] = Future()
@@ -82,6 +83,16 @@ class SimulationTask:
     def add_field(self, field: DensityField) -> None:
         with self._lock:
             self._completed_fields.append(field)
+
+    @property
+    def driver_traces(self) -> tuple[DriverTrace, ...]:
+        """Drivers exactly as each completed model received them."""
+        with self._lock:
+            return tuple(self._driver_traces)
+
+    def add_driver_traces(self, traces: tuple[DriverTrace, ...]) -> None:
+        with self._lock:
+            self._driver_traces.extend(traces)
 
     def cancel(self) -> None:
         self._cancelled.set()

@@ -12,6 +12,7 @@ from thermodensity.core.schemas import (
     DensityField,
     DriverInterpolation,
     DriverProvenance,
+    DriverTrace,
     FloatArray,
     ProvenanceStatus,
     SimulationRequest,
@@ -39,6 +40,10 @@ class DriverRequirement:
     maximum: float
     width: int = 1
     tag_count: int = 1
+    #: 平静参考运行中，该驱动的常数取自同一次运行里的另一驱动而不是单独输入。
+    #: 只用于合成参考：例如 NRLMSIS 的 3 h ap 历史取自日 Ap 常数，表示稳定的
+    #: 平均活动水平，不代表实际观测到的历史过程；为空时仍是独立输入。
+    quiet_reference_from: str | None = None
 
     def expected_tags(self, request: SimulationRequest) -> TimeArray:
         times = request.time_utc
@@ -137,3 +142,26 @@ def validate_altitude(request: SimulationRequest, metadata: ModelMetadata) -> Va
     ):
         return ValidationReport((f"{metadata.model_id} requires {bounds[0]}–{bounds[1]} km",))
     return ValidationReport()
+
+
+def driver_traces(
+    model: str, request: SimulationRequest, drivers: ResolvedDrivers
+) -> tuple[DriverTrace, ...]:
+    """Reduce resolved drivers to one curve per parameter along the UTC axis.
+
+    Broadcast requests keep time on axis 0 for both ``(time,)`` series and
+    ``(time, axis)`` sections. Space-environment drivers depend on time only, so
+    the first position of the remaining axes is the value every slice received;
+    vector drivers keep their trailing component axis.
+    """
+    samples = request.shape[0]
+    times = np.asarray(request.time_utc).reshape(samples, -1)[:, 0]
+    traces = []
+    for provenance in drivers.provenance:
+        values = np.asarray(drivers.values[provenance.parameter], dtype=np.float64)
+        trailing = values.shape[len(request.shape) :]
+        curve = values.reshape((samples, -1, *trailing))[:, 0]
+        traces.append(
+            DriverTrace(model, provenance.parameter, provenance.unit, times.copy(), curve.copy())
+        )
+    return tuple(traces)
