@@ -33,7 +33,7 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
 
     status, bootstrap = console.client.get("/api/bootstrap")
     assert status == 200
-    assert bootstrap["version"] == "1.2.0"
+    assert bootstrap["version"] == "1.3.0"
     assert bootstrap["data_root"] == str(console.state.settings.data_root)
     assert [model["id"] for model in bootstrap["models"]][:2] == ["first", "second"]
     assert bootstrap["defaults"]["resolution_deg"] == 2

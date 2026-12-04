@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v1.2.0 本地开发基线**。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
+ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v1.3.0 本地开发基线**。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
 ## 安装与启动
 

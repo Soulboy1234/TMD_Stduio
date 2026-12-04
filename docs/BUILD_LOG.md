@@ -1423,3 +1423,25 @@ D.7 不勾选；本次工程复验不改变其状态。
   这是合成参考假设而非观测简化、USER_GUIDE 改写卡片与 ap 输入说明、ACCEPTANCE 新增
   实测证据并标注旧结论被取代、DECISIONS 记录取舍、CHANGELOG 增补条目。
 - 未做：真实数据下的 Δρ 未在本次重算；参考运行仍不保存到可重放的 UI 状态，重开历史需重算。
+
+## 2026-12-04 · 合并扰动值面板并标记 v1.3.0 本地开发基线
+
+- 需求：把 `feat/perturbation-panel` 合入 main，并把当前状态标记为 1.3 版本。
+- 合并：`9cc9bc6`（merge(perturbation): bring the quiet-reference perturbation panel
+  into main），5 个提交、27 个文件 +2465/−7；新增 `services/perturbation_service.py`、
+  `visualization/perturbation.py`、`web/perturbation.py` 与三项测试，无冲突。
+- 版本：`pyproject.toml` 1.2.0 → 1.3.0，`uv.lock` 同步（仅项目版本一行）；
+  README、PROJECT_HANDOVER 与 `tests/web/test_console.py` 的版本断言更新；
+  CHANGELOG 的「未发布」段转为「2026-12-04 · v1.3.0 本地开发基线」，并说明它不是正式发布。
+- 验证：`pytest -q -m "not native_model"` **281 通过、0 失败、27 取消选择**（47.40 s）；
+  `pytest -q tests/model_regression` **10 通过**；
+  `scripts/acceptance/verify_web_console.py --clean` **status: passed**、`failures` 为空；
+  `ruff check .`、`ruff format --check .`（173 文件）、`mypy src/thermodensity scripts`
+  （108 文件）通过；`python -m build` 产出 `thermodensity_studio-1.3.0.tar.gz` 与
+  `-py3-none-any.whl`，wheel 元数据 `Version: 1.3.0`；`import thermodensity` 读取到
+  `1.3.0`。
+- 门槛：正式发布门槛未全部满足——MVP 仍为 45/46（D.7 因 NRLMSIS 2.1 与 JB2008 的注册状态
+  均为 `experimental`、许可待确认而未勾选），干净环境安装、完整全球网格、多模型对比、
+  NetCDF 元数据核对、目标平台实测与最终验收报告未在本轮执行。`v1.3.0` 标签因此只表示
+  本地开发基线，不得当作正式发布。
+- 标签：`v1.3.0`（annotated，指向本节所在提交）。
