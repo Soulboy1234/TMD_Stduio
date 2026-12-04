@@ -167,23 +167,27 @@ function renderModelRows() {
   }
   models.forEach((model, index) => {
     const prior = previous.find((item) => item.model === model.id);
-    const row = document.createElement("div");
-    row.className = "model-row";
+    const checked = prior ? prior.checked : index === 0;
     const altitude = model.altitude
       ? `${model.altitude[0]}–${model.altitude[1]} km`
       : "高度未声明";
+    const row = document.createElement("div");
+    row.className = "model-row";
     row.innerHTML = `
-      <div class="head">
-        <input type="checkbox" data-model="${escapeHtml(model.id)}"
-          ${prior ? (prior.checked ? "checked" : "") : index === 0 ? "checked" : ""}>
-        <strong>${escapeHtml(model.name)}</strong>
+      <label class="model-head">
+        <input type="checkbox" data-model="${escapeHtml(model.id)}" ${checked ? "checked" : ""}>
+        <span class="model-name">${escapeHtml(model.name)}</span>
         <span class="meta">${escapeHtml(model.status)} · ${escapeHtml(altitude)}</span>
-      </div>
-      <div class="mode">
-        <span class="meta">驱动</span>
-        <select data-mode="${escapeHtml(model.id)}"></select>
-      </div>
-      <div class="options" data-options="${escapeHtml(model.id)}"></div>`;
+      </label>
+      <div class="model-body">
+        <div class="model-field">
+          <span class="field-name">驱动模式</span>
+          <select data-mode="${escapeHtml(model.id)}"></select>
+          <p class="field-help" data-mode-help="${escapeHtml(model.id)}"></p>
+          <p class="field-help model-note" data-model-note="${escapeHtml(model.id)}"></p>
+        </div>
+        <div class="options" data-options="${escapeHtml(model.id)}"></div>
+      </div>`;
     container.appendChild(row);
     const select = row.querySelector(`[data-mode="${model.id}"]`);
     for (const mode of model.modes) {
@@ -193,20 +197,70 @@ function renderModelRows() {
       select.appendChild(option);
     }
     if (prior && model.modes.includes(prior.mode)) select.value = prior.mode;
+    const modeHelp = row.querySelector(`[data-mode-help="${model.id}"]`);
+    const modelNote = row.querySelector(`[data-model-note="${model.id}"]`);
+    const syncModeHelp = () => {
+      const text = (S.bootstrap.mode_help || {})[select.value] || "";
+      modeHelp.textContent = text;
+      modeHelp.hidden = !text;
+      const note = (model.mode_notes || {})[select.value] || "";
+      modelNote.textContent = note ? `本模型：${note}` : "";
+      modelNote.hidden = !note;
+    };
     const optionBox = row.querySelector(`[data-options="${model.id}"]`);
     for (const [name, values] of Object.entries(model.options || {})) {
+      const field = document.createElement("div");
+      field.className = "model-field";
       const label = document.createElement("label");
       label.textContent = name === "geomagnetic_activity" ? "地磁活动" : name;
       const combo = document.createElement("select");
       combo.dataset.option = name;
       combo.innerHTML = '<option value="">模型默认</option>' +
         values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join("");
+      if (prior) {
+        const value = prior.options[name];
+        if (value && [...combo.options].some((item) => item.value === value)) combo.value = value;
+      }
       label.appendChild(combo);
-      optionBox.appendChild(label);
+      const help = document.createElement("p");
+      help.className = "field-help";
+      const helpData = (model.option_help || {})[name] || {};
+      const syncOptionHelp = () => {
+        const texts = helpData.values || {};
+        let text = "";
+        if (combo.value) {
+          text = texts[combo.value] || "";
+        } else if (helpData.default_text) {
+          text = helpData.default_text;
+        } else if (helpData.default && texts[helpData.default]) {
+          text = `模型默认 = ${helpData.default}。${texts[helpData.default]}`;
+        }
+        help.textContent = text;
+        help.hidden = !text;
+      };
+      combo.addEventListener("change", syncOptionHelp);
+      field.append(label, help);
+      optionBox.appendChild(field);
+      syncOptionHelp();
     }
-    row.querySelector("[data-model]").addEventListener("change", updateManualVisibility);
-    select.addEventListener("change", updateManualVisibility);
+    const body = row.querySelector(".model-body");
+    const check = row.querySelector("[data-model]");
+    const showConfig = () => {
+      row.classList.toggle("selected", check.checked);
+      body.hidden = !check.checked;
+    };
+    check.addEventListener("change", () => {
+      showConfig();
+      updateManualVisibility();
+    });
+    select.addEventListener("change", () => {
+      syncModeHelp();
+      updateManualVisibility();
+    });
+    syncModeHelp();
+    showConfig();
   });
+  updateManualVisibility();
 }
 
 function readSimulationModels() {
@@ -287,11 +341,22 @@ async function toggleModel(id, enabled) {
 
 /* ---------------------------------------------------------------- simulation */
 
+function setFieldActive(node, active) {
+  node.classList.toggle("inactive", !active);
+  for (const field of node.querySelectorAll("input, select, textarea")) field.disabled = !active;
+}
+
 function updateOutputVisibility() {
   const series = $("output").value === "time_series";
-  for (const node of document.querySelectorAll(".grid-only")) node.hidden = series;
-  for (const node of document.querySelectorAll(".series-only")) node.hidden = !series;
-  $("time-label").textContent = series ? "开始时刻 (UTC)" : "模拟时刻 (UTC)";
+  for (const node of document.querySelectorAll(".grid-only")) setFieldActive(node, !series);
+  for (const node of document.querySelectorAll(".series-only")) setFieldActive(node, series);
+  $("time-label").textContent = series ? "起始时间 (UTC)" : "模拟时刻 (UTC)";
+  $("time-hint").textContent = series
+    ? "起止时刻都参与采样，时间差须能被步长整除；单次最多 10,000 个点。"
+    : "全球经纬度图只取起始时刻。";
+  $("space-hint").textContent = series
+    ? "经纬度为可选参数，仅定点时间序列使用。"
+    : "全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。";
   $("start").textContent = series ? "计算时间序列" : "开始计算";
   updateManualVisibility();
 }
@@ -333,7 +398,7 @@ function simulationPayload() {
 async function startSimulation() {
   try {
     const payload = simulationPayload();
-    if (!payload.models.length) throw new Error("请选择一至两个模型");
+    if (!payload.models.length) throw new Error("请选择至少一个模型");
     if (!payload.time) throw new Error("请填写 UTC 时刻");
     const job = await api("/api/simulation", payload);
     trackJob(job);
@@ -1675,33 +1740,6 @@ async function retrySelectedJob() {
   }
 }
 
-async function prepareSetWindows() {
-  try {
-    const data = await api("/api/sync/windows", { time: $("time").value.trim() });
-    const targets = data.windows.filter((item) => item.source === "jb2008");
-    if (!targets.length) throw new Error("找不到 JB2008 的 SET 产品窗口");
-    const start = targets.reduce((min, item) => (item.start < min ? item.start : min), targets[0].start);
-    const end = targets.reduce((max, item) => (item.end > max ? item.end : max), targets[0].end);
-    showPage("sync");
-    const option = [...$("sync-source").options].find((item) => item.value === "jb2008");
-    if (option) $("sync-source").value = "jb2008";
-    for (const id of ["sync-window-start", "sync-window-end"]) {
-      $(id).value = id.endsWith("start") ? start : end;
-    }
-    syncSourceChanged();
-    loadSyncCoverage();
-    $("sync-run-note").textContent =
-      `JB2008 SET 数据准备 · SOLFSMY.TXT 与 DTCFILE.TXT · ${start} → ${end} · ` +
-      "点击“全量下载 · 所选数据源”写入本地库";
-    $("sync-result").textContent =
-      "SET 各产品所需的 UTC 区间已按当前模拟时刻和驱动规则合并预填。\n" +
-      "点击“全量下载 · 所选数据源”会一次写入 SOLFSMY.TXT 与 DTCFILE.TXT。";
-    toast("已切换到 JB2008 SET 数据准备");
-  } catch (error) {
-    toast(error.message, true);
-  }
-}
-
 /* ---------------------------------------------------------------- navigation */
 
 function showPage(page) {
@@ -1780,8 +1818,6 @@ function bindEvents() {
       toast(error.message, true);
     }
   });
-  $("set-link").addEventListener("click", prepareSetWindows);
-
   $("map-scale").addEventListener("change", () => { S.map.scale = $("map-scale").value; });
   $("map-projection").addEventListener("change", () => { S.map.projection = $("map-projection").value; });
   $("series-scale").addEventListener("change", () => { S.seriesScale = $("series-scale").value; loadSeries(); });

@@ -883,3 +883,152 @@ D.7 不勾选；本次工程复验不改变其状态。
   浮窗翻到参考线左侧；移出绘图区后参考线与浮窗均隐藏。
 - 文档：需求、架构、用户指南与验收补充等间隔两行刻度、UTC 说明与悬停读数；CHANGELOG
   未发布段新增本次改动。
+
+## 2026-12-03 · 密度模拟输入面板分组
+
+- 需求：保持现有功能、视觉与提交逻辑不变，把模拟输入按层级重组。时间与空间各自成组；
+  模型先勾选再展开驱动模式与内部选项；原「数据质量策略」折叠区与「允许 Database 自动
+  补齐」合并为常驻展开、不可折叠的「驱动参数策略」子面板。
+- 结构（`src/thermodensity/web/static/index.html`）：模拟输出下方新增三个
+  `fieldset.form-group`。「时间」组含 `#time`、`#series-end`、`#series-step`；「空间」
+  组含 `#altitude`、`#resolution` 与带「可选」标记的 `#latitude`、`#longitude`；「模型
+  与驱动模式」组含 `#model-rows`、说明文字和 `#manual-box`。`section.strategy` 收拢
+  `#sync`、`#q-provisional`、`#q-unknown`、`#q-interpolated`、`#q-predicted`，删除
+  `details#quality-box`，子面板内不再出现 `details`/`summary`。所有既有 id 保留，
+  `#manual-box` 随 Manual 模式留在模型组内。
+- 交互（`static/app.js`）：`renderModelRows()` 改为「勾选头 + 配置体」，未勾选的模型只
+  显示名称、状态与高度，勾选后展开驱动模式与内部选项；收起时保留 `mode` 与 `options`。
+  新增 `setFieldActive()`，`updateOutputVisibility()` 不再隐藏 `.grid-only`/`.series-only`，
+  而是切换 `inactive` 类并禁用其中控件，同时更新时间/空间提示与按钮文案。模型重绘时补回
+  各 `data-option` 的已选值，修复切换模型启用状态后地磁活动被重置为「模型默认」的问题。
+  `simulationPayload()`、默认值回填、Manual 预览与校验未改。
+- 样式（`static/app.css`）：沿用既有变量与字号。新增两列 `field-grid`（`label.wide` 跨
+  两列）、分组图例加粗、`可选` 标签、置灰控件（`--surface-2` 背景与 `--muted` 文字）、
+  模型配置区虚线分隔、`surface-2` 底的策略子面板与分隔线，以及左右分布的底部操作行。
+- 测试：`tests/web/test_console.py` 新增两项——面板分组与策略子面板不可折叠（按
+  `<legend>`、`<section class="strategy">` 切分核对 id，断言无 `details`/`summary`），
+  以及输出切换使用 `setFieldActive` 且 `simulationPayload()` 仍含原字段。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **221 通过、0 失败**
+  （原 219 + 新增 2），`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）与 `git diff --check` 通过。
+- 实测：隔离数据根启动控制台，以 1440×1200 与 1000×900 截图核对。网格模式下
+  `#series-end`、`#series-step`、`#latitude`、`#longitude` 置灰，定点模式下仅
+  `#resolution` 置灰，两种模式提示文案与「开始计算/计算时间序列」同步切换；取消勾选
+  NRLMSIS 后模型行收起、JB2008 勾选后展开，Manual 模式显示驱动 JSON 区，策略子面板
+  始终完整可见。同一页面读取 `simulationPayload()`：网格载荷无 `series`，定点载荷含
+  `end/step_hours/latitude/longitude`，字段名与改造前一致。
+- 文档：`docs/USER_GUIDE.md` 按新分组重写密度模拟与定点时序步骤，补充置灰字段、勾选后
+  展开与常驻策略说明；CHANGELOG 未发布段新增本次改动。面板因此变高，1200 px 高窗口下
+  需滚动约 60 px 才能看到提交按钮，未改变页面滚动与主区布局。
+
+## 2026-12-03 · 解除模拟模型数量上限
+
+- 背景：模拟输入要求「一次最多两个模型」，但可用模型恰好只有 NRLMSIS 2.1 与 JB2008，
+  上限并非业务约束；接管报告 R-11 也记录了直接 API 可产生超出界面/地图/导出能力的运行。
+  本次把数量契约统一为「至少一个、上不封顶」，双模型的并列、差值与比较能力保持不变。
+- 后端（`src/thermodensity/web/state.py`）：`_selected_models()` 去掉
+  `1 <= len(selected) <= 2`，只保留非空与同模型去重；空选择与 Manual 过滤后为空分别提示
+  「请选择至少一个模型」「请选择使用 Manual 的模型」。模型顺序仍按载荷顺序，逐模型校验
+  高度、模式与选项的逻辑未动。
+- 前端（`static/app.js`、`static/index.html`）：`startSimulation()` 的本地校验改为
+  「请选择至少一个模型」；模型组说明由「一次最多两个模型」改为「可同时勾选多个模型」。
+  勾选展开、Manual JSON、驱动参数策略与提交载荷字段均未改。
+- 导出（`src/thermodensity/services/export_service.py`）：允许一个或多个不同模型的网格
+  结果，逐模型写出 NetCDF、CSV、Parquet、PNG；仍只在恰好两个模型时生成 `comparison.nc`、
+  并列图与差值图，三个及以上模型不生成成对比较制品，避免出现可选却无法导出的运行。
+- 下游边界：`_views()` 与 `map_view()` 本就按模型索引生成单模型视图，`draw_time_series`
+  按字段循环绘制并自动分配颜色，无需改动；并列地图、差值图、比较页与历史打开/重跑仍是
+  双模型语义，属独立功能，本次不放宽。
+- 测试（`tests/web/conftest.py`、`tests/web/test_console.py`）：夹具改为接受任意数量的
+  `ExampleAdapter`，按模型序号提供 10/20/30 sfu 的合成驱动，默认两模型行为不变。新增
+  `test_simulation_accepts_more_than_two_models`：三模型全球模拟按序得到 first/second/
+  third，视图为 `0/1/2` 且无 `both`，`view=2` 只画 third；导出 12 个逐模型文件加
+  `summary.json`，无 `comparison.nc`；三模型时间序列可绘制；空选择返回 400 与「至少一个
+  模型」。面板结构测试补充：「可同时勾选多个模型」存在、「最多两个模型」与
+  「一至两个模型」不再出现在模拟面板/脚本中。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **222 通过、0 失败**；
+  `ruff check`、`ruff format --check`（157 文件）、`mypy src/thermodensity scripts`
+  （100 文件）与 `git diff --check` 通过。未执行真实模型 smoke test，行为验证全部使用
+  离线合成适配器。
+- 文档：`docs/USER_GUIDE.md` 把「一个或两个」「一至两个」改为「一个或多个」，并说明
+  三个及以上模型只有逐模型视图与逐模型文件；`docs/ARCHITECTURE.md` 的时间序列对齐约束
+  改为「一个或多个」；CHANGELOG 未发布段新增本次改动。
+
+## 2026-12-03 · 移除模拟页的 SET 快捷入口
+
+- 需求：删除模拟输入面板底部的「准备 JB2008 的 SET 历史数据」按钮；SET 数据准备改由
+  「数据源与同步」页按数据源执行，模拟页不再提供跳转与区间预填。
+- 前端（`static/index.html`、`static/app.js`、`static/app.css`）：删除 `#set-link` 按钮与
+  `prepareSetWindows()` 跳转函数及其事件绑定，面板底部只保留「开始计算」；
+  `.form-actions` 由左右分布改为右对齐，移除 `.form-actions .link` 规则。模型勾选、
+  参数校验、驱动参数策略与提交载荷未变。
+- 后端：`POST /api/sync/windows` 与 `StudioState.set_windows()` 保留，仍返回各产品按
+  模型驱动规则计算的 UTC 区间；当前页面不再调用，脚本或其他调用方可继续使用。
+- 测试：模拟面板结构测试断言 `id="set-link"` 不存在，脚本测试断言
+  `prepareSetWindows` 已移除；其余 222 项离线测试通过。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **222 通过、0 失败**；
+  `node --check static/app.js`、`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）通过。
+- 实测：隔离数据根启动控制台并滚动到面板底部，只显示右对齐的「开始计算」，无残留空缺
+  或错位；提交按钮仍在首屏滚动一屏内可见。
+- 文档：`docs/USER_GUIDE.md` 的 JB2008 SET 段落改为在「数据源与同步」页选择 JB2008、
+  设置 UTC 时间段后执行全量下载或补全；CHANGELOG 未发布段新增本次改动。
+
+## 2026-12-03 · 模型与驱动模式的选择说明
+
+- 需求：在「模型与驱动模式」中，每次选择驱动模式或模型内部选项后，紧邻控件用较小字号
+  说明它是什么、适用场景、对计算结果的影响及与同组选项的区别，不能只显示名称。
+- 后端（`src/thermodensity/web/state.py`）：新增 `MODE_HELP`（Automatic/Database/Manual
+  的来源、是否读本地库、补齐条件与失败边界）和 `MODEL_OPTION_HELP`（NRLMSIS 的
+  `geomagnetic_activity`：默认 storm、`default_text`、daily 与 storm 两条说明）。
+  `/api/bootstrap` 增加 `mode_help`，`_model_payload()` 只在模型确有对应选项时附带
+  `option_help`，其他模型与选项不受影响。
+- 说明内容：daily 为“只用当天日 Ap（pymsis +1），适合常规时段或长序列，无法体现 3 小时
+  尺度扰动”；storm 为“用当前及之前约 60 小时的 20 个连续 3 小时 ap（pymsis −1），适合
+  磁暴与扰动期，缺 20 个 bin 会失败”；默认说明补充“Automatic/Database 默认 storm，
+  Manual 未提供 ap_history 时按 daily 计算”，避免把默认值误解为所有模式一致。
+- 前端（`static/app.js`、`static/app.css`）：驱动模式下拉与每个模型选项下拉后各加一个
+  `.field-help` 段落；`syncModeHelp()`/`syncOptionHelp()` 在 change 时重写文本，空值优先用
+  `default_text`，无说明时隐藏。选项的已选值回填移入构建循环，重绘后说明与选中值同步。
+  样式为 11 px、1.5 行高、`--muted`，紧贴在控件下方，不改动下拉框与分组布局。
+- 测试：`test_index_bootstrap_and_static_assets` 校验 `mode_help` 覆盖三种模式且非空；
+  新增 `test_model_option_help_explains_daily_and_storm`（默认值、两个取值及“日 Ap/3 小时/
+  daily/60 小时”等语义）与 `test_simulation_script_renders_model_help_next_to_controls`
+  （脚本含 `mode_help`/`option_help`/`field-help`/两个同步函数）。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **224 通过、0 失败**；
+  `node --check static/app.js`、`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）通过。
+- 实测：隔离数据根启动控制台截图核对默认、daily、Database 三种状态。默认显示
+  “Automatic 与 Database 默认使用 storm…Manual 未提供 ap_history 时按 daily 计算”，
+  选择 daily 后立即换成日 Ap 说明，驱动模式切到 Database 后换成“只读本工作区 DuckDB…
+  未补齐时缺测会使该模型失败”；两模型展开时说明各自独立更新。面板高度随之增加约
+  120–140 px，仍可正常滚动与提交。
+- 文档：`docs/USER_GUIDE.md` 在驱动模式表后补充“控件下方小字说明”的行为与 daily/storm
+  示例；CHANGELOG 未发布段新增本次改动。
+
+## 2026-12-03 · 拆分共用模式说明与模型操作说明
+
+- 需求：Automatic 的说明改为各模型共用的基础文案，不再混写 NRLMSIS/JB2008 的具体
+  操作；各模型分别补充自己的操作方式，保持术语一致、层级清晰且不丢原信息。
+- 后端（`src/thermodensity/web/state.py`）：`MODE_HELP[Automatic]` 去掉模型名与来源
+  括号，只保留“由模型的驱动提供方获取并缓存、不读本地 DuckDB、快速运行、上游失败、
+  结果取决于版本与缓存”；Database 与 Manual 维持共用说明。新增 `MODEL_MODE_NOTES`，
+  按模型 × 模式给出操作：NRLMSIS 为 pymsis/CelesTrak CSV、GFZ Fobs 与 81 日中心均值、
+  JSON 需 F10.7/F10.7_81d/Ap 及 `ap_history` 的 storm/daily 分支；JB2008 为 SET 快照
+  校验更新、SOLFSMY.TXT/DTCFILE.TXT、Manual 的 9 个驱动与整数 dTc。`_model_payload()`
+  输出 `mode_notes`，前端无需按模型硬编码。
+- 前端（`static/app.js`、`static/app.css`）：驱动模式 select 下先显示共用说明，再显示
+  `.field-help.model-note`（左侧 2 px 竖线、前缀“本模型：”）；`syncModeHelp()` 在切换
+  模式时同时更新两段，缺失说明时隐藏。内部选项说明与默认值文案不变。
+- 测试：新增 `test_mode_help_is_shared_and_model_notes_are_specific`，断言 Automatic
+  不含模型名，且两个模型各有 automatic/database/manual 三条并包含 pymsis/CelesTrak/
+  GFZ/F10.7_81d 与 SET/SOLFSMY/DTCFILE/dTc；脚本测试补充 `mode_notes`、
+  `data-model-note`、`model-note`。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -q` **225 通过、0 失败**；
+  `node --check static/app.js`、`ruff check`、`ruff format --check`（157 文件）、
+  `mypy src/thermodensity scripts`（100 文件）通过。
+- 实测：隔离数据根截图核对 Automatic、Database、Manual 与仅勾选 JB2008 四种状态。共用
+  说明与“本模型”补充分层清楚，切换模式即时更新；NRLMSIS 与 JB2008 各自显示对应操作。
+  面板默认高度约 1364 px（Manual 展开 1517 px），仍在可滚动提交范围内。
+-   文档：`docs/USER_GUIDE.md` 说明“共用基础说明 + 本模型补充”的阅读顺序；CHANGELOG
+  未发布段新增本次改动。

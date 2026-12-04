@@ -55,6 +55,71 @@ MODE_NAMES = {
     DriverMode.DATABASE: "Database · 本地历史库",
     DriverMode.MANUAL: "Manual · 驱动文件",
 }
+MODE_HELP = {
+    DriverMode.AUTOMATIC: (
+        "由模型的驱动提供方获取并缓存，不读本工作区 DuckDB；适合无需本地库的快速运行，"
+        "上游不可达或限流时该模型会失败，结果取决于提供方版本与缓存。"
+    ),
+    DriverMode.DATABASE: (
+        "只读本工作区 DuckDB 的已同步驱动，缺测是否补齐由“允许 Database 自动补齐”"
+        "控制；适合离线、可复现的批量运行，未补齐时缺测会使该模型失败。"
+    ),
+    DriverMode.MANUAL: (
+        "使用导入的 JSON 驱动，不访问网络或本地库；适合固定驱动复现与外部结果对比，"
+        "单位、UTC 标签或时窗不符会被拒绝。"
+    ),
+}
+MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
+    "nrlmsis21": {
+        "automatic": (
+            "pymsis 原生获取 CelesTrak 空间天气 CSV（可用 PYMSIS_SPACE_WEATHER_FILE "
+            "指定本地文件），驱动快照由 pymsis 管理。"
+        ),
+        "database": (
+            "读取本地 GFZ Fobs、日 Ap 与 3 小时 ap；F10.7_81d 由 81 个 Fobs 日样本取中心均值。"
+        ),
+        "manual": (
+            "JSON 需含 F10.7、F10.7_81d、Ap；含 ap_history 时按 storm，仅前三项时按 daily。"
+        ),
+    },
+    "jb2008": {
+        "automatic": (
+            "优先读取本地 SET 快照，两份文件校验与覆盖都通过才更新缓存；超期或缺失时"
+            "按 SET 规则下载。"
+        ),
+        "database": (
+            "只读本地显式归档的 SET SOLFSMY.TXT 与 DTCFILE.TXT（F10.7、S10.7、M10.7、"
+            "Y10.7 与 dTc）。"
+        ),
+        "manual": (
+            "JSON 需含 F10.7、F10.7_81d、S10.7、S10.7_81d、M10.7、M10.7_81d、Y10.7、"
+            "Y10.7_81d 与 dTc（整数 K）。"
+        ),
+    },
+}
+MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
+    "nrlmsis21": {
+        "geomagnetic_activity": {
+            "default": "storm",
+            "default_text": (
+                "Automatic 与 Database 默认使用 storm（当前及之前约 60 小时的 3 小时 ap"
+                " 历史，适合磁暴与扰动期）；Manual 未提供 ap_history 时按 daily 计算。"
+            ),
+            "values": {
+                "daily": (
+                    "日 Ap 模式：只用当天日 Ap 一个磁活动水平（pymsis 开关 +1），适合"
+                    "常规时段或长序列；无法体现 3 小时尺度扰动，磁暴期与 storm 的差异"
+                    "更明显。"
+                ),
+                "storm": (
+                    "风暴模式：用当前及之前约 60 小时的 20 个连续 3 小时 ap（pymsis "
+                    "开关 −1），能反映短时磁活动，适合磁暴与扰动期；与 daily 的区别是"
+                    "使用 3 小时序列而非单个日值，缺 20 个 bin 会失败。"
+                ),
+            },
+        }
+    }
+}
 SYNC_MODES = {
     "full": SyncMode.MANUAL,
     "missing": SyncMode.ONLINE,
@@ -196,6 +261,7 @@ class StudioState:
                 {"name": name, "unit": field.unit} for name, field in sorted(FIELDS.items())
             ],
             "modes": {mode.value: title for mode, title in MODE_NAMES.items()},
+            "mode_help": {mode.value: MODE_HELP.get(mode, "") for mode in MODE_NAMES},
             "auto_sync": self.preferences.auto_sync,
             "parameter_order": list(self.preferences.parameter_order),
             "disabled_models": sorted(disabled_models),
@@ -217,6 +283,12 @@ class StudioState:
             "altitude": list(meta.valid_altitude_range) if meta.valid_altitude_range else None,
             "modes": sorted(str(mode) for mode in meta.supported_driver_modes),
             "options": {name: list(values) for name, values in meta.model_options.items()},
+            "mode_notes": MODEL_MODE_NOTES.get(meta.model_id, {}),
+            "option_help": {
+                name: MODEL_OPTION_HELP[meta.model_id][name]
+                for name in meta.model_options
+                if name in MODEL_OPTION_HELP.get(meta.model_id, {})
+            },
             "required_drivers": [
                 {"name": item.name, "unit": item.unit, "description": item.description}
                 for item in meta.required_drivers
@@ -310,7 +382,7 @@ class StudioState:
     ) -> list[tuple[str, DriverMode, dict[str, str], float]]:
         entries = payload.get("models")
         if not isinstance(entries, list) or not entries:
-            raise ApiError("请选择一至两个模型")
+            raise ApiError("请选择至少一个模型")
         metadata = self._metadata()
         disabled = self.preferences.disabled("models")
         altitude = float(payload.get("altitude_km", 400.0))
@@ -349,8 +421,8 @@ class StudioState:
                     altitude,
                 )
             )
-        if not 1 <= len(selected) <= 2:
-            raise ApiError("请选择使用 Manual 的模型" if manual_only else "请选择一至两个模型")
+        if not selected:
+            raise ApiError("请选择使用 Manual 的模型" if manual_only else "请选择至少一个模型")
         if len({item[0] for item in selected}) != len(selected):
             raise ApiError("同一模型只能选择一次")
         return selected

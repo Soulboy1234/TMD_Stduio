@@ -149,7 +149,7 @@ p { margin: 8px 0; }
 }
 
 .form label, .toolbar label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.form > label, .form > .series-only > label { margin-bottom: 10px; }
+.form > label { margin-bottom: 10px; }
 .form label.checkbox, .toolbar label.checkbox { flex-direction: row; align-items: center; gap: 6px; }
 .form input, .form select, .toolbar input, .toolbar select, .block select, #browse-parameters {
   font: inherit;
@@ -174,19 +174,129 @@ fieldset {
 }
 legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
 
-.model-rows { display: flex; flex-direction: column; gap: 10px; }
+/* ------------------------------------------------- simulation input groups */
+
+.form .output-field { margin-bottom: 12px; }
+
+.form-group {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px 12px;
+  margin: 0 0 12px;
+  min-width: 0;
+}
+.form-group > legend {
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .02em;
+  color: var(--text);
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+.field-grid > label { margin: 0; }
+.field-grid > label.wide { grid-column: 1 / -1; }
+.label-line { display: inline-flex; align-items: center; gap: 6px; }
+.opt {
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.group-hint { margin: 8px 0 0; }
+
+.form .inactive { opacity: .8; }
+.form input:disabled, .form select:disabled {
+  background: var(--surface-2);
+  border-color: var(--line);
+  color: var(--muted);
+  -webkit-text-fill-color: var(--muted);
+  cursor: not-allowed;
+}
+
+.model-rows { display: flex; flex-direction: column; gap: 8px; }
 .model-row {
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 8px 10px;
-  background: var(--surface-2);
+  background: var(--surface);
 }
-.model-row .head { display: flex; align-items: center; gap: 8px; }
-.model-row .head input { accent-color: var(--accent); }
+.model-row.selected { background: var(--surface-2); }
+.model-row .model-head {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+}
+.model-row .model-head input { margin: 0; accent-color: var(--accent); }
+.model-row .model-name { font-size: 13px; font-weight: 650; color: var(--text); }
 .model-row .meta { color: var(--muted); font-size: 11px; }
-.model-row .mode { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
-.model-row .options { margin-top: 6px; display: grid; gap: 6px; }
-.model-row .options label { font-size: 11px; }
+.model-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.model-field { display: flex; flex-direction: column; gap: 3px; }
+.field-name { font-size: 11px; color: var(--muted); }
+.field-help {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.model-note {
+  margin-top: 2px;
+  padding-left: 7px;
+  border-left: 2px solid var(--line-strong);
+}
+.model-body .options { display: grid; gap: 6px; }
+.model-body .options label { font-size: 11px; margin: 0; }
+
+.strategy {
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 10px 12px 12px;
+  margin: 0 0 12px;
+}
+.strategy-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.strategy-head h3 { margin: 0; font-size: 12px; font-weight: 650; letter-spacing: .02em; }
+.strategy label.checkbox { margin: 4px 0; }
+.strategy .hint { margin: 2px 0 0; }
+.strategy-head .hint { margin: 0; font-size: 11px; }
+.strategy-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.strategy-label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.form-actions .primary { margin-top: 0; }
 
 details { margin: 8px 0; }
 summary { cursor: pointer; color: var(--accent); font-size: 12px; }

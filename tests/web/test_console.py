@@ -14,6 +14,7 @@ from conftest import TIME, Console, ExampleAdapter, grid_payload, mock_http, wai
 from thermodensity.core.config import AppSettings
 from thermodensity.core.schemas import DriverMode
 from thermodensity.data.types import TimeWindow, parse_utc
+from thermodensity.web.state import MODE_HELP, MODEL_MODE_NOTES, MODEL_OPTION_HELP
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -36,6 +37,9 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
     assert bootstrap["data_root"] == str(console.state.settings.data_root)
     assert [model["id"] for model in bootstrap["models"]][:2] == ["first", "second"]
     assert bootstrap["defaults"]["resolution_deg"] == 2
+    assert set(bootstrap["mode_help"]) == {"automatic", "database", "manual"}
+    assert all(text for text in bootstrap["mode_help"].values())
+    assert all("mode_notes" in model for model in bootstrap["models"])
     assert {field["name"] for field in bootstrap["fields"]} >= {"Dst", "AE", "Kp"}
 
     status, body = console.client.get("/api/missing")
@@ -94,6 +98,72 @@ def test_grid_run_map_sample_and_comparison(
 
     status, body = console.client.get("/api/map?page=grid&view=0&min=1&max=0")
     assert status == 400 and "色标" in body["error"]
+
+
+def test_simulation_accepts_more_than_two_models(
+    console_factory: Callable[..., Console], tmp_path: Path
+) -> None:
+    """Model selection is not capped at two; views and export cover every selected model."""
+    console = console_factory(
+        adapters=(ExampleAdapter("first"), ExampleAdapter("second"), ExampleAdapter("third"))
+    )
+    payload = grid_payload(
+        models=[
+            {"model": "first", "mode": "database", "options": {}},
+            {"model": "second", "mode": "automatic", "options": {}},
+            {"model": "third", "mode": "automatic", "options": {}},
+        ]
+    )
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    result = finished["result"]
+    assert [field["model_id"] for field in result["fields"]] == ["first", "second", "third"]
+    assert [view["key"] for view in result["views"]] == ["0", "1", "2"]
+
+    status, view = console.client.get("/api/map?page=grid&view=2")
+    assert status == 200 and [axis["title"] for axis in view["axes"]] == ["third"]
+
+    status, job = console.client.post("/api/export", {"directory": str(tmp_path / "exports")})
+    assert status == 202, job
+    exported = wait_job(console.client, job["id"])
+    assert exported["status"] == "completed", exported
+    bundle = Path(exported["result"]["path"])
+    assert exported["result"]["count"] == 12
+    assert len(list(bundle.iterdir())) == 13
+    assert (bundle / "summary.json").is_file()
+    assert (bundle / "first.nc").is_file() and (bundle / "third.nc").is_file()
+    assert not (bundle / "comparison.nc").exists()
+
+    status, body = console.client.post("/api/simulation", {**grid_payload(), "models": []})
+    assert status == 400 and "至少一个模型" in body["error"]
+
+    series = grid_payload(
+        models=[
+            {"model": "first", "mode": "database", "options": {}},
+            {"model": "second", "mode": "automatic", "options": {}},
+            {"model": "third", "mode": "automatic", "options": {}},
+        ],
+        output="time_series",
+        series={
+            "end": "2025-01-01T14:00:00Z",
+            "step_hours": 1,
+            "latitude": 10,
+            "longitude": 20,
+        },
+    )
+    status, job = console.client.post("/api/simulation", series)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    assert [field["model_id"] for field in finished["result"]["fields"]] == [
+        "first",
+        "second",
+        "third",
+    ]
+    status, view = console.client.get("/api/series?scale=log")
+    assert status == 200 and image_bytes(view).startswith(PNG_SIGNATURE)
 
 
 def test_time_series_runs_and_renders(console_factory: Callable[..., Console]) -> None:
@@ -728,6 +798,108 @@ def test_invalid_requests_are_rejected(console_factory: Callable[..., Console]) 
     assert status == 400 and "暂无地图" in body["error"]
     status, body = console.client.get("/api/results?page=comparison")
     assert status == 200 and body["kind"] is None
+
+
+def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
+    """Time, space, model and driver strategy are separate groups; strategy never folds."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+
+    time_group = markup.split("<legend>时间</legend>", 1)[1].split("</fieldset>", 1)[0]
+    for identifier in ("time", "series-end", "series-step"):
+        assert f'id="{identifier}"' in time_group
+
+    space_group = markup.split("<legend>空间</legend>", 1)[1].split("</fieldset>", 1)[0]
+    for identifier in ("altitude", "resolution", "latitude", "longitude"):
+        assert f'id="{identifier}"' in space_group
+    assert "可选" in space_group
+
+    model_group = markup.split("<legend>模型与驱动模式</legend>", 1)[1].split("</fieldset>", 1)[0]
+    assert 'id="model-rows"' in model_group
+    assert 'id="manual-box"' in model_group
+    assert "可同时勾选多个模型" in model_group
+    assert "最多两个模型" not in markup
+
+    assert 'id="quality-box"' not in markup
+    assert 'id="set-link"' not in markup
+    strategy = markup.split('<section class="strategy"', 1)[1].split("</section>", 1)[0]
+    assert "驱动参数策略" in strategy and "数据质量策略" in strategy
+    assert "<details" not in strategy and "<summary" not in strategy
+    for identifier in ("sync", "q-provisional", "q-unknown", "q-interpolated", "q-predicted"):
+        assert f'id="{identifier}"' in strategy
+
+
+def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> None:
+    """Output switching disables unused fields; the submitted payload keeps its shape."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    visibility = script.split("function updateOutputVisibility()", 1)[1].split(
+        "function updateManualVisibility()", 1
+    )[0]
+    assert "setFieldActive" in visibility
+    assert 'querySelectorAll(".grid-only")' in visibility
+    assert 'querySelectorAll(".series-only")' in visibility
+
+    payload = script.split("function simulationPayload()", 1)[1].split(
+        "async function startSimulation", 1
+    )[0]
+    assert "output," in payload
+    for key in (
+        "time",
+        "altitude_km",
+        "resolution_deg",
+        "models",
+        "synchronize",
+        "quality",
+        "manual",
+    ):
+        assert f"{key}:" in payload
+    assert "payload.series" in payload
+    assert "请选择至少一个模型" in script
+    assert "一至两个模型" not in script
+    assert "prepareSetWindows" not in script
+
+
+def test_model_option_help_explains_daily_and_storm() -> None:
+    """Each model option value documents what it is, when to use it and how it differs."""
+    activity = MODEL_OPTION_HELP["nrlmsis21"]["geomagnetic_activity"]
+    assert activity["default"] == "storm"
+    assert "Manual" in activity["default_text"]
+    assert set(activity["values"]) == {"daily", "storm"}
+    assert all(activity["values"].values())
+    daily, storm = activity["values"]["daily"], activity["values"]["storm"]
+    assert "日 Ap" in daily and "storm" in daily
+    assert "3 小时" in storm and "daily" in storm and "60 小时" in storm
+
+
+def test_mode_help_is_shared_and_model_notes_are_specific() -> None:
+    """Shared mode text stays model-neutral; each model adds its own operation note."""
+    automatic = MODE_HELP[DriverMode.AUTOMATIC]
+    assert "NRLMSIS" not in automatic and "JB2008" not in automatic
+    assert "DuckDB" in automatic
+    expected = {
+        "nrlmsis21": ("pymsis", "CelesTrak", "GFZ", "F10.7_81d"),
+        "jb2008": ("SET", "SOLFSMY", "DTCFILE", "dTc"),
+    }
+    for model_id, terms in expected.items():
+        notes = MODEL_MODE_NOTES[model_id]
+        assert set(notes) == {"automatic", "database", "manual"}
+        joined = " ".join(notes.values())
+        assert all(term in joined for term in terms)
+
+
+def test_simulation_script_renders_model_help_next_to_controls() -> None:
+    """Mode and option help are rendered under the selects and refresh on change."""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    assert "mode_help" in script
+    assert "mode_notes" in script
+    assert "option_help" in script
+    assert 'class="field-help"' in script
+    assert "data-mode-help" in script
+    assert "data-model-note" in script
+    assert "model-note" in script
+    assert "syncModeHelp" in script and "syncOptionHelp" in script
 
 
 def test_static_assets_reference_existing_elements() -> None:
