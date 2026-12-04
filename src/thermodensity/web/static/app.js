@@ -1591,24 +1591,33 @@ function renderPerturbForms(data) {
     const card = document.createElement("div");
     card.className = "perturb-form";
     card.dataset.model = model.model_id;
-    const inputs = model.reference.map((item) => `
+    const editable = model.reference.filter((item) => !item.derived_from);
+    const derived = model.reference.filter((item) => item.derived_from);
+    const inputs = editable.map((item) => `
       <label title="${escapeHtml(item.description)}">
         ${escapeHtml(item.name)} <span class="unit">${escapeHtml(item.unit)}</span>
         <input type="number" step="any" min="${item.minimum}" max="${item.maximum}"
           value="${Number(item.value)}" data-driver="${escapeHtml(item.name)}">
       </label>`).join("");
-    const vectors = model.reference.filter((item) => Number(item.width) > 1);
-    const vectorNote = vectors.length
-      ? `<p class="hint perturb-vector-note">${vectors.map((item) =>
-        `${escapeHtml(item.name)} 含 ${item.width} 个分量，该常数填入全部分量`).join("；")}` +
-        `${model.model_id === "nrlmsis21" && vectors.some((item) => item.name === "ap_history")
-          ? "；MSIS 另取 Ap 作日值，共收到 7 个 ap 输入" : ""}。</p>`
+    const notes = [
+      ...editable.filter((item) => Number(item.width) > 1).map((item) =>
+        `${escapeHtml(item.name)} 含 ${item.width} 个分量，该常数填入全部分量`),
+      ...derived.map((item) => {
+        const width = Number(item.width) || 1;
+        return width > 1
+          ? `${escapeHtml(item.name)} 含 ${width} 个分量，不再单独输入，全部取 ${escapeHtml(item.derived_from)} 常数`
+          : `${escapeHtml(item.name)} 不再单独输入，取 ${escapeHtml(item.derived_from)} 常数`;
+      }),
+    ];
+    const vectorNote = notes.length
+      ? `<p class="hint perturb-vector-note">${notes.join("；")}。</p>`
       : "";
+    const derivedCount = derived.length ? ` · ${derived.length} 项随源驱动` : "";
     card.innerHTML = `
       <div class="perturb-form-head">
         <span class="swatch" style="background:${perturbColor(index)}"></span>
         <strong>${escapeHtml(model.model_name)}</strong>
-        <span class="hint">${escapeHtml(model.driver_mode)} · ${model.reference.length} 个输入</span>
+        <span class="hint">${escapeHtml(model.driver_mode)} · ${editable.length} 个输入${derivedCount}</span>
       </div>
       <div class="perturb-inputs">${inputs}</div>
       ${vectorNote}

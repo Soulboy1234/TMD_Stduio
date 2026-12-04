@@ -1395,3 +1395,31 @@ D.7 不勾选；本次工程复验不改变其状态。
   （108 文件）通过。
 - 文档：REQUIREMENTS 补分量绘制要求、ARCHITECTURE 记录载荷与压缩索引、USER_GUIDE 改写
   分量说明、ACCEPTANCE 更新实测证据、CHANGELOG 增补条目。
+
+## 2026-12-04 · 平静参考的 ap 历史改为随日 Ap 推导
+
+- 需求：计算 MSIS 平静参考时不再输入 ap 历史。理由是该参考表达稳定的平均活动水平，
+  六个 3 h 分量没有独立信息，逐个填写既无观测依据也容易误填成某段暴时过程。
+- 声明：`DriverRequirement` 新增 `quiet_reference_from`。NRLMSIS 的 `ap_history`
+  声明 `quiet_reference_from="Ap"`，派生关系留在模型元数据里，服务与前端都不写死模型名。
+- 服务：`reference_inputs()` 先算各驱动默认值，再把派生分量复制成源驱动的默认值
+  （两轮计算，与驱动在 provenance 中的顺序无关）；源驱动不在本次运行中时退回独立输入。
+  `resolve_inputs()` 不再要求派生分量提交，旧客户端提交同值仍接受、提交不同值报
+  「ap_history 由 Ap 推导，不接受单独指定的参考值」，不静默忽略。`manual_values()`
+  把派生分量的来源版本记为 `manual constant from Ap`，其余质量标识不变。
+- 界面：参考值卡片只渲染独立输入（MSIS 为 F10.7、F10.7_81d、Ap），派生分量只留
+  一行说明「ap_history 含 6 个分量，不再单独输入，全部取 Ap 常数」，标题计数改为
+  「3 个输入 · 1 项随源驱动」；诊断行写成 `ap_history=11（随 Ap）`。
+- 核对：真实 MSIS 元数据 + 合成驱动下，只提交三个值即可解析，`ap_history` 形状 (3, 6)
+  且全等于 Ap；monkeypatch 捕获 pymsis 入参为 7 列同值 `[11]*7`，`geomagnetic_activity=-1`，
+  即日 Ap 与六个历史分量同值，storm 开关与列序未变。
+- 结果：`pytest -q -m "not native_model"` **281 通过、0 失败、27 取消**（48.29 s），
+  其中 `tests/unit/test_perturbation.py` 24 通过、`tests/unit/test_model_contract.py` 31 通过；
+  `scripts/acceptance/verify_web_console.py --clean` 11 项通过；
+  `ruff check .`、`ruff format --check .`（154 文件）、`mypy src/thermodensity scripts`
+  （108 文件）通过。
+- 文档：REQUIREMENTS 补派生分量要求、ARCHITECTURE 记录两轮默认值与提交校验、
+  DATA_DICTIONARY 补常量来源两类与 `manual constant from Ap`、MODEL_VALIDATION 说明
+  这是合成参考假设而非观测简化、USER_GUIDE 改写卡片与 ap 输入说明、ACCEPTANCE 新增
+  实测证据并标注旧结论被取代、DECISIONS 记录取舍、CHANGELOG 增补条目。
+- 未做：真实数据下的 Δρ 未在本次重算；参考运行仍不保存到可重放的 UI 状态，重开历史需重算。

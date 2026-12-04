@@ -52,6 +52,7 @@ def _metadata(*, dtc: bool = False) -> ModelMetadata:
             400,
             width=3,
             tag_count=2,
+            quiet_reference_from="Ap",
         ),
     )
     if dtc:
@@ -74,7 +75,10 @@ def _metadata(*, dtc: bool = False) -> ModelMetadata:
         "fixture",
         "fixture",
         (0, 1000),
-        (DriverRequirement("flux", "sfu", "fixture flux", lambda stamp: (stamp,), 1, 500),),
+        (
+            DriverRequirement("flux", "sfu", "fixture flux", lambda stamp: (stamp,), 1, 500),
+            DriverRequirement("Ap", "index", "fixture daily Ap", lambda stamp: (stamp,), 0, 400),
+        ),
         frozenset(DriverMode),
         optional_drivers=optional,
     )
@@ -93,9 +97,10 @@ def _request() -> SimulationRequest:
 def _drivers(request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
     size = int(np.prod(request.shape))
     flux = (np.arange(size, dtype=float) * 10 + 10).reshape(request.shape)
+    ap = (np.arange(size, dtype=float) * 2 + 4).reshape(request.shape)
     history = np.arange(size * 3, dtype=float).reshape(request.shape + (3,))
     return ResolvedDrivers(
-        {"flux": flux, "ap_history": history},
+        {"flux": flux, "Ap": ap, "ap_history": history},
         DriverMode.AUTOMATIC,
         "fixture",
         (
@@ -103,6 +108,12 @@ def _drivers(request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDri
                 "flux",
                 "sfu",
                 metadata.required_drivers[0].expected_tags(request),
+                (SOURCE,),
+            ),
+            DriverProvenance(
+                "Ap",
+                "index",
+                metadata.required_drivers[1].expected_tags(request),
                 (SOURCE,),
             ),
             DriverProvenance(
@@ -134,9 +145,10 @@ def test_driver_traces_follow_the_time_axis() -> None:
     metadata = _metadata()
     drivers = _drivers(request, metadata)
     traces = driver_traces("demo", request, drivers)
-    assert [trace.parameter for trace in traces] == ["flux", "ap_history"]
+    assert [trace.parameter for trace in traces] == ["flux", "Ap", "ap_history"]
     assert traces[0].values.shape == (4,)
-    assert traces[1].values.shape == (4, 3)
+    assert traces[1].values.shape == (4,)
+    assert traces[2].values.shape == (4, 3)
     assert traces[0].times.tolist() == TIMES.tolist()
     assert traces[0].unit == "sfu"
 
@@ -154,7 +166,7 @@ def test_driver_traces_collapse_section_axis() -> None:
     drivers = _drivers(request, metadata)
     traces = driver_traces("demo", request, drivers)
     assert traces[0].values.shape == (2,)
-    assert traces[1].values.shape == (2, 3)
+    assert traces[2].values.shape == (2, 3)
 
 
 def test_reference_inputs_default_to_window_medians() -> None:
@@ -163,11 +175,15 @@ def test_reference_inputs_default_to_window_medians() -> None:
     drivers = _drivers(request, metadata)
     field = _field(request, drivers)
     inputs = reference_inputs(field, driver_traces("demo", request, drivers), metadata)
-    assert [item.name for item in inputs] == ["flux", "ap_history"]
+    assert [item.name for item in inputs] == ["flux", "Ap", "ap_history"]
     assert inputs[0].value == pytest.approx(25.0)
     assert inputs[0].minimum == 1 and inputs[0].maximum == 500
-    assert inputs[1].value == pytest.approx(5.5)
-    assert inputs[1].width == 3
+    assert inputs[1].value == pytest.approx(7.0)
+    assert inputs[1].derived_from is None
+    # 3 h 历史不再取自身中位数（5.5），而是取日 Ap 常数，表示稳定的平均活动水平。
+    assert inputs[2].value == pytest.approx(7.0)
+    assert inputs[2].width == 3
+    assert inputs[2].derived_from == "Ap"
 
 
 def test_reference_inputs_zero_the_storm_correction() -> None:
@@ -177,6 +193,7 @@ def test_reference_inputs_zero_the_storm_correction() -> None:
     drivers = ResolvedDrivers(
         {
             "flux": (np.arange(size, dtype=float) * 10 + 10).reshape(request.shape),
+            "Ap": np.full(request.shape, 9.0),
             "ap_history": np.arange(size * 3, dtype=float).reshape(request.shape + (3,)),
             "dTc": np.full(request.shape, 55.0),
         },
@@ -185,6 +202,9 @@ def test_reference_inputs_zero_the_storm_correction() -> None:
         (
             DriverProvenance(
                 "flux", "sfu", metadata.required_drivers[0].expected_tags(request), (SOURCE,)
+            ),
+            DriverProvenance(
+                "Ap", "index", metadata.required_drivers[1].expected_tags(request), (SOURCE,)
             ),
             DriverProvenance(
                 "ap_history",
@@ -228,25 +248,61 @@ def test_manual_values_fill_constants_on_model_tags() -> None:
     metadata = _metadata()
     request = quiet_request(_request())
     inputs = reference_inputs(_field(_request(), _drivers(_request(), metadata)), (), metadata)
-    resolved_inputs = resolve_inputs(inputs, {"flux": 12, "ap_history": 7})
-    assert [item.value for item in resolved_inputs] == [12.0, 7.0]
+    # 3 h ap 历史不再提交：只填两个独立输入，派生值自动跟随日 Ap。
+    resolved_inputs = resolve_inputs(inputs, {"flux": 12, "Ap": 7})
+    assert [item.value for item in resolved_inputs] == [12.0, 7.0, 7.0]
     supplied = manual_values(request, metadata, resolved_inputs)
     assert supplied["flux"].values.tolist() == [12.0] * 4
     assert supplied["ap_history"].values.shape == (4, 3)
     assert np.all(supplied["ap_history"].values == 7)
+    assert supplied["ap_history"].source.source_version == "manual constant from Ap"
     resolved = ManualDriverProvider().resolve(request, metadata, supplied)
     assert resolved.values["flux"].shape == (4,)
     assert resolved.mode == DriverMode.MANUAL
     assert resolved.provenance[0].sources[0].product_id == "quiet-reference"
 
 
+def test_resolve_inputs_copy_the_source_value_into_derived_inputs() -> None:
+    request = _request()
+    metadata = _metadata()
+    drivers = _drivers(request, metadata)
+    inputs = reference_inputs(
+        _field(request, drivers), driver_traces("demo", request, drivers), metadata
+    )
+    resolved = {item.name: item for item in resolve_inputs(inputs, {"flux": 10, "Ap": 33})}
+    assert resolved["ap_history"].derived_from == "Ap"
+    assert resolved["ap_history"].value == pytest.approx(33.0)
+    # 旧客户端回传与派生值相同的默认值仍可接受，不会中断计算。
+    assert resolve_inputs(inputs, {"flux": 10, "Ap": 33, "ap_history": 33})
+
+
+def test_derived_inputs_stay_independent_without_their_source() -> None:
+    request = _request()
+    metadata = _metadata()
+    full = _drivers(request, metadata)
+    drivers = ResolvedDrivers(
+        {name: value for name, value in full.values.items() if name != "Ap"},
+        DriverMode.AUTOMATIC,
+        "fixture",
+        tuple(item for item in full.provenance if item.parameter != "Ap"),
+        ProvenanceStatus.PARTIAL,
+    )
+    inputs = reference_inputs(
+        _field(request, drivers), driver_traces("demo", request, drivers), metadata
+    )
+    history = next(item for item in inputs if item.name == "ap_history")
+    assert history.derived_from is None
+    assert history.value == pytest.approx(5.5)
+
+
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        ({"ap_history": 7}, "缺少参考值"),
-        ({"flux": "abc", "ap_history": 7}, "不是数字"),
-        ({"flux": 900, "ap_history": 7}, "参考值需在"),
-        ({"flux": float("nan"), "ap_history": 7}, "有限数值"),
+        ({"Ap": 7}, "缺少参考值"),
+        ({"flux": "abc", "Ap": 7}, "不是数字"),
+        ({"flux": 900, "Ap": 7}, "参考值需在"),
+        ({"flux": float("nan"), "Ap": 7}, "有限数值"),
+        ({"flux": 10, "Ap": 7, "ap_history": 3}, "不接受单独指定"),
     ],
 )
 def test_resolve_inputs_reject_bad_constants(values: dict[str, Any], message: str) -> None:
@@ -323,7 +379,7 @@ def test_run_reference_uses_manual_constants() -> None:
             return _field(request, resolved, density), resolved
 
     recorder = Recorder()
-    resolved = resolve_inputs(inputs, {"flux": 1, "ap_history": 5})
+    resolved = resolve_inputs(inputs, {"flux": 1, "Ap": 5})
     run = run_reference(recorder, field, resolved)  # type: ignore[arg-type]
     assert recorder.request is not None
     assert recorder.request.driver_mode == DriverMode.MANUAL
@@ -358,7 +414,7 @@ def test_curve_payload_reports_vector_width() -> None:
     request = _request()
     metadata = _metadata()
     traces = driver_traces("demo", request, _drivers(request, metadata))
-    payload = curve_payload(traces[1])
+    payload = curve_payload(traces[2])
     assert payload["name"] == "ap_history"
     assert payload["components"] == 3
     assert payload["values"] == [0.0, 3.0, 6.0, 9.0]

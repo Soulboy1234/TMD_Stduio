@@ -1039,7 +1039,12 @@ class StudioState:
         for field, record in records:
             name = str(field.calculation_metadata.get("model_name", field.model_id))
             reference_id = record.reference.run_id or "未登记"
-            drivers = "、".join(f"{item.name}={item.value:g}" for item in record.inputs)
+            drivers = "、".join(
+                f"{item.name}={item.value:g}"
+                if item.derived_from is None
+                else f"{item.name}={item.value:g}（随 {item.derived_from}）"
+                for item in record.inputs
+            )
             lines.append(f"{name} · 参考运行 {reference_id} · 常量驱动 {drivers}")
             rows.append(
                 [

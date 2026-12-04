@@ -40,6 +40,10 @@ class DriverRequirement:
     maximum: float
     width: int = 1
     tag_count: int = 1
+    #: 平静参考运行中，该驱动的常数取自同一次运行里的另一驱动而不是单独输入。
+    #: 只用于合成参考：例如 NRLMSIS 的 3 h ap 历史取自日 Ap 常数，表示稳定的
+    #: 平均活动水平，不代表实际观测到的历史过程；为空时仍是独立输入。
+    quiet_reference_from: str | None = None
 
     def expected_tags(self, request: SimulationRequest) -> TimeArray:
         times = request.time_utc

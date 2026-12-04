@@ -205,6 +205,14 @@ def test_prediction_quality_rejects_conflicting_evidence():
         )
 
 
+def test_quiet_reference_derives_the_ap_history_from_daily_ap():
+    declared = {rule.name: rule for rule in MSIS_REQUIREMENTS}
+    # 合成参考按稳定平均活动水平处理：3 h 历史六列取日 Ap 常数，不单独输入。
+    assert declared["ap_history"].quiet_reference_from == "Ap"
+    assert declared["ap_history"].quiet_reference_from in declared
+    assert [rule.name for rule in MSIS_REQUIREMENTS if rule.quiet_reference_from] == ["ap_history"]
+
+
 @pytest.mark.parametrize("bad", [8, [8]])
 def test_storm_history_requires_six_explicit_physical_components(bad):
     sampling = request(model="nrlmsis21", model_options={"geomagnetic_activity": "storm"})

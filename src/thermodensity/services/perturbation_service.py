@@ -3,8 +3,10 @@
 扰动值定义为当前结果减去平静参考结果。参考运行不复制、不插值当前驱动：
 它把同一 ``SimulationRequest`` 的时空坐标原样保留，只把驱动模式换成 Manual，
 把该模型实际使用的每个空间环境参数填成用户给定的常数，再让同一个模型内核
-重新计算。这样参考结果与当前结果的差异只来自驱动，且参考运行按 Manual 常量
-驱动单独登记在运行历史里，可逐项复查。
+重新计算。模型声明为派生的参数（如 NRLMSIS 的 3 h ap 历史）不单独索取，
+而是跟随其源驱动（日 Ap）的同一常数，表示该时段稳定的平均活动水平。
+这样参考结果与当前结果的差异只来自驱动，且参考运行按 Manual 常量驱动单独
+登记在运行历史里，可逐项复查。
 """
 
 from collections.abc import Mapping
@@ -50,6 +52,8 @@ class ReferenceInput:
     maximum: float
     width: int
     value: float
+    #: 非空时该常量跟随同名的源驱动，不作为独立输入提交。
+    derived_from: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,29 +85,52 @@ def reference_inputs(
     traces: tuple[DriverTrace, ...],
     metadata: ModelMetadata,
 ) -> tuple[ReferenceInput, ...]:
-    """One editable constant per driver the current run used, defaulted to its median."""
+    """One editable constant per driver the current run used, defaulted to its median.
+
+    A driver declaring ``quiet_reference_from`` has no input of its own: its
+    constant is copied from that source driver, because the quiet reference
+    treats the derived quantity as a stable average of the same activity level.
+    The copy happens after all defaults are known so the declaration does not
+    depend on the order in which the kernel listed its drivers. Derivation is one
+    level deep: a source that is missing from this run, or that is itself derived,
+    leaves the requirement as an independent input rather than inventing a value.
+    """
     declared = requirements(metadata)
     observed = {trace.parameter: trace for trace in traces if trace.model == field.model_id}
-    inputs = []
-    for name in used_drivers(field):
+    names = used_drivers(field)
+    values: dict[str, float] = {}
+    derived: dict[str, str] = {}
+    for name in names:
         requirement = declared[name]
         trace = observed.get(name)
         default = float(np.median(np.asarray(trace.values, dtype=float))) if trace else 0.0
         if name in QUIET_ZERO_DRIVERS:
             default = 0.0
         default = min(max(default, requirement.minimum), requirement.maximum)
-        inputs.append(
-            ReferenceInput(
-                name=name,
-                unit=requirement.unit,
-                description=requirement.description,
-                minimum=requirement.minimum,
-                maximum=requirement.maximum,
-                width=requirement.width,
-                value=float(f"{default:.6g}"),
-            )
+        values[name] = float(f"{default:.6g}")
+        source = requirement.quiet_reference_from
+        if (
+            source is not None
+            and source in names
+            and source != name
+            and declared[source].quiet_reference_from is None
+        ):
+            derived[name] = source
+    for name, source in derived.items():
+        values[name] = values[source]
+    return tuple(
+        ReferenceInput(
+            name=name,
+            unit=declared[name].unit,
+            description=declared[name].description,
+            minimum=declared[name].minimum,
+            maximum=declared[name].maximum,
+            width=declared[name].width,
+            value=values[name],
+            derived_from=derived.get(name),
         )
-    return tuple(inputs)
+        for name in names
+    )
 
 
 def quiet_request(request: SimulationRequest) -> SimulationRequest:
@@ -150,11 +177,30 @@ def _constant(value: Any, item: ReferenceInput) -> float:
 def resolve_inputs(
     inputs: tuple[ReferenceInput, ...], values: Mapping[str, Any]
 ) -> tuple[ReferenceInput, ...]:
-    """Validate the posted numbers and return inputs carrying the values actually used."""
-    missing = [item.name for item in inputs if item.name not in values]
+    """Validate the posted numbers and return inputs carrying the values actually used.
+
+    Derived inputs are never required; their constant always follows the source.
+    A stale client that still posts one is accepted only when it repeats the
+    derived value, so the panel cannot silently claim a value the run ignored.
+    """
+    missing = [
+        item.name for item in inputs if item.derived_from is None and item.name not in values
+    ]
     if missing:
         raise ValueError(f"缺少参考值：{'、'.join(missing)}")
-    return tuple(replace(item, value=_constant(values[item.name], item)) for item in inputs)
+    constants = {
+        item.name: _constant(values[item.name], item)
+        for item in inputs
+        if item.derived_from is None
+    }
+    for item in inputs:
+        source = item.derived_from
+        if source is None:
+            continue
+        constants[item.name] = _constant(constants[source], item)
+        if item.name in values and _constant(values[item.name], item) != constants[item.name]:
+            raise ValueError(f"{item.name} 由 {source} 推导，不接受单独指定的参考值")
+    return tuple(replace(item, value=constants[item.name]) for item in inputs)
 
 
 def manual_values(
@@ -168,11 +214,16 @@ def manual_values(
     for item in inputs:
         requirement = declared[item.name]
         shape = request.shape + ((item.width,) if item.width > 1 else ())
+        source = (
+            QUIET_SOURCE
+            if item.derived_from is None
+            else replace(QUIET_SOURCE, source_version=f"manual constant from {item.derived_from}")
+        )
         supplied[item.name] = ManualValue(
             np.full(shape, item.value, dtype=np.float64),
             item.unit,
             requirement.expected_tags(request),
-            QUIET_SOURCE,
+            source,
         )
     return supplied
 

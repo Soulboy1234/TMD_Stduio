@@ -65,6 +65,10 @@ MSIS_REQUIREMENTS = (
         400,
         width=6,
         tag_count=20,
+        # 平静参考按稳定的平均活动水平处理：6 个历史分量统一取日 Ap 常数，
+        # 不再单独索取六个 3 h 值。实际观测的暴时历史仍由 Automatic/Database
+        # 逐 bin 提供，本声明只作用于合成参考运行。
+        quiet_reference_from="Ap",
     ),
 )
 SPECIES = {
