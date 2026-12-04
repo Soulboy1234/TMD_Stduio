@@ -4,6 +4,10 @@ The console's 3D view is not a second renderer: it takes the same field,
 colour limits, coastline and graticule as the flat map and bakes them into
 one 2:1 texture, which the browser wraps around a sphere. Keeping the
 rasterisation here means the globe and the PNG cannot drift apart.
+
+Coordinate labels are not baked in: the browser projects them onto the
+sphere at draw time, so they stay sharp while rotating and can carry the
+local mean solar time of each labelled meridian.
 """
 
 from __future__ import annotations
@@ -15,10 +19,12 @@ from typing import cast
 import cartopy.crs as ccrs
 import numpy as np
 from cartopy.mpl.geoaxes import GeoAxes
+from matplotlib import colormaps
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
 
+from thermodensity.compute.comparison import Difference
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.schemas import DensityField
 from thermodensity.visualization.density_map import (
@@ -33,8 +39,16 @@ TEXTURE_WIDTH = 2048
 TEXTURE_HEIGHT = 1024
 TEXTURE_DPI = 100
 GRATICULE_STEP_DEG = 30.0
+#: Rendering a difference leaves masked points readable instead of black.
+MASKED_COLOR = "#d8dee6"
 
-__all__ = ["GlobeTexture", "TEXTURE_HEIGHT", "TEXTURE_WIDTH", "render_texture"]
+__all__ = [
+    "GlobeTexture",
+    "TEXTURE_HEIGHT",
+    "TEXTURE_WIDTH",
+    "render_difference_texture",
+    "render_texture",
+]
 
 
 @dataclass(frozen=True)
@@ -96,35 +110,21 @@ def _resample(
     return np.asarray(sampled, dtype=np.float64)
 
 
-def render_texture(
+def _bake(
     request: GridRequest,
-    field: DensityField,
+    values: np.ndarray,
     *,
-    scale: Scale = "log10",
-    color_limits: ColorLimits | None = None,
-    width: int = TEXTURE_WIDTH,
-    height: int = TEXTURE_HEIGHT,
+    vmin: float,
+    vmax: float,
+    width: int,
+    height: int,
 ) -> GlobeTexture:
-    """Bake one global field into an equirectangular PNG.
-
-    The image is exactly 2:1, has no axes or margins, and its first row is
-    90°N with the first column at 180°W — the convention the globe shader
-    samples by longitude and latitude.
-    """
-    if scale not in ("log10", "linear"):
-        raise ValueError("Unsupported density scale")
     if width < 2 or height < 2 or width != 2 * height:
         raise ValueError("A globe texture must be 2:1")
-
-    values = np.asarray(field.density_kg_m3, dtype=np.float64)
-    if scale == "log10":
-        values = np.log10(values)
-    lower, upper = _limits(values, color_limits)
-    norm = Normalize(lower, upper)
-
     coastlines, warnings = _coastline()
     plates = ccrs.PlateCarree()
     sampled = _resample(values, request.grid.latitude, request.grid.longitude, height, width)
+    colormap = colormaps[MAP_COLORMAP].with_extremes(bad=MASKED_COLOR)
 
     figure = Figure(figsize=(width / TEXTURE_DPI, height / TEXTURE_DPI), dpi=TEXTURE_DPI)
     figure.patch.set_facecolor("black")
@@ -136,13 +136,14 @@ def render_texture(
         origin="upper",
         extent=(-180.0, 180.0, -90.0, 90.0),
         transform=plates,
-        cmap=MAP_COLORMAP,
-        norm=norm,
+        cmap=colormap,
+        norm=Normalize(vmin, vmax),
         interpolation="nearest",
     )
     if coastlines:
         axis.add_geometries(coastlines, plates, facecolor="none", edgecolor="0.12", linewidth=1.0)
-    # Texture space has no room for labels; the graticule only gives curvature.
+    # The texture only carries the graticule curvature; labels are projected
+    # by the browser into a crisp overlay.
     axis.gridlines(
         crs=plates,
         xlocs=np.arange(-150, 180, GRATICULE_STEP_DEG),
@@ -160,7 +161,46 @@ def render_texture(
         png=buffer.getvalue(),
         width=width,
         height=height,
-        vmin=lower,
-        vmax=upper,
+        vmin=vmin,
+        vmax=vmax,
         warnings=warnings,
     )
+
+
+def render_texture(
+    request: GridRequest,
+    field: DensityField,
+    *,
+    scale: Scale = "log10",
+    color_limits: ColorLimits | None = None,
+    width: int = TEXTURE_WIDTH,
+    height: int = TEXTURE_HEIGHT,
+) -> GlobeTexture:
+    """Bake one global field into an equirectangular PNG.
+
+    The image is exactly 2:1, has no axes or margins, and its first row is
+    90°N with the first column at 180°W — the convention the globe shader
+    samples by longitude and latitude.
+    """
+    if scale not in ("log10", "linear"):
+        raise ValueError("Unsupported density scale")
+    values = np.asarray(field.density_kg_m3, dtype=np.float64)
+    if scale == "log10":
+        values = np.log10(values)
+    lower, upper = _limits(values, color_limits)
+    return _bake(request, values, vmin=lower, vmax=upper, width=width, height=height)
+
+
+def render_difference_texture(
+    request: GridRequest,
+    difference: Difference,
+    *,
+    width: int = TEXTURE_WIDTH,
+    height: int = TEXTURE_HEIGHT,
+) -> GlobeTexture:
+    """Bake a two-model difference with a symmetric, zero-centred range."""
+    values = np.asarray(difference.values, dtype=np.float64)
+    finite = values[np.isfinite(values)]
+    limit = float(np.max(np.abs(finite))) if finite.size else 0.0
+    limit = limit or 1.0
+    return _bake(request, values, vmin=-limit, vmax=limit, width=width, height=height)

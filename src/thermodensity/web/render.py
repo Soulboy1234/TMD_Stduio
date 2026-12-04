@@ -1,8 +1,11 @@
 """Render console figures as inline PNG data URLs using the Agg backend."""
 
+from __future__ import annotations
+
 import base64
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
@@ -28,14 +31,20 @@ from thermodensity.visualization.density_map import (
     Projection,
     Scale,
     draw_map,
+    validate_color_limits,
 )
 from thermodensity.visualization.density_section import (
     SectionAxis,
     SectionScale,
     draw_section,
 )
-from thermodensity.visualization.density_time_series import TimeSeriesScale, draw_time_series
-from thermodensity.visualization.globe import render_texture
+from thermodensity.visualization.density_time_series import (
+    SeriesCurve,
+    TimeSeriesScale,
+    draw_series_comparison,
+    draw_time_series,
+)
+from thermodensity.visualization.globe import render_difference_texture, render_texture
 
 PNG_DPI = 110
 DIFFERENCE_KEYS = ("absolute", "relative", "log10")
@@ -44,6 +53,14 @@ DIFFERENCE_LABELS = {
     "relative": "相对差 100 × (A − B) / B [%]",
     "log10": "对数比 log10(A / B)",
 }
+#: Every 30° of longitude is labelled with the corresponding local time.
+MERIDIAN_STEP_DEG = 30
+MERIDIANS = tuple(range(-150, 180, MERIDIAN_STEP_DEG))
+PARALLELS = (-60, -30, 0, 30, 60)
+LOCAL_TIME_NOTE = (
+    "经度标注下方为地方平太阳时：UTC + 经度 ÷ 15°，按经度换算，不是行政时区时间；"
+    "跨越 UTC 日期时标注 +1d / −1d。"
+)
 
 
 def png_data_url(figure: Figure) -> tuple[str, int, int]:
@@ -95,19 +112,20 @@ def map_view(
     projection: Projection,
     limits: ColorLimits | None,
     page: str,
+    titles: Sequence[str] | None = None,
+    heading: str | None = None,
 ) -> dict[str, Any]:
     """Render one console view. ``view`` is a model index, both, or a difference."""
     if not fields:
         raise ValueError("当前没有可显示的全球结果")
     difference: Difference | None = None
     shown: tuple[DensityField, ...]
+    single: int | None = None
     diagnostics: list[str] = []
     if view == "both":
         if len(fields) != 2:
             raise ValueError("并列地图需要两个模型结果")
-        shown = tuple(fields[:2])
-        if page == "comparison":
-            shown = (fields[0], fields[1])
+        shown = (fields[0], fields[1])
     elif view.startswith("diff:"):
         if len(fields) != 2:
             raise ValueError("差值图需要两个模型结果")
@@ -125,6 +143,14 @@ def map_view(
         if not 0 <= index < len(fields):
             raise ValueError(f"未知视图 {view}")
         shown = (fields[index],)
+        single = index
+
+    if titles is None:
+        panel_titles = None
+    elif single is not None:
+        panel_titles = [titles[single]]
+    else:
+        panel_titles = list(titles[: len(shown)])
 
     figure, warnings = draw_map(
         request,
@@ -133,14 +159,19 @@ def map_view(
         projection=projection,
         difference=difference,
         color_limits=limits,
+        titles=panel_titles,
+        heading=heading,
     )
     names = [str(field.calculation_metadata.get("model_name", field.model_id)) for field in shown]
-    if page == "comparison" and len(names) == 2:
-        diagnostics.append(f"A = {names[0]}，B = {names[1]}")
+    labels = list(panel_titles) if panel_titles is not None else names
+    if page == "comparison" and len(labels) == 2:
+        diagnostics.append(f"A = {labels[0]}，B = {labels[1]}")
         if difference is not None:
             diagnostics.append(
                 f"{difference.formula} · {difference.unit} · 屏蔽 {difference.masked_count} 点"
             )
+        elif not _same_time_and_altitude(fields[0], fields[1]):
+            diagnostics.append("两份结果的 UTC 或高度不同，只提供并列图，不计算差值")
     elif difference is None:
         diagnostics.append(
             f"{request.grid.shape[0]}×{request.grid.shape[1]}"
@@ -165,6 +196,130 @@ def map_view(
     }
 
 
+def _same_time_and_altitude(left: DensityField, right: DensityField) -> bool:
+    return bool(
+        np.array_equal(left.time_utc, right.time_utc)
+        and np.array_equal(left.altitude_km, right.altitude_km)
+    )
+
+
+def _longitude_label(value: float) -> str:
+    if value == 0:
+        return "0°"
+    return f"{abs(value):g}°{'E' if value > 0 else 'W'}"
+
+
+def local_mean_solar_time(utc: datetime, longitude: float) -> dict[str, Any]:
+    """Local mean solar time at a meridian: UTC plus one hour per 15°.
+
+    This is a coordinate-derived mean solar time, not an administrative time
+    zone. The day offset is reported separately so a label near the date line
+    cannot silently imply the wrong UTC date.
+    """
+    minutes = int(round(longitude * 4))
+    moment = utc + timedelta(minutes=minutes)
+    offset_days = (moment.date() - utc.date()).days
+    sign = "+" if minutes >= 0 else "-"
+    return {
+        "longitude": float(longitude),
+        "label": _longitude_label(longitude),
+        "time": moment.strftime("%H:%M"),
+        "date": moment.strftime("%m-%d"),
+        "day_offset": offset_days,
+        "utc_offset": f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}",
+    }
+
+
+def _globe_annotations(request: GridRequest) -> dict[str, Any]:
+    moment = request.time_utc
+    return {
+        "meridians": [local_mean_solar_time(moment, item) for item in MERIDIANS],
+        "parallels": list(PARALLELS),
+        "meridian_step_deg": MERIDIAN_STEP_DEG,
+        "local_time_note": LOCAL_TIME_NOTE,
+    }
+
+
+def _globe_colors(vmin: float, vmax: float) -> tuple[list[str], list[str]]:
+    span = vmax - vmin
+    ticks = [f"{vmin + span * index / 4:.2f}" for index in range(5)]
+    colormap = colormaps[MAP_COLORMAP]
+    colors: list[str] = []
+    for position in np.linspace(0.0, 1.0, 11):
+        red, green, blue = (round(channel * 255) for channel in colormap(position)[:3])
+        colors.append(f"#{red:02x}{green:02x}{blue:02x}")
+    return ticks, colors
+
+
+def _globe_payload(
+    request: GridRequest,
+    textures: Sequence[GlobeTextureItem],
+    *,
+    vmin: float,
+    vmax: float,
+    label: str,
+    kind: str,
+    difference: Difference | None = None,
+) -> dict[str, Any]:
+    """One globe response: one or two textures sharing scale and annotations."""
+    ticks, colors = _globe_colors(vmin, vmax)
+    items = [
+        {
+            "texture": item.texture,
+            "model": item.model,
+            "model_id": item.model_id,
+            "run_id": item.run_id,
+        }
+        for item in textures
+    ]
+    return {
+        "textures": items,
+        # Kept for callers that only need the first texture.
+        "texture": items[0]["texture"],
+        "model": items[0]["model"],
+        "model_id": items[0]["model_id"],
+        "models": [item["model"] for item in items],
+        "width": 2048,
+        "height": 1024,
+        "vmin": vmin,
+        "vmax": vmax,
+        "label": label,
+        "ticks": ticks,
+        "colors": colors,
+        "kind": kind,
+        "difference": (
+            {
+                "formula": difference.formula,
+                "unit": difference.unit,
+                "masked_count": difference.masked_count,
+            }
+            if difference is not None
+            else None
+        ),
+        "time_utc": request.time_utc.isoformat().replace("+00:00", "Z"),
+        "altitude_km": float(request.altitude_km),
+        "warnings": [],
+        **_globe_annotations(request),
+    }
+
+
+@dataclass(frozen=True)
+class GlobeTextureItem:
+    texture: str
+    model: str
+    model_id: str
+    run_id: str | None
+
+
+def _texture_item(texture: Any, field: DensityField) -> GlobeTextureItem:
+    return GlobeTextureItem(
+        texture="data:image/png;base64," + base64.b64encode(texture.png).decode("ascii"),
+        model=str(field.calculation_metadata.get("model_name", field.model_id)),
+        model_id=field.model_id,
+        run_id=field.run_id,
+    )
+
+
 def globe_view(
     request: GridRequest,
     field: DensityField,
@@ -175,28 +330,85 @@ def globe_view(
     """Bake the current field into the texture the interactive globe wraps."""
     texture = render_texture(request, field, scale=scale, color_limits=limits)
     label = "log₁₀(ρ / kg m⁻³)" if scale == "log10" else "ρ / kg m⁻³"
-    ticks = [
-        f"{texture.vmin + (texture.vmax - texture.vmin) * index / 4:.2f}" for index in range(5)
+    payload = _globe_payload(
+        request,
+        [_texture_item(texture, field)],
+        vmin=texture.vmin,
+        vmax=texture.vmax,
+        label=label,
+        kind="density",
+    )
+    payload["warnings"] = list(texture.warnings)
+    return payload
+
+
+def globe_compare_view(
+    request: GridRequest,
+    fields: Sequence[DensityField],
+    *,
+    scale: Scale,
+    limits: ColorLimits | None,
+) -> dict[str, Any]:
+    """Two independent spheres with one shared colour scale."""
+    if not fields:
+        raise ValueError("当前没有可显示的全球结果")
+    values = [
+        np.log10(np.asarray(field.density_kg_m3, dtype=np.float64))
+        if scale == "log10"
+        else np.asarray(field.density_kg_m3, dtype=np.float64)
+        for field in fields
     ]
-    colormap = colormaps[MAP_COLORMAP]
-    colors: list[str] = []
-    for position in np.linspace(0.0, 1.0, 11):
-        red, green, blue = (round(channel * 255) for channel in colormap(position)[:3])
-        colors.append(f"#{red:02x}{green:02x}{blue:02x}")
-    return {
-        "texture": "data:image/png;base64," + base64.b64encode(texture.png).decode("ascii"),
-        "width": texture.width,
-        "height": texture.height,
-        "vmin": texture.vmin,
-        "vmax": texture.vmax,
-        "label": label,
-        "ticks": ticks,
-        "colors": colors,
-        "model": str(field.calculation_metadata.get("model_name", field.model_id)),
-        "time_utc": request.time_utc.isoformat().replace("+00:00", "Z"),
-        "altitude_km": float(request.altitude_km),
-        "warnings": list(texture.warnings),
-    }
+    if limits is not None:
+        lower, upper = validate_color_limits(limits)
+    else:
+        lower = min(float(np.min(item)) for item in values)
+        upper = max(float(np.max(item)) for item in values)
+        if not upper > lower:
+            padding = abs(lower) * 0.01 or 0.01
+            lower, upper = lower - padding, upper + padding
+    textures = []
+    warnings: list[str] = []
+    for field in fields:
+        texture = render_texture(request, field, scale=scale, color_limits=(lower, upper))
+        warnings.extend(texture.warnings)
+        textures.append(_texture_item(texture, field))
+    label = "log₁₀(ρ / kg m⁻³)" if scale == "log10" else "ρ / kg m⁻³"
+    payload = _globe_payload(
+        request,
+        textures,
+        vmin=lower,
+        vmax=upper,
+        label=label,
+        kind="density",
+    )
+    payload["warnings"] = sorted(set(warnings))
+    return payload
+
+
+def globe_difference_view(
+    request: GridRequest,
+    difference: Difference,
+) -> dict[str, Any]:
+    """One globe whose texture is a two-model difference with a symmetric range."""
+    texture = render_difference_texture(request, difference)
+    payload = _globe_payload(
+        request,
+        [
+            GlobeTextureItem(
+                texture="data:image/png;base64," + base64.b64encode(texture.png).decode("ascii"),
+                model=difference.name,
+                model_id="difference",
+                run_id=None,
+            )
+        ],
+        vmin=texture.vmin,
+        vmax=texture.vmax,
+        label=f"{difference.formula} [{difference.unit}]",
+        kind="difference",
+        difference=difference,
+    )
+    payload["warnings"] = list(texture.warnings)
+    return payload
 
 
 def series_view(fields: Sequence[DensityField], *, scale: TimeSeriesScale) -> dict[str, Any]:
@@ -220,16 +432,81 @@ def series_view(fields: Sequence[DensityField], *, scale: TimeSeriesScale) -> di
     return {"image": image, "width": width, "height": height, "diagnostics": diagnostics}
 
 
+def series_compare_view(
+    items: Sequence[tuple[str, DensityField]],
+    *,
+    scale: TimeSeriesScale,
+) -> dict[str, Any]:
+    """Overlay retained series groups; each curve keeps its own UTC samples."""
+    if not items:
+        raise ValueError("当前没有可比较的时间序列")
+    model_order: list[str] = []
+    curves: list[SeriesCurve] = []
+    for group, (group_label, field) in enumerate(items):
+        if field.model_id not in model_order:
+            model_order.append(field.model_id)
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        curves.append(
+            SeriesCurve(
+                label=f"{group_label} · {name}",
+                times=field.time_utc.reshape(-1).tolist(),
+                values=np.asarray(field.density_kg_m3),
+                group=group,
+                color_index=model_order.index(field.model_id),
+            )
+        )
+    reference = items[0][1]
+    same_place = all(
+        np.array_equal(field.latitude_deg, reference.latitude_deg)
+        and np.array_equal(field.longitude_deg, reference.longitude_deg)
+        and np.array_equal(field.altitude_km, reference.altitude_km)
+        for _label, field in items
+    )
+    if same_place:
+        title = (
+            f"{float(reference.latitude_deg.flat[0]):.4f}° latitude, "
+            f"{float(reference.longitude_deg.flat[0]):.4f}° longitude, "
+            f"{float(reference.altitude_km.flat[0]):g} km geometric altitude"
+        )
+    else:
+        title = "多组结果叠加比较 · 位置与高度见各曲线来源"
+    figure = draw_series_comparison(curves, scale=scale, title=title)
+    groups = list(dict.fromkeys(label for label, _field in items))
+    diagnostics = [
+        f"{len(items)} 条曲线 · {len(groups)} 组结果 · 各自保留原始 UTC 采样，未插值对齐"
+    ]
+    for label, field in items:
+        times = field.time_utc.reshape(-1)
+        values = np.asarray(field.density_kg_m3)
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        diagnostics.append(
+            f"{label} · {name} · {cast(datetime, times[0]).isoformat()} 至 "
+            f"{cast(datetime, times[-1]).isoformat()} · 最小 {values.min():.6g} · "
+            f"最大 {values.max():.6g}"
+        )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "mode": "compare",
+        "groups": groups,
+        "curves": len(items),
+    }
+
+
 def section_view(
     fields: Sequence[DensityField],
     *,
     axis: SectionAxis,
     scale: SectionScale,
+    titles: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Render a fixed-longitude or fixed-latitude UTC section as inline PNG."""
     if not fields:
         raise ValueError("当前没有可显示的时变剖面")
-    figure = draw_section(fields, axis=axis, scale=scale)
+    figure = draw_section(fields, axis=axis, scale=scale, titles=titles)
     reference = fields[0]
     times = reference.time_utc[:, 0]
     first = cast(datetime, times[0])
@@ -254,6 +531,7 @@ def section_view(
         "diagnostics": diagnostics,
         "axis": axis,
         "scale": scale,
+        "titles": list(titles) if titles is not None else None,
     }
 
 

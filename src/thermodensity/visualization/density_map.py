@@ -81,10 +81,19 @@ def draw_map(
     projection: Projection = "plate_carree",
     difference: Difference | None = None,
     color_limits: ColorLimits | None = None,
+    titles: Sequence[str] | None = None,
+    heading: str | None = None,
 ) -> tuple[Figure, tuple[str, ...]]:
-    """Build a standalone figure for Agg or a later Qt canvas."""
+    """Build a standalone figure for Agg or a later Qt canvas.
+
+    ``titles`` and ``heading`` let a cross-group comparison keep each panel's
+    own UTC and altitude in its title instead of claiming the first field's
+    timestamp for the whole figure.
+    """
     if len(fields) not in (1, 2) or (difference is not None and len(fields) != 2):
         raise ValueError("A map requires one or two density fields or a two-model difference")
+    if titles is not None and len(titles) != len(fields):
+        raise ValueError("A map needs one title per displayed field")
     if projection not in ("plate_carree", "robinson") or scale not in (
         "log10",
         "linear",
@@ -98,7 +107,7 @@ def draw_map(
 
     if difference is not None:
         values = [difference.values]
-        titles = [f"{names[0]} (A) · {names[1]} (B)"]
+        panel_titles = [f"{names[0]} (A) · {names[1]} (B)"]
         label = f"{difference.formula} [{difference.unit}]"
         finite = difference.values[np.isfinite(difference.values)]
         limit = float(np.max(np.abs(finite))) if finite.size else 0
@@ -106,7 +115,7 @@ def draw_map(
         norm = Normalize(-limit, limit)
     else:
         values = [np.asarray(field.density_kg_m3) for field in fields]
-        titles = names
+        panel_titles = list(names)
         label = "Mass density [kg m⁻³]"
         if scale == "log10":
             values = [np.log10(data) for data in values]
@@ -121,14 +130,17 @@ def draw_map(
         if color_limits is not None:
             lower, upper = validate_color_limits(color_limits)
         norm = Normalize(lower, upper)
+    if titles is not None:
+        panel_titles = list(titles)
 
     figure = Figure(figsize=(7.6 * len(values), 4.9), layout="constrained")
-    figure.suptitle(f"{timestamp}   |   {request.altitude_km:g} km geometric altitude", fontsize=12)
+    stamp = heading or f"{timestamp}   |   {request.altitude_km:g} km geometric altitude"
+    figure.suptitle(stamp, fontsize=12)
     axes: list[Axes] = []
     longitudes = _edges(np.append(request.grid.longitude, 180), -180, 180)
     latitudes = _edges(request.grid.latitude, -90, 90)
     mesh = None
-    for index, (data, title) in enumerate(zip(values, titles, strict=True), start=1):
+    for index, (data, title) in enumerate(zip(values, panel_titles, strict=True), start=1):
         axis = figure.add_subplot(1, len(values), index, projection=map_crs)
         axes.append(axis)
         axis.set_title(title)

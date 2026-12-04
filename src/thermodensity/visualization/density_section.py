@@ -82,12 +82,15 @@ def draw_section(
     axis: SectionAxis,
     scale: SectionScale = "log10",
     color_limits: ColorLimits | None = None,
+    titles: Sequence[str] | None = None,
 ) -> Figure:
     """Draw one panel per model with a shared density color scale."""
     if axis not in ("latitude", "longitude"):
         raise ValueError("Unsupported density section axis")
     if scale not in ("log10", "linear"):
         raise ValueError("Unsupported density section scale")
+    if titles is not None and len(titles) != len(fields):
+        raise ValueError("A section needs one title per displayed field")
     times, coordinates, fixed = _aligned(fields, axis)
     values = [np.asarray(field.density_kg_m3) for field in fields]
     if scale == "log10":
@@ -121,7 +124,8 @@ def draw_section(
         panel = figure.add_subplot(1, len(fields), index)
         panels.append(panel)
         name = str(field.calculation_metadata.get("model_name", field.model_id))
-        panel.set_title(f"{name} · {axis}–time section")
+        caption = titles[index - 1] if titles is not None else f"{name} · {axis}–time section"
+        panel.set_title(caption)
         mesh = panel.pcolormesh(
             positions,
             edges,

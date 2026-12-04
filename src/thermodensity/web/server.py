@@ -162,7 +162,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             view = state.job_view(query.get("id"))
             self._send_json({"job": view})
         elif method == "GET" and path == "/api/results":
-            self._send_json(state.results(query.get("page", "simulation")))
+            self._send_json(state.results(query.get("page", "simulation"), query))
+        elif method == "GET" and path == "/api/library":
+            self._send_json(state.library_payload(query.get("kind", "grid")))
         elif method == "GET" and path == "/api/map":
             self._send_json(state.map_payload(query))
         elif method == "GET" and path == "/api/globe":

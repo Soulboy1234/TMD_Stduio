@@ -9,8 +9,20 @@ const S = {
   page: "simulation",
   settingsTab: "overview",
   map: { scale: "log10", projection: "plate_carree", limits: null, view: "", meta: null },
-  globe: { controller: null, runtime: null },
-  compare: { scale: "log10", projection: "plate_carree", view: "" },
+  globe: { panels: {}, runtime: null },
+  compare: {
+    scale: "log10",
+    projection: "plate_carree",
+    view: "",
+    kind: "grid",
+    a: "",
+    b: "",
+    series: [],
+    section: [],
+    seriesScale: "log",
+    sectionScale: "log10",
+    meta: null,
+  },
   seriesScale: "log",
   sectionScale: "log10",
   manual: null,
@@ -596,7 +608,7 @@ function renderSimulation() {
   $("empty-figure").hidden = Boolean(grid || series || section);
   if (!grid) {
     mapToken += 1;
-    hideGlobe();
+    hideGlobe("simulation");
   }
   $("export-status").textContent = "";
   const timeSeries = Boolean(series || section);
@@ -652,17 +664,26 @@ function fillViewSelect(select, views, preferred) {
 async function loadMap(page) {
   const isComparison = page === "comparison";
   const config = isComparison ? S.compare : S.map;
+  const panelName = isComparison ? "comparison" : "simulation";
   const select = isComparison ? $("comparison-view") : $("view-select");
   if (select.value) config.view = select.value;
   const token = ++mapToken;
-  if (!isComparison && config.projection === "globe") {
-    $("map-image").hidden = true;
-    $("empty-figure").hidden = true;
-    $("globe-view").hidden = false;
-    await loadGlobe(token);
+  if (config.projection === "globe") {
+    if (isComparison) {
+      $("comparison-image").hidden = true;
+      $("comparison-empty").hidden = true;
+    } else {
+      $("map-image").hidden = true;
+      $("empty-figure").hidden = true;
+      $("map-diagnostics").textContent =
+        "球面视图：拖动旋转，经纬网标注为地方平太阳时；不支持点击采样，导出前请切换到平面投影。";
+    }
+    const panel = globePanel(panelName);
+    panel.root.hidden = false;
+    await loadGlobe(panel, token);
     return;
   }
-  hideGlobe();
+  hideGlobe(panelName);
   const params = new URLSearchParams({
     page,
     view: config.view || "",
@@ -727,7 +748,10 @@ async function loadSeries() {
     $("series-image").src = data.image;
     $("series-image").hidden = false;
     $("empty-figure").hidden = true;
-    $("map-diagnostics").textContent = data.diagnostics.join("\n");
+    $("map-diagnostics").textContent = [
+      ...(data.diagnostics || []),
+      "要比较保留的时间序列结果，请到「多模型比较」选择结果类型「定点时间序列」。",
+    ].join("\n");
   } catch (error) {
     $("series-image").hidden = true;
     $("empty-figure").hidden = false;
@@ -741,7 +765,10 @@ async function loadSection() {
     $("section-image").src = data.image;
     $("section-image").hidden = false;
     $("empty-figure").hidden = true;
-    $("map-diagnostics").textContent = data.diagnostics.join("\n");
+    $("map-diagnostics").textContent = [
+      ...(data.diagnostics || []),
+      "要并排比较保留的剖面结果，请到「多模型比较」选择结果类型「时变剖面」。",
+    ].join("\n");
   } catch (error) {
     $("section-image").hidden = true;
     $("empty-figure").hidden = false;
@@ -776,68 +803,145 @@ function ensureGlobeRuntime() {
   return S.globe.runtime;
 }
 
-function renderGlobeMeta(data) {
-  $("globe-legend-bar").style.background = `linear-gradient(90deg, ${data.colors.join(", ")})`;
-  $("globe-legend-ticks").innerHTML = data.ticks
-    .map((tick) => `<span>${escapeHtml(tick)}</span>`).join("");
-  $("globe-legend-label").textContent = data.label;
-  const notes = [];
-  if (data.substituted) {
-    notes.push(`当前视图含多个场，球面显示第一个模型：${data.model}；"视图"中选择单个模型即可切换`);
+/* The same sphere block serves the simulation and the comparison page, so each
+   page gets its own panel: one canvas per result, created on demand and disposed
+   as soon as a view needs fewer spheres. */
+const GLOBE_ROOTS = { simulation: "globe-view", comparison: "comparison-globe-view" };
+
+function globePanel(name) {
+  if (S.globe.panels[name]) return S.globe.panels[name];
+  const root = $(GLOBE_ROOTS[name]);
+  if (!root) return null;
+  const stages = [...root.querySelectorAll("[data-globe-stage]")];
+  const panel = {
+    name,
+    root,
+    stages,
+    canvases: stages.map((stage) => stage.querySelector("[data-globe-canvas]")),
+    captions: stages.map((stage) => stage.querySelector("[data-globe-caption]")),
+    controllers: stages.map(() => null),
+    loading: root.querySelector("[data-globe-loading]"),
+    note: root.querySelector("[data-globe-note]"),
+    legendBar: root.querySelector("[data-globe-legend-bar]"),
+    legendTicks: root.querySelector("[data-globe-legend-ticks]"),
+    legendLabel: root.querySelector("[data-globe-legend-label]"),
+    reset: root.querySelector("[data-globe-reset]"),
+  };
+  if (panel.reset) {
+    panel.reset.addEventListener("click", () => {
+      for (const controller of panel.controllers) if (controller) controller.reset();
+    });
   }
-  if (data.warnings && data.warnings.length) notes.push(...data.warnings);
-  $("globe-note").textContent = notes.join("；");
-  $("map-diagnostics").textContent = [
-    `${data.model} · 几何高度 ${data.altitude_km} km · ${data.time_utc}`,
-    "球面视图可拖动旋转，不支持点击采样；导出前请切换到平面投影。",
-  ].join("\n");
+  S.globe.panels[name] = panel;
+  return panel;
 }
 
-/** 球面是主显示区的一种视图，纹理同样来自这份网格结果，交互全在画布内完成。 */
-async function loadGlobe(token) {
-  const loading = $("globe-loading");
-  loading.hidden = false;
-  loading.textContent = "正在生成球面纹理…";
-  $("globe-note").textContent = "";
+function showGlobeStages(panel, count) {
+  panel.root.classList.toggle("globe-view--pair", count > 1);
+  panel.stages.forEach((stage, index) => { stage.hidden = index >= count; });
+  panel.captions.forEach((caption, index) => {
+    if (index >= count) caption.textContent = "";
+  });
+  for (let index = count; index < panel.controllers.length; index += 1) {
+    if (panel.controllers[index]) {
+      panel.controllers[index].dispose();
+      panel.controllers[index] = null;
+    }
+  }
+}
+
+function renderGlobeMeta(panel, data) {
+  panel.legendBar.style.background = `linear-gradient(90deg, ${data.colors.join(", ")})`;
+  panel.legendTicks.innerHTML = data.ticks
+    .map((tick) => `<span>${escapeHtml(tick)}</span>`).join("");
+  panel.legendLabel.textContent = data.label;
+  const textures = data.textures || [];
+  const lines = [
+    `${textures.map((item) => item.model).join(" · ")} · 几何高度 ${data.altitude_km} km · ${data.time_utc}`,
+  ];
+  if (data.difference && data.difference.formula) {
+    lines.push(`${data.difference.formula} [${data.difference.unit}]`);
+  }
+  if (data.meridian_step_deg) {
+    lines.push(`经纬网每 ${data.meridian_step_deg}° · ${data.local_time_note}`);
+  }
+  if (textures.length > 1) {
+    lines.push("两个球面各自独立旋转，共用同一色标与同一套经纬网标注。");
+  }
+  if (data.warnings && data.warnings.length) lines.push(...data.warnings);
+  panel.note.textContent = lines.join("\n");
+}
+
+/** Sphere textures come from the same grid result; each sphere gets its own canvas. */
+async function loadGlobe(panel, token) {
+  if (!panel) return;
+  const isComparison = panel.name === "comparison";
+  const config = isComparison ? S.compare : S.map;
+  panel.loading.hidden = false;
+  panel.loading.textContent = "正在生成球面纹理…";
+  panel.note.textContent = "";
   try {
     const params = new URLSearchParams({
-      page: "simulation",
-      view: S.map.view || "",
-      scale: S.map.scale,
+      page: isComparison ? "comparison" : "simulation",
+      view: config.view || "",
+      scale: config.scale,
     });
-    if (S.map.limits) {
-      params.set("min", String(S.map.limits[0]));
-      params.set("max", String(S.map.limits[1]));
+    if (isComparison) {
+      if (S.compare.a) params.set("a", S.compare.a);
+      if (S.compare.b) params.set("b", S.compare.b);
+    } else if (config.limits) {
+      params.set("min", String(config.limits[0]));
+      params.set("max", String(config.limits[1]));
     }
     const data = await api(`/api/globe?${params.toString()}`);
     if (token !== mapToken) return;
-    renderGlobeMeta(data);
+    const textures = (data.textures && data.textures.length)
+      ? data.textures
+      : [{ texture: data.texture, model: data.model }];
+    showGlobeStages(panel, textures.length);
+    renderGlobeMeta(panel, data);
     const Globe3D = await ensureGlobeRuntime();
     if (token !== mapToken) return;
-    if (!S.globe.controller) {
-      try {
-        S.globe.controller = Globe3D.create($("globe-canvas"), { initialLongitude: 0 });
-      } catch (error) {
-        throw new Error(`当前浏览器无法创建 WebGL 场景：${error.message}`);
+    let ready = 0;
+    textures.forEach((item, index) => {
+      if (panel.captions[index]) panel.captions[index].textContent = item.model || "";
+      if (!panel.controllers[index]) {
+        try {
+          panel.controllers[index] = Globe3D.create(panel.canvases[index], { initialLongitude: 0 });
+        } catch (error) {
+          throw new Error(`当前浏览器无法创建 WebGL 场景：${error.message}`);
+        }
       }
-    }
-    S.globe.controller.setTexture(
-      data.texture,
-      () => { if (token === mapToken) loading.hidden = true; },
-      () => { if (token === mapToken) loading.textContent = "纹理加载失败，请重试"; },
-    );
+      const controller = panel.controllers[index];
+      controller.setAnnotations(data);
+      controller.setTexture(
+        item.texture,
+        () => {
+          ready += 1;
+          if (token === mapToken && ready === textures.length) panel.loading.hidden = true;
+        },
+        () => {
+          if (token === mapToken) {
+            panel.loading.hidden = false;
+            panel.loading.textContent = "纹理加载失败，请重试";
+          }
+        },
+      );
+    });
   } catch (error) {
     if (token !== mapToken) return;
-    loading.hidden = false;
-    loading.textContent = error.message;
-    $("map-diagnostics").textContent = error.message;
+    panel.loading.hidden = false;
+    panel.loading.textContent = error.message;
+    panel.note.textContent = error.message;
   }
 }
 
-function hideGlobe() {
-  $("globe-view").hidden = true;
-  $("globe-loading").hidden = true;
-  $("globe-note").textContent = "";
+function hideGlobe(name) {
+  const panel = S.globe.panels[name] || globePanel(name);
+  if (!panel) return;
+  panel.root.hidden = true;
+  panel.loading.hidden = true;
+  panel.note.textContent = "";
 }
 
 async function samplePoint(latitude, longitude, page) {
@@ -2466,25 +2570,219 @@ function showSettingsTab(tab) {
   else loadOverview();
 }
 
+/* 「多模型比较」按结果类型分三个面板：全球网格用手选的 A/B，时序与剖面用多选
+   结果组。默认值只是起点，任何保留的结果组都可以手动换成比较对象。 */
+
 async function loadComparison() {
+  const kind = S.compare.kind;
+  $("comparison-grid-pane").hidden = kind !== "grid";
+  $("comparison-series-pane").hidden = kind !== "series";
+  $("comparison-section-pane").hidden = kind !== "section";
   try {
-    const data = await api("/api/results?page=comparison");
+    if (kind === "series") await loadComparisonSeries();
+    else if (kind === "section") await loadComparisonSection();
+    else await loadComparisonGrid();
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+function fillResultSelect(select, entries, value) {
+  select.replaceChildren();
+  const fallback = document.createElement("option");
+  fallback.value = "";
+  fallback.textContent = entries.length ? "（默认：最新结果组）" : "（本次会话没有保留的全球结果）";
+  select.appendChild(fallback);
+  for (const entry of entries) {
+    const group = document.createElement("optgroup");
+    group.label = entry.label;
+    for (const model of entry.models || []) {
+      const option = document.createElement("option");
+      option.value = `${entry.id}:${model.model_id}`;
+      option.textContent = model.model_name || model.model_id;
+      group.appendChild(option);
+    }
+    select.appendChild(group);
+  }
+  const known = [...select.options].some((option) => option.value === value);
+  select.value = value && known ? value : "";
+}
+
+function renderResultPicker(container, entries, state, limit, onChange) {
+  container.replaceChildren();
+  if (!entries.length) {
+    const note = document.createElement("p");
+    note.className = "empty";
+    note.textContent = "本次会话还没有保留的结果组；先运行一次对应的模拟，结果会按类型保留最近若干组。";
+    container.appendChild(note);
+    return;
+  }
+  for (const entry of entries) {
+    const row = document.createElement("label");
+    row.className = "result-row";
+    const selected = state.includes(entry.id);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = entry.id;
+    box.checked = selected;
+    box.disabled = !selected && state.length >= limit;
+    row.classList.toggle("selected", selected);
+    box.addEventListener("change", () => {
+      const index = state.indexOf(entry.id);
+      if (box.checked && index < 0) {
+        if (state.length >= limit) {
+          box.checked = false;
+          toast(`最多选择 ${limit} 组结果`, true);
+          return;
+        }
+        state.push(entry.id);
+      } else if (!box.checked && index >= 0) {
+        state.splice(index, 1);
+      }
+      for (const other of container.querySelectorAll("input")) {
+        other.disabled = !state.includes(other.value) && state.length >= limit;
+      }
+      row.classList.toggle("selected", state.includes(entry.id));
+      onChange();
+    });
+    const title = document.createElement("b");
+    title.textContent = entry.label;
+    const models = document.createElement("span");
+    models.className = "result-models";
+    models.textContent = (entry.models || [])
+      .map((model) => model.model_name || model.model_id).join(" · ");
+    row.append(box, title, models);
+    container.appendChild(row);
+  }
+}
+
+async function loadComparisonGrid() {
+  const library = await api("/api/library?kind=grid");
+  const entries = library.results || [];
+  const references = new Set(
+    entries.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
+  );
+  /* A retained group disappears when a newer run pushes it out of the window;
+     drop only those references, never the user's still valid choices. */
+  if (S.compare.a && !references.has(S.compare.a)) S.compare.a = "";
+  if (S.compare.b && !references.has(S.compare.b)) S.compare.b = "";
+  $("comparison-retention").textContent = library.note;
+
+  const params = new URLSearchParams({ page: "comparison" });
+  if (S.compare.a) params.set("a", S.compare.a);
+  if (S.compare.b) params.set("b", S.compare.b);
+  try {
+    const data = await api(`/api/results?${params.toString()}`);
     S.comparison = data;
+    S.compare.a = (data.selection && data.selection.a) || "";
+    S.compare.b = (data.selection && data.selection.b) || "";
+    fillResultSelect($("comparison-a"), entries, S.compare.a);
+    fillResultSelect($("comparison-b"), entries, S.compare.b);
     fillViewSelect($("comparison-view"), data.views, S.compare.view);
+    S.compare.view = $("comparison-view").value;
+    $("comparison-diagnostics").textContent = (data.messages || []).join("\n")
+      || "选择两个结果组以查看并列图与差值";
     if (!data.views || !data.views.length) {
+      mapToken += 1;
+      hideGlobe("comparison");
       $("comparison-image").hidden = true;
       $("comparison-empty").hidden = false;
-      $("comparison-diagnostics").textContent = data.kind === "grid"
-        ? "比较需要同一网格、时刻和高度下的两份可对齐结果"
-        : "运行两个模型的全球模拟，或从历史打开同一任务的两条运行";
       return;
     }
-    S.compare.view = $("comparison-view").value;
-    $("comparison-image").hidden = false;
     $("comparison-empty").hidden = true;
     await loadMap("comparison");
   } catch (error) {
     $("comparison-diagnostics").textContent = error.message;
+    mapToken += 1;
+    hideGlobe("comparison");
+    $("comparison-image").hidden = true;
+    $("comparison-empty").hidden = false;
+  }
+}
+
+async function loadComparisonSeries() {
+  const library = await api("/api/library?kind=series");
+  const entries = library.results || [];
+  const known = new Set(entries.map((entry) => entry.id));
+  S.compare.series = S.compare.series.filter((id) => known.has(id));
+  if (!S.compare.series.length) S.compare.series = entries.slice(0, 2).map((entry) => entry.id);
+  $("comparison-retention").textContent = library.note;
+  const limit = (library.limits && library.limits.max_series_groups) || 4;
+  renderResultPicker(
+    $("comparison-series-picker"), entries, S.compare.series, limit, loadComparisonSeriesImage,
+  );
+  $("comparison-series-note").textContent = entries.length
+    ? `已选 ${S.compare.series.length} 组结果（上限 ${limit} 组）；颜色区分模型，线型区分结果组。`
+    : "";
+  await loadComparisonSeriesImage();
+}
+
+async function loadComparisonSeriesImage() {
+  const image = $("comparison-series-image");
+  const empty = $("comparison-series-empty");
+  if (!S.compare.series.length) {
+    image.hidden = true;
+    empty.hidden = false;
+    $("comparison-series-diagnostics").textContent = "选择至少一组保留的时间序列结果";
+    return;
+  }
+  const params = new URLSearchParams({
+    scale: S.compare.seriesScale,
+    results: S.compare.series.join(","),
+  });
+  try {
+    const data = await api(`/api/series?${params.toString()}`);
+    image.src = data.image;
+    image.hidden = false;
+    empty.hidden = true;
+    $("comparison-series-diagnostics").textContent = (data.diagnostics || []).join("\n");
+  } catch (error) {
+    image.hidden = true;
+    empty.hidden = false;
+    $("comparison-series-diagnostics").textContent = error.message;
+  }
+}
+
+async function loadComparisonSection() {
+  const library = await api("/api/library?kind=section");
+  const entries = library.results || [];
+  const known = new Set(entries.map((entry) => entry.id));
+  S.compare.section = S.compare.section.filter((id) => known.has(id));
+  if (!S.compare.section.length) S.compare.section = entries.slice(0, 2).map((entry) => entry.id);
+  $("comparison-retention").textContent = library.note;
+  const limit = (library.limits && library.limits.max_compare_groups) || 2;
+  renderResultPicker(
+    $("comparison-section-picker"), entries, S.compare.section, limit, loadComparisonSectionImage,
+  );
+  $("comparison-section-note").textContent = entries.length
+    ? `已选 ${S.compare.section.length} 组结果（上限 ${limit} 组）；每组一个分面。`
+    : "";
+  await loadComparisonSectionImage();
+}
+
+async function loadComparisonSectionImage() {
+  const image = $("comparison-section-image");
+  const empty = $("comparison-section-empty");
+  if (!S.compare.section.length) {
+    image.hidden = true;
+    empty.hidden = false;
+    $("comparison-section-diagnostics").textContent = "选择至少一组保留的剖面结果";
+    return;
+  }
+  const params = new URLSearchParams({
+    scale: S.compare.sectionScale,
+    results: S.compare.section.join(","),
+  });
+  try {
+    const data = await api(`/api/section?${params.toString()}`);
+    image.src = data.image;
+    image.hidden = false;
+    empty.hidden = true;
+    $("comparison-section-diagnostics").textContent = (data.diagnostics || []).join("\n");
+  } catch (error) {
+    image.hidden = true;
+    empty.hidden = false;
+    $("comparison-section-diagnostics").textContent = error.message;
   }
 }
 
@@ -2570,11 +2868,25 @@ function bindEvents() {
   $("sample-query").addEventListener("click", () => samplePoint(
     Number($("sample-latitude").value), Number($("sample-longitude").value), "simulation"));
   $("map-image").addEventListener("click", (event) => mapClick(event, "simulation"));
-  $("globe-reset").addEventListener("click", () => {
-    if (S.globe.controller) S.globe.controller.reset();
-  });
+  /* 球面的「复位视角」由各球面面板自己绑定，两个球一起回到初始朝向。 */
   $("export").addEventListener("click", exportResults);
 
+  $("comparison-kind").addEventListener("change", () => {
+    S.compare.kind = $("comparison-kind").value;
+    loadComparison();
+  });
+  $("comparison-a").addEventListener("change", () => {
+    S.compare.a = $("comparison-a").value;
+    loadComparison();
+  });
+  $("comparison-b").addEventListener("change", () => {
+    S.compare.b = $("comparison-b").value;
+    loadComparison();
+  });
+  $("comparison-swap").addEventListener("click", () => {
+    [S.compare.a, S.compare.b] = [S.compare.b, S.compare.a];
+    loadComparison();
+  });
   $("comparison-view").addEventListener("change", () => {
     S.compare.view = $("comparison-view").value;
     loadMap("comparison");
@@ -2583,6 +2895,14 @@ function bindEvents() {
     S.compare.scale = $("comparison-scale").value;
     S.compare.projection = $("comparison-projection").value;
     loadMap("comparison");
+  });
+  $("comparison-series-scale").addEventListener("change", () => {
+    S.compare.seriesScale = $("comparison-series-scale").value;
+    loadComparisonSeriesImage();
+  });
+  $("comparison-section-scale").addEventListener("change", () => {
+    S.compare.sectionScale = $("comparison-section-scale").value;
+    loadComparisonSectionImage();
   });
   $("comparison-sample").addEventListener("click", () => samplePoint(
     Number($("comparison-latitude").value), Number($("comparison-longitude").value), "comparison"));

@@ -1,0 +1,280 @@
+"""Retained result groups and manual comparison selection."""
+
+import base64
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from conftest import Console, ExampleAdapter, grid_payload, wait_job
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def image_bytes(payload: dict[str, Any]) -> bytes:
+    return base64.b64decode(payload["image"].split(",", 1)[1])
+
+
+def run(console: Console, payload: dict[str, Any]) -> dict[str, Any]:
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    return finished
+
+
+def library(console: Console, kind: str = "grid") -> dict[str, Any]:
+    status, body = console.client.get(f"/api/library?kind={kind}")
+    assert status == 200, body
+    return body
+
+
+def ref(entry: dict[str, Any], model_id: str) -> str:
+    return f"{entry['id']}:{model_id}"
+
+
+def test_each_kind_retains_at_least_five_groups(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    single = [{"model": "first", "mode": "database", "options": {}}]
+    for index in range(9):
+        moment = f"2025-01-{index + 1:02d}T12:00:00Z"
+        run(console, grid_payload(models=single, time=moment))
+
+    grids = library(console, "grid")
+    assert grids["retention"] >= 5
+    assert len(grids["results"]) == grids["retention"]
+    assert grids["results"][0]["label"].startswith("2025-01-09 12:00 UTC")
+    assert grids["results"][0]["models"][0]["model_id"] == "first"
+    assert grids["results"][0]["resolution_deg"] == 5
+    assert "运行历史" in grids["note"]
+    # Newest first, and older groups stay comparable within the window.
+    assert grids["results"][-1]["label"].startswith("2025-01-02 12:00 UTC")
+
+    for index in range(6):
+        moment = f"2025-02-{index + 1:02d}T00:00:00Z"
+        run(
+            console,
+            grid_payload(
+                models=single,
+                time=moment,
+                output="time_series",
+                series={
+                    "end": f"2025-02-{index + 1:02d}T03:00:00Z",
+                    "step_hours": 1,
+                    "latitude": 10,
+                    "longitude": 20,
+                },
+            ),
+        )
+    series = library(console, "series")
+    assert len(series["results"]) == 6
+    assert "→" in series["results"][0]["label"]
+    assert series["results"][0]["samples"] == 4
+    assert len(library(console, "grid")["results"]) == grids["retention"]
+
+    status, body = console.client.get("/api/library?kind=unknown")
+    assert status == 400 and "未知结果类型" in body["error"]
+
+
+def test_comparison_uses_manually_selected_groups(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    run(console, grid_payload(time="2025-01-01T12:00:00Z"))
+    first = library(console)["results"][0]
+    run(console, grid_payload(time="2025-01-02T12:00:00Z"))
+    groups = library(console)["results"]
+    second = groups[0]
+    assert first["id"] != second["id"]
+
+    status, default = console.client.get("/api/results?page=comparison")
+    assert status == 200, default
+    assert default["selection"] == {
+        "a": ref(second, "first"),
+        "b": ref(second, "second"),
+    }
+    assert {field["time_utc"] for field in default["fields"]} == {"2025-01-02T12:00:00+00:00"}
+    assert [view["key"] for view in default["views"]] == [
+        "both",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+
+    # Two groups at different UTC times can be placed side by side, but the
+    # difference formulas need identical time and altitude.
+    selection = {"a": ref(first, "first"), "b": ref(second, "second")}
+    status, mixed = console.client.get(
+        f"/api/results?page=comparison&a={selection['a']}&b={selection['b']}"
+    )
+    assert status == 200, mixed
+    assert mixed["aligned"] is False
+    assert [view["key"] for view in mixed["views"]] == ["both"]
+    assert any("结果组" in line for line in mixed["messages"])
+    status, view = console.client.get(
+        f"/api/map?page=comparison&view=both&a={selection['a']}&b={selection['b']}"
+    )
+    assert status == 200, view
+    titles = [axis["title"] for axis in view["axes"]]
+    assert [title.splitlines()[0] for title in titles] == ["first", "second"]
+    # Each panel keeps its own UTC and altitude, so the caption spells them out.
+    assert "2025-01-01 12:00Z" in titles[0]
+    assert "2025-01-02 12:00Z" in titles[1]
+    status, body = console.client.get(
+        f"/api/map?page=comparison&view=diff:absolute&a={selection['a']}&b={selection['b']}"
+    )
+    assert status == 400 and "无法计算差值" in body["error"]
+
+    # Same group, two models: the full difference family is available.
+    status, aligned = console.client.get(
+        f"/api/results?page=comparison&a={ref(first, 'first')}&b={ref(first, 'second')}"
+    )
+    assert status == 200 and aligned["aligned"] is True
+    assert [item["key"] for item in aligned["views"]].count("both") == 1
+    status, difference = console.client.get(
+        f"/api/map?page=comparison&view=diff:absolute"
+        f"&a={ref(first, 'first')}&b={ref(first, 'second')}"
+    )
+    assert status == 200, difference
+    assert image_bytes(difference).startswith(PNG_SIGNATURE)
+    status, sample = console.client.post("/api/sample", {"latitude": 0, "longitude": 30})
+    assert status == 200 and len(sample["rows"]) == 2
+
+    status, body = console.client.get("/api/results?page=comparison&a=grid-missing:first")
+    assert status == 400 and "结果组不存在" in body["error"]
+    status, body = console.client.get(
+        f"/api/results?page=comparison&a={ref(first, 'first')}&b={ref(first, 'absent')}"
+    )
+    assert status == 400 and "不包含该模型" in body["error"]
+
+
+def test_comparison_rejects_mismatched_grids(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    single = [{"model": "first", "mode": "database", "options": {}}]
+    run(console, grid_payload(models=single, resolution_deg=5))
+    fine = library(console)["results"][0]
+    run(console, grid_payload(models=single, resolution_deg=2))
+    coarse = library(console)["results"][0]
+
+    status, body = console.client.get(
+        f"/api/results?page=comparison&a={ref(fine, 'first')}&b={ref(coarse, 'first')}"
+    )
+    assert status == 400 and "相同的网格" in body["error"]
+
+
+def test_series_comparison_overlays_retained_groups(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    entries = []
+    for index in range(5):
+        hour = 12 + index
+        run(
+            console,
+            grid_payload(
+                output="time_series",
+                time=f"2025-01-01T{hour:02d}:00:00Z",
+                models=[{"model": "first", "mode": "database", "options": {}}],
+                series={
+                    "end": f"2025-01-01T{hour + 2:02d}:00:00Z",
+                    "step_hours": 1,
+                    "latitude": 10,
+                    "longitude": 20,
+                },
+            ),
+        )
+        entries.append(library(console, "series")["results"][0])
+    assert len(entries) == 5
+
+    selected = entries[1:3]
+    query = ",".join(item["id"] for item in selected)
+    status, view = console.client.get(f"/api/series?scale=log&results={query}")
+    assert status == 200, view
+    assert view["mode"] == "compare"
+    assert view["curves"] == 2
+    assert len(view["groups"]) == 2
+    assert image_bytes(view).startswith(PNG_SIGNATURE)
+    assert "未插值对齐" in "\n".join(view["diagnostics"])
+
+    status, too_many = console.client.get(
+        "/api/series?results=" + ",".join(item["id"] for item in entries)
+    )
+    assert status == 400 and "最多选择 4 组" in too_many["error"]
+    status, unknown = console.client.get("/api/series?results=series-missing")
+    assert status == 400 and "结果组不存在" in unknown["error"]
+
+
+def test_section_comparison_uses_one_panel_per_group(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    payload = grid_payload(
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 121.4737,
+            "resolution_deg": 5,
+        },
+    )
+    run(console, payload)
+    run(console, payload)  # identical settings, a second retained group
+    groups = library(console, "section")["results"]
+    assert len(groups) == 2
+
+    status, view = console.client.get(
+        f"/api/section?scale=log10&results={groups[0]['id']},{groups[1]['id']}"
+    )
+    assert status == 200, view
+    assert view["selection"] == [groups[0]["id"], groups[1]["id"]]
+    assert view["titles"] and len(view["titles"]) == 2
+    assert "纬度剖面" in view["titles"][0]
+    assert image_bytes(view).startswith(PNG_SIGNATURE)
+
+    other = grid_payload(
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": -60.0,
+            "resolution_deg": 5,
+        },
+    )
+    run(console, other)
+    third = library(console, "section")["results"][0]
+    status, body = console.client.get(f"/api/section?results={groups[0]['id']},{third['id']}")
+    assert status == 400 and "剖面无法比较" in body["error"]
+
+
+def test_library_is_cleared_with_the_data_root(
+    console_factory: Callable[..., Console], tmp_path: Path
+) -> None:
+    console = console_factory()
+    run(console, grid_payload(models=[{"model": "first", "mode": "database", "options": {}}]))
+    assert library(console)["results"]
+
+    status, _bootstrap = console.client.post(
+        "/api/workspace", {"data_root": str(tmp_path / "another-root")}
+    )
+    assert status == 200
+    assert library(console)["results"] == []
+
+
+def test_globe_marks_each_density_sphere_with_its_own_model(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory(adapters=(ExampleAdapter("first"), ExampleAdapter("second")))
+    run(console, grid_payload())
+    status, view = console.client.get("/api/globe?page=grid&view=both")
+    assert status == 200, view
+    assert len(view["textures"]) == 2
+    assert [item["model"] for item in view["textures"]] == ["first", "second"]
+
+    status, difference = console.client.get("/api/globe?page=grid&view=diff:absolute")
+    assert status == 200, difference
+    assert difference["kind"] == "difference"
+    assert len(difference["textures"]) == 1
+    assert difference["difference"]["formula"] == "A − B"

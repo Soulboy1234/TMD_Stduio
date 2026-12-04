@@ -1269,8 +1269,19 @@ body.param-dragging * { cursor: grabbing !important; }
   gap: 9px;
 }
 
+.globe-stages {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+/* 并列视图各自独立渲染，所以两列等宽、共用同一高度上限。 */
+.globe-view--pair .globe-stages { grid-template-columns: 1fr 1fr; }
+
 .globe-stage {
   position: relative;
+  margin: 0;
   width: 100%;
   height: clamp(320px, 52vh, 560px);
   overflow: hidden;
@@ -1279,6 +1290,8 @@ body.param-dragging * { cursor: grabbing !important; }
   border-radius: 6px;
   touch-action: none;
 }
+
+.globe-view--pair .globe-stage { height: clamp(240px, 38vh, 420px); }
 
 .globe-stage canvas {
   position: absolute;
@@ -1292,6 +1305,57 @@ body.param-dragging * { cursor: grabbing !important; }
 }
 .globe-stage.dragging canvas { cursor: grabbing; }
 .globe-stage canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* 经纬网标注浮在画布之上，按投影坐标逐帧定位，因此始终水平可读。 */
+.globe-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.globe-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(14, 22, 34, .56);
+  box-shadow: 0 1px 2px rgba(9, 16, 26, .28);
+  font-variant-numeric: tabular-nums;
+  will-change: transform, opacity;
+}
+.globe-label b { font-weight: 600; letter-spacing: .01em; }
+.globe-label--parallel {
+  font-size: 9px;
+  padding: 0 4px;
+  background: rgba(14, 22, 34, .44);
+}
+
+.globe-caption {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  max-width: calc(100% - 90px);
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--text);
+  background: rgba(255, 255, 255, .9);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.globe-caption:empty { display: none; }
 
 .globe-loading {
   position: absolute;
@@ -1309,28 +1373,29 @@ body.param-dragging * { cursor: grabbing !important; }
 .globe-keys { display: none; }
 @media (pointer: fine) { .globe-keys { display: inline; } }
 
+.globe-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .globe-hint {
-  position: absolute;
-  left: 12px;
-  bottom: 10px;
   margin: 0;
   font-size: 11px;
   color: var(--muted);
-  pointer-events: none;
 }
 
 .globe-reset {
-  position: absolute;
-  top: 10px;
-  right: 10px;
   padding: 3px 10px;
   font: inherit;
   font-size: 11.5px;
   color: var(--text);
-  background: rgba(255, 255, 255, .88);
+  background: var(--surface, #fff);
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .globe-reset:hover { border-color: var(--accent); color: var(--accent); }
 .globe-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1352,8 +1417,65 @@ body.param-dragging * { cursor: grabbing !important; }
 
 .globe-legend-label { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
 
-.globe-note { margin: 0; font-size: 11.5px; color: var(--muted); }
+.globe-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: pre-line;
+}
 .globe-note:empty { display: none; }
+
+/* --------------------------------------------------- retained result picker */
+
+.comparison-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.compare-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.compare-pickers label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.compare-pickers select { max-width: 34ch; }
+
+.result-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.result-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.result-row:hover { background: rgba(35, 96, 168, .06); }
+.result-row.selected { border-color: var(--accent); background: rgba(35, 96, 168, .08); }
+.result-row b { font-weight: 500; }
+.result-row input:disabled + b { color: var(--muted); }
+.result-models {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 @media (max-width: 720px) {
   /* 窄屏把侧栏折成顶部横条，主显示区才有整宽可用。 */
@@ -1377,7 +1499,10 @@ body.param-dragging * { cursor: grabbing !important; }
   .statusbar { flex-wrap: wrap; gap: 8px; }
   #status { flex: 1 1 100%; }
   .globe-stage { height: 58vh; }
+  .globe-view--pair .globe-stages { grid-template-columns: 1fr; }
+  .globe-view--pair .globe-stage { height: 44vh; }
   .globe-hint { font-size: 10.5px; }
+  .compare-pickers select { max-width: 100%; }
   .perturb-head { flex-direction: column; }
   .perturb-inputs { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); }
 }

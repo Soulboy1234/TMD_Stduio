@@ -190,18 +190,29 @@
             <img id="series-image" alt="密度时间序列" hidden>
             <img id="section-image" alt="密度时变剖面" hidden>
             <div id="globe-view" class="globe-view" hidden>
-              <div id="globe-stage" class="globe-stage">
-                <canvas id="globe-canvas" tabindex="0" aria-label="三维球面密度视图，拖动或方向键旋转"></canvas>
-                <p id="globe-loading" class="globe-loading" hidden>正在生成球面纹理…</p>
-                <p class="globe-hint">拖动旋转<span class="globe-keys"> · 方向键微调</span></p>
-                <button id="globe-reset" class="globe-reset" type="button">复位</button>
+              <div id="globe-stages" class="globe-stages" data-globe-stages>
+                <figure class="globe-stage" data-globe-stage>
+                  <canvas id="globe-canvas" data-globe-canvas tabindex="0" aria-label="三维球面密度视图，拖动或方向键旋转"></canvas>
+                  <div class="globe-labels" aria-hidden="true"></div>
+                  <figcaption class="globe-caption" data-globe-caption></figcaption>
+                </figure>
+                <figure class="globe-stage" data-globe-stage hidden>
+                  <canvas id="globe-canvas-1" data-globe-canvas tabindex="0" aria-label="第二个三维球面密度视图，拖动或方向键旋转"></canvas>
+                  <div class="globe-labels" aria-hidden="true"></div>
+                  <figcaption class="globe-caption" data-globe-caption></figcaption>
+                </figure>
+                <p id="globe-loading" class="globe-loading" data-globe-loading hidden>正在生成球面纹理…</p>
               </div>
               <div class="globe-legend">
-                <div id="globe-legend-bar" class="globe-legend-bar"></div>
-                <div id="globe-legend-ticks" class="globe-legend-ticks"></div>
-                <p id="globe-legend-label" class="globe-legend-label"></p>
+                <div id="globe-legend-bar" class="globe-legend-bar" data-globe-legend-bar></div>
+                <div id="globe-legend-ticks" class="globe-legend-ticks" data-globe-legend-ticks></div>
+                <p id="globe-legend-label" class="globe-legend-label" data-globe-legend-label></p>
               </div>
-              <p id="globe-note" class="globe-note"></p>
+              <p id="globe-note" class="globe-note" data-globe-note></p>
+              <div class="globe-actions">
+                <p class="globe-hint">拖动旋转<span class="globe-keys"> · 方向键微调</span>· 标注为地方平太阳时</p>
+                <button id="globe-reset" class="globe-reset" type="button" data-globe-reset>复位视角</button>
+              </div>
             </div>
             <p id="empty-figure" class="empty">尚无结果</p>
           </div>
@@ -279,37 +290,119 @@
     <section id="page-comparison" class="page">
       <div class="panel">
         <div class="toolbar">
-          <label>视图 <select id="comparison-view"></select></label>
-          <label>色标
-            <select id="comparison-scale">
-              <option value="log10">log₁₀ 密度</option>
-              <option value="linear">线性密度</option>
+          <label>结果类型
+            <select id="comparison-kind">
+              <option value="grid">全球网格（平面 / 球面）</option>
+              <option value="series">定点时间序列</option>
+              <option value="section">时变剖面</option>
             </select>
           </label>
-          <label>投影
-            <select id="comparison-projection">
-              <option value="plate_carree">Plate Carrée</option>
-              <option value="robinson">Robinson</option>
-            </select>
-          </label>
-          <button id="comparison-apply" type="button">应用</button>
+          <span id="comparison-retention" class="muted"></span>
         </div>
-        <p class="hint">同条件、同网格的两份结果可查看并列图、绝对差、相对差与对数比。A 为第一个模型，B 为第二个模型。</p>
-        <p id="comparison-diagnostics" class="diagnostics">比较需要同一网格、时刻和高度下的两份结果</p>
-        <div class="figure-frame">
-          <img id="comparison-image" alt="多模型比较图" hidden>
-          <p id="comparison-empty" class="empty">暂无比较结果</p>
+
+        <div id="comparison-grid-pane" class="comparison-pane">
+          <div class="compare-pickers">
+            <label>结果 A <select id="comparison-a"></select></label>
+            <label>结果 B <select id="comparison-b"></select></label>
+            <button id="comparison-swap" class="secondary" type="button">交换 A / B</button>
+          </div>
+          <div class="toolbar wrap">
+            <label>视图 <select id="comparison-view"></select></label>
+            <label>色标
+              <select id="comparison-scale">
+                <option value="log10">log₁₀ 密度</option>
+                <option value="linear">线性密度</option>
+              </select>
+            </label>
+            <label>投影
+              <select id="comparison-projection">
+                <option value="plate_carree">Plate Carrée</option>
+                <option value="robinson">Robinson</option>
+                <option value="globe">球面</option>
+              </select>
+            </label>
+            <button id="comparison-apply" type="button">应用</button>
+          </div>
+          <p class="hint">同一结果组内的两个模型可看并列图、绝对差、相对差与对数比；跨结果组只提供并列图，A 与 B 各自保留其 UTC 与几何高度。</p>
+          <p id="comparison-diagnostics" class="diagnostics">比较需要同一网格、时刻和高度下的两份结果</p>
+          <div class="figure-frame">
+            <img id="comparison-image" alt="多模型比较图" hidden>
+            <div id="comparison-globe-view" class="globe-view" hidden>
+              <div class="globe-stages" data-globe-stages>
+                <figure class="globe-stage" data-globe-stage>
+                  <canvas id="comparison-globe-canvas" data-globe-canvas tabindex="0" aria-label="比较球面 A，拖动或方向键旋转"></canvas>
+                  <div class="globe-labels" aria-hidden="true"></div>
+                  <figcaption class="globe-caption" data-globe-caption></figcaption>
+                </figure>
+                <figure class="globe-stage" data-globe-stage hidden>
+                  <canvas id="comparison-globe-canvas-1" data-globe-canvas tabindex="0" aria-label="比较球面 B，拖动或方向键旋转"></canvas>
+                  <div class="globe-labels" aria-hidden="true"></div>
+                  <figcaption class="globe-caption" data-globe-caption></figcaption>
+                </figure>
+                <p class="globe-loading" data-globe-loading hidden>正在生成球面纹理…</p>
+              </div>
+              <div class="globe-legend">
+                <div class="globe-legend-bar" data-globe-legend-bar></div>
+                <div class="globe-legend-ticks" data-globe-legend-ticks></div>
+                <p class="globe-legend-label" data-globe-legend-label></p>
+              </div>
+              <p class="globe-note" data-globe-note></p>
+              <div class="globe-actions">
+                <p class="globe-hint">拖动旋转<span class="globe-keys"> · 方向键微调</span>· 标注为地方平太阳时</p>
+                <button class="globe-reset" type="button" data-globe-reset>复位视角</button>
+              </div>
+            </div>
+            <p id="comparison-empty" class="empty">暂无比较结果</p>
+          </div>
+          <div class="toolbar">
+            <label>纬度 <input id="comparison-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
+            <label>经度 <input id="comparison-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
+            <button id="comparison-sample" type="button">查询最近网格点</button>
+          </div>
+          <p id="comparison-sample-message" class="muted">点击地图或输入坐标查值</p>
+          <table id="comparison-table" class="table compact" hidden>
+            <thead><tr><th>模型</th><th>密度 kg/m³</th><th>驱动来源</th></tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
-        <div class="toolbar">
-          <label>纬度 <input id="comparison-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
-          <label>经度 <input id="comparison-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
-          <button id="comparison-sample" type="button">查询最近网格点</button>
+
+        <div id="comparison-series-pane" class="comparison-pane" hidden>
+          <p class="hint">叠加比较保留的定点时间序列结果；每条曲线保留各自的 UTC 采样，不对时间轴做插值对齐。颜色区别模型，线型区别结果组。</p>
+          <div id="comparison-series-picker" class="result-picker" role="group" aria-label="选择要叠加的时间序列结果组"></div>
+          <div class="toolbar">
+            <label>纵轴
+              <select id="comparison-series-scale">
+                <option value="log">对数</option>
+                <option value="linear">线性</option>
+              </select>
+            </label>
+          </div>
+          <p id="comparison-series-note" class="muted"></p>
+          <div class="figure-frame">
+            <img id="comparison-series-image" alt="时间序列比较图" hidden>
+            <p id="comparison-series-empty" class="empty">先运行定点时间序列模拟，再选择要比较的结果组</p>
+          </div>
+          <p id="comparison-series-diagnostics" class="diagnostics"></p>
         </div>
-        <p id="comparison-sample-message" class="muted">点击地图或输入坐标查值</p>
-        <table id="comparison-table" class="table compact" hidden>
-          <thead><tr><th>模型</th><th>密度 kg/m³</th><th>驱动来源</th></tr></thead>
-          <tbody></tbody>
-        </table>
+
+        <div id="comparison-section-pane" class="comparison-pane" hidden>
+          <p class="hint">并排列出保留的时变剖面结果；只接受方向与固定坐标一致、且网格相同的剖面。</p>
+          <div id="comparison-section-picker" class="result-picker" role="group" aria-label="选择要并列的剖面结果组"></div>
+          <div class="toolbar">
+            <label>色标
+              <select id="comparison-section-scale">
+                <option value="log10">log₁₀ 密度</option>
+                <option value="linear">线性密度</option>
+              </select>
+            </label>
+          </div>
+          <p id="comparison-section-note" class="muted"></p>
+          <div class="figure-frame">
+            <img id="comparison-section-image" alt="剖面比较图" hidden>
+            <p id="comparison-section-empty" class="empty">先运行时变剖面模拟，再选择要比较的结果组</p>
+          </div>
+          <p id="comparison-section-diagnostics" class="diagnostics"></p>
+        </div>
       </div>
     </section>
 

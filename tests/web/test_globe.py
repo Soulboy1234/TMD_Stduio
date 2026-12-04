@@ -2,6 +2,7 @@
 
 import base64
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from conftest import Console, grid_payload, wait_job
@@ -27,7 +28,8 @@ def test_globe_texture_for_a_single_model(console_factory: Callable[..., Console
     assert view["texture"].startswith("data:image/png;base64,")
     assert base64.b64decode(view["texture"].split(",", 1)[1]).startswith(PNG_SIGNATURE)
     assert view["model"] == "first"
-    assert view["substituted"] is False
+    assert view["kind"] == "density"
+    assert len(view["textures"]) == 1
     assert len(view["ticks"]) == 5
     assert len(view["colors"]) == 11
     assert view["label"].startswith("log")
@@ -36,17 +38,76 @@ def test_globe_texture_for_a_single_model(console_factory: Callable[..., Console
     assert again["texture"] == view["texture"]  # cached by run id
 
 
-def test_globe_marks_both_and_difference_views_as_substituted(
+def test_globe_carries_its_coordinate_annotations(
     console_factory: Callable[..., Console],
 ) -> None:
     console = console_factory()
     _finished_grid(console)
 
-    for view in ("both", "diff:absolute"):
-        status, body = console.client.get(f"/api/globe?page=grid&view={view}")
-        assert status == 200, body
-        assert body["substituted"] is True
-        assert body["model"] == "first"
+    status, body = console.client.get("/api/globe?page=grid&view=0")
+    assert status == 200, body
+    assert body["kind"] == "density"
+    assert [item["model"] for item in body["textures"]] == ["first"]
+
+    meridians = body["meridians"]
+    assert [item["longitude"] for item in meridians] == [
+        -150,
+        -120,
+        -90,
+        -60,
+        -30,
+        0,
+        30,
+        60,
+        90,
+        120,
+        150,
+    ]
+    assert [item["label"] for item in meridians[:2]] == ["150°W", "120°W"]
+    assert meridians[5]["label"] == "0°"
+    assert body["parallels"] == [-60, -30, 0, 30, 60]
+    # 2025-01-01T12:00Z is the grid time; local mean solar time follows longitude.
+    assert meridians[5]["time"] == "12:00"
+    assert meridians[6]["time"] == "14:00"
+    assert meridians[0]["time"] == "02:00"
+    assert all(item["day_offset"] == 0 for item in meridians)
+    assert "地方平太阳时" in body["local_time_note"]
+
+
+def test_local_mean_solar_time_reports_the_day_offset() -> None:
+    from thermodensity.web.render import local_mean_solar_time
+
+    moment = datetime(2025, 1, 1, 2, 0, tzinfo=UTC)
+    west = local_mean_solar_time(moment, -150)
+    assert (west["time"], west["date"], west["day_offset"]) == ("16:00", "12-31", -1)
+    assert west["utc_offset"] == "UTC-10:00"
+
+    east = local_mean_solar_time(moment, 172.5)
+    assert (east["time"], east["date"], east["day_offset"]) == ("13:30", "01-01", 0)
+    assert east["utc_offset"] == "UTC+11:30"
+
+
+def test_both_globes_need_two_results(console_factory: Callable[..., Console]) -> None:
+    console = console_factory()
+    status, job = console.client.post(
+        "/api/simulation",
+        grid_payload(models=[{"model": "first", "mode": "database", "options": {}}]),
+    )
+    assert status == 202, job
+    assert wait_job(console.client, job["id"])["status"] == "completed"
+
+    status, body = console.client.get("/api/globe?page=grid&view=both")
+    assert status == 400
+    assert "并列球面需要两个结果" in body["error"]
+
+    # A single model therefore has no "both" option, and the default must not
+    # pick it: the sphere falls back to that model.
+    status, views = console.client.get("/api/results?page=grid")
+    assert status == 200
+    assert [view["key"] for view in views["views"]] == ["0"]
+    status, body = console.client.get("/api/globe?page=grid")
+    assert status == 200, body
+    assert [item["model"] for item in body["textures"]] == ["first"]
 
 
 def test_globe_honours_manual_limits(console_factory: Callable[..., Console]) -> None:
@@ -79,6 +140,10 @@ def test_globe_assets_are_served_and_wired_into_the_page(
     status, content_type, script = console.client.get_raw("/static/globe3d.js")
     assert status == 200 and "javascript" in content_type
     assert "Globe3D" in script and "pointerdown" in script
+    # Labels are projected into the DOM, so the graticule stays readable while it spins.
+    assert "setAnnotations" in script
+    assert "globe-label--meridian" in script
+    assert "spherePoint" in script
 
     status, _, vendor = console.client.get_raw("/static/vendor/three.min.js")
     assert status == 200
@@ -88,12 +153,20 @@ def test_globe_assets_are_served_and_wired_into_the_page(
     # The globe is a view of the main display area, not a separate window.
     assert 'id="globe-view"' in page
     assert 'id="globe-canvas"' in page
+    assert 'id="globe-canvas-1"' in page
     assert 'id="globe-legend-bar"' in page
     assert 'id="globe-reset"' in page
     assert 'id="globe-overlay"' not in page
     assert 'id="globe-open"' not in page
     assert '<option value="globe">' in page
     assert "orthographic" not in page
+    # "并排显示两个球面" needs a second stage per panel, plus a label layer.
+    assert page.count("data-globe-stage") - page.count("data-globe-stages") == 4
+    assert page.count('class="globe-labels"') == 4
+    assert 'id="comparison-globe-view"' in page
+    # The comparison page can pick the sphere projection as well.
+    comparison = page.split('id="page-comparison"', 1)[1]
+    assert '<option value="globe">球面</option>' in comparison
 
 
 def test_the_flat_map_and_export_reject_the_globe_projection(

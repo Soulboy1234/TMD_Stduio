@@ -1,15 +1,33 @@
-"""Matplotlib figure for aligned fixed-location density time series."""
+"""Matplotlib figures for fixed-location density time series."""
 
 from collections.abc import Sequence
-from typing import Literal
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal, cast
 
 import numpy as np
+from matplotlib import colormaps
+from matplotlib.axes import Axes
 from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
 from matplotlib.figure import Figure
 
 from thermodensity.core.schemas import DensityField
 
 TimeSeriesScale = Literal["log", "linear"]
+#: Colors identify a model, line styles identify the retained result group.
+CURVE_COLORS = "tab10"
+CURVE_STYLES = ("-", "--", ":", "-.")
+
+
+@dataclass(frozen=True)
+class SeriesCurve:
+    """One plotted curve; curves do not need to share a UTC axis."""
+
+    label: str
+    times: Sequence[datetime]
+    values: np.ndarray
+    group: int = 0
+    color_index: int = 0
 
 
 def _validate_aligned(fields: Sequence[DensityField]) -> None:
@@ -58,4 +76,53 @@ def draw_time_series(fields: Sequence[DensityField], *, scale: TimeSeriesScale =
     axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
     axis.grid(True, which="both", linestyle=":", linewidth=0.6, alpha=0.65)
     axis.legend()
+    return figure
+
+
+def draw_series_comparison(
+    curves: Sequence[SeriesCurve],
+    *,
+    scale: TimeSeriesScale = "log",
+    title: str,
+) -> Figure:
+    """Overlay retained series results without resampling or filling gaps.
+
+    Each curve keeps its own UTC samples; the shared axis is only a display
+    scale, so a gap in one group never invents values for another.
+    """
+    if not curves:
+        raise ValueError("At least one density time series is required")
+    if scale not in ("log", "linear"):
+        raise ValueError("Unsupported density time-series scale")
+    figure = Figure(figsize=(9.6, 5.6), layout="constrained")
+    axis: Axes = figure.add_subplot(1, 1, 1)
+    palette = colormaps[CURVE_COLORS]
+    for curve in curves:
+        axis.plot(
+            # Matplotlib converts datetimes through its date units; the stub
+            # only advertises numeric sequences.
+            cast("Any", list(curve.times)),
+            np.asarray(curve.values),
+            color=palette(curve.color_index % 10),
+            linestyle=CURVE_STYLES[curve.group % len(CURVE_STYLES)],
+            marker="o" if len(curve.times) <= 48 else None,
+            markersize=2.8,
+            linewidth=1.35,
+            label=curve.label,
+        )
+    axis.set_yscale(scale)
+    axis.set_xlabel("UTC")
+    axis.set_ylabel("Mass density [kg m⁻³]")
+    axis.set_title(title)
+    locator = AutoDateLocator()  # type: ignore[no-untyped-call]
+    axis.xaxis.set_major_locator(locator)
+    axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
+    axis.grid(True, which="both", linestyle=":", linewidth=0.6, alpha=0.65)
+    axis.legend(
+        fontsize=8,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.14),
+        ncol=min(len(curves), 3),
+        frameon=False,
+    )
     return figure

@@ -1060,6 +1060,11 @@ def test_static_assets_reference_existing_elements() -> None:
     referenced = set(re.findall(r'\$\("([A-Za-z0-9_-]+)"\)', script))
     assert referenced, "the console script does not look up any element"
     assert referenced - identifiers == set()
+    # The globe panels are located through data attributes, so they need the
+    # same guarantee: a renamed hook must not silently disable the overlays.
+    hooks = {hook for hook in re.findall(r"\[(data-[a-z-]+)\]", script) if "globe" in hook}
+    assert hooks, "the console script does not look up any globe data attribute"
+    assert hooks - set(re.findall(r"(data-[a-z-]+)", markup)) == set()
     assert "fetch(" in script
     assert "/api/bootstrap" in script
 

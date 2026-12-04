@@ -1473,3 +1473,51 @@ D.7 不勾选；本次工程复验不改变其状态。
   「运行历史」后焦点与选中样式转移、`settings-pane-history` 显示运行历史表格。截图仅作
   本地核对，未提交。
 - 未做：未运行 `scripts/acceptance/verify_web_console.py`；该脚本不检查导航结构。
+
+## 2026-12-04 · 球面经纬网标注与保留结果组比较
+
+- 需求：① 球面视图缺少坐标信息，需补经纬度网格标注并在已标注经度上同步显示地方时；②
+  「并排显示两个球面视图」选项无效；③ 多模型比较需支持球面、时序需支持结果比较，比较
+  对象不能只默认最新一组，每类结果至少保留 5 组可比较的历史结果。
+- 实现（后端）：新增 `web/library.py`（按类保留最近 8 组，`ResultLibrary.select()` 按序解析
+  ID，`describe()` 生成标签与比较所需摘要）与 `GET /api/library?kind=`；`StudioState` 在每次
+  产生新结果时 `_remember()`，切换数据根时 `clear()`；`_comparison_selection()` 解析
+  「结果组 ID:模型 ID」，校验类型与网格，缺省才退回最新组；`_comparison_titles()` 为跨组比较
+  提供分面标题（各自 UTC 与高度），差值在 `require_aligned` 不成立时明确报错；
+  `render.py` 新增 `local_mean_solar_time()`（UTC + 经度 × 4 分钟，含 `day_offset`）、
+  `_globe_annotations()`、`globe_compare_view()`（两个纹理共用色标）与
+  `globe_difference_view()`（差值纹理）；`density_time_series.py` 新增
+  `draw_series_comparison()`（颜色按模型、线型按组），`density_map.py` / `density_section.py`
+  支持逐面板标题；`/api/series` 与 `/api/section` 支持 `results=id,id` 多组比较。
+- 实现（前端）：球面面板改为 `data-globe-*` 钩子的双舞台结构，`app.js` 按 `textures[]` 长度
+  显示一个或两个 `Globe3D` 实例、多余的实例 `dispose()`；`globe3d.js` 新增 `setAnnotations()`
+  ——半径 1.002 的经纬网 `Line` 组（赤道与本初子午线加亮，靠深度缓冲遮挡背面），以及按球面
+  法线逐帧投影、以 `1/d` 地平线阈值淡入淡出的 DOM 标注，经线标注带地方时、跨日界标注
+  `±1d`，纬线标注放在左侧避让；比较页新增结果类型选择、A/B 分组下拉框、时序与剖面多选
+  列表、球面投影与相应图框。
+- 测试：新增 `tests/web/test_library.py` 7 项（保留 ≥5 组、手动 A/B、跨组只并列、网格不一致
+  拒绝、时序叠加 2 组、剖面并列与方向校验、切换数据根清空、双球面与差值球面）；改写
+  `tests/web/test_globe.py` 中旧的 `substituted` 断言为 `textures[]`/`kind` 契约，新增经纬网
+  标注/地方时/跨日界/默认视图 3 项；`test_static_assets_reference_existing_elements` 增加球面
+  `data-*` 钩子与标记的一致性校验。
+  `pytest -q -m "not native_model"`（`--basetemp` 指向工作区）为 **290 通过、1 失败、
+  27 取消选择**（61.60 s）；失败项 `tests/integration/test_backup.py::
+  test_backup_uses_filesystem_spelling_for_ap_paths` 报 `FileExistsError`（沙箱文件系统垫片对
+  大小写变体路径 `mkdir(exist_ok=True)` 的处理），单独复跑同样报错、与本次改动无关；
+  `pytest -q tests/model_regression` **10 通过**；`ruff check .`、`ruff format --check .`
+  （175 文件）、`mypy src/thermodensity scripts`（109 文件）、`node --check static/app.js`、
+  `node --check static/globe3d.js` 通过。
+- 标注几何实测：本沙箱内 Chrome 无法启动（`--headless` 直接以崩溃退出，无截图产出），改用
+  Node 加载随包的 three.js r155，配最小 DOM/渲染器桩执行 `globe3d.js`：默认视角下 11 条经线与
+  4 条纬线生成 15 个标注，其中 8 个可见（`60°W/30°W/0°/30°E/60°E` 带 `12:00` 与
+  `30°S/30°N/60°N`），赤道标注按设计不与经线标注同排；拖动 150 px（约 47°）后可见经线集合
+  变为 `90°W…0°`，即转到背面的标注被隐藏。另用真实 three.js 矩阵验算：520×420 舞台上
+  0°E 锚点投影落在 x=260（正中），±30° 关于中心对称，纬线标注随视角俯仰在左右侧翼移动而
+  不越出球面。
+- 文档：需求补充球面经纬网/地方时/双球面条款与结果组比较条款；用户指南重写「三维球面视图」
+  并新增比较页操作步骤；架构补充结果库、比较解析、标注投影与双舞台四条契约并删除旧的
+  `substituted` 说明；决策记录保留策略、引用格式、跨组不差值、平太阳时与 DOM 标注的理由；
+  CHANGELOG 增补条目。
+- 未做与风险：未运行 `scripts/acceptance/verify_web_console.py`（该脚本不含球面与比较页选择
+  检查）；球面标注在极区高俯仰角时纬线标注会因接近地平线而淡出，属预期行为；结果库只在
+  内存中，进程退出后需从运行历史重新打开。
