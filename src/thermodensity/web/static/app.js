@@ -7,6 +7,7 @@ const S = {
   results: null,
   job: null,
   page: "simulation",
+  settingsTab: "overview",
   map: { scale: "log10", projection: "plate_carree", limits: null, view: "", meta: null },
   globe: { controller: null, runtime: null },
   compare: { scale: "log10", projection: "plate_carree", view: "" },
@@ -2438,8 +2439,7 @@ function showPage(page) {
   for (const section of document.querySelectorAll(".page")) {
     section.classList.toggle("active", section.id === `page-${page}`);
   }
-  if (page === "history") loadHistory();
-  if (page === "overview") loadOverview();
+  if (page === "settings") showSettingsTab(S.settingsTab);
   if (page === "sync") { loadSyncJobs(); loadSyncOverview(); loadSyncCoverage(); }
   if (page === "comparison") loadComparison();
   if (page === "simulation") {
@@ -2447,6 +2447,23 @@ function showPage(page) {
     if (S.results && S.results.kind === "series") loadSeries();
     if (S.results && S.results.kind === "section") loadSection();
   }
+}
+
+/* 「总览」与「运行历史」是 Studio 设置页内的两个分区，共用同一个一级入口。 */
+function showSettingsTab(tab) {
+  const target = tab === "history" ? "history" : "overview";
+  S.settingsTab = target;
+  for (const button of document.querySelectorAll(".settings-tab")) {
+    const active = button.dataset.settingsTab === target;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+    button.tabIndex = active ? 0 : -1;
+  }
+  for (const pane of document.querySelectorAll(".settings-pane")) {
+    pane.classList.toggle("active", pane.dataset.settingsPane === target);
+  }
+  if (target === "history") loadHistory();
+  else loadOverview();
 }
 
 async function loadComparison() {
@@ -2476,6 +2493,18 @@ async function loadComparison() {
 function bindEvents() {
   for (const button of document.querySelectorAll("#nav button")) {
     button.addEventListener("click", () => showPage(button.dataset.page));
+  }
+  const settingsTabs = [...document.querySelectorAll(".settings-tab")];
+  for (const button of settingsTabs) {
+    button.addEventListener("click", () => showSettingsTab(button.dataset.settingsTab));
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      const next = settingsTabs[(settingsTabs.indexOf(button) + step + settingsTabs.length) % settingsTabs.length];
+      next.focus();
+      showSettingsTab(next.dataset.settingsTab);
+    });
   }
   $("output").addEventListener("change", () => {
     updateOutputVisibility();

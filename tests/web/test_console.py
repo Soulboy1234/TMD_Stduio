@@ -766,7 +766,7 @@ def test_browse_page_uses_a_checkbox_parameter_group() -> None:
     ):
         assert f'id="{identifier}"' in markup
     assert '<select id="browse-parameters"' not in markup
-    assert markup.count("环境数据预览") == 2  # navigation entry and page heading
+    assert markup.count("环境参数预览") == 2  # navigation entry and page heading
 
 
 def test_browse_probe_needs_a_query(console_factory: Callable[..., Console]) -> None:
@@ -1014,6 +1014,41 @@ def test_simulation_script_renders_model_help_next_to_controls() -> None:
     assert "data-model-note" in script
     assert "model-note" in script
     assert "syncModeHelp" in script and "syncOptionHelp" in script
+
+
+def test_navigation_has_six_entries_and_nests_overview_in_settings() -> None:
+    """总览与运行历史并入 Studio 设置，一级导航不再保留这两个旧入口。"""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+    script = (static / "app.js").read_text(encoding="utf-8")
+
+    nav = markup.split('<nav class="nav" id="nav">', 1)[1].split("</nav>", 1)[0]
+    entries = re.findall(r'data-page="([^"]+)"[^>]*>([^<]+)</button>', nav)
+    assert entries == [
+        ("simulation", "密度模拟"),
+        ("comparison", "多模型比较"),
+        ("browse", "环境参数预览"),
+        ("models", "模型管理"),
+        ("sync", "数据源管理"),
+        ("settings", "Studio设置"),
+    ]
+    assert 'data-page="history"' not in markup
+    assert 'data-page="overview"' not in markup
+    # 每个导航项都有对应页面，且不残留没有入口的页面分区。
+    assert sorted(re.findall(r'id="page-([a-z_]+)"', markup)) == sorted(page for page, _ in entries)
+
+    settings = markup.split('id="page-settings"', 1)[1]
+    assert re.findall(r'data-settings-tab="([^"]+)"', settings) == ["overview", "history"]
+    assert settings.index('id="settings-pane-overview"') < settings.index(
+        'id="settings-pane-history"'
+    )
+    assert 'id="overview-stored"' in settings
+    assert 'id="history-table"' in settings
+
+    assert 'if (page === "settings") showSettingsTab(' in script
+    assert 'if (page === "history")' not in script
+    assert 'if (page === "overview")' not in script
+    assert 'if (target === "history") loadHistory();' in script
 
 
 def test_static_assets_reference_existing_elements() -> None:

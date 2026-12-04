@@ -1445,3 +1445,31 @@ D.7 不勾选；本次工程复验不改变其状态。
   NetCDF 元数据核对、目标平台实测与最终验收报告未在本轮执行。`v1.3.0` 标签因此只表示
   本地开发基线，不得当作正式发布。
 - 标签：`v1.3.0`（annotated，指向本节所在提交）。
+
+## 2026-12-04 · 导航结构调整
+
+- 需求：一级导航固定为「密度模拟」「多模型比较」「环境参数预览」「模型管理」「数据源管理」
+  「Studio设置」六项并按此顺序排列；「数据源与同步」改称「数据源管理」，环境预览页改称
+  「环境参数预览」；「总览」与「运行历史」并入 Studio设置作为页内分区，不再独立占一级入口。
+- 实现：`static/index.html` 重排 `#nav` 的六个 `data-page` 按钮与文案，把原 `page-history`、
+  `page-overview` 合并为 `page-settings` 的两个 `role="tabpanel"` 分区；`app.js` 的
+  `showPage()` 新增 `settings` 分支，并新增 `showSettingsTab()` 负责分区切换、数据加载、
+  `aria-selected`/`tabIndex` 与左右方向键切换；`app.css` 增加 `.settings-head`、`.settings-tabs`、
+  `.settings-tab` 与 `.settings-pane`。原 `history-*`、`overview-*` 元素 id 与接口调用未改动。
+- 测试：新增 `test_navigation_has_six_entries_and_nests_overview_in_settings`，断言导航项顺序与
+  文案、旧入口已移除、页面分区与导航项一一对应、设置页分区顺序与脚本分支；
+  `test_browse_page_uses_a_checkbox_parameter_group` 的旧文案断言改为「环境参数预览」。
+  `TMPDIR=$PWD/.workbuddy/tmp pytest -q -m "not native_model"` 为 **281 通过、1 失败、
+  27 取消选择**（53.15 s）；失败项 `tests/integration/test_backup.py::
+  test_backup_uses_filesystem_spelling_for_ap_paths` 报 `FileExistsError`（沙箱文件系统垫片对
+  `mkdir(exist_ok=True)` 的处理），单独复跑同样报错，与本次改动无关；`tests/web/test_console.py`
+  30 项全部通过；`ruff check .`、`ruff format --check .`（173 文件）与 `node --check
+  static/app.js` 通过。
+- 文档：REQUIREMENTS 按新导航顺序重排页面小节并新增 Studio设置 分组，USER_GUIDE 更新页面名称
+  与入口路径，ACCEPTANCE 更新环境参数预览条款与人工复核的导航清单，CHANGELOG 增补条目。
+- 界面实测：以临时数据根启动控制台，用无头 Chrome 打开页面并读取 DOM——`#nav` 依次为
+  密度模拟/多模型比较/环境参数预览/模型管理/数据源管理/Studio设置；点击 Studio设置 后
+  `page-settings` 为活动页，默认「总览」分区 `aria-selected=true` 且显示总览面板；点击
+  「运行历史」后焦点与选中样式转移、`settings-pane-history` 显示运行历史表格。截图仅作
+  本地核对，未提交。
+- 未做：未运行 `scripts/acceptance/verify_web_console.py`；该脚本不检查导航结构。
