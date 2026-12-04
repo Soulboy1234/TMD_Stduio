@@ -21,6 +21,7 @@ from thermodensity.core.result import encode_json
 from thermodensity.core.schemas import DensityField, FloatArray
 
 Scale = Literal["log10", "linear"]
+#: 二维地图投影。交互式球面不是这里的一种投影：它由 `globe.py` 的纹理加浏览器渲染。
 Projection = Literal["plate_carree", "robinson"]
 ColorLimits = tuple[float, float]
 MAP_COLORMAP = "jet"
@@ -84,10 +85,13 @@ def draw_map(
     """Build a standalone figure for Agg or a later Qt canvas."""
     if len(fields) not in (1, 2) or (difference is not None and len(fields) != 2):
         raise ValueError("A map requires one or two density fields or a two-model difference")
-    if projection not in ("plate_carree", "robinson") or scale not in ("log10", "linear"):
+    if projection not in ("plate_carree", "robinson") or scale not in (
+        "log10",
+        "linear",
+    ):
         raise ValueError("Unsupported map projection or density scale")
     plates = ccrs.PlateCarree()
-    map_crs = plates if projection == "plate_carree" else ccrs.Robinson()
+    map_crs = ccrs.Robinson() if projection == "robinson" else plates
     coastlines, warnings = _coastline()
     names = [field.calculation_metadata.get("model_name", field.model_id) for field in fields]
     timestamp = request.time_utc.isoformat().replace("+00:00", "Z")

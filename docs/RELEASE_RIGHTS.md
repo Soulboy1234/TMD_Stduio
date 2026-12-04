@@ -13,6 +13,7 @@
 | CelesTrak SW-All.csv | 已核对来源、格式说明入口和引用。主动发布整份上游 CSV 或含该文件的备份前，需确认 CelesTrak 与数据贡献方的再分发条件。 [Space Data](https://celestrak.org/SpaceData/) |
 | Natural Earth 1:110m 海岸线 | 权利人将站上发布的栅格及矢量地图数据标明为公有领域。本轮底图从工作站本地加载，构建白名单只包括项目源码和发行所需文件。 [Natural Earth 使用条款](https://www.naturalearthdata.com/about/terms-of-use/) |
 | Qt 与原生依赖 | v1.2.0 起界面层不再使用 Qt，锁定依赖中已无 PySide6，分发包只含 Python 源码、静态页面与科学库。若日后重新引入 Qt 或制作独立桌面安装包，须按拟分发组合复核 LGPL/GPL 或商业条款与第三方声明。 [Qt for Python 许可清单](https://doc.qt.io/qtforpython-6/licenses.html) |
+| three.js r155（三维球面） | 固定 `three@0.155.0` 的 `build/three.min.js`（644,798 字节，SHA-256 `ec0a84377f1dce9d55b98f04ac7057376fa5371c33ab1cd907b85ae5f18fab7e`）随包分发，前端的 `static/vendor/three.min.js` 与 `unpkg` 同名文件一致。MIT 许可要求在副本或实质部分保留版权与许可声明：文件头保留 `@license` 块（Copyright 2010-2023 Three.js Authors，SPDX-License-Identifier: MIT），完整许可文本随附于 `static/vendor/three.LICENSE`。构建白名单已把 `web/static/**/*` 计入 sdist 与 wheel，因此命令行构建的发行件同样带有该许可文本。r155 的全局构建在运行时打印一条弃用提示，r160 起移除；升级前需改为 ES Module 入口或换用仍提供全局构建的版本。 [three.js r155](https://unpkg.com/three@0.155.0/build/three.min.js) · [three.js 许可](https://github.com/mrdoob/three.js/blob/r155/LICENSE) |
 | DTM2013、DTM2020 | DTM 模型和驱动的具体许可、独立验证和 Fortran 构建状态继续由独立条目跟踪。 [DTM 评估](#dtm-版本评估) |
 
 备份和结果可包含原始驱动、实际输入、模型输出和图表。对外共享前，项目所有者应按涉及的模型、数据和拟发布形式核对各自条款并取得所需授权。正式发布还要求两种模型可正式比较及目标平台实际验证。[正式发布门槛](ACCEPTANCE.md#正式发布门槛)

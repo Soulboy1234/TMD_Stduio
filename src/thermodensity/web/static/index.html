@@ -128,7 +128,7 @@
         </form>
 
         <section class="panel results">
-          <div class="toolbar" id="map-toolbar">
+          <div class="toolbar wrap" id="map-toolbar">
             <label>色标
               <select id="map-scale">
                 <option value="log10">log₁₀ 密度</option>
@@ -139,6 +139,7 @@
               <select id="map-projection">
                 <option value="plate_carree">Plate Carrée</option>
                 <option value="robinson">Robinson</option>
+                <option value="globe">球面</option>
               </select>
             </label>
             <label class="checkbox"><input id="manual-limits" type="checkbox"> 手动色标</label>
@@ -163,6 +164,20 @@
           <div class="figure-frame">
             <img id="map-image" alt="全球密度图" hidden>
             <img id="series-image" alt="密度时间序列" hidden>
+            <div id="globe-view" class="globe-view" hidden>
+              <div id="globe-stage" class="globe-stage">
+                <canvas id="globe-canvas" tabindex="0" aria-label="三维球面密度视图，拖动或方向键旋转"></canvas>
+                <p id="globe-loading" class="globe-loading" hidden>正在生成球面纹理…</p>
+                <p class="globe-hint">拖动旋转<span class="globe-keys"> · 方向键微调</span></p>
+                <button id="globe-reset" class="globe-reset" type="button">复位</button>
+              </div>
+              <div class="globe-legend">
+                <div id="globe-legend-bar" class="globe-legend-bar"></div>
+                <div id="globe-legend-ticks" class="globe-legend-ticks"></div>
+                <p id="globe-legend-label" class="globe-legend-label"></p>
+              </div>
+              <p id="globe-note" class="globe-note"></p>
+            </div>
             <p id="empty-figure" class="empty">尚无结果</p>
           </div>
 

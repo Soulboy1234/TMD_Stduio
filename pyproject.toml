@@ -49,6 +49,7 @@ dev = [
 include = [
     "/src/thermodensity/**/*.py",
     "/src/thermodensity/web/static/*",
+    "/src/thermodensity/web/static/**/*",
     "/src/thermodensity/py.typed",
     "/src/thermodensity/_build_revision.txt",
     "/README.md",
@@ -62,6 +63,7 @@ include = [
 include = [
     "/src/thermodensity/**/*.py",
     "/src/thermodensity/web/static/*",
+    "/src/thermodensity/web/static/**/*",
     "/src/thermodensity/py.typed",
     "/src/thermodensity/_build_revision.txt",
 ]

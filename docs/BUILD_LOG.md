@@ -1032,3 +1032,104 @@ D.7 不勾选；本次工程复验不改变其状态。
   面板默认高度约 1364 px（Manual 展开 1517 px），仍在可滚动提交范围内。
 -   文档：`docs/USER_GUIDE.md` 说明“共用基础说明 + 本模型补充”的阅读顺序；CHANGELOG
   未发布段新增本次改动。
+
+## 2026-12-04 · 二维模拟结果的球面（正射）展示
+
+- 需求：把已有单高度全球密度结果以球面呈现，复用现有地图的色标、海岸线、经纬网与
+  导出管线，不新增数据源。正射球面只显示近半球，作为后续交互式三维视图的第一步。
+- 后端（`src/thermodensity/visualization/density_map.py`）：`Projection` 增加
+  `orthographic`，以 `ccrs.Orthographic(0°E, 0°N)` 渲染，中心经度/纬度提为
+  `GLOBE_CENTRAL_LONGITUDE`、`GLOBE_CENTRAL_LATITUDE` 常量；单个球的画布改为
+  5.6×5.2 英寸（多球按 5.6×n），避免方形球在 7.6 宽画布里两侧留白。`simulation_cli.py`
+  的 `--projection` 增加同名选项。
+- 前端（`static/index.html`）：密度模拟与多模型比较的投影下拉框各增加「球面（正射）」。
+  拾取逻辑不变：`render.py` 仅在 `plate_carree` 返回 `pick=true`，正射球面点击时沿用
+  既有提示「当前投影不支持点击采样，请使用经纬度输入」。
+- 测试：新增 `tests/unit/test_map_projection.py` 三项，断言正射图使用
+  `ccrs.Orthographic` 且中心为 0°E、画布四角留白而球面有着色，与 Plate Carrée 共用
+  同一色标范围，未知投影仍被拒绝。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -m "not native_model" -q`
+  **203 通过、25 跳过**；`ruff check`、`ruff format --check`（131 文件）、
+  `mypy src/thermodensity`（92 文件）通过。
+- 实测：用 2° 合成场渲染单球与双模型球（`.workbuddy/tmp/globe-render/`，未入库）。
+  单球 5.6×5.2 英寸、球面撑满画布，海岸线与 60° 间隔经纬网清晰；双球共用一条色标，
+  标题各自对齐；无 Cartopy 下载告警。
+- 文档：`REQUIREMENTS.md` 投影段增加正射球面与「不支持格点拾取」的要求，
+  `USER_GUIDE.md` 说明中心与查值方式，`ARCHITECTURE.md` 补充 `pick=false` 的原因，
+  CHANGELOG 未发布段新增本条。
+
+## 2026-12-04 · 可交互三维球面视图
+
+- 需求：把二维全球模拟结果以可交互球面展示；鼠标与触控拖动可水平、垂直旋转，拖动
+  响应流畅，旋转时球面内容与立体感稳定，桌面与移动端自适应。承接同日已完成的
+  「球面（正射）」静态投影，仍不新增数据源。
+- 后端（新增 `src/thermodensity/visualization/globe.py`）：把单个 `DensityField` 烘成
+  2048×1024 的 2:1 等经纬纹理。网格先按纹理尺寸双线性重采样（经度 ±180° 环绕），再在
+  `set_global()` 的 Plate Carrée 轴上一次 `imshow`；色标、Natural Earth 海岸线与 30°
+  经纬网复用 `density_map` 的 `MAP_COLORMAP`、`_coastline` 与 `validate_color_limits`，
+  球面与 PNG 因此不会各自漂移。改用单次 `imshow` 的原因是 1° 网格的 `pcolormesh` 会
+  产生上千条单元边线，在纹理尺寸下显现为条纹。
+- 接口（`web/render.py`、`web/state.py`、`web/server.py`）：`GET /api/globe` 返回 data
+  URL 纹理、色标刻度与 11 个色标颜色、标签、模型、UTC、高度与 `substituted`；
+  `globe_payload` 复用地图的 `scale` 与手动上下限，按 `(run_id, scale, limits)` 缓存至多
+  6 份。并列图、差值图没有单一标量场，取第一个模型并置 `substituted`。无结果时返回
+  400「运行全球模拟或从历史打开结果，暂无球面视图」。
+- 前端（新增 `static/globe3d.js`，随包分发 `static/vendor/three.min.js` 与
+  `three.LICENSE`）：three.js r155 全局构建，MIT 许可，文件头保留 `@license`。片元着色
+  器按球面法线反算经纬度取色而非 UV，光照在视图空间用 `normalMatrix` 计算，旋转时地理
+  内容与高光都不漂移，另加亚 LSB 抖动消除 8 位输出的明暗分带。Pointer Events 与
+  `setPointerCapture` 统一鼠标和触控；垂直角限制 ±78°，惯性衰减用
+  `pow(0.93, delta/16.7)` 保证帧率无关；`ResizeObserver` 按容器短边重算相机距离。
+  `app.js` 在首次打开浮层时才注入 three.js 与控制器，`dispose()` 释放渲染循环、几何、
+  材质与纹理；`Esc`、点击浮层外与「关闭」均可退出。
+- 测试：新增 `tests/unit/test_globe_texture.py` 5 项（2:1 与签名、非 2:1 拒绝、手动上下
+  限原样写入、经度接缝连续 <0.02、base64 往返）与 `tests/web/test_globe.py` 5 项（单模
+  型载荷与 2048×1024、按运行 ID 缓存、`both` 与 `diff:absolute` 置 `substituted`、手动
+  色标刻度、无结果 400、静态资源与页面元素到位）。
+- 质量：`pytest -m "not native_model" -q` **213 通过、25 跳过**；`ruff check`、
+  `ruff format --check src tests scripts`（142 文件）、`mypy src/thermodensity`
+  （93 文件）、`node --check` 检查 `app.js` 与 `globe3d.js` 均通过。另核对 wheel 内已含
+  `static/globe3d.js` 与 `vendor/three.min.js`（644,798 字节），SHA-256 与上游
+  `three@0.155.0` 一致。
+- 实测（`.workbuddy/tmp/e2e/`，未入库）：本地回环服务加无头 Chrome 158，隔离数据根。
+  桌面 1280×860 与移动 390×844 两种视口打开浮层，`errors: []`；three.js 在打开前未加
+  载、打开后加载，确认为按需注入。鼠标拖动把旋转从 `{yaw:-1.5708, pitch:0.12}` 变为
+  `{yaw:-0.0908, pitch:0.3667}`，触屏拖动为 `{yaw:-0.2888, pitch:0.2909}`，两者都同时
+  改变了水平与垂直角；「复位」精确回到初始视角；`Esc` 关闭浮层。移动端画布 390×687，
+  球体完整未被裁切。
+- 文档：`ARCHITECTURE.md` 增加纹理烘制与着色器两条模块契约，`USER_GUIDE.md` 新增
+  「三维球面视图」小节，`ACCEPTANCE.md` 界面测试增加球面浮层的交互与自适应条目，
+  `RELEASE_RIGHTS.md` 增加 three.js r155 的 MIT 条目与随包许可说明，CHANGELOG 未发布段
+  新增本条。
+
+## 2026-12-04 · 球面改为主显示区内嵌视图，撤掉正射投影
+
+- 需求：取消「3D 球面」按钮的弹窗交互；投影选择器选「球面」后直接在主显示区显示可拖动
+  旋转的球面并在该区域内交互；移除「球面（正射）」选项及其逻辑，其余投影行为不变。
+- 后端：`Projection` 回到 `plate_carree`、`robinson` 两种，删除 `GLOBE_CENTRAL_*` 常量、
+  正射分支与 5.6×5.2 画布特例，画布尺寸恢复 7.6×4.9；`simulation_cli --projection`
+  同步收窄。`/api/map` 与 `/api/export` 对 `globe` 及其他未知值返回 400 并说明只接受平面
+  投影，避免落到 500 或静默换投影。
+- 前端：投影选择器以「球面」替换「球面（正射）」，选中即切换主显示区（色标与手动上下限
+  仍由「应用地图设置」提交）；`.figure-frame` 内新增 `#globe-view`（舞台、画布、复位、
+  色标、注记），删除 `#globe-open`、`#globe-overlay` 与整套浮层样式。`loadMap` 按投影
+  分流到 `loadGlobe`，两者共用一个 `mapToken` 丢弃迟到响应：首屏 `/api/map` 晚于球面返回
+  时曾把诊断行与 PNG 盖回球面，现已修复。导出在球面视图下提示切回平面投影。
+- 样式：球面舞台高度 `clamp(320px, 52vh, 560px)`，画布绝对定位，避免 canvas 的 `width`
+  属性把面板撑宽；≤720 px 侧栏改顶部横条、隐藏顶栏路径、工具条换行、状态栏分行，主显示
+  区因此获得整宽。
+- 测试：`tests/unit/test_map_projection.py` 改为断言两种平面投影的 CRS 与共用色标，并断言
+  `globe` 不是 matplotlib 投影；`tests/web/test_globe.py` 改为断言主显示区元素、页面不含
+  浮层与 `orthographic`，并新增 `/api/map`、`/api/export` 拒绝球面投影的 400。全量
+  `pytest -m "not native_model"` **215 通过、25 跳过**；`ruff check`、`ruff format --check`
+  （142 文件）、`mypy src/thermodensity`（93 文件）通过。
+- 实测（`.workbuddy/tmp/e2e/verify_inline.js`，未入库）：无头 Chrome 158 加隔离数据根。
+  投影选项为 `plate_carree, robinson, globe`，页面已无 `#globe-overlay` 与 `#globe-open`；
+  three.js 在切到球面前未加载、之后加载。桌面 1280×900 画布 646×466，鼠标拖动由
+  `{yaw:-1.5708, pitch:0.12}` 变为 `{yaw:-0.0908, pitch:0.3667}`；复位精确回位；切回
+  Plate Carrée 后 `#map-image` 恢复 data URL 且球面隐藏；点导出弹出「球面视图不支持
+  导出…」。移动端 390×844 画布 320×488、面板 370 宽无横向溢出，触屏拖动为
+  `{yaw:-0.2888, pitch:0.2909}`，指针事件计数 down/move/up = 1/14/1，`errors: []`。
+- 文档：REQUIREMENTS 地图段改为内嵌球面与导出限制，USER_GUIDE 重写「三维球面视图」并更新
+  投影步骤，ARCHITECTURE 增加主显示区分流与画布定位契约、去掉正射描述，ACCEPTANCE 界面
+  测试改为内嵌断言，DECISIONS 记录撤掉正射的理由与代价，CHANGELOG 合并两条未发布条目。
