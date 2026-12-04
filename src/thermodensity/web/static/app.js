@@ -634,15 +634,16 @@ function renderSimulation() {
       calculation_metadata: record.calculation_metadata,
       inputs: record.inputs,
     })), null, 2);
-    loadMap("simulation");
+    // 切到其它页面时不要抢占主显示区的令牌；回到「密度模拟」会重新加载。
+    if (S.page === "simulation") loadMap("simulation");
   } else if (series) {
     $("provenance").hidden = false;
     $("provenance-text").textContent = JSON.stringify(result.records || [], null, 2);
-    loadSeries();
+    if (S.page === "simulation") loadSeries();
   } else if (section) {
     $("provenance").hidden = false;
     $("provenance-text").textContent = JSON.stringify(result.records || [], null, 2);
-    loadSection();
+    if (S.page === "simulation") loadSection();
   } else {
     $("map-diagnostics").textContent = "运行全球模拟或从历史打开结果";
     $("provenance").hidden = true;
