@@ -1516,7 +1516,7 @@ function renderPerturbation(data) {
   const vectors = data.models.flatMap((model) =>
     model.curves.filter((curve) => curve.components > 1));
   if (vectors.length) {
-    notes.push("向量驱动按第 1 个分量绘制曲线，参考值对全部分量取同一常数");
+    notes.push("向量驱动画第 1 个分量（行标题注明分量数），参考值对全部分量取同一常数");
   }
   $("perturb-note").textContent = notes.join("；");
 
@@ -1529,9 +1529,10 @@ function renderPerturbation(data) {
     for (const curve of model.curves) {
       let row = rows.find((item) => item.name === curve.name);
       if (!row) {
-        row = { name: curve.name, unit: curve.unit, series: [] };
+        row = { name: curve.name, unit: curve.unit, components: 1, series: [] };
         rows.push(row);
       }
+      row.components = Math.max(row.components, Number(curve.components) || 1);
       row.series.push({
         model: model.model_id,
         label: model.model_name,
@@ -1564,6 +1565,13 @@ function renderPerturbForms(data) {
         <input type="number" step="any" min="${item.minimum}" max="${item.maximum}"
           value="${Number(item.value)}" data-driver="${escapeHtml(item.name)}">
       </label>`).join("");
+    const vectors = model.reference.filter((item) => Number(item.width) > 1);
+    const vectorNote = vectors.length
+      ? `<p class="hint perturb-vector-note">${vectors.map((item) =>
+        `${escapeHtml(item.name)} 含 ${item.width} 个分量，该常数填入全部分量`).join("；")}` +
+        `${model.model_id === "nrlmsis21" && vectors.some((item) => item.name === "ap_history")
+          ? "；MSIS 另取 Ap 作日值，共收到 7 个 ap 输入" : ""}。</p>`
+      : "";
     card.innerHTML = `
       <div class="perturb-form-head">
         <span class="swatch" style="background:${perturbColor(index)}"></span>
@@ -1571,6 +1579,7 @@ function renderPerturbForms(data) {
         <span class="hint">${escapeHtml(model.driver_mode)} · ${model.reference.length} 个输入</span>
       </div>
       <div class="perturb-inputs">${inputs}</div>
+      ${vectorNote}
       <div class="perturb-form-actions">
         <span class="perturb-form-status" data-status></span>
         <button type="button" class="secondary" data-fill>窗口中位数</button>
@@ -1646,7 +1655,7 @@ function perturbX(layout, time) {
   return layout.left + ((time - view.start) / span) * (layout.width - layout.left - layout.right);
 }
 
-function perturbDomain(row) {
+function perturbRange(row) {
   let lower = Infinity;
   let upper = -Infinity;
   for (const series of row.series) {
@@ -1657,12 +1666,34 @@ function perturbDomain(row) {
     }
   }
   if (!Number.isFinite(lower) || !Number.isFinite(upper)) return [0, 1];
-  if (upper - lower < 1e-12) {
-    const padding = Math.max(Math.abs(upper) * 0.05, 1e-12);
-    return [lower - padding, upper + padding];
+  return upper >= lower ? [lower, upper] : [upper, lower];
+}
+
+// Round tick values instead of the padded bounds: an ap axis must never read -0.52.
+function perturbTicks(lower, upper) {
+  if (!Number.isFinite(lower) || !Number.isFinite(upper)) return [0, 1];
+  const nonNegative = lower >= 0;
+  if (upper === lower) {
+    const padding = Math.max(Math.abs(upper) * 0.05, 0.5);
+    lower -= padding;
+    upper += padding;
   }
-  const padding = (upper - lower) * 0.08;
-  return [lower - padding, upper + padding];
+  const magnitude = 10 ** Math.floor(Math.log10((upper - lower) / 3));
+  const residual = (upper - lower) / 3 / magnitude;
+  let step = (residual <= 1 ? 1 : residual <= 2 ? 2 : residual <= 5 ? 5 : 10) * magnitude;
+  let first = Math.floor(lower / step) * step;
+  let last = Math.ceil(upper / step) * step;
+  while ((last - first) / step > 3) {
+    step *= 2;
+    first = Math.floor(lower / step) * step;
+    last = Math.ceil(upper / step) * step;
+  }
+  if (nonNegative && first < 0) first = 0;
+  const ticks = [];
+  for (let value = first; value <= last + step * 1e-9; value += step) {
+    ticks.push(Number(value.toPrecision(12)));
+  }
+  return ticks;
 }
 
 function perturbY(layout, rowTop, domain, value) {
@@ -1702,28 +1733,32 @@ function drawPerturbChart() {
 
   view.rows.forEach((row, index) => {
     const rowTop = layout.top + index * (layout.rowHeight + layout.gap);
-    const domain = perturbDomain(row);
+    const [lower, upper] = perturbRange(row);
+    const ticks = perturbTicks(lower, upper);
+    const domain = [ticks[0], ticks[ticks.length - 1]];
     const plotTop = rowTop + 16;
     const plotBottom = rowTop + layout.rowHeight;
     ctx.fillStyle = PERTURB_INK;
     ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(`${row.name} · ${row.unit}`, layout.left, rowTop + 9);
+    const width = row.components > 1 ? ` · ${row.components} 个分量` : "";
+    ctx.fillText(`${row.name} · ${row.unit}${width}`, layout.left, rowTop + 9);
     ctx.font = "10px " + getComputedStyle(document.body).fontFamily;
     ctx.fillStyle = PERTURB_MUTED;
     ctx.textAlign = "right";
-    ctx.fillText(formatPerturbValue(domain[1]), layout.left - 6, plotTop + 4);
-    ctx.fillText(formatPerturbValue(domain[0]), layout.left - 6, plotBottom);
-    for (const fraction of [0, 0.5, 1]) {
-      const y = plotTop + (plotBottom - plotTop) * fraction;
-      ctx.strokeStyle = fraction === 0 || fraction === 1 ? PERTURB_LINE : PERTURB_GRID;
+    ticks.forEach((tick, position) => {
+      const y = perturbY(layout, rowTop, domain, tick);
+      ctx.fillText(formatPerturbValue(tick), layout.left - 6, y + 3);
+      ctx.strokeStyle = position === 0 || position === ticks.length - 1
+        ? PERTURB_LINE
+        : PERTURB_GRID;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(layout.left, y);
       ctx.lineTo(layout.width - layout.right, y);
       ctx.stroke();
-    }
+    });
     for (const series of row.series) {
       ctx.strokeStyle = series.color;
       ctx.lineWidth = 1.7;

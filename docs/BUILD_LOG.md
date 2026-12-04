@@ -1340,3 +1340,33 @@ D.7 不勾选；本次工程复验不改变其状态。
   测试项与实测证据、CHANGELOG「未发布」新增条目。
 - 未做：真实数据下的 Δρ 未核对（本次只有合成模型与离线 fixture）；Δρ 与统计不落库、不
   进缓存，也不提供导出；参考值不随历史结果保存，重新打开历史需重新计算。
+
+## 2026-12-04 · 扰动图纵轴刻度与 MSIS ap 七列核对
+
+- 问题一：扰动值面板的驱动图把「数据范围上下各留 8% 余量」的边界直接当刻度标签。
+  实测 `Ap` 数据 11.0–29.0 时标签为 `-0.52` 与 `21.52`，`F10.7` 为 `127.9` 与 `187.1`，
+  既不是数据值，ap 还出现负值，读数无法与曲线对应。根因在 `app.js` 的 `perturbDomain()`：
+  它返回带余量的绘图范围，绘图循环却把这个范围的两端当成刻度文字。
+- 修复：拆成 `perturbRange()`（只取真实最小/最大值）与 `perturbTicks()`（按 1/2/5×10ⁿ
+  取整，最多 4 个刻度），绘图范围改取首末刻度，每个刻度各画一条网格线并在同一 y 位置
+  标注数值；`perturbY()` 与标签共用同一 domain，显示值与线位置严格对应。实测 F10.7 数据
+  125.0–182.9 得到 `120 / 160 / 200`，Ap 11.0–29.0 得到 `10 / 20 / 30`。
+- 问题二：MSIS 的 `aps` 应为 7 列（日 Ap；当前、前 3/6/9 小时各 1 个 3 h ap；
+  12–33 h 与 36–57 h 各 8 个 bin 的均值）。核对结论是**代码没有简化成单值**：
+  `history_columns()` 产出 6 个历史分量，`Nrlmsis21.calculate()` 用
+  `ap = repeat(Ap, 7)` 后写入第 1–6 列，`geomagnetic_activity` 只在有无历史时取 1/−1。
+  用真实 GFZ ap 复算 2024-05-10 12:00 UTC：20 个 bin 前 8 个为
+  `[22, 7, 9, 12, 12, 7, 9, 4]`，6 个历史分量为 `[22, 7, 9, 12, 6.125, 5.125]`，
+  截获 pymsis 入参为 `[[12, 22, 7, 9, 12, 6.125, 5.125]]`，7 列、6 个不同值。
+  daily 模式按 pymsis 要求把日 Ap 复制到 7 列；平静参考把用户常数填入 6 个历史分量，
+  日 Ap 由独立输入提供，三者语义都正确。
+- 显示澄清：`ap_history` 行标题加「6 个分量」，参考值卡片注明常数填入全部分量，
+  NRLMSIS 另注明「共收到 7 个 ap 输入」；面板只画第 1 个分量，不再让人误以为 MSIS 只拿到一个值。
+- 测试：`tests/unit/test_model_contract.py` 新增
+  `test_daily_mode_repeats_daily_ap_across_all_seven_columns`（daily 模式 7 列均为日 Ap），
+  与既有 `test_storm_history_preserves_explicit_components`（6 个分量原样进入 `aps`）互补。
+- 结果：`pytest -q -m "not native_model"` **276 通过、0 失败、27 取消**（48.40 s）；
+  `-m native_model` **27 通过**（8.94 s）；`ruff check .`、`ruff format --check .`
+  （173 文件）、`mypy src/thermodensity scripts`（108 文件）通过；无头 Chrome 复核刻度与
+  说明文案，控制台无报错。
+- 文档：USER_GUIDE 说明取整刻度与 7 个 ap 输入、ACCEPTANCE 新增本节证据、CHANGELOG 增补修复条目。

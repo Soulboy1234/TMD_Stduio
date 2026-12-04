@@ -259,6 +259,35 @@ def test_storm_history_preserves_explicit_components(monkeypatch, history):
     np.testing.assert_array_equal(calls[0], expected)
 
 
+def test_daily_mode_repeats_daily_ap_across_all_seven_columns(monkeypatch):
+    sampling = request(
+        model="nrlmsis21",
+        model_options={"geomagnetic_activity": "daily"},
+    )
+    values = {
+        rule.name: ManualValue(
+            7 if rule.name == "Ap" else 100,
+            rule.unit,
+            rule.time_tags(sampling.time_utc.item())[0],
+        )
+        for rule in MSIS_REQUIREMENTS[:3]
+    }
+    adapter = Nrlmsis21()
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), sampling, values)
+    calls = []
+
+    def kernel(*args, **kwargs):
+        calls.append(kwargs["aps"].copy())
+        result = np.ones((1, 11), dtype=float)
+        result[:, 0] = 1e-12
+        return result
+
+    monkeypatch.setattr("thermodensity.models.nrlmsis21.pymsis.calculate", kernel)
+    assert adapter.validate_inputs(sampling, drivers).allowed
+    adapter.calculate(sampling, drivers)
+    np.testing.assert_array_equal(calls[0], np.full((1, 7), 7.0))
+
+
 def test_nrlmsis_rejects_microseconds_before_native_call():
     sampling = request(model="nrlmsis21", time="2025-01-01T00:00:00.000001Z")
     values = {

@@ -498,6 +498,7 @@ button.link {
   gap: 6px;
   margin-top: 10px;
 }
+.perturb-vector-note { margin: 7px 0 0; font-size: 11px; line-height: 1.45; }
 .perturb-form-actions button { padding: 5px 10px; font-size: 12px; }
 .perturb-form-actions button.primary { margin-top: 0; padding: 6px 12px; }
 .perturb-form-status { margin-right: auto; font-size: 11px; color: var(--muted); }
