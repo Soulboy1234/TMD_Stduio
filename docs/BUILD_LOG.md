@@ -1032,3 +1032,28 @@ D.7 不勾选；本次工程复验不改变其状态。
   面板默认高度约 1364 px（Manual 展开 1517 px），仍在可滚动提交范围内。
 -   文档：`docs/USER_GUIDE.md` 说明“共用基础说明 + 本模型补充”的阅读顺序；CHANGELOG
   未发布段新增本次改动。
+
+## 2026-12-04 · 二维模拟结果的球面（正射）展示
+
+- 需求：把已有单高度全球密度结果以球面呈现，复用现有地图的色标、海岸线、经纬网与
+  导出管线，不新增数据源。正射球面只显示近半球，作为后续交互式三维视图的第一步。
+- 后端（`src/thermodensity/visualization/density_map.py`）：`Projection` 增加
+  `orthographic`，以 `ccrs.Orthographic(0°E, 0°N)` 渲染，中心经度/纬度提为
+  `GLOBE_CENTRAL_LONGITUDE`、`GLOBE_CENTRAL_LATITUDE` 常量；单个球的画布改为
+  5.6×5.2 英寸（多球按 5.6×n），避免方形球在 7.6 宽画布里两侧留白。`simulation_cli.py`
+  的 `--projection` 增加同名选项。
+- 前端（`static/index.html`）：密度模拟与多模型比较的投影下拉框各增加「球面（正射）」。
+  拾取逻辑不变：`render.py` 仅在 `plate_carree` 返回 `pick=true`，正射球面点击时沿用
+  既有提示「当前投影不支持点击采样，请使用经纬度输入」。
+- 测试：新增 `tests/unit/test_map_projection.py` 三项，断言正射图使用
+  `ccrs.Orthographic` 且中心为 0°E、画布四角留白而球面有着色，与 Plate Carrée 共用
+  同一色标范围，未知投影仍被拒绝。
+- 质量：`env -u PYTHONPATH .venv/bin/python -m pytest -m "not native_model" -q`
+  **203 通过、25 跳过**；`ruff check`、`ruff format --check`（131 文件）、
+  `mypy src/thermodensity`（92 文件）通过。
+- 实测：用 2° 合成场渲染单球与双模型球（`.workbuddy/tmp/globe-render/`，未入库）。
+  单球 5.6×5.2 英寸、球面撑满画布，海岸线与 60° 间隔经纬网清晰；双球共用一条色标，
+  标题各自对齐；无 Cartopy 下载告警。
+- 文档：`REQUIREMENTS.md` 投影段增加正射球面与「不支持格点拾取」的要求，
+  `USER_GUIDE.md` 说明中心与查值方式，`ARCHITECTURE.md` 补充 `pick=false` 的原因，
+  CHANGELOG 未发布段新增本条。
