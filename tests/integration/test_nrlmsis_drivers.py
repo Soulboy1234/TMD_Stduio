@@ -423,3 +423,138 @@ def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_
         if "stale" in source["quality_flags"]
     ]
     assert exported_sources and all(source["affected_time_windows"] for source in exported_sources)
+
+
+def varying_ap_csv():
+    """Same published columns as ``celestrak_csv`` but with a distinct ap per day."""
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(
+        [
+            "DATE",
+            *[f"spare{i}" for i in range(1, 12)],
+            *[f"AP{i}" for i in range(1, 9)],
+            "AP_AVG",
+            "CP",
+            "C9",
+            "ISN",
+            "F10.7_OBS",
+            "F10.7_ADJ",
+            "F10.7_DATA_TYPE",
+            "F10.7_OBS_CENTER81",
+        ]
+    )
+    for i in range(81):
+        day = datetime(2024, 11, 22, tzinfo=UTC) + timedelta(days=i)
+        ap = (i % 8) + 1
+        writer.writerow([day.date(), *[1] * 11, *([ap] * 8), 5, 0, 0, 0, 120 + i, 1, "OBS", 160])
+    return stream.getvalue().encode()
+
+
+@pytest.mark.native_model
+def test_automatic_linear_drivers_blend_between_published_samples(monkeypatch, tmp_path):
+    native_cache(monkeypatch, tmp_path)
+    monkeypatch.setattr(utils.urllib.request, "urlopen", lambda url: io.BytesIO(varying_ap_csv()))
+    service = ModelService.from_config(data_root=tmp_path / "data")
+    times = ["2024-12-31T00:00:00Z", "2024-12-31T01:30:00Z", "2024-12-31T03:00:00Z"]
+    common = dict(model="nrlmsis21", time=times, altitude_km=400, latitude=0, longitude=120)
+
+    step = service.calculate(**common)
+    linear = service.calculate(**common, driver_interpolation="linear")
+
+    step_inputs = {row["parameter"]: row for row in service.history.get(step.run_id)["inputs"]}
+    linear_record = service.history.get(linear.run_id)
+    linear_inputs = {row["parameter"]: row for row in linear_record["inputs"]}
+
+    # 2024-12-30 carries 158 sfu and 2024-12-31 159 sfu; 00:00 is the day boundary.
+    assert step_inputs["F10.7"]["actual_driver_values"] == [158, 158, 158]
+    assert linear_inputs["F10.7"]["actual_driver_values"][0] == 158
+    assert linear_inputs["F10.7"]["actual_driver_values"][1] == pytest.approx(158.0625)
+    assert linear_inputs["F10.7"]["actual_driver_values"][2] == pytest.approx(158.125)
+    # 01:30 is halfway through the 00:00–03:00 bin, so every column is the mean of the
+    # two bracketing published rows.
+    published = step_inputs["ap_history"]["actual_driver_values"]
+    assert linear_inputs["ap_history"]["actual_driver_values"][1] == pytest.approx(
+        [0.5 * (start + end) for start, end in zip(published[0], published[2], strict=True)]
+    )
+    assert linear_inputs["ap_history"]["actual_driver_values"][0] == published[0]
+    assert linear_inputs["ap_history"]["actual_driver_values"][2] == published[2]
+    # Only the blended middle sample changes; the boundary sample is untouched.
+    np.testing.assert_allclose(linear.density_kg_m3[0], step.density_kg_m3[0], rtol=1e-12, atol=0)
+    assert not np.isclose(linear.density_kg_m3[1], step.density_kg_m3[1], rtol=1e-6, atol=0)
+    assert linear_record["request"]["driver_interpolation"] == "linear"
+    source = linear_inputs["F10.7"]["source_records"][0]
+    assert source["interpolation_status"] == "time_linear"
+    assert "linear time interpolation" in linear_inputs["F10.7"]["method"]
+    assert "noninterpolated" in step_inputs["ap_history"]["method"]
+
+
+def varying_bin_csv():
+    """Published ap rising by 30 every 3 h, so a linear ramp has one constant slope."""
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(
+        [
+            "DATE",
+            *[f"spare{i}" for i in range(1, 12)],
+            *[f"AP{i}" for i in range(1, 9)],
+            "AP_AVG",
+            "CP",
+            "C9",
+            "ISN",
+            "F10.7_OBS",
+            "F10.7_ADJ",
+            "F10.7_DATA_TYPE",
+            "F10.7_OBS_CENTER81",
+        ]
+    )
+    bins = [10, 40, 70, 100, 130, 160, 190, 220]
+    for i in range(81):
+        day = datetime(2024, 11, 22, tzinfo=UTC) + timedelta(days=i)
+        writer.writerow([day.date(), *[1] * 11, *bins, 5, 0, 0, 0, 160, 1, "OBS", 160])
+    return stream.getvalue().encode()
+
+
+@pytest.mark.native_model
+def test_automatic_linear_removes_the_three_hour_step(monkeypatch, tmp_path):
+    cache = native_cache(monkeypatch, tmp_path)
+    cache.write_bytes(varying_bin_csv())
+    service = ModelService.from_config(data_root=tmp_path / "data")
+    # 6 min samples across the 2024-12-31 03:00 boundary, where ap goes from 10 to 40.
+    times = [
+        "2024-12-31T02:42:00Z",
+        "2024-12-31T02:48:00Z",
+        "2024-12-31T02:54:00Z",
+        "2024-12-31T03:00:00Z",
+        "2024-12-31T03:06:00Z",
+        "2024-12-31T03:12:00Z",
+    ]
+    common = dict(model="nrlmsis21", time=times, altitude_km=400, latitude=0, longitude=120)
+
+    step = service.calculate(**common)
+    linear = service.calculate(**common, driver_interpolation="linear")
+
+    def current_bin(run_id: str) -> list[float]:
+        inputs = {row["parameter"]: row for row in service.history.get(run_id)["inputs"]}
+        return [row[0] for row in inputs["ap_history"]["actual_driver_values"]]
+
+    step_bins = current_bin(step.run_id)
+    linear_bins = current_bin(linear.run_id)
+    # Step mode holds ap = 10 until 03:00 and then jumps to the published 40.
+    np.testing.assert_allclose(step_bins, [10, 10, 10, 40, 40, 40], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(np.diff(step_bins), [0, 0, 30, 0, 0], rtol=0, atol=1e-12)
+    # Linear mode ramps instead. 02:42 sits 0.9 of the way through the 00:00-03:00 bin,
+    # and since ap rises by 30 per bin every further six minutes adds 1 ap unit, so the
+    # 03:00 boundary no longer shows a jump.
+    np.testing.assert_allclose(linear_bins[0], 10 + 0.9 * 30, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(np.diff(linear_bins), np.ones(5), rtol=0, atol=1e-9)
+    # Exactly on the boundary both modes use the published sample, so they agree there;
+    # six minutes earlier only the linear run has already moved most of the way.
+    assert linear.density_kg_m3[3] == step.density_kg_m3[3]
+    before = abs(np.log10(linear.density_kg_m3[2]) - np.log10(step.density_kg_m3[2]))
+    assert before > 0.01  # several percent, from blending 29/30 of the way to ap = 40
+    # The visible symptom: at the boundary step mode jumps, linear mode barely moves.
+    step_change = np.abs(np.diff(np.log10(step.density_kg_m3)))
+    linear_change = np.abs(np.diff(np.log10(linear.density_kg_m3)))
+    assert step_change[2] > 3 * np.median(step_change)
+    assert step_change[2] > 3 * linear_change[2]

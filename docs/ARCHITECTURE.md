@@ -37,9 +37,10 @@ DataService 的查询默认返回当前修订，也可请求全部修订。Panda
 
 | 对象 | 约定 |
 | --- | --- |
-| `ModelMetadata` | ID、名称、模型及包版本、引用和代码来源、有效高度、驱动、可选输出、状态、许可和验证信息。还声明 `supported_driver_modes`、`native_automatic_supported`、`driver_provider` 和 `provenance_capability` |
-| `SimulationRequest` | UTC、地理坐标、几何高度、模型 ID、驱动模式、质量策略及模型选项。支持 NumPy 广播，标量是零维请求 |
+| `ModelMetadata` | ID、名称、模型及包版本、引用和代码来源、有效高度、驱动、可选输出、状态、许可和验证信息。还声明 `supported_driver_modes`、`native_automatic_supported`、`driver_provider`、`provenance_capability` 和 `driver_interpolations` |
+| `SimulationRequest` | UTC、地理坐标、几何高度、模型 ID、驱动模式、驱动时间插值、质量策略及模型选项。支持 NumPy 广播，标量是零维请求 |
 | `DriverMode`、`DriverRequirement` | 模式及实际输入的名称、单位、时间标签、有效范围和维度。完整窗口由模型声明 |
+| `DriverInterpolation` | `step`（默认）或 `linear`。声明模型能否把原生分辨率的驱动映射到请求时刻 |
 | `ModelDrivers`、`ResolvedDrivers`、`DriverProvenance` | 实际太阳和地磁驱动，解析后带模式、Provider、时间、来源和质量 |
 | `ValidationReport` | 缺失或无效输入及越界错误、数据质量警告、是否允许计算 |
 | `DensityField` | 标量或广播结果，含密度、可用温度和组分、请求坐标、模型版本及驱动来源 |
@@ -58,6 +59,8 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型专属驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
 
+驱动时间插值由 `SimulationRequest.driver_interpolation` 携带，`DriverResolver` 在分派前核对该值是否在模型元数据的 `driver_interpolations` 内，Provider 再按值决定取数窗口。控制台不单独提供该开关：NRLMSIS 把 `storm` 与线性映射合成一个地磁活动取值 `storm_interp`，由 `StudioState` 按模型选项推导请求字段，模型层再用 `validate_inputs` 确认两者一致；命令行用 `--driver-interpolation` 覆盖，缺省时同样按选项推导。`step` 保持已发布样本直到下一个边界；`linear` 需要额外的后继样本，故 Provider 会多读一日 F10.7 与 Ap、多读一个 3 h bin，并按 `models/drivers/interpolation.py` 的 `day_fraction`、`bin_fraction`、`blend` 求值。Automatic 直接采用 pymsis `interpolate=True` 的结果，再用本地 CSV 行独立复算逐项核对，偏差超过 `BLEND_TOLERANCE` 即报错；该容差只吸收 pymsis 以累计小时数取模造成的浮点噪声。Manual 的驱动已是模型时标上的值，要求 `step`；JB2008 未声明该能力。启用线性时，各参数来源的 `interpolation_status` 记为 `time_linear`，`method` 以「linear time interpolation between the two bracketing samples;」开头并保留原参数说明。缓存键仅在取值为 `linear` 时纳入该字段，默认阶梯继续沿用旧键。
+
 ## 全球任务与导出
 
 任务须校验模型、有效高度和驱动质量，解析驱动（按设置同步缺口），构建网格并在后台数组化计算。大网格须分块以限制中间数组内存，可用纬度条带或网格块。检查输出维度、有限性、正值和合理数量级后才登记并通知界面展示。 [网格规范](REQUIREMENTS.md#全球网格) · [数值守卫](MODEL_VALIDATION.md#2-全球网格)
@@ -67,6 +70,8 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 `SimulationService.create_task(requests, manual_drivers, progress=callback)` 返回一次性 `SimulationTask`。CLI 可直接执行 `task.run()`，控制台的 `Job` 在线程中调用同一接口。Manual 数组在任务创建边界深复制并设为只读，缓存键、分块计算和追溯均使用同一快照，调用者随后修改原数组不会改变任务。 `Progress` 包含阶段、任务累计完成量、总量、当前模型和 run_id，回调在工作线程中触发，`Job` 把它折叠进状态快照供页面轮询。 `task.snapshot` 可线程安全读取， `result(timeout)` 和 `exception(timeout)` 供任务完成后查询。 `cancel()` 在驱动调用返回、计算块边界、等待缓存锁或提交前生效。当前块和第三方网络调用按本身机制完成。一次多模型任务的运行以 task_id 关联，各模型单独提交。
 
 `PointTimeSeriesRequest` 封装固定 WGS84 地理经纬度、几何高度、UTC 起止时间和显式步长，产生一维广播 `SimulationRequest`。`TimeSeriesService` 通过共享的 `ModelService` 为每个模型解析完整时轴的驱动、执行 Adapter 并记录运行；控制台从不直接调用该 Service，只经由 `StudioState` 与 `Job`。该路径不使用全球网格缓存，也不在绘图层插值或填补驱动。`draw_time_series` 只接受时间轴、空间位置和高度完全对齐的一个或多个 `DensityField`。
+
+`SectionTimeSeriesRequest` 在显式 UTC 轴上把固定经度（或固定纬度）与所选 5°、2°、1° 网格的纬度（或经度）轴广播成 `(time, latitude)` 或 `(time, longitude)`，`SectionService` 与 `TimeSeriesService` 共用同一后台任务实现。剖面不写入全球网格缓存，也不生成科学文件导出；每次运行仍按 `SimulationRequest` 记录完整时轴、剖面线、实际驱动值与时标。`draw_section` 以 `pcolormesh` 为每个模型绘制一个面板，共用 `jet` 色标及 log₁₀/线性范围，标题、UTC 横轴、经纬度纵轴与密度色标由同一模块生成；`GET /api/section` 经 `StudioState` 返回 PNG data URL。
 
 相同输入优先使用缓存。缓存键至少包含模型 ID 和版本、UTC、高度、网格范围及分辨率、实际驱动哈希、计算代码版本。`compute/cache.py` 使用包版本、Git、计算源码 SHA-256、模型选项、来源和质量等实际输入构造缓存键。输入或版本变化必须使不兼容的已有缓存失效。命中须重新核对数值哈希、文件哈希和原始成功记录。缓存制品采用 `缓存键-运行 ID.npz` 的不可变路径；同键重算不会覆盖仍被旧运行引用的字节。旧版 `缓存键.npz` 可读，但其缺失只会在 schema v5 标记为不可用，禁止把新结果冒充旧结果。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。中断可能留下待核验制品，必须以登记和哈希判定是否完整。
 
@@ -78,7 +83,7 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 - `Job` 在独立线程运行同步接口，把阶段、进度、日志和异常转发给页面的轮询端点（`/api/job`）。同一服务进程一次运行一个后台操作，第二个请求返回 409。取消通过 `Event` 在模型块、下载或正式提交边界生效。部分成功的模型照常保留结果和历史。页面点“退出”时调用 `/api/shutdown` 停止监听，进程随之结束，页面转为“本地服务已停止”的静态提示。
 - `DesktopDataService` 聚合观察范围、最新覆盖区间、按 UTC 日的覆盖日历、任务和原始文件证据，复用 DataService 和 DataSynchronizationService。图表按各产品的原始时间间隔检测缺口并断线，各来源、产品和分辨率单列。JB2008 Database 的 SET 准备窗口来自驱动时间规则。历史下载偏好与 Automatic 缓存策略独立。
 - `HistoryService` 从原请求及驱动记录恢复网格，通过缓存文件哈希、数值哈希和缓存所有者校验结果。重新打开历史结果无需解析当前数据源。重新运行则走当前 Resolver 和缓存校验，把父运行 ID 和驱动证据变化写入已有 request JSON。
-- `web/render.py` 直接调用共享 `draw_map` 与 `draw_time_series`，以 Agg 后端渲染 PNG 并编码成 data URL。地图接口同时返回每个 `GeoAxes` 的像素包围盒，页面据此把点击位置反算为经纬度，再按环绕经度选择最近格点；只有 `plate_carree` 的包围盒能线性反算经纬度，因此 `pick` 仅在该投影为真，Robinson 与球面都提示改用坐标输入。三维球面不经过该接口，见下文纹理与画布两条。数据预览用 `browse_figure` 按参数逐行生成子图：行序取自用户保存的参数顺序（未列出的按名称追加），每行一个参数，标题为参数名，纵轴标注单位，来源/产品/采样率进入图例行，各行共用同一 UTC 轴并按查询起止时刻固定 x 范围。横轴使用自定义等步长定位器（1 小时至 1 年，按窗口跨度选取，锚定到整日或步长网格），跨月跨年不插入额外间隔；刻度格式化为月份/日期两行，年份只出现在首个刻度和跨年刻度。无记录时不返回图片。`browse_view` 同时返回每个绘图区在 PNG 中的像素包围盒与查询窗口；`GET /api/browse/probe` 用内存中的 series 和 `nearest_observation()`（跳过断线标记、超过 1.5 倍采样间隔视为无数据）回答悬停时刻的最近样本，页面据此叠加参考线与浮窗。导出沿用同一投影、变换和手动范围，差异图保持独立的对称范围。
+- `web/render.py` 直接调用共享 `draw_map`、`draw_time_series` 与 `draw_section`，以 Agg 后端渲染 PNG 并编码成 data URL。地图接口同时返回每个 `GeoAxes` 的像素包围盒，页面据此把点击位置反算为经纬度，再按环绕经度选择最近格点；只有 `plate_carree` 的包围盒能线性反算经纬度，因此 `pick` 仅在该投影为真，Robinson 与球面都提示改用坐标输入。三维球面不经过该接口，见下文纹理与画布两条。数据预览用 `browse_figure` 按参数逐行生成子图：行序取自用户保存的参数顺序（未列出的按名称追加），每行一个参数，标题为参数名，纵轴标注单位，来源/产品/采样率进入图例行，各行共用同一 UTC 轴并按查询起止时刻固定 x 范围。横轴使用自定义等步长定位器（1 小时至 1 年，按窗口跨度选取，锚定到整日或步长网格），跨月跨年不插入额外间隔；刻度格式化为月份/日期两行，年份只出现在首个刻度和跨年刻度。无记录时不返回图片。`browse_view` 同时返回每个绘图区在 PNG 中的像素包围盒与查询窗口；`GET /api/browse/probe` 用内存中的 series 和 `nearest_observation()`（跳过断线标记、超过 1.5 倍采样间隔视为无数据）回答悬停时刻的最近样本，页面据此叠加参考线与浮窗。导出沿用同一投影、变换和手动范围，差异图保持独立的对称范围。
 - `visualization/globe.py` 把同一个 `DensityField` 烘成三维视图用的纹理，不另起一套绘图：先按纹理尺寸对网格做双线性重采样（经度按 ±180° 环绕），再在 `set_global()` 的 Plate Carrée 轴上一次 `imshow`，输出 2048×1024 的 2:1 等经纬 PNG。色标、Natural Earth 海岸线与 30° 经纬网都取自 `density_map` 的同一组常量，因此球面与导出的 PNG 不会各自漂移。这里不用 `pcolormesh`：1° 网格会产生上千条单元边线，在纹理尺寸下显现为条纹。`GET /api/globe` 经 `StudioState.globe_payload` 复用地图的 `scale` 与手动上下限，按 `(run_id, scale, limits)` 缓存至多 6 份结果，返回 data URL 纹理、色标刻度与颜色、模型、UTC 与高度；并列图、差值图没有单一标量场，取第一个模型并置 `substituted` 供页面注明。取色因此在服务端完成，页面只负责采样，颜色不依赖浏览器对色图的实现。二维接口只接受 `plate_carree` 与 `robinson`：`/api/map` 与导出收到其他投影值时报错，页面在球面视图下也明确提示先切回平面投影，不做静默替换。
 - 球面是主显示区的一种视图，不是独立窗口：`app.js` 按投影选择器的值决定显示 `#map-image` 还是 `#globe-canvas`，两者共用 `.figure-frame` 与下方的色标区。每次切换自增一个请求序号，迟到的 PNG 或纹理响应会被丢弃；切回平面投影只隐藏画布并保留控制器，旋转角度留在原处，尺寸变化由 `ResizeObserver` 重算。
 - `static/globe3d.js` 用 three.js r155 把该纹理贴到球面，片元着色器按球面法线反算经纬度取色而非用 UV：地理内容随球面固定，也不会有镜像 UV 的意外；光照在视图空间（`normalMatrix`）计算，旋转时高光不随球面漂移，并加一条亚 LSB 抖动消除 8 位输出的明暗分带。拖动统一走 Pointer Events 与 `setPointerCapture`，鼠标和触控共用同一段代码；垂直角度限制在 ±78° 以免越过极点，松手后按最后一帧位移给初速、以 `pow(DECAY, delta/16.7)` 做帧率无关的衰减直至停止，静止时不重绘。画布绝对定位在固定高度的舞台上，既不向布局贡献固有宽度，也避免窄屏被挤出容器；相机距离按容器短边取 `1/sin` 再留 6% 余量。three.js 与控制器脚本在首次切到球面时才注入，`dispose()` 释放渲染循环、几何、材质与纹理。纹理经 `NoColorSpace` 直通，球面颜色与平面图逐像素一致。

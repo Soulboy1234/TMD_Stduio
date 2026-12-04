@@ -9,6 +9,7 @@ from numpy.typing import ArrayLike
 
 from thermodensity.core.exceptions import DriverError
 from thermodensity.core.schemas import (
+    DriverInterpolation,
     DriverMode,
     DriverProvenance,
     FloatArray,
@@ -42,6 +43,11 @@ class ManualDriverProvider:
         metadata: ModelMetadata,
         supplied: Mapping[str, ManualValue],
     ) -> ResolvedDrivers:
+        if request.driver_interpolation != DriverInterpolation.STEP:
+            raise DriverError(
+                "Manual drivers are already given at the model time tags; "
+                "supply interpolated values in the JSON instead of asking the model to interpolate"
+            )
         requirements = {r.name: r for r in (*metadata.required_drivers, *metadata.optional_drivers)}
         missing = {r.name for r in metadata.required_drivers} - supplied.keys()
         unknown = supplied.keys() - requirements.keys()

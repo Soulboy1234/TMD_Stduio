@@ -29,6 +29,11 @@ from thermodensity.visualization.density_map import (
     Scale,
     draw_map,
 )
+from thermodensity.visualization.density_section import (
+    SectionAxis,
+    SectionScale,
+    draw_section,
+)
 from thermodensity.visualization.density_time_series import TimeSeriesScale, draw_time_series
 from thermodensity.visualization.globe import render_texture
 
@@ -213,6 +218,43 @@ def series_view(fields: Sequence[DensityField], *, scale: TimeSeriesScale) -> di
         )
     image, width, height = png_data_url(figure)
     return {"image": image, "width": width, "height": height, "diagnostics": diagnostics}
+
+
+def section_view(
+    fields: Sequence[DensityField],
+    *,
+    axis: SectionAxis,
+    scale: SectionScale,
+) -> dict[str, Any]:
+    """Render a fixed-longitude or fixed-latitude UTC section as inline PNG."""
+    if not fields:
+        raise ValueError("当前没有可显示的时变剖面")
+    figure = draw_section(fields, axis=axis, scale=scale)
+    reference = fields[0]
+    times = reference.time_utc[:, 0]
+    first = cast(datetime, times[0])
+    last = cast(datetime, times[-1])
+    count = reference.request.shape[1]
+    coordinate = "纬度" if axis == "latitude" else "经度"
+    diagnostics = [
+        f"{times.size:,} 个 UTC 采样点 · {first.isoformat()} 至 {last.isoformat()}"
+        f" · {count} 个{coordinate}格点 · kg/m³"
+    ]
+    for field in fields:
+        values = np.asarray(field.density_kg_m3)
+        name = field.calculation_metadata.get("model_name", field.model_id)
+        diagnostics.append(
+            f"{name} · 最小 {values.min():.6g} · 最大 {values.max():.6g} · 均值 {values.mean():.6g}"
+        )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "axis": axis,
+        "scale": scale,
+    }
 
 
 _NICE_TIME_STEPS = (

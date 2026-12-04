@@ -18,7 +18,13 @@ from thermodensity import __version__
 from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.logging import WorkspaceLogging, configure_logging
-from thermodensity.core.schemas import DensityField, DriverMode, QualityPolicy, SimulationRequest
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverInterpolation,
+    DriverMode,
+    QualityPolicy,
+    SimulationRequest,
+)
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import ModelRunRepository
 from thermodensity.data.repositories.observations import ObservationRepository
@@ -141,6 +147,7 @@ class ModelService:
         driver_mode: DriverMode | str = DriverMode.AUTOMATIC,
         manual_drivers: Mapping[str, ManualValue] | None = None,
         quality_policy: QualityPolicy | None = None,
+        driver_interpolation: DriverInterpolation | str = DriverInterpolation.STEP,
         synchronize: bool = True,
         chunk_size: int = 16384,
         model_options: Mapping[str, str] | None = None,
@@ -153,6 +160,7 @@ class ModelService:
             longitude=longitude,
             driver_mode=driver_mode,
             quality_policy=quality_policy,
+            driver_interpolation=driver_interpolation,
             synchronize=synchronize,
             chunk_size=chunk_size,
             model_options=model_options,

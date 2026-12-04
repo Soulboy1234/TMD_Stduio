@@ -8,7 +8,13 @@ import numpy as np
 import pymsis
 
 from thermodensity.core.exceptions import ModelError
-from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest, TimeArray
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverInterpolation,
+    DriverMode,
+    SimulationRequest,
+    TimeArray,
+)
 from thermodensity.models.base import (
     DriverRequirement,
     ModelMetadata,
@@ -37,6 +43,13 @@ def flux_window(stamp: datetime) -> tuple[datetime, ...]:
 def ap_bins(stamp: datetime) -> tuple[datetime, ...]:
     start = midnight(stamp) + timedelta(hours=stamp.hour // 3 * 3)
     return tuple(start - timedelta(hours=3 * i) for i in range(20))
+
+
+# ``storm_interp`` is the storm-time ap history with the driver time axis blended
+# between published samples instead of held until the next boundary. It is the only
+# option that pairs a geomagnetic mode with a driver time mapping, so it is declared
+# as one value here rather than as a second, model-independent switch.
+STORM_ACTIVITY = frozenset({"storm", "storm_interp"})
 
 
 MSIS_REQUIREMENTS = (
@@ -68,7 +81,7 @@ SPECIES = {
 
 
 def use_storm_history(request: SimulationRequest) -> bool:
-    return request.model_options.get("geomagnetic_activity", "storm") == "storm"
+    return request.model_options.get("geomagnetic_activity", "storm") in STORM_ACTIVITY
 
 
 def numpy_dates(times: TimeArray) -> np.ndarray[tuple[int], np.dtype[np.datetime64]]:
@@ -97,7 +110,8 @@ class Nrlmsis21:
             package_version=version("pymsis"),
             native_automatic_supported=True,
             driver_provider="pymsis / DuckDB GFZ Fobs, Ap, ap / manual",
-            model_options={"geomagnetic_activity": ("daily", "storm")},
+            driver_interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
+            model_options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
         )
 
     def validate_inputs(
@@ -110,7 +124,14 @@ class Nrlmsis21:
         history_available = "ap_history" in drivers.values
         if explicit == "daily" and history_available:
             return ValidationReport(("NRLMSIS daily mode accepts daily Ap only",))
-        needs_history = explicit == "storm" or (
+        if (
+            explicit == "storm_interp"
+            and request.driver_interpolation != DriverInterpolation.LINEAR
+        ):
+            return ValidationReport(
+                ("NRLMSIS storm_interp requires linear driver time interpolation",)
+            )
+        needs_history = explicit in STORM_ACTIVITY or (
             request.driver_mode != DriverMode.MANUAL and use_storm_history(request)
         )
         if needs_history and not history_available:

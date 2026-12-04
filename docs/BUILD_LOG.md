@@ -1133,3 +1133,148 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 文档：REQUIREMENTS 地图段改为内嵌球面与导出限制，USER_GUIDE 重写「三维球面视图」并更新
   投影步骤，ARCHITECTURE 增加主显示区分流与画布定位契约、去掉正射描述，ACCEPTANCE 界面
   测试改为内嵌断言，DECISIONS 记录撤掉正射的理由与代价，CHANGELOG 合并两条未发布条目。
+
+## 2026-12-04 · 二维时变剖面（纬度–时间 / 经度–时间）
+
+- 需求：在既有密度模拟输出上新增两种二维时变视图。固定经度时横轴为时间、纵轴为纬度；
+  固定纬度时横轴为时间、纵轴为经度；颜色表示密度；固定坐标与剖面格点可设置；标题、轴标签
+  与色标须清晰，格式与既有输出一致。
+- 领域层：新增 `core/section.py`。`SectionTimeSeriesRequest` 持有模型、固定经度或纬度、
+  几何高度、剖面格点分辨率与显式 UTC 轴，校验方向、分辨率（1/2/5，拒绝 `bool`）、固定
+  坐标范围、时间轴整除与 10,000 上限、总点数 200,000 上限，再以 `(time, axis)` 广播出
+  `SimulationRequest`。时间轴校验从 `PointTimeSeriesRequest` 抽成
+  `core/time_series.inclusive_time_axis`，两者共用同一套规则与报错文案。
+- 服务层：`services/section_service.py` 提供 `SectionService.create_task`/`run`；
+  `time_series_service` 抽出 `SeriesRequest` 协议与共享 `create_series_task`，定点序列与
+  剖面走同一任务构造路径。`DesktopWorkspace` 增加 `section`，`manual_preview` 的采样分支
+  同时接受两种序列请求。
+- 绘图：`visualization/density_section.py` 每模型一栏，`pcolormesh` 以半步长构造的时间
+  边界与 ±90°/±180° 端点作坐标边界，避免时间点落在格心造成半格错位；`suptitle` 为
+  「起 → 止 UTC | 固定经度/纬度, 高度」，面板标题、`UTC`/`Geographic latitude [°]` 或
+  `Geographic longitude [°]`、横向色标 `log₁₀(ρ / kg m⁻³)` 或 `Mass density [kg m⁻³]`
+  与 `draw_map` 保持同一版式，沿用 `MAP_COLORMAP` 与 `validate_color_limits`。单栏时
+  标题分两行（日期时间一行、固定坐标与高度一行），因为 7.6 in 宽的画布放不下整行，实测
+  会被左右裁掉；两栏及以上仍为一行。
+- 控制台：`web/render.section_view` 生成 PNG data URL 与诊断；`web/state.py` 新增
+  `SectionOutcome`、`_section_requests`、`_section_operation`、`section_payload`，`kind`
+  为 `section`，历史记 `last_output="section"`；`GET /api/section` 只接受 `log10` 与
+  `linear`。模拟输出下拉新增两个选项，「空间」组新增固定经度、固定纬度与剖面格点，
+  按模式置灰无关字段，工具栏提供 log₁₀/线性切换。
+- 测试：新增 `tests/unit/test_section.py`（广播形状、参数化拒绝、绘图标题/轴标签/共用
+  色标/线性标签/单栏标题折行、错位与错误轴拒绝）、`tests/integration/test_section_tasks.py`
+  （`(4, 37)` 广播、进度总数、历史坐标与固定经度、驱动值广播）与
+  `tests/web/test_console.py::test_section_views_run_and_render`（两种剖面跑通、形状、
+  PNG 与诊断、非法色标 400、`/api/results?page=section`、缺参与固定经度越界）。
+  面板与脚本测试改为断言六个选择器与 `payload.section`。
+- 结果：相关三文件 45 项通过；`pytest -q -m "not native_model"` **234 通过、0 失败、
+  25 取消选择**（43.07 s）；`ruff check .`、`ruff format --check .`（166 文件）、
+  `mypy src/thermodensity scripts`（104 文件）通过。
+- 环境注意：本机运行 Python 时被注入 `PYTHONPATH=…/sandbox-center-runtime-kit/shim`，
+  该 shim 让 `Path.mkdir(exist_ok=True)` 对已存在的目录抛 `FileExistsError`，于是
+  `test_backup_uses_filesystem_spelling_for_ap_paths` 报 `EEXIST`，本次渲染脚本的
+  `mkdir(exist_ok=True)` 也复现了同一现象。用 `env -u PYTHONPATH` 复跑该文件 6 项全过、
+  全量 234 项全过，说明与代码无关，只是本地执行环境的干扰。
+- 目视核查（`.workbuddy/tmp/section_preview*.py`，未入库）：用合成场渲染纬度/经度两种
+  方向、log₁₀/线性两种色标、单栏 24 小时与三模型并列共 6 张图，逐张核对标题、轴标签、
+  色标方向与刻度。除单栏标题溢出（已改为两行）外，多栏共用色标、经度纵轴 ±180° 端点、
+  时间边界与 15.2/22.8 in 版式均正常。
+- 文档：REQUIREMENTS 增补两种剖面与上限、ARCHITECTURE 记录请求对象/服务/绘图/路由、
+  DATA_DICTIONARY 说明剖面运行按普通广播请求保存且不进入网格缓存、USER_GUIDE 新增
+  「二维时变剖面」操作步骤、ACCEPTANCE 补单元/集成/界面测试项、DECISIONS 记录复用广播
+  请求与不导出的取舍、CHANGELOG「未发布」新增条目；NEXT_PHASE_PLAN 的候选改为「垂直高度
+  剖面与时高立方体」，PROJECT_HANDOVER 的能力评估补上经纬向剖面。
+- 未做：浏览器内的人工交互复核（切换输出模式、切色标、窄屏布局）未在本次执行，`tests/web`
+  已覆盖 HTTP 与静态资源断言；剖面仍无导出格式，需要长期保存时按同一请求重跑或改用全球
+  网格导出。
+
+## 2026-12-04 · 驱动时间插值开关
+
+起因是用户拿自己的 MSIS 剖面结果问「为什么有明显的阶层断点」。先按运行记录里的驱动原样
+复算，min/max/mean 与界面完全一致（3.970928e-12 / 1.111478e-11 / 6.879221e-12），排除
+取数与渲染问题；再逐列比对实际 ap 数组与 `utils.get_f107_ap(..., interpolate=False)`，
+最大绝对差为 0。断点因此是模型对 3 小时分档 ap 与日值的瞬时响应：档边界跳变中位
+0.0084 dex、p95 0.0493、最大 0.0739（约 18.6%），档内中位 0.0019，最大几次跳变与 ap
+变化一一对应（如 01-01 15:00 ap 111→207 对应 18.6%）。同样影响定点时间序列。
+
+- 核心：`core/schemas.py` 新增 `DriverInterpolation`（`step` 默认、`linear`）并作为
+  `SimulationRequest` 字段；`GridRequest`、`PointTimeSeriesRequest`、
+  `SectionTimeSeriesRequest` 透传。`models/base.py` 的 `ModelMetadata` 新增
+  `driver_interpolations`，`nrlmsis21` 声明两种，`resolver.py` 在分派前拦截未声明能力
+  的模型，`drivers/manual.py` 拒绝线性（驱动已按模型时标给出）。
+- 插值：新增 `models/drivers/interpolation.py`，只放 `day_fraction`、`bin_fraction`、
+  `blend`、`blend_each` 与 `BIN`/`DAY`。语义统一为「在相邻两个已发布样本之间按请求时刻
+  的进度求值」：`ap_history` 的第 2–4 列等于同一连续函数在 `t−3h`、`t−6h`、`t−9h` 的
+  取值，第 5–6 列因均值是线性运算而等价于先混合再平均，一条规则覆盖六列。
+- Automatic：线性时额外调用 `utils.get_f107_ap(dates, interpolate=True)`，再用本地 CSV
+  行独立复算三个日值与六个历史列逐项核对。新增 `effective_flux`（含 >400 sfu 射电暴
+  替换）、`ap_value`、`next_ap_value`。`interpolation_status` 记 `time_linear`，
+  `method` 前缀 `linear time interpolation between the two bracketing samples;`，并为
+  F10.7/Ap 补基础说明，使线性路径始终有文案。
+- Database：线性时多读次日 F10.7/Ap 与下一个 3 h bin，用 `blend(..., day_fraction(time))`
+  与 `blend(..., bin_fraction(time))` 求值；`methods` 补对应文案。
+- 接入：`ModelService.calculate`、`history_service.request_from_run`（旧记录缺字段按
+  `step` 读）、`repositories/model_runs.parameters`、`web/state.py` 的三个请求构造器与
+  能力校验、`app/simulation_cli.py` 的 `--driver-interpolation {step,linear}`、
+  `web/static/index.html` 的下拉与说明、`app.js` 的载荷字段。缓存键仅在非默认时纳入该
+  字段，避免为既有缓存制造无意义的新条目。
+- 排障：真实数据端到端首跑在 `linear` 路径抛
+  `Native linear ap history disagrees with the cache at 2025-01-01T12:12:00+00:00`。
+  逐列比对发现差异恰为 1e-9 量级、语义无误：pymsis 用「自文件起点累计小时数」取模算
+  插值比例，该数已达 6×10⁵ 量级，float64 分辨率使其与精确 UTC 算术相差至多约 2×10⁻⁹。
+  实测 2024-12 与 2026-12 两段各 961 个时刻，最大偏差为 2.1e-10（日值）与 1.8e-9
+  （ap 历史列），原 `atol=1e-9` 正好卡在边界。改为常量 `BLEND_TOLERANCE = 1e-6`：高于
+  算术噪声三个数量级，低于任何取错样本、错列或错模式的 O(1) 偏差六个数量级。
+- 测试：新增 `tests/unit/test_driver_interpolation.py`（11 项：进度与混合、请求默认值与
+  非法值、三种请求对象透传、解析器拒绝未声明能力、仅 NRLMSIS 声明线性、Manual 拒绝、
+  Database Provider 的两种取值）；`tests/integration/test_nrlmsis_drivers.py` 新增
+  `varying_ap_csv` 与 `varying_bin_csv` 两个 fixture，前者核对日值与 3 h 档混合，后者
+  断言线性下每 6 分钟恒定推进 1 ap、03:00 边界无台阶、边界样本与阶梯模式完全一致。
+  控制台测试补载荷键、面板下拉与两个拒绝路径。
+- 结果：`pytest -q -m "not native_model"` **247 通过、0 失败、27 取消选择**（48.66 s）；
+  `pytest -q -m native_model` **27 通过**；`ruff check .`、`ruff format --check .`
+  （168 文件）、`mypy src/thermodensity scripts`（105 文件）通过。
+- 真实数据证据（400 km、120°E、2024-12-30 12:00 UTC 起 6 min 步长 × 91 个纬度，
+  961×91，32/960 个相邻样本跨 3 h 边界）：`step` 边界 log₁₀ 变化中位 0.0084、p95
+  0.0493、最大 0.0739，档内中位 0.0019，比值 4.36；`linear` 边界中位 0.0018、p95
+  0.0051、最大 0.0070，档内 0.0019，比值 0.93，竖直缝消失。两模式密度差异中位 0.0062、
+  最大 0.0728 dex，集中在边界附近的过渡区间。
+- 文档：REQUIREMENTS 增补开关语义与限制、ARCHITECTURE 记录能力声明/取数/核对/缓存键、
+  MODEL_VALIDATION 新增「驱动时间插值」小节（含公式、容差依据与实测影响）、
+  DATA_DICTIONARY 说明请求字段与缓存键、USER_GUIDE 新增操作表、ACCEPTANCE 补测试项与
+  实测证据、DECISIONS 记录五条取舍、CHANGELOG「未发布」新增条目。
+- 未做：未改动 JB2008 与 DTM 的驱动处理（前者未声明该能力，后者尚未接入）；浏览器内的
+  人工交互复核未在本次执行，`tests/web` 已覆盖 HTTP 与静态资源断言。
+
+## 2026-12-04 · 把驱动时间插值并入 NRLMSIS 的地磁活动选项
+
+上一版把插值做成共用「驱动参数策略」面板里的独立下拉，但只有 NRLMSIS 声明该能力，JB2008
+选了必然报错。按反馈改为 NRLMSIS「地磁活动」下拉的第三个取值 `storm_interp`：磁活动输入与
+`storm` 相同，驱动改为在相邻两个已发布样本之间过渡。
+
+- 模型层：`nrlmsis21` 新增 `STORM_ACTIVITY = {"storm", "storm_interp"}`，`use_storm_history`
+  与 `validate_inputs` 改用该集合，`model_options` 增加第三个取值。`validate_inputs` 追加
+  一致性校验：`storm_interp` 必须搭配 `linear`，否则报
+  `NRLMSIS storm_interp requires linear driver time interpolation`，不静默改写。
+- 控制台：`StudioState._interpolation(options)` 改为按模型选项推导（`storm_interp` → `linear`，
+  其余 `step`），`_selected_models` 的返回值增加该字段，三个请求构造器各自使用自己的取值，
+  不再从载荷读全局 `driver_interpolation`。Manual 拒绝文案改为
+  「Manual 模式不使用 storm_interp，请直接提供插值后的驱动值」。
+- 前端：删掉「驱动参数策略」里的下拉与说明段落，`simulationPayload()` 去掉
+  `driver_interpolation` 键。下拉选项由 `/api/bootstrap` 的 `options` 自动渲染，
+  `MODEL_OPTION_HELP` 补 `storm_interp` 条目，并给 `storm` 补一句「驱动仍按发布分档」。
+- 命令行：`--driver-interpolation` 默认改为 `None`，缺省时按该模型的
+  `geomagnetic_activity=storm_interp` 推导，显式传入仍可覆盖（用于 daily + 线性等组合），
+  避免用户选了选项却还要另加一个 flag。
+- 测试：`ExampleAdapter` 新增 `options` 参数；控制台两个用例改为 `storm_interp` 推导与
+  拒绝路径；面板测试改为断言策略面板里不再有插值控件；新增
+  `test_storm_interp_is_a_storm_option_that_requires_linear`。插值单元测试 12 项、控制台
+  51 项通过。
+- 真实数据复验（400 km、120°E、961×91、6 min）：`storm` 仍为用户原始运行的
+  3.970928e-12 / 1.111478e-11 / 6.879221e-12；`storm_interp` 为 3.630213e-12 /
+  1.114849e-11 / 6.813098e-12，与 `driver_interpolation=linear` 的结果**逐元素相同**，
+  来源状态为 `time_linear`。
+- 结果：`pytest -q -m "not native_model"` **248 通过、0 失败、27 取消**（47.38 s）；
+  `-m native_model` 27 通过；ruff（168 文件）、mypy（105 文件）通过。
+- 文档：REQUIREMENTS 把开关改写为 `storm_interp` 语义、ARCHITECTURE 记录推导位置、
+  MODEL_VALIDATION 补入口与一致性校验、USER_GUIDE 换成三选一表格、ACCEPTANCE 更新证据与
+  测试项、DECISIONS 新增「并入地磁活动选项」的取舍、CHANGELOG 条目重写。

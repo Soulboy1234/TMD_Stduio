@@ -8,6 +8,7 @@ from typing import Any
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.schemas import DriverMode
+from thermodensity.core.section import SectionTimeSeriesRequest
 from thermodensity.core.time_series import PointTimeSeriesRequest
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.services.manual_drivers import load_manual_drivers
@@ -20,7 +21,7 @@ def display_json(data: Any) -> str:
 
 def prepare_manual(
     models: ModelService,
-    requests: Sequence[GridRequest | PointTimeSeriesRequest],
+    requests: Sequence[GridRequest | PointTimeSeriesRequest | SectionTimeSeriesRequest],
     path: Path | None,
 ) -> tuple[dict[str, dict[str, ManualValue]], str]:
     """Return frozen drivers for Manual requests and a human-readable preview."""
@@ -47,7 +48,7 @@ def prepare_manual(
         try:
             sampling = (
                 request.sampling_request()
-                if isinstance(request, PointTimeSeriesRequest)
+                if isinstance(request, (PointTimeSeriesRequest, SectionTimeSeriesRequest))
                 else request.point_request()
             )
             models.prepare(sampling, items)

@@ -11,6 +11,7 @@ const S = {
   globe: { controller: null, runtime: null },
   compare: { scale: "log10", projection: "plate_carree", view: "" },
   seriesScale: "log",
+  sectionScale: "log10",
   manual: null,
   historyRuns: [],
   historySelection: new Set(),
@@ -124,6 +125,8 @@ function applyBootstrap(data) {
   if (!$("series-step").value) $("series-step").value = defaults.series_step_hours;
   if (!$("latitude").value) $("latitude").value = defaults.latitude;
   if (!$("longitude").value) $("longitude").value = defaults.longitude;
+  if (!$("section-latitude").value) $("section-latitude").value = defaults.latitude;
+  if (!$("section-longitude").value) $("section-longitude").value = defaults.longitude;
   renderModelRows();
   renderModelList();
   fillProducts();
@@ -348,17 +351,34 @@ function setFieldActive(node, active) {
 }
 
 function updateOutputVisibility() {
-  const series = $("output").value === "time_series";
-  for (const node of document.querySelectorAll(".grid-only")) setFieldActive(node, !series);
-  for (const node of document.querySelectorAll(".series-only")) setFieldActive(node, series);
-  $("time-label").textContent = series ? "起始时间 (UTC)" : "模拟时刻 (UTC)";
-  $("time-hint").textContent = series
-    ? "起止时刻都参与采样，时间差须能被步长整除；单次最多 10,000 个点。"
-    : "全球经纬度图只取起始时刻。";
-  $("space-hint").textContent = series
-    ? "经纬度为可选参数，仅定点时间序列使用。"
-    : "全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。";
-  $("start").textContent = series ? "计算时间序列" : "开始计算";
+  const output = $("output").value;
+  const grid = output === "global_grid";
+  const series = output === "time_series";
+  const latitudeTime = output === "latitude_time";
+  const longitudeTime = output === "longitude_time";
+  const section = latitudeTime || longitudeTime;
+  const timeRange = series || section;
+  for (const node of document.querySelectorAll(".grid-only")) setFieldActive(node, grid);
+  for (const node of document.querySelectorAll(".point-only")) setFieldActive(node, series);
+  for (const node of document.querySelectorAll(".time-range-only")) setFieldActive(node, timeRange);
+  for (const node of document.querySelectorAll(".section-only")) setFieldActive(node, section);
+  for (const node of document.querySelectorAll(".latitude-time-only")) setFieldActive(node, latitudeTime);
+  for (const node of document.querySelectorAll(".longitude-time-only")) setFieldActive(node, longitudeTime);
+  $("time-label").textContent = timeRange ? "起始时间 (UTC)" : "模拟时刻 (UTC)";
+  if (series) {
+    $("time-hint").textContent = "起止时刻都参与采样，时间差须能被步长整除；单次最多 10,000 个点。";
+    $("space-hint").textContent = "经纬度为可选参数，仅定点时间序列使用。";
+  } else if (latitudeTime) {
+    $("time-hint").textContent = "起止时刻都参与采样；每个时刻计算固定经度上的一条纬度剖面。";
+    $("space-hint").textContent = "固定经度决定剖面所在经线；剖面格点按所选分辨率覆盖 −90° 至 +90°。";
+  } else if (longitudeTime) {
+    $("time-hint").textContent = "起止时刻都参与采样；每个时刻计算固定纬度上的一条经度剖面。";
+    $("space-hint").textContent = "固定纬度决定剖面所在纬线；剖面格点按所选分辨率覆盖 −180° 至 +180°。";
+  } else {
+    $("time-hint").textContent = "全球经纬度图只取起始时刻。";
+    $("space-hint").textContent = "全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。";
+  }
+  $("start").textContent = series ? "计算时间序列" : section ? "计算时变剖面" : "开始计算";
   updateManualVisibility();
 }
 
@@ -392,6 +412,16 @@ function simulationPayload() {
       latitude: Number($("latitude").value),
       longitude: Number($("longitude").value),
     };
+  } else if (output === "latitude_time" || output === "longitude_time") {
+    const fixed = output === "latitude_time"
+      ? numberOrNull($("section-longitude").value)
+      : numberOrNull($("section-latitude").value);
+    payload.section = {
+      end: $("series-end").value.trim(),
+      step_hours: Number($("series-step").value),
+      fixed,
+      resolution_deg: Number($("section-resolution").value),
+    };
   }
   return payload;
 }
@@ -401,6 +431,9 @@ async function startSimulation() {
     const payload = simulationPayload();
     if (!payload.models.length) throw new Error("请选择至少一个模型");
     if (!payload.time) throw new Error("请填写 UTC 时刻");
+    if (payload.section && payload.section.fixed === null) {
+      throw new Error(payload.output === "latitude_time" ? "请填写固定经度" : "请填写固定纬度");
+    }
     const job = await api("/api/simulation", payload);
     trackJob(job);
   } catch (error) {
@@ -500,8 +533,8 @@ async function afterJob(job) {
   }
   if (job.status === "cancelled") return;
   const kind = job.kind;
-  if (["grid", "series", "open", "rerun"].includes(kind)) {
-    await refreshResults(kind === "series" ? "series" : "grid");
+  if (["grid", "series", "section", "open", "rerun"].includes(kind)) {
+    await refreshResults(["series", "section"].includes(kind) ? kind : "grid");
   } else if (kind === "export") {
     const result = job.result || {};
     $("export-status").textContent = `导出位置 ${result.path} · ${result.count || 0} 个文件`;
@@ -538,14 +571,17 @@ function renderSimulation() {
   const result = S.results;
   const grid = result && result.kind === "grid";
   const series = result && result.kind === "series";
+  const section = result && result.kind === "section";
   $("map-toolbar").hidden = !grid;
   $("series-toolbar").hidden = !series;
+  $("section-toolbar").hidden = !section;
   $("view-bar").hidden = !grid;
   $("sample-area").hidden = !grid;
   $("export").hidden = !grid;
   $("map-image").hidden = !grid;
   $("series-image").hidden = !series;
-  $("empty-figure").hidden = Boolean(grid || series);
+  $("section-image").hidden = !section;
+  $("empty-figure").hidden = Boolean(grid || series || section);
   if (!grid) {
     mapToken += 1;
     hideGlobe();
@@ -569,12 +605,17 @@ function renderSimulation() {
     $("provenance").hidden = false;
     $("provenance-text").textContent = JSON.stringify(result.records || [], null, 2);
     loadSeries();
+  } else if (section) {
+    $("provenance").hidden = false;
+    $("provenance-text").textContent = JSON.stringify(result.records || [], null, 2);
+    loadSection();
   } else {
     $("map-diagnostics").textContent = "运行全球模拟或从历史打开结果";
     $("provenance").hidden = true;
     $("provenance-text").textContent = "";
     $("map-image").src = "";
     $("series-image").src = "";
+    $("section-image").src = "";
   }
   updateBusy();
 }
@@ -667,6 +708,20 @@ async function loadSeries() {
     $("map-diagnostics").textContent = data.diagnostics.join("\n");
   } catch (error) {
     $("series-image").hidden = true;
+    $("empty-figure").hidden = false;
+    $("map-diagnostics").textContent = error.message;
+  }
+}
+
+async function loadSection() {
+  try {
+    const data = await api(`/api/section?scale=${encodeURIComponent(S.sectionScale)}`);
+    $("section-image").src = data.image;
+    $("section-image").hidden = false;
+    $("empty-figure").hidden = true;
+    $("map-diagnostics").textContent = data.diagnostics.join("\n");
+  } catch (error) {
+    $("section-image").hidden = true;
     $("empty-figure").hidden = false;
     $("map-diagnostics").textContent = error.message;
   }
@@ -1868,6 +1923,7 @@ function showPage(page) {
   if (page === "simulation") {
     if (S.results && S.results.kind === "grid") loadMap("simulation");
     if (S.results && S.results.kind === "series") loadSeries();
+    if (S.results && S.results.kind === "section") loadSection();
   }
 }
 
@@ -1936,6 +1992,7 @@ function bindEvents() {
     if (S.results && S.results.kind === "grid") loadMap("simulation");
   });
   $("series-scale").addEventListener("change", () => { S.seriesScale = $("series-scale").value; loadSeries(); });
+  $("section-scale").addEventListener("change", () => { S.sectionScale = $("section-scale").value; loadSection(); });
   $("manual-limits").addEventListener("change", () => {
     $("limit-min").disabled = !$("manual-limits").checked;
     $("limit-max").disabled = !$("manual-limits").checked;

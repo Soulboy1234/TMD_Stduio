@@ -29,6 +29,11 @@ class DriverResolver:
         mode = request.driver_mode
         if mode not in metadata.supported_driver_modes:
             raise DriverError(f"{metadata.model_id} does not support {mode} mode")
+        if request.driver_interpolation not in metadata.driver_interpolations:
+            raise DriverError(
+                f"{metadata.model_id} does not support {request.driver_interpolation} "
+                "driver time interpolation"
+            )
         if mode == DriverMode.MANUAL:
             resolved = self._manual.resolve(request, metadata, manual or {})
         else:

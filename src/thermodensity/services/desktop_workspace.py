@@ -9,6 +9,7 @@ from thermodensity.services.desktop_data import DesktopDataService
 from thermodensity.services.export_service import GridExportService
 from thermodensity.services.history_service import HistoryService
 from thermodensity.services.model_service import ModelService
+from thermodensity.services.section_service import SectionService
 from thermodensity.services.simulation_service import SimulationService
 from thermodensity.services.time_series_service import TimeSeriesService
 
@@ -18,6 +19,7 @@ class DesktopWorkspace:
     settings: AppSettings
     simulation: SimulationService
     time_series: TimeSeriesService
+    section: SectionService
     history: HistoryService
     export: GridExportService
     data: DesktopDataService
@@ -31,6 +33,7 @@ class DesktopWorkspace:
             settings,
             simulation,
             TimeSeriesService(simulation.models),
+            SectionService(simulation.models),
             HistoryService(simulation.history, simulation.cache),
             GridExportService(simulation.history),
             DesktopDataService(settings),

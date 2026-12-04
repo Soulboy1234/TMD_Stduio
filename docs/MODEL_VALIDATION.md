@@ -88,6 +88,23 @@ Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ
 
 Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，任何非零亚微秒或微秒输入会被显式拒绝；额外的零精度位可归一化为整秒。
 
+#### 驱动时间插值
+
+四个驱动的原生分辨率分别为日（`F10.7`、`F10.7_81d`、`Ap`）与 3 h（`ap_history`）。请求时刻通常不落在这些边界上，`driver_interpolation` 决定如何映射。控制台把它并入地磁活动选项：`storm_interp` 等于 `storm` 加线性映射，`daily`、`storm` 保持阶梯；命令行用 `--driver-interpolation`，缺省时同样按该选项推导。
+
+| 取值 | 语义 | 记录 |
+| --- | --- | --- |
+| `step`（默认） | 每个已发布样本保持到下一个边界。日值在 00 UTC 跳变，3 h ap 在档边界跳变 | `interpolation_status` 为 `unknown`，`method` 写明非插值取样 |
+| `linear` | 在相邻两个已发布样本之间按请求时刻的进度求值 | `interpolation_status` 为 `time_linear`，`method` 以 `linear time interpolation between the two bracketing samples;` 开头 |
+
+线性的定义对每个驱动统一：设 `f` 为请求时刻在所属日或 3 h 档内的进度，`v(t) = v_lower + f · (v_upper − v_lower)`。`ap_history` 的六个分量按同一规则各自在「当前档」与「下一档」之间求值，因此第 2–4 列（3/6/9 h 前）等于把 `v(t − 3h)`、`v(t − 6h)`、`v(t − 9h)` 代入同一连续函数，第 5–6 列（12–33 h、36–57 h 平均）因均值是线性运算而等价于先混合再平均。Automatic 由 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=True)` 给出，应用再用本地 CSV 行独立复算三个日值与六个历史列，逐项核对。
+
+pymsis 用「自文件起点累计小时数」取模计算插值比例，该小时数已达 6×10⁵ 量级，float64 分辨率使其与精确 UTC 算术相差至多约 2×10⁻⁹（400 sfu / 400 ap 量级，实测 2024-12 与 2026-12 两段各 961 个时刻的最大偏差为 2.1×10⁻¹⁰ 与 1.8×10⁻⁹）。核对因此使用 `BLEND_TOLERANCE = 1e-6`：比算术噪声高三个数量级，比任何取错样本、错列或错模式造成的 O(1) 以上偏差低六个数量级。
+
+线性是建模选择，不是观测。它不改变缺测、预测与质量策略的判定：CSV 标为 `INT` 或 `PRD` 的样本仍分别要求 `allow_interpolated`、`allow_predicted`；`step` 与 `linear` 都不填补缺失行。Manual 的驱动已按模型时标给出，要求 `step`，需插值时应直接提供插值后的值；JB2008 的驱动窗口由 SET 时滞决定，未声明该能力，两者都会明确报错。`storm_interp` 与 `step` 同时出现视为矛盾，`validate_inputs` 直接拒绝，不做静默改写。
+
+实测影响（400 km、120°E、2024-12-30 12:00 UTC 起 6 min 步长 × 91 个纬度，961×91，CelesTrak 真实缓存）：`step` 在 3 h 档边界的相邻样本 log₁₀ 变化中位 0.0084 dex、p95 0.0493、最大 0.0739，档内中位 0.0019，边界/档内比值 4.36；`linear` 把边界变化降到中位 0.0018、p95 0.0051、最大 0.0070，与档内 0.0019 一致，比值 0.93，竖直台阶消失。两种模式的密度差异中位 0.0062 dex、最大 0.0728 dex，均来自边界附近的过渡区间。
+
 输出总密度 kg/m³、温度 K，以及 N₂、O₂、O、He、H、Ar、N、异常 O、NO 的数密度 m⁻³。
 
 ### JB2008 驱动

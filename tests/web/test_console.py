@@ -12,7 +12,7 @@ import pytest
 from conftest import TIME, Console, ExampleAdapter, grid_payload, mock_http, wait_job
 
 from thermodensity.core.config import AppSettings
-from thermodensity.core.schemas import DriverMode
+from thermodensity.core.schemas import DriverInterpolation, DriverMode
 from thermodensity.data.types import TimeWindow, parse_utc
 from thermodensity.web.state import MODE_HELP, MODEL_MODE_NOTES, MODEL_OPTION_HELP
 
@@ -193,6 +193,87 @@ def test_time_series_runs_and_renders(console_factory: Callable[..., Console]) -
 
     status, results = console.client.get("/api/results?page=simulation")
     assert results["kind"] == "series"
+
+
+def test_section_views_run_and_render(console_factory: Callable[..., Console]) -> None:
+    console = console_factory()
+    payload = grid_payload(
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 121.4737,
+            "resolution_deg": 5,
+        },
+    )
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    result = finished["result"]
+    assert result["kind"] == "section"
+    assert result["axis"] == "latitude"
+    assert result["fixed"] == pytest.approx(121.4737)
+    assert result["resolution_deg"] == 5
+    assert [field["shape"] for field in result["fields"]] == [[4, 37], [4, 37]]
+
+    status, view = console.client.get("/api/section?scale=log10")
+    assert status == 200, view
+    assert image_bytes(view).startswith(PNG_SIGNATURE)
+    diagnostics = "\n".join(view["diagnostics"])
+    assert "4 个 UTC 采样点" in diagnostics
+    assert "37 个纬度格点" in diagnostics
+    status, linear = console.client.get("/api/section?scale=linear")
+    assert status == 200 and image_bytes(linear).startswith(PNG_SIGNATURE)
+    status, body = console.client.get("/api/section?scale=bad")
+    assert status == 400 and "色标" in body["error"]
+
+    status, results = console.client.get("/api/results?page=simulation")
+    assert results["kind"] == "section" and results["axis"] == "latitude"
+    status, results = console.client.get("/api/results?page=section")
+    assert results["kind"] == "section"
+
+    payload = grid_payload(
+        models=[{"model": "first", "mode": "database", "options": {}}],
+        output="longitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 31.2304,
+            "resolution_deg": 5,
+        },
+    )
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    assert finished["result"]["axis"] == "longitude"
+    assert [field["shape"] for field in finished["result"]["fields"]] == [[4, 72]]
+    status, view = console.client.get("/api/section?scale=log10")
+    assert status == 200
+    assert "72 个经度格点" in "\n".join(view["diagnostics"])
+
+    invalid = grid_payload(
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 200,
+            "resolution_deg": 5,
+        },
+    )
+    status, body = console.client.post("/api/simulation", invalid)
+    assert status == 400 and "固定经度" in body["error"]
+    invalid["section"] = {
+        "end": "2025-01-01T15:00:00Z",
+        "step_hours": 1,
+        "fixed": 0,
+        "resolution_deg": 3,
+    }
+    status, body = console.client.post("/api/simulation", invalid)
+    assert status == 400 and "分辨率" in body["error"]
+    status, body = console.client.post("/api/simulation", grid_payload(output="latitude_time"))
+    assert status == 400 and "缺少时变剖面参数" in body["error"]
 
 
 def test_manual_validation_altitude_guard_and_cancellation(
@@ -805,14 +886,28 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
     markup = (static / "index.html").read_text(encoding="utf-8")
 
+    assert markup.count('value="latitude_time"') == 1
+    assert markup.count('value="longitude_time"') == 1
+    for identifier in ("section-toolbar", "section-scale", "section-image"):
+        assert f'id="{identifier}"' in markup
+
     time_group = markup.split("<legend>时间</legend>", 1)[1].split("</fieldset>", 1)[0]
     for identifier in ("time", "series-end", "series-step"):
         assert f'id="{identifier}"' in time_group
 
     space_group = markup.split("<legend>空间</legend>", 1)[1].split("</fieldset>", 1)[0]
-    for identifier in ("altitude", "resolution", "latitude", "longitude"):
+    for identifier in (
+        "altitude",
+        "resolution",
+        "latitude",
+        "longitude",
+        "section-longitude",
+        "section-latitude",
+        "section-resolution",
+    ):
         assert f'id="{identifier}"' in space_group
     assert "可选" in space_group
+    assert "固定经度" in space_group and "固定纬度" in space_group
 
     model_group = markup.split("<legend>模型与驱动模式</legend>", 1)[1].split("</fieldset>", 1)[0]
     assert 'id="model-rows"' in model_group
@@ -825,8 +920,15 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     strategy = markup.split('<section class="strategy"', 1)[1].split("</section>", 1)[0]
     assert "驱动参数策略" in strategy and "数据质量策略" in strategy
     assert "<details" not in strategy and "<summary" not in strategy
-    for identifier in ("sync", "q-provisional", "q-unknown", "q-interpolated", "q-predicted"):
+    for identifier in (
+        "sync",
+        "q-provisional",
+        "q-unknown",
+        "q-interpolated",
+        "q-predicted",
+    ):
         assert f'id="{identifier}"' in strategy
+    assert "驱动时间插值" not in strategy and "driver-interpolation" not in strategy
 
 
 def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> None:
@@ -837,8 +939,15 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
         "function updateManualVisibility()", 1
     )[0]
     assert "setFieldActive" in visibility
-    assert 'querySelectorAll(".grid-only")' in visibility
-    assert 'querySelectorAll(".series-only")' in visibility
+    for selector in (
+        ".grid-only",
+        ".point-only",
+        ".time-range-only",
+        ".section-only",
+        ".latitude-time-only",
+        ".longitude-time-only",
+    ):
+        assert f'querySelectorAll("{selector}")' in visibility
 
     payload = script.split("function simulationPayload()", 1)[1].split(
         "async function startSimulation", 1
@@ -855,6 +964,8 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
     ):
         assert f"{key}:" in payload
     assert "payload.series" in payload
+    assert "payload.section" in payload
+    assert "固定经度" in script and "固定纬度" in script
     assert "请选择至少一个模型" in script
     assert "一至两个模型" not in script
     assert "prepareSetWindows" not in script
@@ -865,11 +976,14 @@ def test_model_option_help_explains_daily_and_storm() -> None:
     activity = MODEL_OPTION_HELP["nrlmsis21"]["geomagnetic_activity"]
     assert activity["default"] == "storm"
     assert "Manual" in activity["default_text"]
-    assert set(activity["values"]) == {"daily", "storm"}
+    assert set(activity["values"]) == {"daily", "storm", "storm_interp"}
     assert all(activity["values"].values())
     daily, storm = activity["values"]["daily"], activity["values"]["storm"]
     assert "日 Ap" in daily and "storm" in daily
     assert "3 小时" in storm and "daily" in storm and "60 小时" in storm
+    interp = activity["values"]["storm_interp"]
+    assert "storm" in interp and "time_linear" in interp
+    assert "建模选择" in interp and "台阶" in interp
 
 
 def test_mode_help_is_shared_and_model_notes_are_specific() -> None:
@@ -913,3 +1027,72 @@ def test_static_assets_reference_existing_elements() -> None:
     assert referenced - identifiers == set()
     assert "fetch(" in script
     assert "/api/bootstrap" in script
+
+
+def test_storm_interp_selects_linear_driver_interpolation(
+    console_factory: Callable[..., Console],
+) -> None:
+    adapter = ExampleAdapter(
+        "first",
+        interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
+        options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
+    )
+    console = console_factory(adapters=(adapter,))
+    models = [
+        {
+            "model": "first",
+            "mode": "automatic",
+            "options": {"geomagnetic_activity": "storm_interp"},
+        }
+    ]
+
+    status, job = console.client.post("/api/simulation", grid_payload(models=models))
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    record = finished["result"]["records"][0]
+    assert record["request"]["driver_interpolation"] == "linear"
+    assert record["request"]["model_options"] == {"geomagnetic_activity": "storm_interp"}
+    assert console.state.grid.fields[0].request.driver_interpolation is (  # type: ignore[union-attr]
+        DriverInterpolation.LINEAR
+    )
+
+
+def test_storm_interp_is_refused_without_a_capable_model_or_manual_drivers(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    models = [
+        {
+            "model": "first",
+            "mode": "automatic",
+            "options": {"geomagnetic_activity": "storm_interp"},
+        }
+    ]
+    status, body = console.client.post("/api/simulation", grid_payload(models=models))
+    assert status == 400 and "不支持驱动时间插值" in body["error"]
+
+    capable = console_factory(
+        adapters=[
+            ExampleAdapter(
+                "first",
+                interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
+                options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
+            )
+        ]
+    )
+    manual = {"first": {"flux": {"values": 10, "unit": "sfu", "time_tags": TIME}}}
+    status, body = capable.client.post(
+        "/api/simulation",
+        grid_payload(
+            models=[
+                {
+                    "model": "first",
+                    "mode": "manual",
+                    "options": {"geomagnetic_activity": "storm_interp"},
+                }
+            ],
+            manual={"filename": "drives.json", "content": json.dumps(manual)},
+        ),
+    )
+    assert status == 400 and "Manual 模式不使用 storm_interp" in body["error"]

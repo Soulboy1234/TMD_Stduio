@@ -169,6 +169,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.globe_payload(query))
         elif method == "GET" and path == "/api/series":
             self._send_json(state.series_payload(query))
+        elif method == "GET" and path == "/api/section":
+            self._send_json(state.section_payload(query))
         elif method == "GET" and path == "/api/overview":
             self._send_json(state.overview())
         elif method == "GET" and path == "/api/history":

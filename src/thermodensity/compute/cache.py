@@ -16,7 +16,7 @@ from thermodensity.compute.grid_runner import assemble_field
 from thermodensity.core.files import atomic_output, file_sha256
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.result import encode_json, field_outputs, result_hash
-from thermodensity.core.schemas import DensityField
+from thermodensity.core.schemas import DensityField, DriverInterpolation
 from thermodensity.models.base import ResolvedDrivers
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,9 @@ def cache_key(request: GridRequest, drivers: ResolvedDrivers, engine: dict[str, 
         "drivers": inputs,
         "engine": engine,
     }
+    # 默认阶梯驱动保持旧键，避免为既有缓存制造无意义的新条目。
+    if request.driver_interpolation != DriverInterpolation.STEP:
+        signature["driver_interpolation"] = request.driver_interpolation
     return sha256(encode_json(signature).encode()).hexdigest()
 
 

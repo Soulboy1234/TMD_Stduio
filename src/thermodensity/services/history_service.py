@@ -12,6 +12,7 @@ from thermodensity.compute.cache import GridCache
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.schemas import (
     DensityField,
+    DriverInterpolation,
     DriverMode,
     DriverProvenance,
     ProvenanceStatus,
@@ -56,6 +57,7 @@ def request_from_run(run: dict[str, Any]) -> GridRequest:
         grid,
         driver_mode=data["driver_mode"],
         quality_policy=QualityPolicy(**data["quality_policy"]),
+        driver_interpolation=data.get("driver_interpolation", DriverInterpolation.STEP),
         synchronize=data["synchronize"],
         chunk_size=data["chunk_size"],
         model_options=data["model_options"],
