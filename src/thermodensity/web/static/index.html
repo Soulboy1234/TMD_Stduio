@@ -146,6 +146,7 @@
             <input id="limit-min" class="narrow" placeholder="下限" disabled>
             <input id="limit-max" class="narrow" placeholder="上限" disabled>
             <button id="apply-style" type="button">应用地图设置</button>
+            <button id="globe-open" type="button">3D 球面</button>
           </div>
           <div class="toolbar" id="series-toolbar" hidden>
             <label>纵轴
@@ -515,6 +516,34 @@
 </footer>
 <pre id="log" class="log" hidden></pre>
 <div id="toast" class="toast" hidden></div>
+
+<div id="globe-overlay" class="globe-overlay" hidden>
+  <section class="globe-shell" role="dialog" aria-modal="true" aria-labelledby="globe-title">
+    <header class="globe-head">
+      <div class="globe-title">
+        <h2 id="globe-title">三维球面</h2>
+        <p id="globe-subtitle" class="globe-sub"></p>
+      </div>
+      <div class="globe-actions">
+        <button id="globe-reset" class="globe-btn" type="button">复位</button>
+        <button id="globe-close" class="globe-btn" type="button">关闭</button>
+      </div>
+    </header>
+    <div id="globe-stage" class="globe-stage">
+      <canvas id="globe-canvas" tabindex="0" aria-label="三维球面密度视图，拖动或方向键旋转"></canvas>
+      <p id="globe-loading" class="globe-loading">正在生成球面纹理…</p>
+      <p class="globe-hint">拖动旋转<span class="globe-keys"> · 方向键微调</span></p>
+    </div>
+    <footer class="globe-foot">
+      <div class="globe-legend">
+        <div id="globe-legend-bar" class="globe-legend-bar"></div>
+        <div id="globe-legend-ticks" class="globe-legend-ticks"></div>
+        <p id="globe-legend-label" class="globe-legend-label"></p>
+      </div>
+      <p id="globe-note" class="globe-note"></p>
+    </footer>
+  </section>
+</div>
 
 <script src="/static/app.js"></script>
 </body>

@@ -44,6 +44,7 @@ from thermodensity.web.preferences import Preferences
 from thermodensity.web.render import (
     DIFFERENCE_LABELS,
     browse_view,
+    globe_view,
     map_view,
     series_view,
 )
@@ -231,6 +232,7 @@ class StudioState:
         self._shutdown: Any = None
         self._map_request: GridRequest | None = None
         self._map_fields: tuple[DensityField, ...] = ()
+        self._globe_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
         self.last_output = "grid"
 
     # ---------------------------------------------------------------- metadata
@@ -679,6 +681,33 @@ class StudioState:
             shown = (outcome.fields[int(view)],)
         self._map_fields = shown
         return payload
+
+    def globe_payload(self, query: dict[str, str]) -> dict[str, Any]:
+        """Texture for the interactive globe: one model, same scale and limits."""
+        outcome = self.grid
+        if outcome is None or not outcome.fields:
+            raise ApiError("运行全球模拟或从历史打开结果，暂无球面视图")
+        page = query.get("page", "grid")
+        requested = query.get("view") or ("both" if self._views(page) else "0")
+        single = requested.isdigit()
+        index = int(requested) if single else 0
+        index = max(0, min(index, len(outcome.fields) - 1))
+        field = outcome.fields[index]
+        request = outcome.request(index)
+        scale = cast(Scale, query.get("scale", "log10"))
+        limits = self._limits(query)
+        key = (field.run_id, scale, limits)
+        payload = self._globe_cache.get(key) if field.run_id else None
+        if payload is None:
+            payload = globe_view(request, field, scale=scale, limits=limits)
+            if field.run_id:
+                self._globe_cache[key] = payload
+                while len(self._globe_cache) > 6:
+                    self._globe_cache.pop(next(iter(self._globe_cache)))
+        result = dict(payload)
+        # 并列图与差值图没有单一标量场，球面只能显示第一个模型。
+        result["substituted"] = not single
+        return result
 
     @staticmethod
     def _limits(query: dict[str, str]) -> ColorLimits | None:
@@ -1366,6 +1395,7 @@ class StudioState:
             self.browse_result = None
             self._map_request = None
             self._map_fields = ()
+            self._globe_cache.clear()
         try:
             previous.close()
         except Exception:

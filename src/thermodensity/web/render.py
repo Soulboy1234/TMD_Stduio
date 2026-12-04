@@ -11,7 +11,7 @@ from typing import Any, cast
 import matplotlib.dates as mdates
 import numpy as np
 from cartopy.mpl.geoaxes import GeoAxes
-from matplotlib import font_manager
+from matplotlib import colormaps, font_manager
 from matplotlib import ticker as mticker
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -23,12 +23,14 @@ from thermodensity.core.schemas import DensityField
 from thermodensity.data.types import TimeWindow
 from thermodensity.services.desktop_data import BrowseResult, Series
 from thermodensity.visualization.density_map import (
+    MAP_COLORMAP,
     ColorLimits,
     Projection,
     Scale,
     draw_map,
 )
 from thermodensity.visualization.density_time_series import TimeSeriesScale, draw_time_series
+from thermodensity.visualization.globe import render_texture
 
 PNG_DPI = 110
 DIFFERENCE_KEYS = ("absolute", "relative", "log10")
@@ -155,6 +157,40 @@ def map_view(
         "scale": scale,
         "projection": projection,
         "pick": projection == "plate_carree",
+    }
+
+
+def globe_view(
+    request: GridRequest,
+    field: DensityField,
+    *,
+    scale: Scale,
+    limits: ColorLimits | None,
+) -> dict[str, Any]:
+    """Bake the current field into the texture the interactive globe wraps."""
+    texture = render_texture(request, field, scale=scale, color_limits=limits)
+    label = "log₁₀(ρ / kg m⁻³)" if scale == "log10" else "ρ / kg m⁻³"
+    ticks = [
+        f"{texture.vmin + (texture.vmax - texture.vmin) * index / 4:.2f}" for index in range(5)
+    ]
+    colormap = colormaps[MAP_COLORMAP]
+    colors: list[str] = []
+    for position in np.linspace(0.0, 1.0, 11):
+        red, green, blue = (round(channel * 255) for channel in colormap(position)[:3])
+        colors.append(f"#{red:02x}{green:02x}{blue:02x}")
+    return {
+        "texture": "data:image/png;base64," + base64.b64encode(texture.png).decode("ascii"),
+        "width": texture.width,
+        "height": texture.height,
+        "vmin": texture.vmin,
+        "vmax": texture.vmax,
+        "label": label,
+        "ticks": ticks,
+        "colors": colors,
+        "model": str(field.calculation_metadata.get("model_name", field.model_id)),
+        "time_utc": request.time_utc.isoformat().replace("+00:00", "Z"),
+        "altitude_km": float(request.altitude_km),
+        "warnings": list(texture.warnings),
     }
 
 

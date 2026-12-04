@@ -165,6 +165,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.results(query.get("page", "simulation")))
         elif method == "GET" and path == "/api/map":
             self._send_json(state.map_payload(query))
+        elif method == "GET" and path == "/api/globe":
+            self._send_json(state.globe_payload(query))
         elif method == "GET" and path == "/api/series":
             self._send_json(state.series_payload(query))
         elif method == "GET" and path == "/api/overview":

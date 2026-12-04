@@ -1057,3 +1057,47 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 文档：`REQUIREMENTS.md` 投影段增加正射球面与「不支持格点拾取」的要求，
   `USER_GUIDE.md` 说明中心与查值方式，`ARCHITECTURE.md` 补充 `pick=false` 的原因，
   CHANGELOG 未发布段新增本条。
+
+## 2026-12-04 · 可交互三维球面视图
+
+- 需求：把二维全球模拟结果以可交互球面展示；鼠标与触控拖动可水平、垂直旋转，拖动
+  响应流畅，旋转时球面内容与立体感稳定，桌面与移动端自适应。承接同日已完成的
+  「球面（正射）」静态投影，仍不新增数据源。
+- 后端（新增 `src/thermodensity/visualization/globe.py`）：把单个 `DensityField` 烘成
+  2048×1024 的 2:1 等经纬纹理。网格先按纹理尺寸双线性重采样（经度 ±180° 环绕），再在
+  `set_global()` 的 Plate Carrée 轴上一次 `imshow`；色标、Natural Earth 海岸线与 30°
+  经纬网复用 `density_map` 的 `MAP_COLORMAP`、`_coastline` 与 `validate_color_limits`，
+  球面与 PNG 因此不会各自漂移。改用单次 `imshow` 的原因是 1° 网格的 `pcolormesh` 会
+  产生上千条单元边线，在纹理尺寸下显现为条纹。
+- 接口（`web/render.py`、`web/state.py`、`web/server.py`）：`GET /api/globe` 返回 data
+  URL 纹理、色标刻度与 11 个色标颜色、标签、模型、UTC、高度与 `substituted`；
+  `globe_payload` 复用地图的 `scale` 与手动上下限，按 `(run_id, scale, limits)` 缓存至多
+  6 份。并列图、差值图没有单一标量场，取第一个模型并置 `substituted`。无结果时返回
+  400「运行全球模拟或从历史打开结果，暂无球面视图」。
+- 前端（新增 `static/globe3d.js`，随包分发 `static/vendor/three.min.js` 与
+  `three.LICENSE`）：three.js r155 全局构建，MIT 许可，文件头保留 `@license`。片元着色
+  器按球面法线反算经纬度取色而非 UV，光照在视图空间用 `normalMatrix` 计算，旋转时地理
+  内容与高光都不漂移，另加亚 LSB 抖动消除 8 位输出的明暗分带。Pointer Events 与
+  `setPointerCapture` 统一鼠标和触控；垂直角限制 ±78°，惯性衰减用
+  `pow(0.93, delta/16.7)` 保证帧率无关；`ResizeObserver` 按容器短边重算相机距离。
+  `app.js` 在首次打开浮层时才注入 three.js 与控制器，`dispose()` 释放渲染循环、几何、
+  材质与纹理；`Esc`、点击浮层外与「关闭」均可退出。
+- 测试：新增 `tests/unit/test_globe_texture.py` 5 项（2:1 与签名、非 2:1 拒绝、手动上下
+  限原样写入、经度接缝连续 <0.02、base64 往返）与 `tests/web/test_globe.py` 5 项（单模
+  型载荷与 2048×1024、按运行 ID 缓存、`both` 与 `diff:absolute` 置 `substituted`、手动
+  色标刻度、无结果 400、静态资源与页面元素到位）。
+- 质量：`pytest -m "not native_model" -q` **213 通过、25 跳过**；`ruff check`、
+  `ruff format --check src tests scripts`（142 文件）、`mypy src/thermodensity`
+  （93 文件）、`node --check` 检查 `app.js` 与 `globe3d.js` 均通过。另核对 wheel 内已含
+  `static/globe3d.js` 与 `vendor/three.min.js`（644,798 字节），SHA-256 与上游
+  `three@0.155.0` 一致。
+- 实测（`.workbuddy/tmp/e2e/`，未入库）：本地回环服务加无头 Chrome 158，隔离数据根。
+  桌面 1280×860 与移动 390×844 两种视口打开浮层，`errors: []`；three.js 在打开前未加
+  载、打开后加载，确认为按需注入。鼠标拖动把旋转从 `{yaw:-1.5708, pitch:0.12}` 变为
+  `{yaw:-0.0908, pitch:0.3667}`，触屏拖动为 `{yaw:-0.2888, pitch:0.2909}`，两者都同时
+  改变了水平与垂直角；「复位」精确回到初始视角；`Esc` 关闭浮层。移动端画布 390×687，
+  球体完整未被裁切。
+- 文档：`ARCHITECTURE.md` 增加纹理烘制与着色器两条模块契约，`USER_GUIDE.md` 新增
+  「三维球面视图」小节，`ACCEPTANCE.md` 界面测试增加球面浮层的交互与自适应条目，
+  `RELEASE_RIGHTS.md` 增加 three.js r155 的 MIT 条目与随包许可说明，CHANGELOG 未发布段
+  新增本条。

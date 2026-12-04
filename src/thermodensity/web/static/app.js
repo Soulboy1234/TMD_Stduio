@@ -8,6 +8,7 @@ const S = {
   job: null,
   page: "simulation",
   map: { scale: "log10", projection: "plate_carree", limits: null, view: "", meta: null },
+  globe: { open: false, controller: null, runtime: null },
   compare: { scale: "log10", projection: "plate_carree", view: "" },
   seriesScale: "log",
   manual: null,
@@ -654,6 +655,108 @@ async function loadSeries() {
     $("empty-figure").hidden = false;
     $("map-diagnostics").textContent = error.message;
   }
+}
+
+let globeRequestSeq = 0;
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`无法加载 ${src}`));
+    document.head.appendChild(script);
+  });
+}
+
+function ensureGlobeRuntime() {
+  if (!S.globe.runtime) {
+    S.globe.runtime = loadScriptOnce("/static/vendor/three.min.js")
+      .then(() => loadScriptOnce("/static/globe3d.js"))
+      .then(() => window.Globe3D)
+      .catch((error) => {
+        S.globe.runtime = null;
+        throw error;
+      });
+  }
+  return S.globe.runtime;
+}
+
+function renderGlobeMeta(data) {
+  $("globe-title").textContent = `${data.model} · ${data.altitude_km} km`;
+  $("globe-subtitle").textContent = `${data.time_utc} · ${data.label}`;
+  $("globe-legend-bar").style.background = `linear-gradient(90deg, ${data.colors.join(", ")})`;
+  $("globe-legend-ticks").innerHTML = data.ticks
+    .map((tick) => `<span>${escapeHtml(tick)}</span>`).join("");
+  $("globe-legend-label").textContent = data.label;
+  const notes = [];
+  if (data.substituted) notes.push(`当前为并列或差值视图，球面显示第一个模型：${data.model}`);
+  if (data.warnings && data.warnings.length) notes.push(...data.warnings);
+  $("globe-note").textContent = notes.join("；");
+}
+
+async function openGlobe() {
+  if (!S.results || S.results.kind !== "grid") {
+    toast("先运行或打开一份全球结果", true);
+    return;
+  }
+  if (S.globe.open) return;
+  S.globe.open = true;
+  const token = ++globeRequestSeq;
+  $("globe-overlay").hidden = false;
+  document.body.classList.add("globe-open");
+  const loading = $("globe-loading");
+  loading.hidden = false;
+  loading.textContent = "正在生成球面纹理…";
+  $("globe-note").textContent = "";
+  try {
+    const params = new URLSearchParams({
+      page: "simulation",
+      view: S.map.view || "",
+      scale: S.map.scale,
+    });
+    if (S.map.limits) {
+      params.set("min", String(S.map.limits[0]));
+      params.set("max", String(S.map.limits[1]));
+    }
+    const data = await api(`/api/globe?${params.toString()}`);
+    if (token !== globeRequestSeq) return;
+    renderGlobeMeta(data);
+    const Globe3D = await ensureGlobeRuntime();
+    if (token !== globeRequestSeq) return;
+    if (!S.globe.controller) {
+      try {
+        S.globe.controller = Globe3D.create($("globe-canvas"), { initialLongitude: 0 });
+      } catch (error) {
+        throw new Error(`当前浏览器无法创建 WebGL 场景：${error.message}`);
+      }
+    }
+    S.globe.controller.setTexture(
+      data.texture,
+      () => { if (token === globeRequestSeq) loading.hidden = true; },
+      () => { if (token === globeRequestSeq) loading.textContent = "纹理加载失败，请重试"; },
+    );
+    $("globe-close").focus({ preventScroll: true });
+  } catch (error) {
+    if (token !== globeRequestSeq) return;
+    loading.hidden = false;
+    loading.textContent = error.message;
+    toast(error.message, true);
+  }
+}
+
+function closeGlobe() {
+  if (!S.globe.open) return;
+  S.globe.open = false;
+  globeRequestSeq += 1;
+  $("globe-overlay").hidden = true;
+  document.body.classList.remove("globe-open");
+  if (S.globe.controller) {
+    S.globe.controller.dispose();
+    S.globe.controller = null;
+  }
+  $("globe-open").focus({ preventScroll: true });
 }
 
 async function samplePoint(latitude, longitude, page) {
@@ -1847,6 +1950,20 @@ function bindEvents() {
   $("sample-query").addEventListener("click", () => samplePoint(
     Number($("sample-latitude").value), Number($("sample-longitude").value), "simulation"));
   $("map-image").addEventListener("click", (event) => mapClick(event, "simulation"));
+  $("globe-open").addEventListener("click", openGlobe);
+  $("globe-close").addEventListener("click", closeGlobe);
+  $("globe-reset").addEventListener("click", () => {
+    if (S.globe.controller) S.globe.controller.reset();
+  });
+  $("globe-overlay").addEventListener("click", (event) => {
+    if (event.target === $("globe-overlay")) closeGlobe();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && S.globe.open) {
+      event.preventDefault();
+      closeGlobe();
+    }
+  });
   $("export").addEventListener("click", exportResults);
 
   $("comparison-view").addEventListener("change", () => {
