@@ -1786,3 +1786,13 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `git ls-files -ci --exclude-standard` | 空，忽略规则未覆盖任何已跟踪文件 |
 
 - 未做与风险：Git 历史未做全量对象扫描（只查了新增文件名与当前工作区内容）；安全联系邮箱与响应时限仍是占位符；`.publish/` 是本地独立克隆，其 MIT 许可文件与当前 `LICENSE` 冲突，需所有者决定沿用哪种许可；`data/`、`appData/` 的历史清理与 `perturbations/` 回收策略不在本轮范围。
+
+### 分支、提交与同步结果
+
+| 检查 | 结果 |
+| --- | --- |
+| 分支 | 任务分支 `chore/repo-metadata-hygiene`，`git switch -c` 自 `main`（`a90665d`）创建；`git merge --ff-only` 快进并入 `main`，无合并提交 |
+| 提交 | `c5383e6`，`chore(repo): add missing metadata files and harden ignore rules`，16 个文件、+518/-2 |
+| `git push origin main` | `a90665d..c5383e6  main -> main`，普通快进推送，未使用 `--force` 或 `--force-with-lease` |
+| `git rev-parse HEAD origin/main`、`git status -sb` | 两侧同为 `c5383e6`，`## main` 无领先或落后 |
+| `git ls-tree origin/main` | 远端根目录已含 `LICENSE`、`CONTRIBUTING.md`、`SECURITY.md`、`.env.example`、`.editorconfig`、`.gitattributes` 与 `.github/` |
