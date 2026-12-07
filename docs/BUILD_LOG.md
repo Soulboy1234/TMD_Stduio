@@ -1752,3 +1752,11 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `node --check src/thermodensity/web/static/app.js` | 通过 |
 | `scripts/acceptance/verify_web_console.py --clean` | 见本轮证据小节，`status=passed`（12 项） |
 | `git status`、`git log --oneline -1` | 工作区干净，`main` 位于 `24fe2cd` 之后的本轮版本提交 |
+
+### 推送结果
+
+| 检查 | 结果 |
+| --- | --- |
+| `git push --force-with-lease=main:a2210b1 origin main` | `+ a2210b1...44496d3 main -> main (forced update)`，版本提交 `44496d3` 成为远端 `main` |
+| `git fetch origin`、`git rev-parse HEAD origin/main` | 推送后两侧同为 `44496d3`，`git status -sb` 无领先/落后 |
+| GitHub `pyproject.toml`（`refs/heads/main`） | `version = "2.0.0"`（blob `a125e04`），版本改动已落到远端 |
