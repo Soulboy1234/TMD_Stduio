@@ -79,3 +79,10 @@
 ## 代理指引与技术文档
 
 根 [AGENTS.md](../AGENTS.md) 承载代理红线、开发流程和任务导航。长期产品范围和 GUI 约定集中在 [需求](REQUIREMENTS.md)。接口与分层、数据与文件、模型基准、发布权利分别并入已有主题文档，验收编号、门槛及证据集中在 [验收](ACCEPTANCE.md)。这样局部改动可按任务定位对应规范。旧实施阶段、原规范与历史制品继续通过 [历史证据](ACCEPTANCE.md#历史证据) 引用。
+
+## 仓库治理与元数据
+
+- 2026-12-07 项目所有者确认项目许可为 MIT，版权行 `Copyright (c) 2026 Wenbo`。理由：与 pymsis、pyatmos、three.js 等依赖的 MIT 许可一致，条款最短、最便于学术代码复用；风险是 MIT 只覆盖本仓库自写代码，不解除 NRLMSIS 2.1 与 JB2008 的非商业限制，模型与数据的对外使用仍按 [发布权利](RELEASE_RIGHTS.md#权利与分发要求) 逐项核对。元数据通过 `license = "MIT"` 与 `license-files = ["LICENSE"]` 声明，构建产物随附许可全文。
+- 2026-12-07 暂不引入 CI 工作流。理由：锁定依赖含 cartopy、pymsis、pyatmos（Numba JIT）等平台相关 wheel，远端 Linux 运行器未实测，先加一条可能长期为红的流水线会削弱“状态必须有证据”的约定；质量门继续由本地 pre-commit（ruff check、ruff format、mypy）与 [README](../README.md#测试与构建) 的测试命令承担。迁移成本：日后启用 CI 需先在目标运行器复验 `uv sync --locked`、全量测试与模型回归，再把同一组命令写入工作流。
+- 2026-12-07 清理 Qt 时代残留：`src/thermodensity/gui/` 只剩 `__pycache__`，`tests/gui/` 为空目录，二者无受跟踪文件、无 import 引用。删除只涉及被忽略的缓存与空目录，`CHANGELOG`、`docs/BUILD_LOG.md` 与 `docs/audit/` 的历史记录按原文保留，便于追溯 v1.2.0 的界面替换。
+- 2026-12-07 本地 `.git/info/exclude` 中的忽略项（`.publish/`、`.workbuddy/`、`.handover-*/`）并入 `.gitignore`。理由：`info/exclude` 不随克隆分发，新环境会把这些目录当成待提交内容；共享规则同时覆盖私钥、凭据文件名、`*.sqlite`、`*.npz` 与编辑器目录，并用 `!.env.example` 保留示例配置。

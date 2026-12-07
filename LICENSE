@@ -1,35 +1,21 @@
-# 许可状态：待确认（License pending）
+MIT License
 
-SPDX-License-Identifier: LicenseRef-TBD
+Copyright (c) 2026 Wenbo
 
-> 本文件是**占位声明，不是许可授权**。在项目所有者确认正式许可前，本仓库不授予
-> 任何复制、修改、分发、再分发或商业使用的权利。
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-## 当前状态
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-- 权利人：项目所有者 **TODO（待确认法定名称与权利归属）**。
-- 许可：**未定**。仓库尚未选定开源或商业许可，`pyproject.toml` 也没有许可字段。
-- 背景：远端历史提交 `a2210b1`（“导入 v1.2.0 源码”）曾包含一份 MIT 许可文本，
-  该提交在 v2.0.0 基线推送时被替换，许可选择一直未随项目重新确认。
-  [发布权利核查](docs/RELEASE_RIGHTS.md#权利与分发要求) 与
-  [待核查事项](docs/OPEN_ISSUES.md) 记录了这一点。
-- 结论：除适用法律允许的情形，以及第三方组件按其自身条款授权的情形外，
-  **未经项目所有者书面许可，不得使用、复制、分发或再分发本仓库内容**。
-
-## 第三方组件
-
-本仓库的依赖和随包分发的第三方文件（pymsis/NRLMSIS 2.1、pyatmos/SET JB2008、
-three.js r155、Natural Earth 海岸线、OMNI/GFZ/Kyoto 数据等）各有独立条款，
-不因本文件而改变。核对结论、需确认事项与引用要求见
-[发布权利核查](docs/RELEASE_RIGHTS.md)；随包分发的 three.js 许可全文位于
-`src/thermodensity/web/static/vendor/three.LICENSE`。
-
-## 确认正式许可后的处理
-
-1. 用正式许可全文替换本文件（若沿用历史 MIT，需同时补回版权行与年份）。
-2. 在 `pyproject.toml` 增加 `license`（或 PEP 639 的 `license-files`）字段，
-   并执行 `uv lock --check` 与构建，确认许可文件进入 sdist 与 wheel。
-3. 更新 [发布权利核查](docs/RELEASE_RIGHTS.md#权利与分发要求) 中本项目的条目、
-   [待核查事项](docs/OPEN_ISSUES.md) 的许可行与
-   [README](README.md#仓库贡献与许可) 的许可说明。
-4. 复核第三方条款是否与所选许可兼容，尤其是 NRLMSIS 与 JB2008 的非商业限制。
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

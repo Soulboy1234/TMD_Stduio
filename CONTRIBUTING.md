@@ -5,7 +5,9 @@
 [代理指引](AGENTS.md) 和 [验收](docs/ACCEPTANCE.md) 为准。
 
 - 仓库：`https://github.com/Soulboy1234/TMD_Stduio`
-- 维护者：项目所有者 **TODO（待确认姓名，维护人名与联系方式需所有者填写）**
+- 维护人：Wenbo（`liwb@cma.gov.cn`）
+- 许可：MIT，全文见 [LICENSE](LICENSE)；第三方组件另有条款，见
+  [发布权利核查](docs/RELEASE_RIGHTS.md)
 - 安全问题的报告渠道见 [安全策略](SECURITY.md)，**不要**用公开 Issue 报告漏洞
 
 ## 适用范围

@@ -1,5 +1,14 @@
 # 更新日志
 
+## 2026-12-07 · 许可定为 MIT 与元数据占位符落定
+
+- 许可确定为 **MIT**：`LICENSE` 由 `LicenseRef-TBD` 占位声明换成 MIT 全文（`Copyright (c) 2026 Wenbo`）；`pyproject.toml` 增 `license = "MIT"`、`license-files = ["LICENSE"]` 与作者名，构建元数据随之输出 `License-Expression: MIT` 并把许可全文装进 `dist-info/licenses/`。MIT 只覆盖本仓库自写代码与文档，NRLMSIS 2.1、JB2008 与各数据供应方的条款独立适用，理由见[决策](docs/DECISIONS.md#仓库治理与元数据)。
+- `SECURITY.md` 的备用联系邮箱落定为 `liwb@cma.gov.cn`，并注明该地址随公开仓库可见、只用于发送漏洞信息；响应条款改为不承诺固定时限，删掉时限 TODO。`CONTRIBUTING.md` 维护人记为 Wenbo，并补许可指向。
+- 按所有者决定暂不引入 CI 工作流，质量门仍由本地 pre-commit 与 README 命令承担；启用前提与迁移成本记入[决策](docs/DECISIONS.md#仓库治理与元数据)。
+- 清理 Qt 时代残留：`src/thermodensity/gui/`（仅剩 `__pycache__` 与 `.DS_Store`）与空目录 `tests/gui/` 已删除。二者无受跟踪文件、无 import 引用，历史文档保留原文描述。
+- 文档：[待核查事项](docs/OPEN_ISSUES.md) 将许可与文档两项移入已关闭并改写“正式发布”行；[发布权利](docs/RELEASE_RIGHTS.md#权利与分发要求) 的本项目行改为 MIT 结论。
+- 验证：`uv lock --check` 一致；362 通过、0 失败；ruff check 与 format（182 文件）、mypy（111 源文件）通过；`python -m build` 的 wheel 含 `License-Expression: MIT`、`License-File: LICENSE`、`Author: Wenbo`；文档链接与锚点全部可解析。
+
 ## 2026-12-07 · 仓库基础文件补全与敏感信息自查
 
 - 新增 `LICENSE`：内容是**占位声明**（`SPDX-License-Identifier: LicenseRef-TBD`），只说明许可未定，不构成授权；同时记录远端历史提交 `a2210b1` 曾含 MIT 许可文本、该提交在 v2.0.0 推送时被替换，许可选择仍待项目所有者确认，不得据旧提交推定当前许可。

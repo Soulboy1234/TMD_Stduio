@@ -6,7 +6,7 @@
 
 | 对象 | 已核对条款与需确认事项 |
 | --- | --- |
-| ThermoDensity Studio | 仓库根的 `LICENSE` 是 2026-12-07 新增的占位声明（`LicenseRef-TBD`），只说明许可未定，不构成授权；包元数据仍无正式许可字段。2026-12-07 复核：远端历史提交 `a2210b1`（导入 v1.2.0 源码）曾含一份 MIT 许可文本，该提交在 v2.0.0 推送时被替换，许可选择未重新确认，因此不得据旧提交推定当前许可。项目所有者需确认项目许可、权利归属、版权署名与拟发布介质。 |
+| ThermoDensity Studio | 2026-12-07 由项目所有者确认采用 **MIT**：`LICENSE` 为完整 MIT 全文（`Copyright (c) 2026 Wenbo`），`pyproject.toml` 声明 `license = "MIT"` 与 `license-files = ["LICENSE"]`，构建元数据带 `License-Expression: MIT`，sdist 与 wheel 均随附该文件。该许可只覆盖本仓库自行编写的代码与文档，不改变第三方条款：NRLMSIS 2.1 与 JB2008 的非商业限制、数据供应方的引用与再分发要求仍独立适用，因此 MIT 不构成对模型或数据再分发的授权。远端历史提交 `a2210b1` 曾含同名许可，本次为重新确认，不是沿用旧提交的推定。 |
 | pymsis 0.13.0 与 NRLMSIS 2.1 | NRL 原版许可覆盖本机非商业学术研究。当前 pymsis 修改版 wheel 的权利链仍需确认。 [NRLMSIS 2.1 本机研究核查](#nrlmsis-21-本机研究核查) |
 | pyatmos 1.2.7 与 SET JB2008 | 官方 Fortran、Python 移植、驱动和输出各有适用条件。当前 Python 移植的本机研究依据仍需确认。 [JB2008 本机研究核查](#jb2008-本机研究核查) |
 | NASA OMNI、GFZ 与 Kyoto WDC | 按实际产品注明来源、版本及引用。GFZ Kp/ap/Ap 产品已有 CC BY 4.0 和 DOI 记录。Kyoto 允许科学使用，通常需在发布 quicklook 前联系 WDC，已发布的实时 AE 数字值及 provisional 适用其公开例外。出版和演示须注明数据供应方、Kyoto WDC 及相应 DOI。Kyoto 声明地磁指数禁止商业应用。OMNI 的汇编产品及贡献数据按相应产品元数据核对发行条件。 [数据字典](DATA_DICTIONARY.md) · [OMNI](https://omniweb.gsfc.nasa.gov/html/ow_data.html) · [GFZ](https://kp.gfz.de/en/data) · [Kyoto](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html) |

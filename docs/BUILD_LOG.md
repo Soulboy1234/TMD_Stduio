@@ -1796,3 +1796,27 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `git push origin main` | `a90665d..c5383e6  main -> main`，普通快进推送，未使用 `--force` 或 `--force-with-lease` |
 | `git rev-parse HEAD origin/main`、`git status -sb` | 两侧同为 `c5383e6`，`## main` 无领先或落后 |
 | `git ls-tree origin/main` | 远端根目录已含 `LICENSE`、`CONTRIBUTING.md`、`SECURITY.md`、`.env.example`、`.editorconfig`、`.gitattributes` 与 `.github/` |
+
+## 2026-12-07 · 许可定为 MIT、占位符落定与残留目录清理
+
+- 需求：处置上一轮遗留的四项待确认事项——项目许可、安全联系邮箱、维护人姓名、CI 与残留目录。
+- 许可：项目所有者确认 **MIT**。`LICENSE` 由 `LicenseRef-TBD` 占位声明换成 MIT 全文（`Copyright (c) 2026 Wenbo`）；`pyproject.toml` 增 `license = "MIT"`、`license-files = ["LICENSE"]` 与 `authors = [{ name = "Wenbo" }]`；README 的许可行、[发布权利](RELEASE_RIGHTS.md#权利与分发要求) 的本项目行同步改写。MIT 只覆盖本仓库自写代码与文档，NRLMSIS 2.1、JB2008 与各数据供应方的非商业与引用要求不受影响。理由与迁移成本记于[决策](DECISIONS.md#仓库治理与元数据)。
+- 联系人与维护人：`SECURITY.md` 的备用邮箱由 `CHANGE_ME@example.invalid` 改为 `liwb@cma.gov.cn`，并在同处写明该地址随公开仓库可见、只用于发送漏洞信息；响应条款改为“不承诺固定时限”，删除时限 TODO。`CONTRIBUTING.md` 的维护人由 TODO 改为 Wenbo（`liwb@cma.gov.cn`），并补一行许可指向 `LICENSE`。
+- CI：按所有者决定暂不添加工作流，质量门仍由本地 pre-commit 与 README 命令承担；未实测的远端运行器不在本轮引入。理由与启用前提记于[决策](DECISIONS.md#仓库治理与元数据)。
+- 残留目录：`src/thermodensity/gui/` 只余 12 个 `__pycache__/*.pyc` 与一个 `.DS_Store`，`tests/gui/` 为空目录，二者无受跟踪文件且 `git grep` 无 import 引用，已整体删除。只涉及被忽略的缓存与空目录，未触碰任何源码、数据根或历史文档；`CHANGELOG`、本日志与 `docs/audit/` 中关于 v1.2.0 删除 Qt 界面的原文保留。
+- 文档同步：[待核查事项](OPEN_ISSUES.md) 删除“许可”“文档”两行，改为三条已关闭记录，并把“正式发布”行改为“项目许可已定为 MIT、第三方条件仍待确认”；[决策](DECISIONS.md#仓库治理与元数据) 新增仓库治理小节。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `env -u PYTHONPATH uv lock --check` | `Resolved 75 packages`，新增许可与作者字段未破坏锁文件一致性 |
+| `env -u PYTHONPATH uv run --locked pytest -q` | 362 通过、0 失败（73.33 s），与基线一致 |
+| `uv run --locked ruff check .`、`ruff format --check .` | 通过，182 文件格式正确 |
+| `uv run --locked mypy src/thermodensity scripts` | 111 源文件，无问题 |
+| `python -m build` | 成功；wheel 的 `METADATA` 含 `License-Expression: MIT`、`License-File: LICENSE`、`Author: Wenbo` 与三条 `Project-URL`，`dist-info/licenses/LICENSE` 为 MIT 全文 |
+| 链接与锚点脚本（9 份文档） | `ALL LINKS OK`；首轮曾发现 `OPEN_ISSUES` 指向本日志的锚点写成“元数据补全”，实际标题为“基础文件补全”，已改正后重跑通过 |
+| `git diff --check` | 通过 |
+| `ls src/thermodensity`、`find src tests -type d -empty` | 已无 `gui` 目录，除 `__pycache__` 外无空目录残留 |
+
+- 未做与风险：`liwb@cma.gov.cn` 会随公开仓库进入网页与克隆历史，若日后不希望长期公开，需改用 GitHub 私有报告渠道并重写相关提交；Git 历史仍未做全量对象扫描；`.publish/` 本地克隆保持忽略状态，其内容未改动。

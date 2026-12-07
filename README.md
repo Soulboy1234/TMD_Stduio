@@ -114,4 +114,4 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root /pat
 - 贡献流程、提交约定与不可提交内容：[贡献指南](CONTRIBUTING.md)
 - 漏洞与凭据泄漏的私有报告渠道、支持的版本：[安全策略](SECURITY.md)
 - 环境变量与本地配置示例：[`.env.example`](.env.example)（真实值只放本地 `.env`，已被忽略）
-- 许可：**待确认**。[LICENSE](LICENSE) 目前是占位声明，不是许可授权；项目所有者确认正式许可前，除适用法律允许与第三方按其自身条款授权的情形外，不授予使用、复制或分发权利。第三方组件条款见[发布权利核查](docs/RELEASE_RIGHTS.md)。
+- 许可：[MIT](LICENSE)（Copyright (c) 2026 Wenbo）。随包分发的第三方文件与依赖（pymsis/NRLMSIS 2.1、pyatmos/SET JB2008、three.js、Natural Earth、OMNI/GFZ/Kyoto 数据）不因本项目许可而改变，条款与署名要求见[发布权利核查](docs/RELEASE_RIGHTS.md)。
