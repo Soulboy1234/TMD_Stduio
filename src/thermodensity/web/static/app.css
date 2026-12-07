@@ -1442,6 +1442,28 @@ body.param-dragging * { cursor: grabbing !important; }
 .compare-pickers label { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .compare-pickers select { max-width: 34ch; }
 
+.comparison-analysis {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 10px 12px;
+}
+.analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.analysis-head strong { font-size: 13px; }
+.comparison-analysis .table-scroll { max-height: none; background: var(--surface); }
+.analysis-table th { position: static; }
+.analysis-table th[colspan] { text-align: center; }
+.analysis-table td { white-space: nowrap; word-break: normal; }
+.analysis-table tr.reference td { color: var(--muted); background: var(--surface-2); }
+.analysis-table tr.reference td:first-child { font-weight: 600; }
+.comparison-analysis .diagnostics { margin: 8px 0 0; }
+
 .result-picker {
   display: flex;
   flex-direction: column;

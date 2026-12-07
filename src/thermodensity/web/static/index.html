@@ -323,7 +323,7 @@
             </label>
             <button id="comparison-apply" type="button">应用</button>
           </div>
-          <p class="hint">同一结果组内的两个模型可看并列图、绝对差、相对差与对数比；跨结果组只提供并列图，A 与 B 各自保留其 UTC 与几何高度。</p>
+          <p class="hint">同一结果组内的两个模型可看并列图、绝对差、相对差与对数比，并按模型列出绝对偏差与相对偏差（参照 B）；跨结果组只提供并列图，A 与 B 各自保留其 UTC 与几何高度。</p>
           <p id="comparison-diagnostics" class="diagnostics">比较需要同一网格、时刻和高度下的两份结果</p>
           <div class="figure-frame">
             <img id="comparison-image" alt="多模型比较图" hidden>
@@ -354,6 +354,16 @@
             </div>
             <p id="comparison-empty" class="empty">暂无比较结果</p>
           </div>
+          <div id="comparison-analysis" class="comparison-analysis" hidden>
+            <div class="analysis-head">
+              <strong>偏差统计</strong>
+              <span id="comparison-analysis-note" class="hint"></span>
+            </div>
+            <div class="table-scroll">
+              <table id="comparison-analysis-table" class="table compact analysis-table"></table>
+            </div>
+            <p id="comparison-analysis-footer" class="diagnostics"></p>
+          </div>
           <div class="toolbar">
             <label>纬度 <input id="comparison-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
             <label>经度 <input id="comparison-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
@@ -361,7 +371,7 @@
           </div>
           <p id="comparison-sample-message" class="muted">点击地图或输入坐标查值</p>
           <table id="comparison-table" class="table compact" hidden>
-            <thead><tr><th>模型</th><th>密度 kg/m³</th><th>驱动来源</th></tr></thead>
+            <thead><tr><th>模型</th><th>密度 kg/m³</th><th>绝对偏差 kg/m³</th><th>相对偏差 %</th><th>驱动来源</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

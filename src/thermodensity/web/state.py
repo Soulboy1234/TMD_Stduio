@@ -13,11 +13,17 @@ from uuid import uuid4
 import numpy as np
 
 from thermodensity import APP_NAME, __version__
-from thermodensity.compute.comparison import compare_fields, require_aligned
+from thermodensity.compute.comparison import (
+    compare_fields,
+    deviation_summary,
+    require_aligned,
+    single_deviation,
+)
 from thermodensity.core.config import AppSettings
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.operation import checkpoint, operation_context
 from thermodensity.core.schemas import (
+    DENSITY_UNIT,
     DensityField,
     DriverInterpolation,
     DriverMode,
@@ -280,6 +286,54 @@ def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any
         "warnings": list(metadata.get("warnings", ())),
         "cached_from_run_id": record.get("cached_from_run_id"),
     }
+
+
+def _deviation_notes(row: Mapping[str, Any]) -> list[str]:
+    """Explain which pairs each deviation family had to exclude, without guessing."""
+    total = int(row.get("total_points", 0))
+    absolute = int(row.get("absolute_points", 0))
+    relative = int(row.get("relative_points", 0))
+    excluded = row.get("excluded") or {}
+    if total == 0:
+        return ["没有网格点，偏差指标留空。"]
+    notes: list[str] = []
+    if absolute == 0:
+        notes.append("没有可配对的网格点，偏差指标留空。")
+    elif absolute < total:
+        reasons = [
+            f"{label} {int(excluded[key])} 点"
+            for key, label in (
+                ("nonfinite_density", "非有限密度"),
+                ("negative_density", "负密度"),
+            )
+            if excluded.get(key)
+        ]
+        suffix = f"（{'、'.join(reasons)}）" if reasons else ""
+        notes.append(f"绝对偏差屏蔽 {total - absolute} 点{suffix}。")
+    if absolute > 0 and relative == 0:
+        reasons = []
+        if excluded.get("zero_reference"):
+            reasons.append(f"B = 0 的 {int(excluded['zero_reference'])} 点")
+        if excluded.get("nonfinite_relative"):
+            reasons.append(f"百分比溢出的 {int(excluded['nonfinite_relative'])} 点")
+        suffix = f"：{'、'.join(reasons)}" if reasons else ""
+        notes.append(f"没有可用于相对偏差的点{suffix}，相对指标留空。")
+    elif relative < absolute:
+        reasons = []
+        if excluded.get("zero_reference"):
+            reasons.append(f"B = 0 的 {int(excluded['zero_reference'])} 点")
+        if excluded.get("nonfinite_relative"):
+            reasons.append(f"百分比溢出的 {int(excluded['nonfinite_relative'])} 点")
+        suffix = f"（{'、'.join(reasons)}）" if reasons else ""
+        notes.append(f"相对偏差比绝对偏差少 {absolute - relative} 点{suffix}。")
+    return notes
+
+
+def _deviation_text(value: float | None, *, percent: bool = False) -> str:
+    """Fixed-format one point deviation; an undefined formula prints an em dash."""
+    if value is None or not np.isfinite(value):
+        return "—"
+    return f"{value:+.4f}" if percent else f"{value:+.6e}"
 
 
 class StudioState:
@@ -973,6 +1027,7 @@ class StudioState:
                 "records": [],
                 "views": [],
                 "selection": selection,
+                "analysis": None,
                 "messages": notes,
             }
         records = [
@@ -991,8 +1046,60 @@ class StudioState:
             "views": self._comparison_views(fields),
             "selection": selection,
             "aligned": self._aligned(fields),
+            "analysis": self._comparison_analysis(fields),
             "messages": [*notes, *selected],
         }
+
+    def _comparison_analysis(self, fields: Sequence[DensityField]) -> dict[str, Any] | None:
+        """Per-model deviation from result B, the reference of every difference formula.
+
+        The direction matches the difference maps: ``model − B`` with B as the
+        relative denominator. Cross-group pairs keep only the juxtaposition, so
+        no statistic is computed when UTC, altitude, grid or unit differ.
+        """
+        if len(fields) != 2:
+            return None
+        reference = fields[1]
+        reference_name = str(reference.calculation_metadata.get("model_name", reference.model_id))
+        aligned = self._aligned(fields)
+        analysis: dict[str, Any] = {
+            "reference": {
+                "role": "B",
+                "model_id": reference.model_id,
+                "model_name": reference_name,
+                "run_id": reference.run_id,
+            },
+            "aligned": aligned,
+            "formula": {
+                "absolute": "模型 − B",
+                "relative": "100 × (模型 − B) / B",
+            },
+            "unit": DENSITY_UNIT,
+            "rows": [],
+            "messages": [],
+        }
+        if not aligned:
+            analysis["messages"].append(
+                "A 与 B 的 UTC、几何高度、网格或密度单位不同，只并列展示，不计算偏差。"
+            )
+            return analysis
+        for role, field in zip("AB", fields, strict=True):
+            summary = deviation_summary(reference.density_kg_m3, field.density_kg_m3)
+            analysis["rows"].append(
+                {
+                    "role": role,
+                    "model_id": field.model_id,
+                    "model_name": str(field.calculation_metadata.get("model_name", field.model_id)),
+                    "run_id": field.run_id,
+                    "is_reference": role == "B",
+                    **summary.payload(),
+                }
+            )
+        analysis["messages"].append(
+            f"参照结果 B · {reference_name}：绝对偏差 = 模型 − B，相对偏差 = 100 × (模型 − B) / B。"
+        )
+        analysis["messages"].extend(_deviation_notes(analysis["rows"][0]))
+        return analysis
 
     def _comparison_views(self, fields: Sequence[DensityField]) -> list[dict[str, str]]:
         if not fields:
@@ -1461,6 +1568,12 @@ class StudioState:
         row, column = index
         moments = [cast(datetime, field.time_utc.flat[0]) for field in fields]
         multiple_times = len(set(moments)) > 1
+        comparison = str(payload.get("page") or "") == "comparison"
+        reference = fields[1] if comparison and len(fields) == 2 else None
+        aligned = reference is not None and self._aligned(fields)
+        reference_density = (
+            float(np.asarray(reference.density_kg_m3)[index]) if aligned and reference else None
+        )
         rows = []
         for field, moment in zip(fields, moments, strict=True):
             record = self._record_for_field(field)
@@ -1468,17 +1581,37 @@ class StudioState:
             name = str(field.calculation_metadata.get("model_name", field.model_id))
             if multiple_times:
                 name = f"{name} · {moment:%m-%d %H:%M}Z"
-            rows.append(
-                [
-                    name,
-                    f"{np.asarray(field.density_kg_m3)[index]:.12e}",
-                    f"{record.get('driver_mode')} / {record.get('provider_id')} / "
-                    f"{', '.join(sources)}",
-                ]
+            density = float(np.asarray(field.density_kg_m3)[index])
+            driver = (
+                f"{record.get('driver_mode')} / {record.get('provider_id')} / {', '.join(sources)}"
             )
+            if comparison:
+                if reference_density is None:
+                    deviations = ["—", "—"]
+                else:
+                    absolute, relative = single_deviation(reference_density, density)
+                    deviations = [
+                        _deviation_text(absolute),
+                        _deviation_text(relative, percent=True),
+                    ]
+                rows.append([name, f"{density:.12e}", *deviations, driver])
+            else:
+                rows.append([name, f"{density:.12e}", driver])
         latitude_text = f"{request.grid.latitude[row]:g}"
         longitude_text = f"{request.grid.longitude[column]:g}"
         tail = " · 多组结果时刻不同，逐行标注各自 UTC" if multiple_times else ""
+        if comparison:
+            if reference is None:
+                tail += " · 选择结果 B 后可计算偏差"
+            elif aligned:
+                reference_name = str(
+                    reference.calculation_metadata.get("model_name", reference.model_id)
+                )
+                tail += (
+                    f" · 偏差参照 B · {reference_name}（绝对偏差 = 模型 − B，相对偏差以 B 为分母）"
+                )
+            else:
+                tail += " · 两组结果未对齐，不计算偏差（差值需同一 UTC、高度与网格）"
         return {
             "message": (
                 f"采样纬度 {latitude_text}°，经度 {longitude_text}°"

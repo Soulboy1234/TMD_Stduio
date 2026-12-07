@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from conftest import Console, ExampleAdapter, grid_payload, wait_job
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -112,6 +113,9 @@ def test_comparison_uses_manually_selected_groups(
     assert mixed["aligned"] is False
     assert [view["key"] for view in mixed["views"]] == ["both"]
     assert any("结果组" in line for line in mixed["messages"])
+    assert mixed["analysis"]["aligned"] is False
+    assert mixed["analysis"]["rows"] == []
+    assert any("不计算偏差" in line for line in mixed["analysis"]["messages"])
     status, view = console.client.get(
         f"/api/map?page=comparison&view=both&a={selection['a']}&b={selection['b']}"
     )
@@ -121,6 +125,15 @@ def test_comparison_uses_manually_selected_groups(
     # Each panel keeps its own UTC and altitude, so the caption spells them out.
     assert "2025-01-01 12:00Z" in titles[0]
     assert "2025-01-02 12:00Z" in titles[1]
+    # Point sampling keeps the deviation columns but leaves them undefined,
+    # because a cross-group pair has no shared UTC or altitude.
+    status, sample = console.client.post(
+        "/api/sample", {"latitude": 0, "longitude": 30, "page": "comparison"}
+    )
+    assert status == 200, sample
+    assert all(len(row) == 5 for row in sample["rows"])
+    assert all(row[2] == "—" and row[3] == "—" for row in sample["rows"])
+    assert "未对齐" in sample["message"]
     status, body = console.client.get(
         f"/api/map?page=comparison&view=diff:absolute&a={selection['a']}&b={selection['b']}"
     )
@@ -147,6 +160,71 @@ def test_comparison_uses_manually_selected_groups(
         f"/api/results?page=comparison&a={ref(first, 'first')}&b={ref(first, 'absent')}"
     )
     assert status == 400 and "不包含该模型" in body["error"]
+
+
+def test_comparison_reports_per_model_deviations_against_b(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    run(console, grid_payload(time="2025-01-01T12:00:00Z"))
+    entry = library(console)["results"][0]
+    a, b = ref(entry, "first"), ref(entry, "second")
+
+    status, body = console.client.get(f"/api/results?page=comparison&a={a}&b={b}")
+    assert status == 200, body
+    analysis = body["analysis"]
+    assert analysis["aligned"] is True
+    assert analysis["reference"]["role"] == "B"
+    assert analysis["reference"]["model_id"] == "second"
+    assert analysis["reference"]["model_name"] == "second"
+    assert analysis["reference"]["run_id"]
+    assert analysis["formula"] == {
+        "absolute": "模型 − B",
+        "relative": "100 × (模型 − B) / B",
+    }
+    assert [row["role"] for row in analysis["rows"]] == ["A", "B"]
+    first, second = analysis["rows"]
+    total = body["fields"][0]["shape"][0] * body["fields"][0]["shape"][1]
+    assert first["total_points"] == total
+    assert first["absolute_points"] == total
+    assert first["relative_points"] == total
+    # The synthetic adapter differs only by its flux term: A − B = -1e-15.
+    assert first["absolute"]["mean"] == pytest.approx(-1e-15)
+    assert first["absolute"]["mean_absolute"] == pytest.approx(1e-15)
+    assert first["absolute"]["maximum_absolute"] == pytest.approx(1e-15)
+    assert first["relative_percent"]["mean"] < 0
+    assert first["relative_percent"]["mean_absolute"] > 0
+    assert first["is_reference"] is False
+    # B is the reference row, so its deviation from itself is exactly zero.
+    assert second["is_reference"] is True
+    assert second["absolute"]["mean"] == pytest.approx(0.0)
+    assert second["absolute"]["maximum_absolute"] == pytest.approx(0.0)
+    assert second["relative_percent"]["maximum_absolute"] == pytest.approx(0.0)
+    assert "参照结果 B" in "\n".join(analysis["messages"])
+
+    status, view = console.client.get(f"/api/map?page=comparison&view=both&a={a}&b={b}")
+    assert status == 200, view
+    status, sample = console.client.post(
+        "/api/sample", {"latitude": 0, "longitude": 30, "page": "comparison"}
+    )
+    assert status == 200, sample
+    assert len(sample["rows"]) == 2
+    assert all(len(row) == 5 for row in sample["rows"])
+    assert sample["rows"][0][2] == "-1.000000e-15"
+    assert sample["rows"][0][3] == "-0.0995"
+    assert sample["rows"][1][2] == "+0.000000e+00"
+    assert sample["rows"][1][3] == "+0.0000"
+    assert "偏差参照 B · second" in sample["message"]
+
+
+def test_comparison_markup_lists_deviation_columns() -> None:
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+    table = markup.split('id="comparison-table"', 1)[1].split("</table>", 1)[0]
+    assert "绝对偏差 kg/m³" in table
+    assert "相对偏差 %" in table
+    assert 'id="comparison-analysis"' in markup
+    assert 'id="comparison-analysis-table"' in markup
 
 
 def test_comparison_rejects_mismatched_grids(

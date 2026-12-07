@@ -80,6 +80,9 @@ def test_grid_run_map_sample_and_comparison(
     expected = float(console.state.grid.fields[0].density_kg_m3[15, 48])  # type: ignore[union-attr]
     assert sample["rows"][0][1] == f"{expected:.12e}"
     assert len(sample["rows"]) == 2
+    # The simulation table keeps its three columns; deviation columns are
+    # added only when the comparison page asks for them.
+    assert all(len(row) == 3 for row in sample["rows"])
 
     status, single = console.client.get("/api/map?page=grid&view=1")
     assert [axis["title"] for axis in single["axes"]] == ["second"]
@@ -879,6 +882,7 @@ def test_invalid_requests_are_rejected(console_factory: Callable[..., Console]) 
     assert status == 400 and "暂无地图" in body["error"]
     status, body = console.client.get("/api/results?page=comparison")
     assert status == 200 and body["kind"] is None
+    assert body["analysis"] is None
 
 
 def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:

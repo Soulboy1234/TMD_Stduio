@@ -951,8 +951,11 @@ async function samplePoint(latitude, longitude, page) {
     return;
   }
   try {
-    const data = await api("/api/sample", { latitude, longitude });
     const isComparison = page === "comparison";
+    const body = isComparison
+      ? { latitude, longitude, page: "comparison" }
+      : { latitude, longitude };
+    const data = await api("/api/sample", body);
     const message = isComparison ? $("comparison-sample-message") : $("sample-message");
     const table = isComparison ? $("comparison-table") : $("sample-table");
     message.textContent = data.message;
@@ -2657,6 +2660,65 @@ function renderResultPicker(container, entries, state, limit, onChange) {
   }
 }
 
+function formatDeviation(value, { percent = false, signed = false } = {}) {
+  if (value === null || value === undefined) return "—";
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  const text = percent ? number.toFixed(2) : number.toExponential(3);
+  return signed && number > 0 ? `+${text}` : text;
+}
+
+/* The reference is result B, so every row reads "model − B"; B itself is the
+   zero row. Metrics come from the same masks as the difference maps, and an
+   undefined formula arrives as null, never as a fabricated zero. */
+function renderComparisonAnalysis(analysis) {
+  const box = $("comparison-analysis");
+  const table = $("comparison-analysis-table");
+  if (!analysis || !analysis.aligned || !(analysis.rows || []).length) {
+    box.hidden = true;
+    table.innerHTML = "";
+    $("comparison-analysis-note").textContent = "";
+    $("comparison-analysis-footer").textContent = "";
+    return;
+  }
+  box.hidden = false;
+  const reference = analysis.reference || {};
+  $("comparison-analysis-note").textContent =
+    `参照 B · ${reference.model_name || reference.model_id || "—"} · ${analysis.rows.length} 个模型`;
+  const head = `
+    <thead>
+      <tr>
+        <th rowspan="2">模型</th>
+        <th rowspan="2">有效点 / 总点</th>
+        <th colspan="4">绝对偏差 kg/m³</th>
+        <th colspan="3">相对偏差 %</th>
+      </tr>
+      <tr>
+        <th>平均（模型−B）</th><th>平均绝对</th><th>RMS</th><th>最大绝对</th>
+        <th>平均</th><th>平均绝对</th><th>最大绝对</th>
+      </tr>
+    </thead>`;
+  const body = analysis.rows.map((row) => {
+    const absolute = row.absolute || {};
+    const relative = row.relative_percent || {};
+    const suffix = row.is_reference ? "（参照）" : "";
+    const name = `${row.role} · ${row.model_name || row.model_id}${suffix}`;
+    return `<tr${row.is_reference ? ' class="reference"' : ""}>
+      <td>${escapeHtml(name)}</td>
+      <td>${Number(row.absolute_points).toLocaleString("zh-CN")} / ${Number(row.total_points).toLocaleString("zh-CN")}</td>
+      <td>${formatDeviation(absolute.mean, { signed: true })}</td>
+      <td>${formatDeviation(absolute.mean_absolute)}</td>
+      <td>${formatDeviation(absolute.rms)}</td>
+      <td>${formatDeviation(absolute.maximum_absolute)}</td>
+      <td>${formatDeviation(relative.mean, { percent: true, signed: true })}</td>
+      <td>${formatDeviation(relative.mean_absolute, { percent: true })}</td>
+      <td>${formatDeviation(relative.maximum_absolute, { percent: true })}</td>
+    </tr>`;
+  }).join("");
+  table.innerHTML = head + `<tbody>${body}</tbody>`;
+  $("comparison-analysis-footer").textContent = (analysis.messages || []).join("\n");
+}
+
 async function loadComparisonGrid() {
   const library = await api("/api/library?kind=grid");
   const entries = library.results || [];
@@ -2683,6 +2745,7 @@ async function loadComparisonGrid() {
     S.compare.view = $("comparison-view").value;
     $("comparison-diagnostics").textContent = (data.messages || []).join("\n")
       || "选择两个结果组以查看并列图与差值";
+    renderComparisonAnalysis(data.analysis);
     if (!data.views || !data.views.length) {
       mapToken += 1;
       hideGlobe("comparison");
@@ -2694,6 +2757,7 @@ async function loadComparisonGrid() {
     await loadMap("comparison");
   } catch (error) {
     $("comparison-diagnostics").textContent = error.message;
+    renderComparisonAnalysis(null);
     mapToken += 1;
     hideGlobe("comparison");
     $("comparison-image").hidden = true;

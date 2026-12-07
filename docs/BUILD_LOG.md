@@ -1521,3 +1521,35 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 未做与风险：未运行 `scripts/acceptance/verify_web_console.py`（该脚本不含球面与比较页选择
   检查）；球面标注在极区高俯仰角时纬线标注会因接近地平线而淡出，属预期行为；结果库只在
   内存中，进程退出后需从运行历史重新打开。
+
+## 2026-12-07 · 多模型比较的偏差统计
+
+- 需求：恢复多模型比较分析能力，在保留并列展示与三种差值视图的前提下，为每个模型结果补充
+  相对偏差、绝对偏差等统计；明确参照对象，正确处理空值、零值与异常数据，不影响原有展示与
+  交互。
+- 实现（内核）：`compute/comparison.py` 新增 `DeviationMetrics`、`DeviationSummary`、
+  `deviation_summary(reference, candidate)` 与 `single_deviation(reference, candidate)`。
+  参照固定为差值公式中的 B：绝对偏差 `candidate − B`，相对偏差以 B 为分母。差值图与统计共用
+  `_pair_masks()`，非有限值、负密度、零分母与百分比溢出的掩膜完全一致；零分母只剔除相对族，
+  绝对差仍保留。均值、RMS 与中位数先按最大绝对值缩放再聚合，避免接近 float64 上限时溢出；
+  有效点为零时五项指标为 `None`，不以零填充。原有 `compare_density()` 行为未变。
+- 实现（Web）：`StudioState._comparison_analysis()` 为 `/api/results?page=comparison` 增加
+  `analysis`，含参照 B 的角色/模型/运行 ID、公式、单位、A/B 两行统计、有效点/总点、屏蔽原因
+  与说明；跨结果组置 `aligned=false`，不返回统计行。`/api/sample` 接受 `page=comparison`，
+  在密度与驱动之间追加绝对/相对偏差两列，未对齐或仅选 A 时填 `—`；模拟页不带该字段，仍为
+  三列。`app.js` 新增 `renderComparisonAnalysis()` 与固定小数格式，在并列图下方渲染分组表，
+  并在切换 A/B、结果组或出错时同步隐藏/刷新；`index.html`、`app.css` 增加统计块与比较表列。
+- 测试：`tests/unit/test_grid_comparison.py` 由 6 项增至 20 项（参照分母方向、零分母、负值/
+  非有限/空数组、百分比溢出、大数缩放、形状不一致、与差值图掩膜/方向一致、单点 8 组）；
+  `tests/web/test_library.py` 新增两模型偏差统计与静态列检查，并在跨组样例断言无统计行、
+  点查询偏差为 `—`；`tests/web/test_console.py` 断言模拟页点查询仍为三列；验收脚本增加
+  `analysis` 与比较点查询断言。`pytest -q -m "not native_model"` 为 **307 通过、27 取消选择**
+  （58.74 s，`env -u PYTHONPATH` 绕开宿主注入的 `Path.mkdir` 垫片）；`scripts/acceptance/
+  verify_web_console.py --clean` 为 `status=passed`，网格检查含 `deviation_rows=2`；
+  `ruff check .`、`ruff format --check .`（175 文件）、`mypy src/thermodensity scripts`
+  （109 源文件）与 `node --check static/app.js` 通过。
+- 文档：需求补充偏差统计定义、参照 B、掩膜与空值规则；用户指南说明统计表、参照随交换更新与
+  点查询新增列；架构补充内核与 Web 两条契约；验收新增界面条款与本轮证据；CHANGELOG 增补。
+- 未做与风险：统计只在同一结果组且 `require_aligned` 成立时计算，跨结果组仍只并列；时变剖面
+  与定点时间序列的曲线比较不做偏差统计，因为各自 UTC 采样可能不同且明确禁止插值对齐；统计
+  不写入比较 NetCDF 与 JSON 摘要，导出格式未变。

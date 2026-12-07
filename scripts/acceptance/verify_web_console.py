@@ -296,6 +296,19 @@ def check_grid_workflow(client: Client, root: Path) -> dict[str, Any]:
         assert status == 200, view
         assert view["axes"] and image_bytes(view).startswith(PNG_SIGNATURE)
 
+    analysis = comparison["analysis"]
+    assert analysis["aligned"] is True, analysis
+    assert analysis["reference"]["role"] == "B", analysis["reference"]
+    assert [row["role"] for row in analysis["rows"]] == ["A", "B"], analysis["rows"]
+    assert analysis["rows"][0]["absolute_points"] == 37 * 72, analysis["rows"][0]
+    assert analysis["rows"][0]["relative_percent"]["mean_absolute"] > 0, analysis["rows"][0]
+    status, sample = client.post(
+        "/api/sample", {"latitude": -15, "longitude": 60, "page": "comparison"}
+    )
+    assert status == 200, sample
+    assert all(len(row) == 5 for row in sample["rows"]), sample["rows"]
+    assert "偏差参照 B" in sample["message"], sample["message"]
+
     status, body = client.get("/api/map?page=grid&view=0&min=1&max=0")
     assert status == 400 and "色标" in str(body.get("error", "")), body
 
@@ -305,6 +318,7 @@ def check_grid_workflow(client: Client, root: Path) -> dict[str, Any]:
         "cells_per_model": result["fields"][0]["shape"],
         "sample": [sample["row"], sample["column"]],
         "difference_views": differences,
+        "deviation_rows": len(analysis["rows"]),
         "run_ids": run_ids,
         "task_id": task_id,
     }
@@ -537,6 +551,7 @@ def main() -> int:
                 "cells_per_model": grid["cells_per_model"],
                 "sample": grid["sample"],
                 "difference_views": grid["difference_views"],
+                "deviation_rows": grid["deviation_rows"],
             }
 
         report.run("grid_workflow", grid_step)

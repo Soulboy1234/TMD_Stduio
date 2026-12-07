@@ -2,9 +2,10 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 
 from thermodensity.core.schemas import DENSITY_UNIT, DensityField, FloatArray
 
@@ -20,6 +21,122 @@ class Difference:
     @property
     def masked_count(self) -> int:
         return sum(self.invalid.values())
+
+
+@dataclass(frozen=True)
+class DeviationMetrics:
+    """One family of paired deviations, in the unit of the compared quantity."""
+
+    mean: float | None
+    mean_absolute: float | None
+    rms: float | None
+    median_absolute: float | None
+    maximum_absolute: float | None
+
+    def payload(self) -> dict[str, float | None]:
+        return {
+            "mean": self.mean,
+            "mean_absolute": self.mean_absolute,
+            "rms": self.rms,
+            "median_absolute": self.median_absolute,
+            "maximum_absolute": self.maximum_absolute,
+        }
+
+
+@dataclass(frozen=True)
+class DeviationSummary:
+    """Paired deviation of a candidate field from one explicit reference field.
+
+    ``absolute`` is in kg/m³ and keeps every valid pair whose difference is
+    finite. ``relative_percent`` divides by the reference, so it excludes pairs
+    where the reference is zero or the percentage overflows. Empty selections
+    leave the affected metrics ``None`` instead of inventing a zero.
+    """
+
+    total_points: int
+    absolute_points: int
+    relative_points: int
+    excluded: Mapping[str, int]
+    absolute: DeviationMetrics
+    relative_percent: DeviationMetrics
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "total_points": self.total_points,
+            "absolute_points": self.absolute_points,
+            "relative_points": self.relative_points,
+            "excluded": dict(self.excluded),
+            "absolute": self.absolute.payload(),
+            "relative_percent": self.relative_percent.payload(),
+        }
+
+
+@dataclass(frozen=True)
+class _PairMasks:
+    finite: NDArray[np.bool_]
+    negative: NDArray[np.bool_]
+    valid: NDArray[np.bool_]
+    zero_denominator: NDArray[np.bool_]
+    zero_numerator: NDArray[np.bool_]
+    relative_valid: NDArray[np.bool_]
+    log_valid: NDArray[np.bool_]
+
+
+def _pair_masks(a: FloatArray, b: FloatArray) -> _PairMasks:
+    """Masks shared by the difference fields and the deviation summary."""
+    finite = np.isfinite(a) & np.isfinite(b)
+    negative = finite & ((a < 0) | (b < 0))
+    valid = finite & ~negative
+    zero_denominator = valid & (b == 0)
+    zero_numerator = valid & ~zero_denominator & (a == 0)
+    relative_valid = valid & ~zero_denominator
+    log_valid = relative_valid & ~zero_numerator
+    return _PairMasks(
+        finite=finite,
+        negative=negative,
+        valid=valid,
+        zero_denominator=zero_denominator,
+        zero_numerator=zero_numerator,
+        relative_valid=relative_valid,
+        log_valid=log_valid,
+    )
+
+
+def _stable_mean(values: FloatArray) -> float:
+    """Mean that does not overflow when the finite inputs are near float64 max."""
+    scale = float(np.max(np.abs(values)))
+    if scale == 0:
+        return 0.0
+    return float(scale * np.mean(values / scale))
+
+
+def _stable_rms(values: FloatArray) -> float:
+    scale = float(np.max(np.abs(values)))
+    if scale == 0:
+        return 0.0
+    return float(scale * np.sqrt(np.mean(np.square(values / scale))))
+
+
+def _stable_median(values: FloatArray) -> float:
+    """Median that does not overflow while averaging the two middle samples."""
+    scale = float(np.max(np.abs(values)))
+    if scale == 0:
+        return 0.0
+    return float(scale * np.median(values / scale))
+
+
+def _metrics(values: FloatArray, mask: NDArray[np.bool_]) -> DeviationMetrics:
+    selected = values[mask]
+    if selected.size == 0:
+        return DeviationMetrics(None, None, None, None, None)
+    magnitude = np.abs(selected)
+    return DeviationMetrics(
+        mean=_stable_mean(selected),
+        mean_absolute=_stable_mean(magnitude),
+        rms=_stable_rms(selected),
+        median_absolute=_stable_median(magnitude),
+        maximum_absolute=float(np.max(magnitude)),
+    )
 
 
 def require_aligned(a: DensityField, b: DensityField) -> None:
@@ -49,28 +166,25 @@ def compare_density(
     b = np.asarray(density_b, dtype=float)
     if a.shape != b.shape:
         raise ValueError("Comparison density shape differs")
-    finite = np.isfinite(a) & np.isfinite(b)
-    negative = finite & ((a < 0) | (b < 0))
-    valid = finite & ~negative
-    zero_denominator = valid & (b == 0)
-    zero_numerator = valid & ~zero_denominator & (a == 0)
-    relative_valid = valid & ~zero_denominator
-    log_valid = relative_valid & ~zero_numerator
+    masks = _pair_masks(a, b)
     base = {
         reason: int(mask.sum())
-        for reason, mask in (("nonfinite_density", ~finite), ("negative_density", negative))
+        for reason, mask in (
+            ("nonfinite_density", ~masks.finite),
+            ("negative_density", masks.negative),
+        )
         if mask.any()
     }
 
     def values() -> FloatArray:
         return np.full(a.shape, np.nan)
 
-    absolute = np.subtract(a, b, out=values(), where=valid)
+    absolute = np.subtract(a, b, out=values(), where=masks.valid)
     with np.errstate(over="ignore", under="ignore"):
-        relative = np.divide(absolute, b, out=values(), where=relative_valid) * 100
+        relative = np.divide(absolute, b, out=values(), where=masks.relative_valid) * 100
     # Subtract logarithms to avoid overflow and underflow in the density ratio.
-    log_ratio = np.log10(a, out=values(), where=log_valid) - np.log10(
-        b, out=values(), where=log_valid
+    log_ratio = np.log10(a, out=values(), where=masks.log_valid) - np.log10(
+        b, out=values(), where=masks.log_valid
     )
 
     def difference(
@@ -79,7 +193,7 @@ def compare_density(
         data.setflags(write=False)
         return Difference(name, formula, unit, data, base | {k: v for k, v in reasons.items() if v})
 
-    overflow = relative_valid & ~np.isfinite(relative)
+    overflow = masks.relative_valid & ~np.isfinite(relative)
     relative[overflow] = np.nan
     return (
         difference("absolute_difference", "A − B", DENSITY_UNIT, absolute),
@@ -88,7 +202,7 @@ def compare_density(
             "100 × (A − B) / B",
             "%",
             relative,
-            zero_denominator=int(zero_denominator.sum()),
+            zero_denominator=int(masks.zero_denominator.sum()),
             nonfinite_result=int(overflow.sum()),
         ),
         difference(
@@ -96,7 +210,70 @@ def compare_density(
             "log10(A / B)",
             "1",
             log_ratio,
-            zero_denominator=int(zero_denominator.sum()),
-            zero_numerator=int(zero_numerator.sum()),
+            zero_denominator=int(masks.zero_denominator.sum()),
+            zero_numerator=int(masks.zero_numerator.sum()),
         ),
     )
+
+
+def deviation_summary(reference: ArrayLike, candidate: ArrayLike) -> DeviationSummary:
+    """Aggregate ``candidate − reference`` over a paired sample.
+
+    The reference is the subtrahend and the relative-denominator, mirroring
+    ``100 × (A − B) / B`` in :func:`compare_density`: pass ``B`` as
+    ``reference`` and ``A`` as ``candidate`` to summarise a comparison. Pairs
+    with non-finite or negative densities are excluded; pairs whose reference
+    is zero still contribute to the absolute family but not to the relative
+    family. When no pair is usable every metric is ``None``.
+    """
+    reference_values = np.asarray(reference, dtype=float)
+    candidate_values = np.asarray(candidate, dtype=float)
+    if reference_values.shape != candidate_values.shape:
+        raise ValueError("Deviation density shape differs")
+    masks = _pair_masks(candidate_values, reference_values)
+    with np.errstate(invalid="ignore", over="ignore"):
+        difference = candidate_values - reference_values
+    absolute_mask = masks.valid & np.isfinite(difference)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
+        relative = np.divide(difference, reference_values) * 100
+    relative_mask = masks.relative_valid & np.isfinite(relative)
+
+    excluded = {
+        reason: int(mask.sum())
+        for reason, mask in (
+            ("nonfinite_density", ~masks.finite),
+            ("negative_density", masks.negative),
+            ("zero_reference", masks.zero_denominator),
+            ("nonfinite_relative", masks.relative_valid & ~relative_mask),
+        )
+        if mask.any()
+    }
+    return DeviationSummary(
+        total_points=int(reference_values.size),
+        absolute_points=int(absolute_mask.sum()),
+        relative_points=int(relative_mask.sum()),
+        excluded=excluded,
+        absolute=_metrics(difference, absolute_mask),
+        relative_percent=_metrics(relative, relative_mask),
+    )
+
+
+def single_deviation(reference: float, candidate: float) -> tuple[float | None, float | None]:
+    """One pair's ``candidate − reference`` and percentage from :func:`deviation_summary`.
+
+    Returns ``(None, None)`` for non-finite or negative densities, a relative
+    value of ``None`` when the reference is zero or the percentage overflows,
+    and ``(difference, 0.0)`` when candidate equals a non-zero reference.
+    """
+    if not np.isfinite(reference) or not np.isfinite(candidate):
+        return None, None
+    if reference < 0 or candidate < 0:
+        return None, None
+    difference = float(candidate - reference)
+    if reference == 0:
+        return difference, None
+    with np.errstate(over="ignore"):
+        relative = float(100 * difference / reference)
+    if not np.isfinite(relative):
+        return difference, None
+    return difference, relative
