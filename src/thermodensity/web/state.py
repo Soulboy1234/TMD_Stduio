@@ -1381,7 +1381,7 @@ class StudioState:
                 entries = self.library.select("series", ids)
             except ValueError as error:
                 raise ApiError(str(error)) from error
-            field_a, field_b = self._series_refs(entries, query)
+            field_a, field_b = self._result_refs(entries, query)
             view = str(query.get("view") or SERIES_OVERLAY_VIEW)
             if quantity == SERIES_PERTURBATION:
                 if view.startswith(DIFFERENCE_VIEW_PREFIX):
@@ -1398,8 +1398,8 @@ class StudioState:
                         (field_a,),
                         (field_b,),
                         key=view.removeprefix(DIFFERENCE_VIEW_PREFIX),
-                        label_a=self._series_pair_label(entries, field_a),
-                        label_b=self._series_pair_label(entries, field_b),
+                        label_a=self._pair_label(entries, field_a),
+                        label_b=self._pair_label(entries, field_b),
                         single_pair=True,
                     )
                 except ValueError as error:
@@ -1415,8 +1415,8 @@ class StudioState:
                 view = SERIES_OVERLAY_VIEW
             payload["selection"] = {
                 "results": list(ids),
-                "a": self._series_ref(entries, field_a),
-                "b": self._series_ref(entries, field_b),
+                "a": self._field_ref(entries, field_a),
+                "b": self._field_ref(entries, field_b),
                 "quantity": quantity,
             }
             payload["view"] = view
@@ -1435,19 +1435,30 @@ class StudioState:
             (entry for entry in entries if any(item is field for item in entry.fields)), None
         )
 
-    def _series_ref(self, entries: Sequence[ResultEntry], field: DensityField | None) -> str:
+    def _field_ref(self, entries: Sequence[ResultEntry], field: DensityField | None) -> str:
         if field is None:
             return ""
         entry = self._entry_of(entries, field)
         return self._result_ref(entry, field) if entry is not None else ""
 
-    def _series_pair_label(self, entries: Sequence[ResultEntry], field: DensityField) -> str:
+    def _pair_label(self, entries: Sequence[ResultEntry], field: DensityField) -> str:
+        """诊断行用的 A/B 标签：模型名加重结果组的中文短标签。"""
         name = str(field.calculation_metadata.get("model_name", field.model_id))
         entry = self._entry_of(entries, field)
         return f"{name}（{entry.short_label}）" if entry is not None else name
 
+    def _pair_figure_label(self, entries: Sequence[ResultEntry], field: DensityField) -> str:
+        """PNG 标题用的 A/B 标签：只用默认字体可渲染的字符。
+
+        ``short_label`` 含中文（例如「纬度剖面」），写进图里会变成方框；
+        ``figure_label`` 是同一结果组的 ASCII 版本，模型名本身也是拉丁字符。
+        """
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        entry = self._entry_of(entries, field)
+        return f"{name} · {entry.figure_label}" if entry is not None else name
+
     @staticmethod
-    def _default_series_pair(
+    def _default_pair(
         entries: Sequence[ResultEntry],
     ) -> tuple[DensityField | None, DensityField | None]:
         """Prefer the same model across two groups, then two models in one group."""
@@ -1464,7 +1475,7 @@ class StudioState:
             return first.fields[0], entries[1].fields[0]
         return first.fields[0], None
 
-    def _series_refs(
+    def _result_refs(
         self, entries: Sequence[ResultEntry], query: Mapping[str, str]
     ) -> tuple[DensityField | None, DensityField | None]:
         """Resolve the explicit A/B picks, defaulting to a useful pair."""
@@ -1485,7 +1496,7 @@ class StudioState:
         field_a = resolve(a_ref, "A 模型")
         field_b = resolve(b_ref, "B 模型")
         if field_a is None and field_b is None:
-            return self._default_series_pair(entries)
+            return self._default_pair(entries)
         if field_b is None:
             candidates = [
                 field
@@ -1501,7 +1512,10 @@ class StudioState:
         field_a: DensityField | None, field_b: DensityField | None
     ) -> str | None:
         if field_a is None or field_b is None:
-            return "差值视图需要 A、B 两个模型；未指定模型时要求恰好选择两组结果"
+            return (
+                "时序差值需要 A、B 两个模型；未指定模型时要求恰好选择两组结果，"
+                "或同一结果组内含两个模型"
+            )
         try:
             require_aligned(field_a, field_b)
         except ValueError as error:
@@ -1552,7 +1566,38 @@ class StudioState:
         quantity: str,
     ) -> dict[str, Any] | None:
         """Paired deviations for the explicit A/B models, in density only."""
-        if quantity != SERIES_DENSITY or field_a is None or field_b is None:
+        if quantity != SERIES_DENSITY:
+            return None
+        return self._pair_analysis(
+            entries, field_a, field_b, noun="采样点", fallback="只提供叠加曲线"
+        )
+
+    def _section_analysis(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+    ) -> dict[str, Any] | None:
+        """剖面 A/B 的偏差统计：参照、公式、掩膜与时序、网格完全一致。"""
+        return self._pair_analysis(
+            entries, field_a, field_b, noun="剖面格点", fallback="只提供并列分面"
+        )
+
+    def _pair_analysis(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        *,
+        noun: str,
+        fallback: str,
+    ) -> dict[str, Any] | None:
+        """Two rows of deviations for one explicit A/B pair.
+
+        参照固定为 B，与差值公式 ``A − B`` 及相对差分母一致；时序与剖面共用同一
+        结构与同一套掩膜，只有计数单位（采样点 / 剖面格点）和未对齐时的措辞不同。
+        """
+        if field_a is None or field_b is None:
             return None
         entry_a = self._entry_of(entries, field_a)
         entry_b = self._entry_of(entries, field_b)
@@ -1580,7 +1625,7 @@ class StudioState:
         except ValueError:
             analysis["aligned"] = False
             analysis["messages"].append(
-                "A 与 B 模型的 UTC 轴、位置、高度或密度单位不同，只提供叠加曲线，不计算偏差。"
+                f"A 与 B 的 UTC 轴、位置、高度或密度单位不同，{fallback}，不计算偏差。"
             )
             return analysis
         summary = deviation_summary(field_b.density_kg_m3, field_a.density_kg_m3)
@@ -1607,7 +1652,7 @@ class StudioState:
         analysis["messages"].append(
             f"参照 B 模型 · {name_b}：绝对偏差 = A − B，相对偏差 = 100 × (A − B) / B。"
         )
-        analysis["messages"].extend(_deviation_notes(analysis["rows"][0], noun="采样点"))
+        analysis["messages"].extend(_deviation_notes(analysis["rows"][0], noun=noun))
         return analysis
 
     def _series_perturbation_payload(
@@ -1665,17 +1710,22 @@ class StudioState:
             axis = cast(SectionAxis, entries[0].outcome.axis)
             if any(entry.outcome.axis != axis for entry in entries):
                 raise ApiError("剖面比较要求相同的剖面方向（固定经度或固定纬度）")
+            field_a, field_b = self._result_refs(entries, query)
             view = str(query.get("view") or SECTION_PANELS_VIEW)
             if view.startswith(DIFFERENCE_VIEW_PREFIX):
-                fields_a, fields_b, label_a, label_b = self._section_pair(entries)
+                problem = self._section_pair_problem(entries, field_a, field_b)
+                if problem is not None:
+                    raise ApiError(problem)
+                assert field_a is not None and field_b is not None
                 try:
                     payload = section_difference_view(
-                        fields_a,
-                        fields_b,
+                        (field_a,),
+                        (field_b,),
                         key=view.removeprefix(DIFFERENCE_VIEW_PREFIX),
                         axis=axis,
-                        label_a=label_a,
-                        label_b=label_b,
+                        label_a=self._pair_figure_label(entries, field_a),
+                        label_b=self._pair_figure_label(entries, field_b),
+                        single_pair=True,
                     )
                 except ValueError as error:
                     raise ApiError(f"剖面差值无法计算：{error}") from error
@@ -1700,9 +1750,14 @@ class StudioState:
                 except ValueError as error:
                     raise ApiError(f"剖面无法比较：{error}") from error
                 view = SECTION_PANELS_VIEW
-            payload["selection"] = ids
+            payload["selection"] = {
+                "results": list(ids),
+                "a": self._field_ref(entries, field_a),
+                "b": self._field_ref(entries, field_b),
+            }
             payload["view"] = view
-            payload["views"] = self._section_views(entries)
+            payload["views"] = self._section_views(entries, field_a, field_b)
+            payload["analysis"] = self._section_analysis(entries, field_a, field_b)
             return payload
         outcome = self.section
         if outcome is None or not outcome.fields:
@@ -1713,52 +1768,45 @@ class StudioState:
             scale=scale,
         )
 
-    @staticmethod
-    def _pair_problem(entries: Sequence[ResultEntry]) -> str | None:
-        """Why two result groups cannot be paired, or ``None`` when they can."""
-        if len(entries) != 2:
-            return "差值视图需要恰好选择两组结果"
-        left, right = entries
-        left_models = [field.model_id for field in left.fields]
-        right_models = [field.model_id for field in right.fields]
-        if left_models != right_models:
-            return "差值视图要求两组结果包含相同的模型，且模型顺序一致"
+    def _section_pair_problem(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+    ) -> str | None:
+        """Why the picked A/B sections cannot be subtracted, or ``None``.
+
+        与时序同一判定顺序：先要有 A、B 两个模型，再要求同一剖面方向、同一条
+        剖面线、同一分辨率与同一 UTC 轴。断面元数据来自结果组，逐点一致性由
+        ``require_aligned()`` 承担，因此提示能指出是哪一项不一致。
+        """
+        if field_a is None or field_b is None:
+            return (
+                "剖面差值需要 A、B 两个模型；未指定时要求恰好选择两组结果，或同一结果组内含两个模型"
+            )
+        entry_a = self._entry_of(entries, field_a)
+        entry_b = self._entry_of(entries, field_b)
+        if entry_a is not None and entry_b is not None:
+            if entry_a.outcome.axis != entry_b.outcome.axis:
+                return "剖面差值要求相同的剖面方向（固定经度或固定纬度）"
+            if float(entry_a.outcome.fixed) != float(entry_b.outcome.fixed):
+                return "剖面差值要求相同的固定坐标"
+            if int(entry_a.outcome.resolution_deg) != int(entry_b.outcome.resolution_deg):
+                return "剖面差值要求相同的剖面格点分辨率"
+        try:
+            require_aligned(field_a, field_b)
+        except ValueError as error:
+            return f"剖面差值要求同一 UTC 轴、同一条剖面线与同一高度：{error}"
         return None
 
-    def _section_pair(
-        self, entries: Sequence[ResultEntry]
-    ) -> tuple[tuple[DensityField, ...], tuple[DensityField, ...], str, str]:
-        """Two section groups with the same direction, fixed line and grid.
-
-        返回的标签只含拉丁字符：它们会进入 PNG 标题与诊断行，中文措辞留给
-        ``short_label``（结果选择器用）。
-        """
-        problem = self._pair_problem(entries)
-        if problem is not None:
-            raise ApiError(problem)
-        left, right = entries
-        if left.outcome.axis != right.outcome.axis:
-            raise ApiError("剖面差值要求相同的剖面方向（固定经度或固定纬度）")
-        if float(left.outcome.fixed) != float(right.outcome.fixed):
-            raise ApiError("剖面差值要求相同的固定坐标")
-        if int(left.outcome.resolution_deg) != int(right.outcome.resolution_deg):
-            raise ApiError("剖面差值要求相同的剖面格点分辨率")
-        for field_a, field_b in zip(left.fields, right.fields, strict=True):
-            try:
-                require_aligned(field_a, field_b)
-            except ValueError as error:
-                raise ApiError(
-                    f"剖面差值要求两组使用同一 UTC 轴、同一条剖面线与同一高度：{error}"
-                ) from error
-        return left.fields, right.fields, left.figure_label, right.figure_label
-
-    def _section_views(self, entries: Sequence[ResultEntry]) -> list[dict[str, str]]:
+    def _section_views(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+    ) -> list[dict[str, str]]:
         views = [{"key": SECTION_PANELS_VIEW, "label": "并列分面 · 统一色标"}]
-        if self._pair_problem(entries) is None:
-            try:
-                self._section_pair(entries)
-            except ApiError:
-                return views
+        if self._section_pair_problem(entries, field_a, field_b) is None:
             views.extend(
                 {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
                 for key, label in DIFFERENCE_LABELS.items()

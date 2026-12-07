@@ -701,9 +701,15 @@ def section_difference_view(
     axis: SectionAxis,
     label_a: str,
     label_b: str,
+    single_pair: bool = False,
 ) -> dict[str, Any]:
-    """Absolute, relative or log difference of two aligned section result groups."""
-    pairs = _difference_pairs(fields_a, fields_b, key=key)
+    """Absolute, relative or log difference of two aligned section results.
+
+    ``single_pair`` compares one explicitly chosen A/B model pair, mirroring the
+    time-series pane: the panel is titled ``model A − model B`` and the two
+    fields need not come from a model-by-model pairing of two result groups.
+    """
+    pairs = _difference_pairs(fields_a, fields_b, key=key, require_same_model=not single_pair)
     fields = [field for field, _difference in pairs]
     differences = [np.asarray(difference.values) for _field, difference in pairs]
     reference = fields[0]
@@ -715,12 +721,18 @@ def section_difference_view(
         f"A = {label_a}   |   B = {label_b}   |   "
         f"{fixed:.4f}° {where}, {float(reference.altitude_km.flat[0]):g} km geometric altitude"
     )
+    titles = None
+    if single_pair:
+        name_a = str(fields_a[0].calculation_metadata.get("model_name", fields_a[0].model_id))
+        name_b = str(fields_b[0].calculation_metadata.get("model_name", fields_b[0].model_id))
+        titles = [f"{name_a} − {name_b} · difference {axis}–time section"]
     figure = draw_section_difference(
         fields,
         differences,
         axis=axis,
         label=DIFFERENCE_AXIS_LABELS[key],
         heading=heading,
+        titles=titles,
     )
     diagnostics = _difference_diagnostics(
         pairs, key=key, label_a=label_a, label_b=label_b, surface="两组剖面同轴、同线、同高度，"

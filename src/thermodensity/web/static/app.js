@@ -21,6 +21,8 @@ const S = {
     section: [],
     seriesA: "",
     seriesB: "",
+    sectionA: "",
+    sectionB: "",
     seriesQuantity: "density",
     seriesScale: "log",
     sectionScale: "log10",
@@ -2974,14 +2976,71 @@ async function loadComparisonSection() {
   S.compare.section = S.compare.section.filter((id) => known.has(id));
   if (!S.compare.section.length) S.compare.section = entries.slice(0, 2).map((entry) => entry.id);
   $("comparison-retention").textContent = library.note;
+  S.compare.limits = library.limits || null;
   const limit = (library.limits && library.limits.max_compare_groups) || 2;
-  renderResultPicker(
-    $("comparison-section-picker"), entries, S.compare.section, limit, loadComparisonSectionImage,
+  const selected = S.compare.section
+    .map((id) => entries.find((entry) => entry.id === id))
+    .filter(Boolean);
+  S.compare.sectionEntries = entries;
+  const references = new Set(
+    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
   );
-  $("comparison-section-note").textContent = entries.length
-    ? `已选 ${S.compare.section.length} 组结果（上限 ${limit} 组）；每组一个分面。`
-    : "";
+  /* 被新运行挤出保留窗口的 A/B 引用只剔除自身，其余选择保持不变。 */
+  if (S.compare.sectionA && !references.has(S.compare.sectionA)) S.compare.sectionA = "";
+  if (S.compare.sectionB && !references.has(S.compare.sectionB)) S.compare.sectionB = "";
+  renderResultPicker(
+    $("comparison-section-picker"), entries, S.compare.section, limit, onSectionSelectionChange,
+  );
+  fillModelSelect(
+    $("comparison-section-a"), selected, S.compare.sectionA, "（默认：最新模型）",
+  );
+  fillModelSelect(
+    $("comparison-section-b"), selected, S.compare.sectionB, "（默认：配对模型）",
+  );
+  updateSectionNote();
   await loadComparisonSectionImage();
+}
+
+function updateSectionNote() {
+  const count = S.compare.section.length;
+  const limit = (S.compare.limits && S.compare.limits.max_compare_groups) || 2;
+  if (!count) {
+    $("comparison-section-note").textContent = "";
+    return;
+  }
+  $("comparison-section-note").textContent =
+    `已选 ${count} 组结果（上限 ${limit} 组）；每组一个分面。A/B 决定差值图与偏差统计的比较对象。`;
+}
+
+function onSectionSelectionChange() {
+  const entries = S.compare.sectionEntries || [];
+  const selected = S.compare.section
+    .map((id) => entries.find((entry) => entry.id === id))
+    .filter(Boolean);
+  const references = new Set(
+    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
+  );
+  if (S.compare.sectionA && !references.has(S.compare.sectionA)) S.compare.sectionA = "";
+  if (S.compare.sectionB && !references.has(S.compare.sectionB)) S.compare.sectionB = "";
+  fillModelSelect(
+    $("comparison-section-a"), selected, S.compare.sectionA, "（默认：最新模型）",
+  );
+  fillModelSelect(
+    $("comparison-section-b"), selected, S.compare.sectionB, "（默认：配对模型）",
+  );
+  updateSectionNote();
+  loadComparisonSectionImage();
+}
+
+function syncSectionPairSelects() {
+  for (const [id, ref] of [
+    ["comparison-section-a", S.compare.sectionA],
+    ["comparison-section-b", S.compare.sectionB],
+  ]) {
+    const select = $(id);
+    const known = [...select.options].some((option) => option.value === ref);
+    select.value = ref && known ? ref : "";
+  }
 }
 
 async function loadComparisonSectionImage() {
@@ -2991,6 +3050,7 @@ async function loadComparisonSectionImage() {
     image.hidden = true;
     empty.hidden = false;
     $("comparison-section-diagnostics").textContent = "选择至少一组保留的剖面结果";
+    renderDeviationAnalysis("comparison-section", null);
     return;
   }
   await loadSeriesOrSectionImage({
@@ -3005,6 +3065,15 @@ async function loadComparisonSectionImage() {
     setView: (value) => { S.compare.sectionView = value; },
     fallback: "panels",
     emptyText: "选择至少一组保留的剖面结果",
+    params: () => ({ a: S.compare.sectionA, b: S.compare.sectionB }),
+    onData: (data) => {
+      const selection = data.selection || {};
+      S.compare.sectionA = selection.a || "";
+      S.compare.sectionB = selection.b || "";
+      syncSectionPairSelects();
+      updateSectionNote();
+      renderDeviationAnalysis("comparison-section", data.analysis);
+    },
   });
 }
 
@@ -3149,6 +3218,23 @@ function bindEvents() {
   });
   $("comparison-section-scale").addEventListener("change", () => {
     S.compare.sectionScale = $("comparison-section-scale").value;
+    loadComparisonSectionImage();
+  });
+  $("comparison-section-a").addEventListener("change", () => {
+    S.compare.sectionA = $("comparison-section-a").value;
+    loadComparisonSectionImage();
+  });
+  $("comparison-section-b").addEventListener("change", () => {
+    S.compare.sectionB = $("comparison-section-b").value;
+    loadComparisonSectionImage();
+  });
+  $("comparison-section-swap").addEventListener("click", () => {
+    if (!S.compare.sectionA || !S.compare.sectionB) {
+      toast("交换需要同时选定 A、B 两个模型", true);
+      return;
+    }
+    [S.compare.sectionA, S.compare.sectionB] = [S.compare.sectionB, S.compare.sectionA];
+    syncSectionPairSelects();
     loadComparisonSectionImage();
   });
   $("comparison-section-view").addEventListener("change", () => {

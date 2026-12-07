@@ -160,18 +160,23 @@ def draw_section_difference(
     axis: SectionAxis,
     label: str,
     heading: str | None = None,
+    titles: Sequence[str] | None = None,
 ) -> Figure:
     """One panel per model, showing a signed difference on a symmetric color scale.
 
     ``fields`` supplies the shared geometry (the A group); ``differences`` holds
     ``A − B``-style values with the same shape. Both groups are already proven
     to share the UTC axis, section line, resolution and altitude, so the panels
-    stay directly comparable. 以 0 为中心的对称范围让正负差值颜色可互换比较。
+    stay directly comparable. ``titles`` names a single explicit A/B pair; the
+    panel text must stay ASCII because the bundled font has no CJK glyphs.
+    以 0 为中心的对称范围让正负差值颜色可互换比较。
     """
     if not differences:
         raise ValueError("A section difference needs at least one model")
     if len(fields) != len(differences):
         raise ValueError("A section difference needs one field and one panel per model")
+    if titles is not None and len(titles) != len(differences):
+        raise ValueError("A section difference needs one title per panel")
     if axis not in ("latitude", "longitude"):
         raise ValueError("Unsupported density section axis")
     times, coordinates, fixed = _aligned(fields, axis)
@@ -193,7 +198,9 @@ def draw_section_difference(
         panel = figure.add_subplot(1, len(differences), index)
         panels.append(panel)
         name = str(field.calculation_metadata.get("model_name", field.model_id))
-        panel.set_title(f"{name} · difference {axis}–time section")
+        panel.set_title(
+            titles[index - 1] if titles is not None else f"{name} · difference {axis}–time section"
+        )
         mesh = panel.pcolormesh(
             stamps,
             edges,

@@ -420,8 +420,13 @@
         </div>
 
         <div id="comparison-section-pane" class="comparison-pane" hidden>
-          <p class="hint">并排列出保留的时变剖面结果；只接受方向与固定坐标一致、且网格相同的剖面。选择两组同轴剖面后可切到绝对差、相对差或对数比视图。</p>
+          <p class="hint">并排列出保留的时变剖面结果；只接受方向与固定坐标一致、且网格相同的剖面。A、B 模型决定差值图与偏差统计的比较对象，交换按钮互换两侧；两者的 UTC 轴、剖面线与高度一致时可切到绝对差、相对差或对数比视图。</p>
           <div id="comparison-section-picker" class="result-picker" role="group" aria-label="选择要并列的剖面结果组"></div>
+          <div class="compare-pickers">
+            <label>A 模型 <select id="comparison-section-a"></select></label>
+            <label>B 模型 <select id="comparison-section-b"></select></label>
+            <button id="comparison-section-swap" class="secondary" type="button">交换 A / B</button>
+          </div>
           <div class="toolbar">
             <label>视图
               <select id="comparison-section-view"></select>
@@ -439,6 +444,16 @@
             <p id="comparison-section-empty" class="empty">先运行时变剖面模拟，再选择要比较的结果组</p>
           </div>
           <p id="comparison-section-diagnostics" class="diagnostics"></p>
+          <div id="comparison-section-analysis" class="comparison-analysis" hidden>
+            <div class="analysis-head">
+              <strong>偏差统计</strong>
+              <span id="comparison-section-analysis-note" class="hint"></span>
+            </div>
+            <div class="table-scroll">
+              <table id="comparison-section-analysis-table" class="table compact analysis-table"></table>
+            </div>
+            <p id="comparison-section-analysis-footer" class="diagnostics"></p>
+          </div>
         </div>
       </div>
     </section>

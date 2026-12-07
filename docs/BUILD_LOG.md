@@ -1665,3 +1665,40 @@ D.7 不勾选；本次工程复验不改变其状态。
   [未决问题](OPEN_ISSUES.md)；时序偏差统计只在 A/B 同一 UTC 轴、同一位置与高度时给出，采样不同仍只
   叠加、不插值；扰动值比较只提供叠加曲线，不派生相对差（分母为参考密度，语义与密度差不同）；结果库
   仍只存在内存中，进程退出后需从运行历史重新打开才能继续比较。
+
+## 2026-12-07 · 时变剖面的 A/B 选择与相对差
+
+- 需求：为时变剖面补上与定点时间序列一致的「相对差（相对误差）」能力，在配置入口、参数含义、误差
+  计算、结果展示与边界处理五个方面与时序保持一致，且不改动已有功能。
+- 现状：剖面的三种差值视图早已存在，但只能按「恰好两组、模型集合与顺序一致」逐模型配对。两组各含
+  一个不同模型（每次运行只选一个模型的常见用法）时，`_pair_problem()` 直接拒绝，下拉框只剩并列分面，
+  相对差无法使用；剖面也没有 A/B 选择与偏差统计。
+- 实现（后端）：`section_payload()` 接受 `a`、`b`，与 `series_payload()` 共用 `_result_refs()`（引用
+  解析、`请先选择 A 模型，再选择 B 模型`、`不在已选择的结果组中` 与默认配对都同一份代码）；新增
+  `_section_pair_problem()`，先用结果组元数据判定同方向、同固定坐标、同分辨率，再 `require_aligned()`
+  逐点核对 UTC 轴、剖面线与高度，报错能指出是哪一项。差值走 `section_difference_view(..., single_pair=True)`，
+  只画 A 相对 B 的一栏，标题为 `模型 A − 模型 B · difference … section`，图内仍只用拉丁字符。
+  响应的 `selection` 由 ID 列表改为与时序同构的 `{results, a, b}`，`views` 依据 A/B 判定，新增
+  `analysis`。
+- 实现（统计）：把时序的 `_series_analysis()` 主体抽成 `_pair_analysis(entries, a, b, *, noun, fallback)`，
+  时序与剖面只传入不同的计数名词（采样点 / 剖面格点）与未对齐措辞（叠加曲线 / 并列分面）；参照固定为 B，
+  公式、掩膜、空值规则与网格完全一致。`draw_section_difference()` 增加 `titles` 参数，面板标题可为单对
+  差值命名，且校验标题数量与面板数量一致。
+- 实现（界面）：剖面面板补上 A 模型、B 模型下拉框与「交换 A / B」，逻辑与时序同构：
+  `loadComparisonSection()` 剔除失效引用、按结果组分组填充、`onSectionSelectionChange()` 重新填充并刷新，
+  `loadComparisonSectionImage()` 提交 `a`/`b` 并在 `onData` 里回填选择、渲染 `comparison-section-analysis`
+  统计表（与网格、时序共用 `renderDeviationAnalysis()`）。只选一侧时点交换提示
+  「交换需要同时选定 A、B 两个模型」。
+- 测试：`tests/web/test_console.py` 新增
+  `test_section_comparison_pairs_explicit_models_and_reports_deviations`（跨模型相对差、统计两行、
+  `total_points == 4 × 37`、交换反号、三类边界报错），并把静态检查扩到剖面控件与 `params`/`sync`；
+  `tests/unit/test_section.py` 新增单对标题与标题数量校验；`tests/web/test_library.py` 的 `selection`
+  断言改为新结构。
+- 验证：全量 **358 通过、0 失败**（66.64 s，基线 356）；`verify_web_console.py --clean` 为
+  `status=passed`（12 项、3.31 s，新增 `section_workflow`）；`ruff check`、`ruff format --check`
+  （159 文件）、`mypy src/thermodensity scripts`（111 源文件）、`node --check static/app.js` 通过。
+- 文档：需求补充剖面 A/B 与相对差、统计口径；架构改写差值契约（共用 A/B 解析与 `_pair_analysis`）；
+  用户指南补充剖面 A/B 与统计步骤；验收更新界面条款并新增本轮证据；CHANGELOG 增补。
+- 未做与风险：剖面分面视图仍按所选结果组逐组出图，A/B 只影响差值图与统计；同模型、同窗口的两组剖面
+  在标签上无法区分（几何一致时 `figure_label` 相同），只能靠运行 ID 追溯；剖面差值仍要求同一分辨率，
+  5° 与 1° 混选被拒绝而不重采样。

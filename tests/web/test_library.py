@@ -311,7 +311,11 @@ def test_section_comparison_uses_one_panel_per_group(
         f"/api/section?scale=log10&results={groups[0]['id']},{groups[1]['id']}"
     )
     assert status == 200, view
-    assert view["selection"] == [groups[0]["id"], groups[1]["id"]]
+    selection = view["selection"]
+    assert selection["results"] == [groups[0]["id"], groups[1]["id"]]
+    # 未指定 A/B 时给出可用的默认一对，引用格式与时序一致。
+    assert selection["a"] == f"{groups[0]['id']}:first"
+    assert selection["b"] == f"{groups[1]['id']}:first"
     assert view["titles"] and len(view["titles"]) == 2
     # 分面标题进 PNG：matplotlib 默认字体没有中文字形，只放拉丁字符。
     assert "121.47°E latitude section" in view["titles"][0]

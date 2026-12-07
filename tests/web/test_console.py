@@ -571,6 +571,98 @@ def test_section_difference_views_switch_and_reject_mismatched_lines(
     assert status == 400 and "相同的固定坐标" in body["error"]
 
 
+def test_section_comparison_pairs_explicit_models_and_reports_deviations(
+    console_factory: Callable[..., Console],
+) -> None:
+    """剖面按 A/B 指定不同模型：相对差方向、统计与掩膜和时序同一套规则。"""
+    console = console_factory()
+    stamps = [f"2025-01-01T{hour:02d}:00:00Z" for hour in (12, 13, 14, 15)]
+    points = 37  # 5° 分辨率的纬度格点数
+
+    def payload(model: str, flux: float, filename: str, *, fixed: float = 121.4737) -> dict:
+        tags = [[stamp for _ in range(points)] for stamp in stamps]
+        manual = {model: {"flux": {"values": flux, "unit": "sfu", "time_tags": tags}}}
+        return grid_payload(
+            models=[{"model": model, "mode": "manual"}],
+            output="latitude_time",
+            section={
+                "end": "2025-01-01T15:00:00Z",
+                "step_hours": 1,
+                "fixed": fixed,
+                "resolution_deg": 5,
+            },
+            manual={"filename": filename, "content": json.dumps(manual)},
+        )
+
+    group_b = run_and_retain(console, payload("first", 10.0, "section-pair-b.json"))
+    group_a = run_and_retain(console, payload("second", 12.0, "section-pair-a.json"))
+    pair = f"{group_a},{group_b}"
+
+    status, panels = console.client.get(f"/api/section?scale=log10&results={pair}")
+    assert status == 200, panels
+    # 两组各只有一个模型，且模型不同：旧的逐模型配对无法成立，A/B 让相对差仍可用。
+    assert [view["key"] for view in panels["views"]] == [
+        "panels",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+    selection = panels["selection"]
+    assert selection == {
+        "results": [group_a, group_b],
+        "a": f"{group_a}:second",
+        "b": f"{group_b}:first",
+    }
+    analysis = panels["analysis"]
+    assert analysis["aligned"] is True
+    assert [row["role"] for row in analysis["rows"]] == ["A", "B"]
+    assert analysis["rows"][0]["result_id"] == group_a
+    assert analysis["reference"]["result_id"] == group_b
+    # 剖面按 time × 剖面线 计数，与时序按采样点计数的口径一致。
+    assert analysis["rows"][0]["total_points"] == 4 * points
+    assert analysis["rows"][0]["absolute"]["mean"] > 0
+    assert analysis["rows"][1]["absolute"]["mean"] == pytest.approx(0.0, abs=1e-30)
+    assert "参照 B 模型" in "\n".join(analysis["messages"])
+
+    status, relative = console.client.get(
+        f"/api/section?scale=log10&results={pair}&view=diff:relative"
+    )
+    assert status == 200, relative
+    assert relative["formula"] == "100 × (A − B) / B" and relative["unit"] == "%"
+    assert image_bytes(relative).startswith(PNG_SIGNATURE)
+    lines = "\n".join(relative["diagnostics"])
+    assert "A = second" in lines and "B = first" in lines
+    assert "屏蔽 0 点" in lines
+
+    # 交换 A/B：参照改为原来的 A，绝对偏差整行反号。
+    status, swapped = console.client.get(
+        f"/api/section?scale=log10&results={pair}&a={group_b}:first&b={group_a}:second"
+    )
+    assert status == 200, swapped
+    assert swapped["selection"]["a"] == f"{group_b}:first"
+    assert swapped["analysis"]["reference"]["result_id"] == group_a
+    forward_mean = float(analysis["rows"][0]["absolute"]["mean"])
+    assert float(swapped["analysis"]["rows"][0]["absolute"]["mean"]) == pytest.approx(
+        -forward_mean, rel=1e-9
+    )
+
+    # 边界：只给 B、引用不存在的模型、剖面线不同，都要明确报错而不是出空图。
+    status, body = console.client.get(f"/api/section?results={pair}&b={group_b}:first")
+    assert status == 400 and "请先选择 A 模型" in body["error"]
+    status, body = console.client.get(
+        f"/api/section?results={pair}&a={group_a}:missing&b={group_b}:first"
+    )
+    assert status == 400 and "不包含该模型" in body["error"]
+    other_line = run_and_retain(
+        console, payload("second", 12.0, "section-pair-c.json", fixed=100.0)
+    )
+    status, body = console.client.get(
+        f"/api/section?results={group_a},{other_line}"
+        f"&a={other_line}:second&b={group_a}:second&view=diff:relative"
+    )
+    assert status == 400 and "相同的固定坐标" in body["error"]
+
+
 def test_manual_validation_altitude_guard_and_cancellation(
     console_factory: Callable[..., Console], tmp_path: Path
 ) -> None:
@@ -1191,6 +1283,10 @@ def test_comparison_script_switches_difference_views_and_trims_long_text() -> No
         "comparison-series-swap",
         "comparison-series-quantity",
         "comparison-series-analysis",
+        "comparison-section-a",
+        "comparison-section-b",
+        "comparison-section-swap",
+        "comparison-section-analysis",
     ):
         assert f'id="{identifier}"' in markup
     assert "绝对差、相对差或对数比视图" in markup
@@ -1208,6 +1304,10 @@ def test_comparison_script_switches_difference_views_and_trims_long_text() -> No
     assert "quantity: S.compare.seriesQuantity" in script
     assert "syncSeriesPairSelects()" in script
     assert 'renderDeviationAnalysis("comparison-series", data.analysis)' in script
+    # 剖面比较提交 A/B 的方式与时序一致，统计表也走同一个渲染函数。
+    assert "params: () => ({ a: S.compare.sectionA, b: S.compare.sectionB })" in script
+    assert "syncSectionPairSelects()" in script
+    assert 'renderDeviationAnalysis("comparison-section", data.analysis)' in script
 
     for fallback in ('fallback: "overlay"', 'fallback: "panels"'):
         assert fallback in script

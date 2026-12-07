@@ -177,6 +177,30 @@ def test_section_difference_figure_is_symmetric_and_labeled_in_ascii():
     assert not any(has_cjk(text) for text in figure_texts(figure))
 
 
+def test_section_difference_panel_titles_name_the_explicit_pair():
+    """A/B 单对差值只画一栏，标题写明是哪两个模型，且不含中文字形。"""
+    first = field(request(), "First")
+    second = field(request(model="second"), "Second", factor=1.5)
+    difference = np.asarray(first.density_kg_m3) - np.asarray(second.density_kg_m3)
+
+    figure = draw_section_difference(
+        [second],
+        [difference],
+        axis="latitude",
+        label="100 × (A − B) / B [%]",
+        titles=["Second − First · difference latitude–time section"],
+    )
+
+    assert figure.axes[0].get_title() == "Second − First · difference latitude–time section"
+    assert figure.axes[-1].get_xlabel() == "100 × (A − B) / B [%]"
+    assert not any(has_cjk(text) for text in figure_texts(figure))
+
+    with pytest.raises(ValueError, match="one title per panel"):
+        draw_section_difference(
+            [first], [difference], axis="latitude", label="%", titles=["a", "b"]
+        )
+
+
 def test_section_difference_figure_rejects_mismatched_models():
     first = field(request(), "First")
     difference = np.zeros_like(np.asarray(first.density_kg_m3))

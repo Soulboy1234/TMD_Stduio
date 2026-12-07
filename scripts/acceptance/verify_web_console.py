@@ -423,6 +423,80 @@ def check_series_workflow(client: Client) -> dict[str, Any]:
     }
 
 
+def check_section_workflow(client: Client) -> dict[str, Any]:
+    """剖面比较同样按 A/B 指定模型，相对差与偏差统计与时序同口径。"""
+
+    def payload(model: str, mode: str, *, fixed: float = 121.4737) -> dict[str, Any]:
+        return grid_payload(
+            models=[{"model": model, "mode": mode, "options": {}}],
+            output="latitude_time",
+            section={
+                "end": "2025-01-01T15:00:00Z",
+                "step_hours": 1,
+                "fixed": fixed,
+                "resolution_deg": 5,
+            },
+        )
+
+    status, job = client.post("/api/simulation", payload("synthetic-a", "database"))
+    assert status == 202, job
+    assert wait_job(client, job["id"])["status"] == "completed"
+    status, job = client.post("/api/simulation", payload("synthetic-b", "automatic"))
+    assert status == 202, job
+    assert wait_job(client, job["id"])["status"] == "completed"
+
+    status, groups = client.get("/api/library?kind=section")
+    assert status == 200 and len(groups["results"]) >= 2, groups
+    newest, previous = groups["results"][0], groups["results"][1]
+    pair = f"{previous['id']},{newest['id']}"
+    ref_a = f"{previous['id']}:{previous['models'][0]['model_id']}"
+    ref_b = f"{newest['id']}:{newest['models'][0]['model_id']}"
+
+    status, panels = client.get(f"/api/section?scale=log10&results={pair}")
+    assert status == 200, panels
+    keys = [item["key"] for item in panels["views"]]
+    # 两组各含一个不同模型：旧的逐模型配对无法成立，A/B 让三种差值仍可用。
+    assert keys == ["panels", "diff:absolute", "diff:relative", "diff:log10"], keys
+    assert panels["selection"]["a"] == ref_a, panels["selection"]
+    assert panels["selection"]["b"] == ref_b, panels["selection"]
+    rows = panels["analysis"]["rows"]
+    assert [row["role"] for row in rows] == ["A", "B"], rows
+    assert rows[0]["total_points"] == 4 * 37, rows[0]
+    assert panels["analysis"]["reference"]["result_id"] == newest["id"], panels["analysis"]
+
+    status, relative = client.get(
+        f"/api/section?scale=log10&results={pair}&a={ref_a}&b={ref_b}&view=diff:relative"
+    )
+    assert status == 200, relative
+    assert relative["formula"] == "100 × (A − B) / B" and relative["unit"] == "%", relative
+    assert image_bytes(relative).startswith(PNG_SIGNATURE)
+    lines = "\n".join(relative["diagnostics"])
+    assert "A = synthetic-a" in lines and "B = synthetic-b" in lines, relative["diagnostics"]
+
+    status, swapped = client.get(
+        f"/api/section?scale=log10&results={pair}&a={ref_b}&b={ref_a}&view=diff:relative"
+    )
+    assert status == 200, swapped
+    assert swapped["selection"]["a"] == ref_b, swapped["selection"]
+    assert swapped["analysis"]["reference"]["result_id"] == previous["id"], swapped["analysis"]
+    forward_mean = float(panels["analysis"]["rows"][0]["absolute"]["mean"])
+    swapped_mean = float(swapped["analysis"]["rows"][0]["absolute"]["mean"])
+    assert forward_mean != 0 and abs(forward_mean + swapped_mean) <= abs(forward_mean) * 1e-12, (
+        forward_mean,
+        swapped_mean,
+    )
+
+    status, error = client.get(f"/api/section?results={pair}&b={ref_b}")
+    assert status == 400 and "请先选择 A 模型" in str(error.get("error", "")), error
+    return {
+        "samples": 4,
+        "coordinates": 37,
+        "difference_views": keys[1:],
+        "selection": {"a": ref_a, "b": ref_b},
+        "result_groups": [newest["id"], previous["id"]],
+    }
+
+
 def check_perturbation(client: Client) -> dict[str, Any]:
     status, inputs = client.get("/api/perturbation/inputs")
     assert status == 200, inputs
@@ -650,6 +724,8 @@ def main() -> int:
         report.run("grid_workflow", grid_step)
         report.run("series_workflow", lambda: check_series_workflow(console.client))
         report.run("perturbation", lambda: check_perturbation(console.client))
+        # 扰动面板读当前显示的结果，剖面必须等它跑完再切，否则会切走时序上下文。
+        report.run("section_workflow", lambda: check_section_workflow(console.client))
         report.run("export", lambda: check_export(console.client, scratch / "exports"))
         if grid:
             report.run("history", lambda: check_history(console.client, grid))
