@@ -1820,3 +1820,13 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `ls src/thermodensity`、`find src tests -type d -empty` | 已无 `gui` 目录，除 `__pycache__` 外无空目录残留 |
 
 - 未做与风险：`liwb@cma.gov.cn` 会随公开仓库进入网页与克隆历史，若日后不希望长期公开，需改用 GitHub 私有报告渠道并重写相关提交；Git 历史仍未做全量对象扫描；`.publish/` 本地克隆保持忽略状态，其内容未改动。
+
+### 分支、提交与同步结果
+
+| 检查 | 结果 |
+| --- | --- |
+| 分支 | `chore/license-and-contacts`，自 `main`（`2b32fcc`）创建，`git merge --ff-only` 快进并入，无合并提交；合入后已删除该分支 |
+| 提交 | `504ed1e`，`chore(repo): adopt MIT licence and fill in maintainer contacts`，10 个文件修改 |
+| `git push origin main` | `2b32fcc..504ed1e  main -> main`，普通快进推送，未使用 `--force` 或 `--force-with-lease` |
+| `git rev-parse HEAD refs/remotes/origin/main` | 两侧同为 `504ed1e` |
+| `git ls-tree origin/main LICENSE SECURITY.md CONTRIBUTING.md` | 三个文件均存在于远端 `main` 根目录 |
