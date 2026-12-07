@@ -22,6 +22,11 @@ dependencies = [
     "pyarrow>=18,<25",
 ]
 
+[project.urls]
+Repository = "https://github.com/Soulboy1234/TMD_Stduio"
+Issues = "https://github.com/Soulboy1234/TMD_Stduio/issues"
+Changelog = "https://github.com/Soulboy1234/TMD_Stduio/blob/main/CHANGELOG.md"
+
 [project.scripts]
 thermodensity = "thermodensity.app.main:main"
 thermodensity-data = "thermodensity.app.data_cli:main"

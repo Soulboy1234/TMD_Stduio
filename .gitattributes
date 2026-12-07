@@ -1,0 +1,30 @@
+# 统一换行与文本判定，避免跨平台提交噪声。
+* text=auto eol=lf
+
+# Windows 批处理必须保持 CRLF，否则 cmd.exe 解析可能出错。
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# macOS 双击脚本保持 LF。
+*.command text eol=lf
+
+# 二进制与归档，避免被当作文本做差异或转换。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.duckdb binary
+*.npz binary
+*.nc binary
+*.zip binary
+
+# 随包分发的第三方构建产物：折叠差异、不计入语言统计。
+src/thermodensity/web/static/vendor/** linguist-vendored
+*.min.js linguist-generated
+*.min.css linguist-generated
+
+# 锁文件由工具生成。
+uv.lock linguist-generated

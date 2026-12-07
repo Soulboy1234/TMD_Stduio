@@ -1,5 +1,18 @@
 # 更新日志
 
+## 2026-12-07 · 仓库基础文件补全与敏感信息自查
+
+- 新增 `LICENSE`：内容是**占位声明**（`SPDX-License-Identifier: LicenseRef-TBD`），只说明许可未定，不构成授权；同时记录远端历史提交 `a2210b1` 曾含 MIT 许可文本、该提交在 v2.0.0 推送时被替换，许可选择仍待项目所有者确认，不得据旧提交推定当前许可。
+- 新增 `CONTRIBUTING.md`：分支与提交约定、提交前自检命令、测试纪律、不可提交内容清单与行为准则，规则与 [代理指引](AGENTS.md) 对齐。
+- 新增 `SECURITY.md`：支持版本表、私有漏洞报告渠道、在范围与不在范围、凭据误提交的处理与轮换步骤；安全联系邮箱与响应时限标注为占位符待确认。
+- 新增 `.env.example`：仅登记 `THERMODENSITY_*` 与 `CARTOPY_DATA_DIR` 的变量名、含义与占位符，并注明应用不会自动加载 `.env`，值须显式进入进程环境。
+- 新增 `.editorconfig` 与 `.gitattributes`：统一 UTF-8/LF，`.cmd`/`.bat`/`.ps1` 保持 CRLF，`.command` 保持 LF，压缩第三方构建产物的语言统计与差异。
+- 新增 `.github/PULL_REQUEST_TEMPLATE.md`、`.github/ISSUE_TEMPLATE/bug_report.md` 与 `.github/ISSUE_TEMPLATE/config.yml`，缺陷模板要求先清除个人路径与凭据，配置页把安全问题指向私有渠道。
+- `.gitignore` 补齐：`.publish/`、`.workbuddy/`、`.handover-*/` 由本地 `.git/info/exclude` 移入共享规则（新克隆此前得不到这层保护）；增加私钥与凭据文件名、`*.sqlite`、`*.npz`、覆盖率文件与编辑器目录，并用 `!.env.example` 放行示例配置。
+- `README` 增加「仓库、贡献与许可」小节并补链接；`pyproject.toml` 增加 `[project.urls]`（Repository、Issues、Changelog），构建元数据随之带出 `Project-URL`。
+- 敏感信息自查：受跟踪文件与未忽略文件中未发现密钥、令牌、口令、私钥、邮箱、手机号、内网地址或个人绝对路径；历史提交未引入 `.env`、凭据、数据库或日志文件。`data/`、`appData/` 等数据根继续由忽略规则覆盖，本轮未改动其内容。
+- 验证：`uv lock --check` 一致；362 通过、0 失败；`ruff check .`、`ruff format --check .`（182 文件）、`mypy src/thermodensity scripts`（111 源文件）通过；命令行构建的 sdist 与 wheel 都自动带入 `LICENSE`（wheel 位于 `dist-info/licenses/LICENSE`），且元数据含三条 `Project-URL`。
+
 ## 2026-12-07 · v2.0.0 本地开发基线
 
 本节汇总 v1.3.0 之后完成的界面重组、球面标注、结果组比较与扰动值比较。它是本地开发基线，不是正式发布：MVP 清单仍为 45/46（D.7 因 NRLMSIS 2.1 与 JB2008 的注册状态均为 `experimental`、正式使用与分发许可待确认而未勾选），[正式发布门槛](docs/ACCEPTANCE.md#正式发布门槛) 中的干净环境安装、完整全球网格、多模型对比、NetCDF 元数据、目标平台实测与最终验收报告未在本轮执行。相关缺口见 [验收](docs/ACCEPTANCE.md) 与 [发布权利](docs/RELEASE_RIGHTS.md)。

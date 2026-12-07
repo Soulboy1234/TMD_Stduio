@@ -1,24 +1,64 @@
+# 本地数据根与运行产物（含原始观测、数据库、日志、导出与浏览器配置）
 /data/
 /appData/
 /appVersion/
 /ThermoDensity Studio.app/
+
+# 本地自动化、交接与发布暂存目录（不进仓库）
+/.workbuddy/
+/.publish/
+/.handover-*/
+
+# 环境与凭据：任何真实值都不得提交，示例见 .env.example
 .env
 .env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+.npmrc
+.pypirc
+.netrc
+
+# Python 环境与缓存
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
 .pytest-tmp/
 .mypy_cache/
 .ruff_cache/
+
+# 测试与覆盖率产物
 .coverage
 .coverage.*
+coverage.xml
 htmlcov/
+junit*.xml
+
+# 构建产物与科学计算临时文件
 build/
 dist/
-*.egg-info/
 *.duckdb
 *.duckdb.*
+*.sqlite
+*.sqlite3
+*.npz
+*.nc.tmp
+
+# 日志
 *.log
 *.log.*
+
+# 编辑器与操作系统
 .DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~

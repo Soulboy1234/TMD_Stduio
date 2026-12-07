@@ -1760,3 +1760,29 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `git push --force-with-lease=main:a2210b1 origin main` | `+ a2210b1...44496d3 main -> main (forced update)`，版本提交 `44496d3` 成为远端 `main` |
 | `git fetch origin`、`git rev-parse HEAD origin/main` | 推送后两侧同为 `44496d3`，`git status -sb` 无领先/落后 |
 | GitHub `pyproject.toml`（`refs/heads/main`） | `version = "2.0.0"`（blob `a125e04`），版本改动已落到远端 |
+
+## 2026-12-07 · 仓库基础文件补全与敏感信息自查
+
+- 需求：检查仓库结构、依赖、脚本、配置与元数据，补全适用的基础与说明文件；扫描工作区代码、配置、文档、示例与测试中的凭据与个人数据，就地脱敏并补防再次提交的规则；本地提交后在具备权限时同步远端，不使用强制推送。
+- 起点：工作区干净，`main` 位于 `a90665d`（v2.0.0 本地开发基线），`origin` 为 `https://github.com/Soulboy1234/TMD_Stduio.git`，远端 `main` 与本地一致。
+- 缺口：仓库根只有 `README.md`、`CHANGELOG.md`、`AGENTS.md`、`.gitignore`、`.pre-commit-config.yaml`、`.python-version` 与四份启停脚本；缺 `LICENSE`、`CONTRIBUTING.md`、`SECURITY.md`、`.env.example`、`.editorconfig`、`.gitattributes`，也没有 `.github/` 模板。`pyproject.toml` 无许可字段与项目 URL。
+- 忽略规则：`.publish/`、`.workbuddy/` 只写在本地 `.git/info/exclude`，新克隆拿不到这层保护；`.gitignore` 未覆盖私钥、凭据文件名、`*.sqlite`、`*.npz`、编辑器目录。以上全部并入 `.gitignore`，并加 `!.env.example` 放行示例配置；`git ls-files -ci --exclude-standard` 为空，新规则未误伤已跟踪文件。
+- 许可：`LICENSE` 写成占位声明（`LicenseRef-TBD`），明确不授予任何权利，不采用任何未确认的开源许可。远端历史提交 `a2210b1` 曾含 MIT 文本，本地 `.publish/` 克隆保留该文件，但 v2.0.0 推送已移除该提交，[发布权利](RELEASE_RIGHTS.md#权利与分发要求) 与 [待核查事项](OPEN_ISSUES.md) 均记为待所有者确认。`pyproject.toml` 未加许可字段，`uv lock --check` 因此不受影响。
+- 敏感信息：对受跟踪文件与未忽略文件按密钥关键词、`ghp_`/`github_pat_`/`sk-`/`AKIA`/`AIza`/`xox*-` 特征、私钥块、邮箱、手机号、内网地址（`10.`/`192.168.`/`172.16-31.`/`127.`）与个人绝对路径（`/Users/<name>`、`C:\Users\<name>`）扫描，均无命中；`git log --diff-filter=A` 的文件名中也没有 `.env`、凭据、私钥、数据库与日志文件。`.venv/`、`.pytest_cache/`、`.mypy_cache/`、`.ruff_cache/`、`__pycache__/`、`vendor/*.min.js` 与 `uv.lock` 按依赖与构建产物排除，未纳入模式匹配。真实值未出现在任何文件中，本轮只做规则加固，未删除用户数据，也未改动两个真实数据根。
+- 文档同步：[README](../README.md#仓库贡献与许可) 增「仓库、贡献与许可」；[发布权利](RELEASE_RIGHTS.md#权利与分发要求) 的本项目行改写为「占位声明 + 历史 MIT 待确认」；[待核查事项](OPEN_ISSUES.md) 增许可、仓库卫生、文档三条。新增文件中的相对链接与锚点已用脚本核对，全部可解析。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `env -u PYTHONPATH uv lock --check` | `Resolved 75 packages`，锁文件与 `pyproject.toml` 一致（新增的 `[project.urls]` 不影响锁文件） |
+| `env -u PYTHONPATH uv run --locked pytest -q` | 362 通过、0 失败（70.63 s），与 v2.0.0 基线一致；仅 `pyatmos` 的 `pkg_resources` 弃用告警 |
+| `uv run --locked ruff check .` | `All checks passed!` |
+| `uv run --locked ruff format --check .` | 182 文件格式正确 |
+| `uv run --locked mypy src/thermodensity scripts` | 111 源文件，无问题 |
+| `git diff --check` | 通过，无空白字符问题 |
+| `python -m build`（输出到临时目录） | sdist 与 wheel 构建成功；sdist 含 `LICENSE` 与 `three.LICENSE`，wheel 含 `dist-info/licenses/LICENSE`；`METADATA` 有 `Repository`、`Issues`、`Changelog` 三条 `Project-URL` 与 `License-File: LICENSE` |
+| 链接与锚点脚本（新增 6 份文档） | `ALL LINKS OK`，无失效相对路径或标题锚点 |
+| `git ls-files -ci --exclude-standard` | 空，忽略规则未覆盖任何已跟踪文件 |
+
+- 未做与风险：Git 历史未做全量对象扫描（只查了新增文件名与当前工作区内容）；安全联系邮箱与响应时限仍是占位符；`.publish/` 是本地独立克隆，其 MIT 许可文件与当前 `LICENSE` 冲突，需所有者决定沿用哪种许可；`data/`、`appData/` 的历史清理与 `perturbations/` 回收策略不在本轮范围。

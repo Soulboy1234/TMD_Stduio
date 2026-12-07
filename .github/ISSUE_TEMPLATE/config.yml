@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全漏洞与凭据泄漏
+    url: https://github.com/Soulboy1234/TMD_Stduio/security/advisories/new
+    about: 请勿用公开 Issue 报告安全问题，改用私有漏洞报告渠道。
+  - name: 贡献流程与提交前自检
+    url: https://github.com/Soulboy1234/TMD_Stduio/blob/main/CONTRIBUTING.md
+    about: 开工前流程、提交约定、测试命令与不可提交内容清单。
+  - name: 模型驱动与发布权利
+    url: https://github.com/Soulboy1234/TMD_Stduio/blob/main/docs/RELEASE_RIGHTS.md
+    about: 第三方模型、数据与再分发条款的核验结论。

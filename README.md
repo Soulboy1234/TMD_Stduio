@@ -107,3 +107,11 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root /pat
 - [模型驱动与验证](docs/MODEL_VALIDATION.md) · [发布权利](docs/RELEASE_RIGHTS.md)
 - [代理指引](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [测试、验收与发布门槛](docs/ACCEPTANCE.md)
 - [未决问题](docs/OPEN_ISSUES.md) · [构建日志](docs/BUILD_LOG.md) · [决策](docs/DECISIONS.md) · [变更记录](CHANGELOG.md)
+
+## 仓库、贡献与许可
+
+- 仓库：<https://github.com/Soulboy1234/TMD_Stduio>（Issues 与 Pull Request 均在此）
+- 贡献流程、提交约定与不可提交内容：[贡献指南](CONTRIBUTING.md)
+- 漏洞与凭据泄漏的私有报告渠道、支持的版本：[安全策略](SECURITY.md)
+- 环境变量与本地配置示例：[`.env.example`](.env.example)（真实值只放本地 `.env`，已被忽略）
+- 许可：**待确认**。[LICENSE](LICENSE) 目前是占位声明，不是许可授权；项目所有者确认正式许可前，除适用法律允许与第三方按其自身条款授权的情形外，不授予使用、复制或分发权利。第三方组件条款见[发布权利核查](docs/RELEASE_RIGHTS.md)。
