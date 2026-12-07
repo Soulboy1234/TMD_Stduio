@@ -511,13 +511,59 @@ def check_section_workflow(client: Client) -> dict[str, Any]:
     status, error = client.get(
         f"/api/section?scale=log10&results={pair}&quantity=perturbation&view=diff:relative"
     )
-    assert status == 400 and "只提供并列分面" in str(error.get("error", "")), error
+    assert status == 400 and "A、B 都有已保存的 Δρ" in str(error.get("error", "")), error
+
+    # 同一组剖面里两个模型都算过 Δρ 后，扰动值也给出三种差值视图与统计表。
+    status, job = client.post(
+        "/api/simulation",
+        grid_payload(
+            models=[
+                {"model": "synthetic-a", "mode": "database", "options": {}},
+                {"model": "synthetic-b", "mode": "automatic", "options": {}},
+            ],
+            output="latitude_time",
+            section={
+                "end": "2025-01-01T15:00:00Z",
+                "step_hours": 1,
+                "fixed": 121.4737,
+                "resolution_deg": 5,
+            },
+        ),
+    )
+    assert status == 202, job
+    assert wait_job(client, job["id"])["status"] == "completed"
+    status, groups = client.get("/api/library?kind=section")
+    assert status == 200 and groups["results"], groups
+    mixed_group = groups["results"][0]
+    status, inputs = client.get("/api/perturbation/inputs")
+    assert status == 200 and inputs["kind"] == "section", inputs
+    defaults = {
+        item["model_id"]: {entry["name"]: entry["value"] for entry in item["reference"]}
+        for item in inputs["models"]
+    }
+    assert len(defaults) == 2, inputs
+    for model_id, reference in defaults.items():
+        status, job = client.post("/api/perturbation", {"model": model_id, "reference": reference})
+        assert status == 202, job
+        assert wait_job(client, job["id"])["status"] == "completed"
+    mixed_url = f"/api/section?scale=log10&results={mixed_group['id']}&quantity=perturbation"
+    status, mixed = client.get(mixed_url)
+    assert status == 200, mixed
+    mixed_views = [item["key"] for item in mixed["views"]]
+    assert mixed_views == ["panels", "diff:absolute", "diff:relative", "diff:log10"], mixed_views
+    assert mixed["analysis"]["quantity"] == "perturbation", mixed["analysis"]
+    assert mixed["analysis"]["aligned"] is True, mixed["analysis"]
+    status, relative = client.get(f"{mixed_url}&view=diff:relative")
+    assert status == 200, relative
+    assert "|Δρ_B|" in relative["formula"], relative
+    assert image_bytes(relative).startswith(PNG_SIGNATURE)
     return {
         "samples": 4,
         "coordinates": 37,
         "difference_views": keys[1:],
         "selection": {"a": ref_a, "b": ref_b},
         "perturbation_panels": drift["panels"],
+        "perturbation_difference_views": mixed_views[1:],
         "result_groups": [newest["id"], previous["id"]],
     }
 
@@ -551,7 +597,7 @@ def check_perturbation(client: Client) -> dict[str, Any]:
     assert reference_id and reference_id != "未登记", result["rows"]
     assert any("常量驱动" in line for line in result["diagnostics"]), result["diagnostics"]
 
-    # 扰动值持久化后作为时序比较的可选量：Δρ 直接叠加，只给曲线不给偏差统计。
+    # 扰动值持久化后作为时序比较的可选量；此处只有一侧有 Δρ，因此只给叠加曲线。
     status, groups = client.get("/api/library?kind=series")
     assert status == 200 and len(groups["results"]) >= 2, groups
     pair = f"{groups['results'][0]['id']},{groups['results'][1]['id']}"

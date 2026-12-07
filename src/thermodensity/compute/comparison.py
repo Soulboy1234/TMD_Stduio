@@ -216,6 +216,104 @@ def compare_density(
     )
 
 
+def compare_perturbations(
+    delta_a: ArrayLike, delta_b: ArrayLike
+) -> tuple[Difference, Difference, Difference]:
+    """Apply the same three difference families to two saved perturbations.
+
+    Δρ 可正可负，因此这里不能沿用密度那套「负值即无效」的掩膜：绝对差保留
+    所有有限配对；相对差以 ``|Δρ_B|`` 为分母，避免 B 为负时百分比符号反转
+    （密度恒为正，``|B| = B``，两者在密度上完全一致）；对数比取幅度比
+    ``log10(|Δρ_A| / |Δρ_B|)``，因为带符号扰动的比值本身没有对数。
+    """
+    a = np.asarray(delta_a, dtype=float)
+    b = np.asarray(delta_b, dtype=float)
+    if a.shape != b.shape:
+        raise ValueError("Perturbation comparison shape differs")
+    finite = np.isfinite(a) & np.isfinite(b)
+    nonzero_denominator = finite & (b != 0)
+    nonzero_both = nonzero_denominator & (a != 0)
+    base = {"nonfinite_value": int((~finite).sum())} if (~finite).any() else {}
+
+    def values() -> FloatArray:
+        return np.full(a.shape, np.nan)
+
+    absolute = np.subtract(a, b, out=values(), where=finite)
+    with np.errstate(over="ignore", under="ignore"):
+        relative = np.divide(absolute, np.abs(b), out=values(), where=nonzero_denominator) * 100
+    log_ratio = np.log10(np.abs(a), out=values(), where=nonzero_both) - np.log10(
+        np.abs(b), out=values(), where=nonzero_both
+    )
+
+    def difference(
+        name: str, formula: str, unit: str, data: FloatArray, **reasons: int
+    ) -> Difference:
+        data.setflags(write=False)
+        return Difference(name, formula, unit, data, base | {k: v for k, v in reasons.items() if v})
+
+    overflow = nonzero_denominator & ~np.isfinite(relative)
+    relative[overflow] = np.nan
+    return (
+        difference("absolute_difference", "Δρ_A − Δρ_B", DENSITY_UNIT, absolute),
+        difference(
+            "relative_difference",
+            "100 × (Δρ_A − Δρ_B) / |Δρ_B|",
+            "%",
+            relative,
+            zero_denominator=int((finite & (b == 0)).sum()),
+            nonfinite_result=int(overflow.sum()),
+        ),
+        difference(
+            "log10_ratio",
+            "log10(|Δρ_A| / |Δρ_B|)",
+            "1",
+            log_ratio,
+            zero_denominator=int((finite & (b == 0)).sum()),
+            zero_numerator=int((nonzero_denominator & (a == 0)).sum()),
+        ),
+    )
+
+
+def perturbation_summary(reference: ArrayLike, candidate: ArrayLike) -> DeviationSummary:
+    """Aggregate ``Δρ_candidate − Δρ_reference`` over paired samples.
+
+    与 :func:`deviation_summary` 同一张表、同一组指标，只换掩膜：负扰动是正常
+    数据，不因符号被剔除；相对族的除数是 ``|Δρ_reference|``，所以参照为负时
+    「候选更接近零」仍然得到负的百分比，而不是被符号翻转成「更大」。
+    """
+    reference_values = np.asarray(reference, dtype=float)
+    candidate_values = np.asarray(candidate, dtype=float)
+    if reference_values.shape != candidate_values.shape:
+        raise ValueError("Perturbation deviation shape differs")
+    finite = np.isfinite(reference_values) & np.isfinite(candidate_values)
+    zero_reference = finite & (reference_values == 0)
+    nonzero_reference = finite & ~zero_reference
+    with np.errstate(invalid="ignore", over="ignore"):
+        difference = candidate_values - reference_values
+    absolute_mask = finite & np.isfinite(difference)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
+        relative = np.divide(difference, np.abs(reference_values)) * 100
+    relative_mask = nonzero_reference & np.isfinite(relative)
+
+    excluded = {
+        reason: int(mask.sum())
+        for reason, mask in (
+            ("nonfinite_value", ~finite),
+            ("zero_reference", zero_reference),
+            ("nonfinite_relative", nonzero_reference & ~relative_mask),
+        )
+        if mask.any()
+    }
+    return DeviationSummary(
+        total_points=int(reference_values.size),
+        absolute_points=int(absolute_mask.sum()),
+        relative_points=int(relative_mask.sum()),
+        excluded=excluded,
+        absolute=_metrics(difference, absolute_mask),
+        relative_percent=_metrics(relative, relative_mask),
+    )
+
+
 def deviation_summary(reference: ArrayLike, candidate: ArrayLike) -> DeviationSummary:
     """Aggregate ``candidate − reference`` over a paired sample.
 

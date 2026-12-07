@@ -1714,3 +1714,17 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 验证：全量 **359 通过、0 失败**（71.31 s，基线 358）；`verify_web_console.py --clean` 为 `status=passed`（12 项），`section_workflow` 增加 `perturbation_panels = 1` 并断言 `selection.quantity`、`analysis is None`、扰动选项可用；`ruff check`、`ruff format --check`（159 文件）、`mypy src`（103 源文件）、`node --check static/app.js` 通过。
 - 文档：需求把比较量写成时序与剖面共用、补充剖面扰动约束；用户指南第 7 步补剖面「量」下拉；决策新增「扰动值不派生比值、剖面需共用色标」一条；验收补界面条款与本轮证据；CHANGELOG 增补。
 - 未做与风险：剖面扰动仍是逐模型并列，不做 A/B 的 Δρ 差值（分母无意义）；`perturbations/` 的回收策略仍未实现；扰动面板本身仍只画当前显示结果，比较页读的是已保存记录，两者互不影响。
+
+## 2026-12-07 · 扰动值的差值视图与偏差统计
+
+- 需求：在「多模型比较」的扰动值选项下补齐与密度一致的视图（绝对值、相对值等），要求可选、可切换、图表与数值随模式更新，且密度现有行为不变。
+- 现状：扰动值只有叠加曲线（时序）与并列分面（剖面），`views` 在扰动模式下只返回一项，`analysis` 固定为 `null`；差值视图与统计都被写死为密度。
+- 实现（内核）：`compute/comparison.py` 新增 `compare_perturbations()` 与 `perturbation_summary()`。前者对 Δρ 求三种差值：绝对差 `Δρ_A − Δρ_B`、相对差 `100 × (Δρ_A − Δρ_B) / |Δρ_B|`、对数比 `log10(|Δρ_A| / |Δρ_B|)`；掩膜只剔非有限值、零分母与零分子，负扰动照常保留。后者与 `deviation_summary()` 同结构同指标，负值计入绝对族，相对族以 `|Δρ_B|` 为分母，`excluded` 的键改为 `nonfinite_value` / `zero_reference` / `nonfinite_relative`。
+- 实现（渲染）：`series_perturbation_difference_view()` 画一条 A−B 的 Δρ 差值曲线（线性纵轴 + 零基准线）；`section_perturbation_difference_view()` 画一栏对称色标的 Δρ 差值剖面。两者共用 `_perturbation_difference_diagnostics()`，诊断行写明公式、单位、「差值对象是已保存的 Δρ」与屏蔽原因的中文标签。叠加/分面载荷补 `view` 字段。
+- 实现（状态）：`_perturbation_items()` 抽出两类结果共用的记录装载（按 kind 附带剖面几何、核对形状、收集缺失与参考运行说明）；`_perturbation_pair()` 取 A/B 两侧数组；`_perturbation_pair_problem()` 说明缺哪一侧；`_series_difference_problem()` / `_section_difference_problem()` 把几何校验与记录校验串起来，供 `views` 列表与实际取图共用。`_pair_analysis()` 增加 `quantity` 与 `perturbations` 参数，扰动时改用 `perturbation_summary()` 并切换公式文案；`_deviation_notes()` 增加 `quantity`，扰动时用「非有限扰动值」与「Δρ_B = 0」。扰动模式下 `analysis` 不再恒为 `None`：两侧都有记录且对齐时返回作用于 Δρ 的两行表。
+- 实现（界面）：无需新增控件——视图下拉框由响应的 `views` 驱动，统计表由 `analysis` 驱动；只更新 `updateSeriesNote()` / `updateSectionNote()` 的说明文字，并在统计表标题后追加「比较量 Δρ」。
+- 公式取舍：相对差取 `|Δρ_B|` 而不是 `Δρ_B`，避免 B 为负时百分比符号反转；密度恒正，故 `|B| = B`，同一式子在密度上逐点等于原公式，不需要两套代码。对数比取幅度比，因为带符号扰动没有对数。
+- 测试：`tests/unit/test_grid_comparison.py` 新增 2 项（有符号公式/掩膜计数；负扰动计入统计、零参照只影响相对族）；`tests/web/test_console.py` 改写时序与剖面的扰动用例并新增 `test_section_perturbation_difference_views_use_saved_deltas`（同组两模型的三种 Δρ 差值、统计 4×37 点、诊断行）。
+- 验证：全量 **362 通过、0 失败**（68.85 s，基线 359）；`verify_web_console.py --clean` 为 `status=passed`（12 项），`section_workflow` 新增同组双模型剖面的 Δρ 三视图与 `formula` 断言，返回 `perturbation_difference_views`；`ruff check`、`ruff format --check`（159 文件）、`mypy src`（103 源文件）、`node --check static/app.js` 通过。
+- 文档：需求改写比较量段落（三种 Δρ 视图与统计）；用户指南第 6–9 步更新；架构补 `compare_perturbations()`/`perturbation_summary()` 与两条渲染路径；决策条目从「不派生比值」改为「有符号公式与 |B| 分母」；验收更新界面条款并新增本轮证据；CHANGELOG 增补。
+- 未做与风险：Δρ 的差值只比较两侧已保存记录，任一模型没算过扰动就没有差值视图（不补零、不重算）；相对差在 `Δρ_B = 0` 处仍然无定义并被屏蔽；剖面的 Δρ 差值仍要求同方向、同固定坐标、同分辨率与同一 UTC 轴，跨分辨率不重采样。

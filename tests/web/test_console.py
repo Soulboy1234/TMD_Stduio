@@ -489,6 +489,11 @@ def test_series_comparison_offers_saved_perturbation_values(
     assert quantities["density"]["available"] is True
     assert quantities["perturbation"]["available"] is True
     assert "参考运行" in "\n".join(partial["diagnostics"])
+    # 只有 A 有记录：差值视图列不出来，强制请求要写明缺哪一侧。
+    assert [view["key"] for view in partial["views"]] == ["overlay"]
+    assert partial["analysis"] is None
+    status, body = console.client.get(f"{url}&view=diff:absolute")
+    assert status == 400 and "扰动值差值需要 A、B 都有已保存的 Δρ" in body["error"]
 
     status, job = console.client.post(
         "/api/perturbation", {"model": "second", "reference": {"flux": 2}}
@@ -499,11 +504,41 @@ def test_series_comparison_offers_saved_perturbation_values(
     assert status == 200, both
     assert both["curves"] == 2
     assert "以下模型没有可用的扰动值" not in "\n".join(both["diagnostics"])
-    assert both["analysis"] is None
+    # 两侧都有 Δρ 后，扰动值给出与密度同形的三种差值视图。
+    assert [view["key"] for view in both["views"]] == [
+        "overlay",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+    analysis = both["analysis"]
+    assert analysis["quantity"] == "perturbation"
+    assert analysis["aligned"] is True
+    assert [row["role"] for row in analysis["rows"]] == ["A", "B"]
+    assert analysis["rows"][0]["total_points"] == 4
+    assert "Δρ_A − Δρ_B" in analysis["formula"]["absolute"]
+    assert "|Δρ_B|" in analysis["formula"]["relative"]
+    assert "Δρ" in "\n".join(analysis["messages"])
 
-    # 扰动值不参与比值型差值公式。
-    status, body = console.client.get(f"{url}&view=diff:absolute")
-    assert status == 400 and "只提供叠加曲线" in body["error"]
+    status, absolute = console.client.get(f"{url}&view=diff:absolute")
+    assert status == 200, absolute
+    assert absolute["formula"] == "Δρ_A − Δρ_B" and absolute["unit"] == "kg m-3"
+    assert absolute["mode"] == "difference" and absolute["curves"] == 1
+    assert image_bytes(absolute).startswith(PNG_SIGNATURE)
+    assert "差值对象是两侧已保存的 Δρ" in "\n".join(absolute["diagnostics"])
+
+    status, relative = console.client.get(f"{url}&view=diff:relative")
+    assert status == 200, relative
+    assert relative["formula"] == "100 × (Δρ_A − Δρ_B) / |Δρ_B|" and relative["unit"] == "%"
+    status, ratio = console.client.get(f"{url}&view=diff:log10")
+    assert status == 200, ratio
+    assert ratio["formula"] == "log10(|Δρ_A| / |Δρ_B|)" and ratio["unit"] == "1"
+
+    # 换回密度后仍是密度的公式与统计，扰动值不改变原有行为。
+    status, density = console.client.get(f"{url.replace('&quantity=perturbation', '')}")
+    assert status == 200, density
+    assert density["selection"]["quantity"] == "density"
+    assert density["analysis"]["formula"]["absolute"] == "A − B"
 
 
 def test_section_difference_views_switch_and_reject_mismatched_lines(
@@ -729,9 +764,10 @@ def test_section_comparison_offers_saved_perturbation_values(
     assert restored["panels"] == 1
     assert "参考运行" in "\n".join(restored["diagnostics"])
 
-    # 扰动值不参与比值型差值公式，换回密度后差值视图与统计表照常恢复。
+    # 只有 B 有记录：差值视图列不出来，强制请求要写明缺哪一侧；换回密度后差值视图与统计表照常恢复。
     status, body = console.client.get(f"{base}&quantity=perturbation&view=diff:relative")
-    assert status == 400 and "只提供并列分面" in body["error"]
+    assert status == 400 and "扰动值差值需要 A、B 都有已保存的 Δρ" in body["error"]
+    assert "first" in body["error"]
     status, density = console.client.get(f"{base}&quantity=density")
     assert status == 200, density
     assert [view["key"] for view in density["views"]] == [
@@ -742,6 +778,77 @@ def test_section_comparison_offers_saved_perturbation_values(
     ]
     assert density["analysis"]["aligned"] is True
     assert density["analysis"]["rows"][0]["total_points"] == 4 * points
+
+
+def test_section_perturbation_difference_views_use_saved_deltas(
+    console_factory: Callable[..., Console],
+) -> None:
+    """两个模型都有 Δρ 后，剖面差值视图作用于 Δρ 而不是密度。"""
+    console = console_factory()
+    stamps = [f"2025-01-01T{hour:02d}:00:00Z" for hour in (12, 13, 14, 15)]
+    points = 37  # 5° 分辨率的纬度格点数
+    tags = [[stamp for _ in range(points)] for stamp in stamps]
+    manual = {
+        "first": {"flux": {"values": 10.0, "unit": "sfu", "time_tags": tags}},
+        "second": {"flux": {"values": 12.0, "unit": "sfu", "time_tags": tags}},
+    }
+    payload = grid_payload(
+        models=[
+            {"model": "first", "mode": "manual"},
+            {"model": "second", "mode": "manual"},
+        ],
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 121.4737,
+            "resolution_deg": 5,
+        },
+        manual={"filename": "section-drboth.json", "content": json.dumps(manual)},
+    )
+    group = run_and_retain(console, payload)
+    for model in ("first", "second"):
+        status, job = console.client.post(
+            "/api/perturbation", {"model": model, "reference": {"flux": 3}}
+        )
+        assert status == 202, job
+        assert wait_job(console.client, job["id"])["status"] == "completed"
+
+    base = f"/api/section?scale=log10&results={group}&quantity=perturbation"
+    status, panels = console.client.get(base)
+    assert status == 200, panels
+    assert panels["mode"] == "perturbation" and panels["panels"] == 2
+    assert [view["key"] for view in panels["views"]] == [
+        "panels",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+    assert panels["selection"]["quantity"] == "perturbation"
+    analysis = panels["analysis"]
+    assert analysis["quantity"] == "perturbation"
+    assert analysis["aligned"] is True
+    assert [row["role"] for row in analysis["rows"]] == ["A", "B"]
+    assert analysis["rows"][0]["total_points"] == 4 * points
+    assert "|Δρ_B|" in analysis["formula"]["relative"]
+
+    status, relative = console.client.get(f"{base}&view=diff:relative")
+    assert status == 200, relative
+    assert relative["formula"] == "100 × (Δρ_A − Δρ_B) / |Δρ_B|"
+    assert relative["unit"] == "%" and relative["panels"] == 1
+    assert image_bytes(relative).startswith(PNG_SIGNATURE)
+    lines = "\n".join(relative["diagnostics"])
+    assert "差值对象是两侧已保存的 Δρ" in lines
+    assert "A = first" in lines and "B = second" in lines
+
+    for key, formula, unit in (
+        ("absolute", "Δρ_A − Δρ_B", "kg m-3"),
+        ("log10", "log10(|Δρ_A| / |Δρ_B|)", "1"),
+    ):
+        status, view = console.client.get(f"{base}&view=diff:{key}")
+        assert status == 200, view
+        assert view["formula"] == formula and view["unit"] == unit
+        assert image_bytes(view).startswith(PNG_SIGNATURE)
 
 
 def test_manual_validation_altitude_guard_and_cancellation(

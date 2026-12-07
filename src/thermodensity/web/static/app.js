@@ -2720,8 +2720,9 @@ function renderDeviationAnalysis(prefix, analysis) {
   }
   box.hidden = false;
   const reference = analysis.reference || {};
+  const quantity = analysis.quantity === "perturbation" ? " · 比较量 Δρ" : "";
   $(`${prefix}-analysis-note`).textContent =
-    `参照 B · ${reference.model_name || reference.model_id || "—"} · ${analysis.rows.length} 行统计`;
+    `参照 B · ${reference.model_name || reference.model_id || "—"} · ${analysis.rows.length} 行统计${quantity}`;
   const head = `
     <thead>
       <tr>
@@ -2842,7 +2843,7 @@ function updateSeriesNote() {
     return;
   }
   const detail = S.compare.seriesQuantity === "perturbation"
-    ? "当前量为扰动值 Δρ：只叠加已保存的扰动曲线，未计算的模型不绘制。"
+    ? "当前量为扰动值 Δρ：叠加已保存的扰动曲线；A/B 都有记录时可切到 Δρ 的绝对差、相对差或对数比，未计算的模型不绘制。"
     : "A/B 模型决定差值图与偏差统计的比较对象。";
   $("comparison-series-note").textContent =
     `已选 ${count} 组结果（上限 ${limit} 组）；颜色区分模型，线型区分结果组。${detail}`;
@@ -3012,7 +3013,7 @@ function updateSectionNote() {
   $("comparison-section-note").textContent =
     `已选 ${count} 组结果（上限 ${limit} 组）；每组一个分面。${
       S.compare.sectionQuantity === "perturbation"
-        ? "当前量为扰动值 Δρ：只并列已保存的扰动剖面，未计算的模型不绘制，也不计算差值。"
+        ? "当前量为扰动值 Δρ：并列已保存的扰动剖面；A/B 都有记录时可切到 Δρ 的绝对差、相对差或对数比，未计算的模型不绘制。"
         : "A/B 决定差值图与偏差统计的比较对象。"
     }`;
 }

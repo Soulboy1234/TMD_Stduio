@@ -68,6 +68,24 @@ DIFFERENCE_AXIS_LABELS = {
     "relative": "100 × (A − B) / B [%]",
     "log10": "log10(A / B) [1]",
 }
+#: 扰动值的三种差值：对象是已保存的 Δρ，负值合法，相对差以 |ΔρB| 为分母。
+PERTURBATION_DIFFERENCE_LABELS = {
+    "absolute": "绝对差 ΔρA − ΔρB [kg m-3]",
+    "relative": "相对差 100 × (ΔρA − ΔρB) / |ΔρB| [%]",
+    "log10": "对数比 log10(|ΔρA| / |ΔρB|)",
+}
+PERTURBATION_DIFFERENCE_AXIS_LABELS = {
+    "absolute": "Δρ_A − Δρ_B [kg m⁻³]",
+    "relative": "100 × (Δρ_A − Δρ_B) / |Δρ_B| [%]",
+    "log10": "log10(|Δρ_A| / |Δρ_B|) [1]",
+}
+#: 扰动值差值的屏蔽原因（键与 ``compare_perturbations()`` 的 ``invalid`` 一致）。
+PERTURBATION_MASK_LABELS = {
+    "nonfinite_value": "非有限扰动值",
+    "zero_denominator": "分母为 0",
+    "zero_numerator": "分子为 0",
+    "nonfinite_result": "结果溢出",
+}
 
 #: Every 30° of longitude is labelled with the corresponding local time.
 MERIDIAN_STEP_DEG = 30
@@ -521,7 +539,8 @@ def series_perturbation_view(
 
     ``items`` carries a group caption, the field whose UTC axis is drawn and
     the Δρ array already validated against that field. Curves are linear with a
-    zero baseline; no ratio or percentage is derived from a perturbation.
+    zero baseline; the A/B difference of Δρ is a separate view
+    (:func:`series_perturbation_difference_view`).
     """
     if not items:
         raise ValueError("当前没有可比较的扰动值")
@@ -581,6 +600,7 @@ def series_perturbation_view(
         "height": height,
         "diagnostics": diagnostics,
         "mode": "perturbation",
+        "view": SERIES_OVERLAY_VIEW,
         "curves": len(items),
     }
 
@@ -593,10 +613,10 @@ def section_perturbation_view(
 ) -> dict[str, Any]:
     """Draw saved Δρ sections side by side, one panel per model.
 
-    Δρ 已经是「当前结果 − 平静参考」，因此不再派生差值或百分比：与序列的扰动
-    叠加一致，这里只并列各模型自己的 Δρ。各分面共用同一对称发散色标，色标以 0
-    为中心，才能横向比较正负扰动的量级；``items`` 里的数组由调用方核对过形状与
-    坐标，不会被套到别的运行上。
+    Δρ 已经是「当前结果 − 平静参考」，并列分面只比较各模型自己的扰动幅度；
+    若要比较 A 与 B 的差值，走 :func:`section_perturbation_difference_view`。
+    各分面共用同一对称发散色标，色标以 0 为中心，才能横向比较正负扰动的量级；
+    ``items`` 里的数组由调用方核对过形状与坐标，不会被套到别的运行上。
     """
     if not items:
         raise ValueError("当前没有可比较的扰动值")
@@ -604,7 +624,8 @@ def section_perturbation_view(
     deltas = [np.asarray(delta, dtype=float) for _label, _field, delta in items]
     figure = draw_perturbation_deltas(fields, deltas, axis=axis)
     diagnostics = [
-        f"{len(items)} 个 Δρ 剖面分面 · 共用对称发散色标 · 零值居中 · 不派生比值",
+        f"{len(items)} 个 Δρ 剖面分面 · 共用对称发散色标 · 零值居中 · "
+        "可切到 Δρ 的绝对差、相对差与对数比视图",
         *notes,
     ]
     for _label, field, delta in items:
@@ -621,7 +642,136 @@ def section_perturbation_view(
         "height": height,
         "diagnostics": diagnostics,
         "mode": "perturbation",
+        "view": SECTION_PANELS_VIEW,
         "panels": len(items),
+    }
+
+
+def _perturbation_difference_diagnostics(
+    difference: Difference,
+    *,
+    label_a: str,
+    label_b: str,
+    surface: str,
+) -> list[str]:
+    """Explain which formula ran, what it was run on, and what got masked."""
+    values = np.asarray(difference.values, dtype=float)
+    valid = values[np.isfinite(values)]
+    reasons = "、".join(
+        f"{PERTURBATION_MASK_LABELS.get(reason, reason)} {count:,}"
+        for reason, count in sorted(difference.invalid.items())
+    )
+    lines = [
+        f"A = {label_a}，B = {label_b}；{difference.formula} [{difference.unit}]",
+        f"{surface}差值对象是两侧已保存的 Δρ，不是密度本身；"
+        "绝对差保留全部有限配对，相对差以 |ΔρB| 为分母，对数比取幅度比。",
+        f"屏蔽 {difference.masked_count:,} 点" + (f"（{reasons}）" if reasons else ""),
+    ]
+    if valid.size:
+        lines.append(
+            f"Δρ 差值 最小 {valid.min():.6g} · 最大 {valid.max():.6g} · 均值 {valid.mean():.6g}"
+        )
+    else:
+        lines.append("全部点被屏蔽，图中没有可绘制的 Δρ 差值")
+    return lines
+
+
+def series_perturbation_difference_view(
+    field_a: DensityField,
+    field_b: DensityField,
+    difference: Difference,
+    *,
+    key: str,
+    label_a: str,
+    label_b: str,
+) -> dict[str, Any]:
+    """One curve: the chosen difference of two saved Δρ series."""
+    name_a = str(field_a.calculation_metadata.get("model_name", field_a.model_id))
+    name_b = str(field_b.calculation_metadata.get("model_name", field_b.model_id))
+    curve = SeriesCurve(
+        label=f"{name_a} − {name_b}",
+        times=field_a.time_utc.reshape(-1).tolist(),
+        values=np.asarray(difference.values),
+        group=0,
+        color_index=0,
+    )
+    title = (
+        f"{float(field_a.latitude_deg.flat[0]):.4f}° latitude, "
+        f"{float(field_a.longitude_deg.flat[0]):.4f}° longitude, "
+        f"{float(field_a.altitude_km.flat[0]):g} km geometric altitude · saved Δρ"
+    )
+    figure = draw_series_difference(
+        [curve],
+        unit=difference.unit,
+        title=title,
+        ylabel=PERTURBATION_DIFFERENCE_AXIS_LABELS[key],
+    )
+    diagnostics = _perturbation_difference_diagnostics(
+        difference,
+        label_a=label_a,
+        label_b=label_b,
+        surface="两侧 UTC 采样、位置与高度一致，",
+    )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "mode": "difference",
+        "view": f"{DIFFERENCE_VIEW_PREFIX}{key}",
+        "formula": difference.formula,
+        "unit": difference.unit,
+        "curves": 1,
+    }
+
+
+def section_perturbation_difference_view(
+    field_a: DensityField,
+    field_b: DensityField,
+    difference: Difference,
+    *,
+    key: str,
+    axis: SectionAxis,
+    label_a: str,
+    label_b: str,
+) -> dict[str, Any]:
+    """One panel: the chosen difference of two saved Δρ sections."""
+    where = "longitude" if axis == "latitude" else "latitude"
+    fixed = float(field_a.longitude_deg[0, 0] if axis == "latitude" else field_a.latitude_deg[0, 0])
+    name_a = str(field_a.calculation_metadata.get("model_name", field_a.model_id))
+    name_b = str(field_b.calculation_metadata.get("model_name", field_b.model_id))
+    heading = (
+        f"A = {label_a}   |   B = {label_b}   |   saved Δρ   |   "
+        f"{fixed:.4f}° {where}, {float(field_a.altitude_km.flat[0]):g} km geometric altitude"
+    )
+    titles = [f"{name_a} − {name_b} · Δρ difference {axis}–time section"]
+    figure = draw_section_difference(
+        [field_a],
+        [np.asarray(difference.values)],
+        axis=axis,
+        label=PERTURBATION_DIFFERENCE_AXIS_LABELS[key],
+        heading=heading,
+        titles=titles,
+    )
+    diagnostics = _perturbation_difference_diagnostics(
+        difference,
+        label_a=label_a,
+        label_b=label_b,
+        surface="两条剖面同轴、同线、同高度，",
+    )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "axis": axis,
+        "mode": "difference",
+        "view": f"{DIFFERENCE_VIEW_PREFIX}{key}",
+        "formula": difference.formula,
+        "unit": difference.unit,
+        "panels": 1,
     }
 
 

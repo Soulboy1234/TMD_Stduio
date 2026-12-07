@@ -4,7 +4,9 @@ import pytest
 from thermodensity.compute.comparison import (
     compare_density,
     compare_fields,
+    compare_perturbations,
     deviation_summary,
+    perturbation_summary,
     single_deviation,
 )
 from thermodensity.core.schemas import DensityField, SimulationRequest
@@ -169,3 +171,41 @@ def test_single_deviation_matches_the_field_masks(reference, candidate, expected
     absolute, relative = single_deviation(reference, candidate)
     assert absolute == (pytest.approx(expected[0]) if expected[0] is not None else None)
     assert relative == (pytest.approx(expected[1]) if expected[1] is not None else None)
+
+
+def test_perturbation_differences_keep_signed_values_and_use_absolute_denominator():
+    """Δρ 可正可负：绝对差保留负值，相对差除以 |B|，对数比取幅度比。"""
+    a = [[2.0, -2.0, 0.0, np.nan, 3.0, -3.0, 0.0]]
+    b = [[1.0, -1.0, 0.0, 2.0, 0.0, 1.0, 4.0]]
+    absolute, relative, log_ratio = compare_perturbations(a, b)
+    np.testing.assert_allclose(absolute.values, [[1.0, -1.0, 0.0, np.nan, 3.0, -4.0, -4.0]])
+    np.testing.assert_allclose(
+        relative.values, [[100.0, -100.0, np.nan, np.nan, np.nan, -400.0, -100.0]]
+    )
+    np.testing.assert_allclose(
+        log_ratio.values,
+        [[np.log10(2.0), np.log10(2.0), np.nan, np.nan, np.nan, np.log10(3.0), np.nan]],
+    )
+    assert absolute.formula == "Δρ_A − Δρ_B" and absolute.unit == "kg m-3"
+    assert relative.formula == "100 × (Δρ_A − Δρ_B) / |Δρ_B|" and relative.unit == "%"
+    assert log_ratio.formula == "log10(|Δρ_A| / |Δρ_B|)" and log_ratio.unit == "1"
+    assert absolute.invalid == {"nonfinite_value": 1}
+    assert relative.invalid == {**absolute.invalid, "zero_denominator": 2}
+    assert log_ratio.invalid == {
+        **absolute.invalid,
+        "zero_denominator": 2,
+        "zero_numerator": 1,
+    }
+
+
+def test_perturbation_summary_counts_negative_perturbations_as_data():
+    """负扰动不被剔除；相对族以 |Δρ_B| 为分母，零参照只影响相对族。"""
+    summary = perturbation_summary([-2.0, 0.0, np.nan, 1.0], [-4.0, 3.0, 1.0, 2.0])
+    assert summary.total_points == 4
+    assert summary.absolute_points == 3
+    assert summary.relative_points == 2
+    assert summary.excluded == {"nonfinite_value": 1, "zero_reference": 1}
+    assert summary.absolute.mean == pytest.approx(2.0 / 3.0)
+    assert summary.absolute.maximum_absolute == pytest.approx(3.0)
+    assert summary.relative_percent.mean == pytest.approx(0.0)
+    assert summary.relative_percent.maximum_absolute == pytest.approx(100.0)

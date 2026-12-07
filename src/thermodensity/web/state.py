@@ -15,7 +15,9 @@ import numpy as np
 from thermodensity import APP_NAME, __version__
 from thermodensity.compute.comparison import (
     compare_fields,
+    compare_perturbations,
     deviation_summary,
+    perturbation_summary,
     require_aligned,
     single_deviation,
 )
@@ -90,6 +92,7 @@ from thermodensity.web.render import (
     DIFFERENCE_KEYS,
     DIFFERENCE_LABELS,
     DIFFERENCE_VIEW_PREFIX,
+    PERTURBATION_DIFFERENCE_LABELS,
     SECTION_PANELS_VIEW,
     SERIES_OVERLAY_VIEW,
     browse_view,
@@ -99,17 +102,19 @@ from thermodensity.web.render import (
     map_view,
     png_data_url,
     section_difference_view,
+    section_perturbation_difference_view,
     section_perturbation_view,
     section_view,
     series_compare_view,
     series_difference_view,
+    series_perturbation_difference_view,
     series_perturbation_view,
     series_view,
 )
 
 logger = logging.getLogger(__name__)
 RUNNABLE = {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}
-#: 时序与剖面共用的两种可选比较量；扰动值只提供叠加曲线/并列分面。
+#: 时序与剖面共用的两种可选比较量；扰动值的差值视图与密度同构，但只作用于 Δρ。
 DENSITY_QUANTITY = "density"
 PERTURBATION_QUANTITY = "perturbation"
 MODE_NAMES = {
@@ -317,7 +322,9 @@ def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any
     }
 
 
-def _deviation_notes(row: Mapping[str, Any], *, noun: str = "网格点") -> list[str]:
+def _deviation_notes(
+    row: Mapping[str, Any], *, noun: str = "网格点", quantity: str = DENSITY_QUANTITY
+) -> list[str]:
     """Explain which pairs each deviation family had to exclude, without guessing."""
     total = int(row.get("total_points", 0))
     absolute = int(row.get("absolute_points", 0))
@@ -326,15 +333,22 @@ def _deviation_notes(row: Mapping[str, Any], *, noun: str = "网格点") -> list
     if total == 0:
         return [f"没有{noun}，偏差指标留空。"]
     notes: list[str] = []
+    absolute_reasons: tuple[tuple[str, str], ...]
+    if quantity == PERTURBATION_QUANTITY:
+        absolute_reasons = (("nonfinite_value", "非有限扰动值"),)
+        zero_reference = "Δρ_B = 0"
+    else:
+        absolute_reasons = (
+            ("nonfinite_density", "非有限密度"),
+            ("negative_density", "负密度"),
+        )
+        zero_reference = "B = 0"
     if absolute == 0:
         notes.append(f"没有可配对的{noun}，偏差指标留空。")
     elif absolute < total:
         reasons = [
             f"{label} {int(excluded[key])} 点"
-            for key, label in (
-                ("nonfinite_density", "非有限密度"),
-                ("negative_density", "负密度"),
-            )
+            for key, label in absolute_reasons
             if excluded.get(key)
         ]
         suffix = f"（{'、'.join(reasons)}）" if reasons else ""
@@ -342,7 +356,7 @@ def _deviation_notes(row: Mapping[str, Any], *, noun: str = "网格点") -> list
     if absolute > 0 and relative == 0:
         reasons = []
         if excluded.get("zero_reference"):
-            reasons.append(f"B = 0 的 {int(excluded['zero_reference'])} 点")
+            reasons.append(f"{zero_reference} 的 {int(excluded['zero_reference'])} 点")
         if excluded.get("nonfinite_relative"):
             reasons.append(f"百分比溢出的 {int(excluded['nonfinite_relative'])} 点")
         suffix = f"：{'、'.join(reasons)}" if reasons else ""
@@ -350,7 +364,7 @@ def _deviation_notes(row: Mapping[str, Any], *, noun: str = "网格点") -> list
     elif relative < absolute:
         reasons = []
         if excluded.get("zero_reference"):
-            reasons.append(f"B = 0 的 {int(excluded['zero_reference'])} 点")
+            reasons.append(f"{zero_reference} 的 {int(excluded['zero_reference'])} 点")
         if excluded.get("nonfinite_relative"):
             reasons.append(f"百分比溢出的 {int(excluded['nonfinite_relative'])} 点")
         suffix = f"（{'、'.join(reasons)}）" if reasons else ""
@@ -1385,10 +1399,8 @@ class StudioState:
             field_a, field_b = self._result_refs(entries, query)
             view = str(query.get("view") or SERIES_OVERLAY_VIEW)
             if quantity == PERTURBATION_QUANTITY:
-                if view.startswith(DIFFERENCE_VIEW_PREFIX):
-                    raise ApiError("扰动值比较只提供叠加曲线；差值公式针对密度")
-                payload = self._series_perturbation_payload(entries, field_a, field_b)
-                view = SERIES_OVERLAY_VIEW
+                payload = self._series_perturbation_payload(entries, field_a, field_b, view=view)
+                view = str(payload["view"])
             elif view.startswith(DIFFERENCE_VIEW_PREFIX):
                 problem = self._series_pair_problem(field_a, field_b)
                 if problem is not None:
@@ -1523,6 +1535,23 @@ class StudioState:
             return f"时序差值要求两个模型使用同一 UTC 轴、同一位置与高度：{error}"
         return None
 
+    def _difference_labels(self, quantity: str) -> Mapping[str, str]:
+        """差值视图的清单标签：密度与扰动值的公式不同，标签随之切换。"""
+        return DIFFERENCE_LABELS if quantity == DENSITY_QUANTITY else PERTURBATION_DIFFERENCE_LABELS
+
+    def _series_difference_problem(
+        self,
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        quantity: str,
+    ) -> str | None:
+        problem = self._series_pair_problem(field_a, field_b)
+        if problem is not None:
+            return problem
+        if quantity == PERTURBATION_QUANTITY:
+            return self._perturbation_pair_problem(field_a, field_b, "series")
+        return None
+
     def _series_views(
         self,
         entries: Sequence[ResultEntry],
@@ -1531,10 +1560,10 @@ class StudioState:
         quantity: str,
     ) -> list[dict[str, str]]:
         views = [{"key": SERIES_OVERLAY_VIEW, "label": "叠加曲线 · 各保留原始采样"}]
-        if quantity == DENSITY_QUANTITY and self._series_pair_problem(field_a, field_b) is None:
+        if self._series_difference_problem(field_a, field_b, quantity) is None:
             views.extend(
                 {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
-                for key, label in DIFFERENCE_LABELS.items()
+                for key, label in self._difference_labels(quantity).items()
             )
         return views
 
@@ -1566,9 +1595,20 @@ class StudioState:
         field_b: DensityField | None,
         quantity: str,
     ) -> dict[str, Any] | None:
-        """Paired deviations for the explicit A/B models, in density only."""
-        if quantity != DENSITY_QUANTITY:
-            return None
+        """Paired deviations for the explicit A/B models, on ρ or on saved Δρ."""
+        if quantity == PERTURBATION_QUANTITY:
+            perturbations = self._perturbation_pair(entries, field_a, field_b, "series")
+            if perturbations is None:
+                return None
+            return self._pair_analysis(
+                entries,
+                field_a,
+                field_b,
+                noun="采样点",
+                fallback="只提供叠加曲线",
+                quantity=quantity,
+                perturbations=perturbations,
+            )
         return self._pair_analysis(
             entries, field_a, field_b, noun="采样点", fallback="只提供叠加曲线"
         )
@@ -1578,10 +1618,22 @@ class StudioState:
         entries: Sequence[ResultEntry],
         field_a: DensityField | None,
         field_b: DensityField | None,
+        quantity: str = DENSITY_QUANTITY,
     ) -> dict[str, Any] | None:
-        """剖面 A/B 的偏差统计：参照、公式、掩膜与时序、网格完全一致。"""
+        """剖面 A/B 的偏差统计：参照、公式、掩膜与时序、网格一致（可作用于 Δρ）。"""
+        perturbations = None
+        if quantity == PERTURBATION_QUANTITY:
+            perturbations = self._perturbation_pair(entries, field_a, field_b, "section")
+            if perturbations is None:
+                return None
         return self._pair_analysis(
-            entries, field_a, field_b, noun="剖面格点", fallback="只提供并列分面"
+            entries,
+            field_a,
+            field_b,
+            noun="剖面格点",
+            fallback="只提供并列分面",
+            quantity=quantity,
+            perturbations=perturbations,
         )
 
     def _pair_analysis(
@@ -1592,18 +1644,29 @@ class StudioState:
         *,
         noun: str,
         fallback: str,
+        quantity: str = DENSITY_QUANTITY,
+        perturbations: tuple[FloatArray, FloatArray] | None = None,
     ) -> dict[str, Any] | None:
         """Two rows of deviations for one explicit A/B pair.
 
         参照固定为 B，与差值公式 ``A − B`` 及相对差分母一致；时序与剖面共用同一
-        结构与同一套掩膜，只有计数单位（采样点 / 剖面格点）和未对齐时的措辞不同。
+        结构，密度与扰动值共用同一张表，只有计数单位（采样点 / 剖面格点）、
+        被比较的数组（ρ 或 Δρ）与公式措辞不同。扰动值的相对偏差以 ``|Δρ_B|``
+        为分母、对数比取幅度比，见 :func:`compare_perturbations`。
         """
         if field_a is None or field_b is None:
+            return None
+        if quantity == PERTURBATION_QUANTITY and perturbations is None:
             return None
         entry_a = self._entry_of(entries, field_a)
         entry_b = self._entry_of(entries, field_b)
         name_a = str(field_a.calculation_metadata.get("model_name", field_a.model_id))
         name_b = str(field_b.calculation_metadata.get("model_name", field_b.model_id))
+        formulas = (
+            {"absolute": "Δρ_A − Δρ_B", "relative": "100 × (Δρ_A − Δρ_B) / |Δρ_B|"}
+            if quantity == PERTURBATION_QUANTITY
+            else {"absolute": "A − B", "relative": "100 × (A − B) / B"}
+        )
         analysis: dict[str, Any] = {
             "reference": {
                 "role": "B",
@@ -1612,11 +1675,9 @@ class StudioState:
                 "run_id": field_b.run_id,
                 "result_id": entry_b.result_id if entry_b is not None else None,
             },
+            "quantity": quantity,
             "aligned": True,
-            "formula": {
-                "absolute": "A − B",
-                "relative": "100 × (A − B) / B",
-            },
+            "formula": formulas,
             "unit": DENSITY_UNIT,
             "rows": [],
             "messages": [],
@@ -1629,7 +1690,14 @@ class StudioState:
                 f"A 与 B 的 UTC 轴、位置、高度或密度单位不同，{fallback}，不计算偏差。"
             )
             return analysis
-        summary = deviation_summary(field_b.density_kg_m3, field_a.density_kg_m3)
+        if quantity == PERTURBATION_QUANTITY:
+            assert perturbations is not None
+            values_a, values_b = perturbations
+            summary = perturbation_summary(values_b, values_a)
+            reference_summary = perturbation_summary(values_b, values_b)
+        else:
+            summary = deviation_summary(field_b.density_kg_m3, field_a.density_kg_m3)
+            reference_summary = deviation_summary(field_b.density_kg_m3, field_b.density_kg_m3)
         analysis["rows"] = [
             {
                 "role": "A",
@@ -1647,22 +1715,33 @@ class StudioState:
                 "run_id": field_b.run_id,
                 "result_id": entry_b.result_id if entry_b is not None else None,
                 "is_reference": True,
-                **deviation_summary(field_b.density_kg_m3, field_b.density_kg_m3).payload(),
+                **reference_summary.payload(),
             },
         ]
         analysis["messages"].append(
-            f"参照 B 模型 · {name_b}：绝对偏差 = A − B，相对偏差 = 100 × (A − B) / B。"
+            f"参照 B 模型 · {name_b}：绝对偏差 = {formulas['absolute']}，"
+            f"相对偏差 = {formulas['relative']}。"
         )
-        analysis["messages"].extend(_deviation_notes(analysis["rows"][0], noun=noun))
+        analysis["messages"].extend(
+            _deviation_notes(analysis["rows"][0], noun=noun, quantity=quantity)
+        )
         return analysis
 
-    def _series_perturbation_payload(
+    def _perturbation_items(
         self,
         entries: Sequence[ResultEntry],
         field_a: DensityField | None,
         field_b: DensityField | None,
-    ) -> dict[str, Any]:
-        """Overlay saved Δρ curves for the A/B models or the whole selection."""
+        kind: PerturbationKind,
+        *,
+        noun: str,
+    ) -> tuple[list[tuple[str, DensityField, FloatArray]], list[str], list[str]]:
+        """Saved Δρ for the A/B pair, or for every selected model when one side is missing.
+
+        Returns the drawable items, the per-model notes (reference run and constants)
+        and the models that were skipped with the reason, so both the overlay/panels
+        view and the difference view describe the same set of records.
+        """
         candidates = (
             [field_a, field_b]
             if field_a is not None and field_b is not None
@@ -1675,12 +1754,16 @@ class StudioState:
             if field is None:
                 continue
             name = str(field.calculation_metadata.get("model_name", field.model_id))
-            record, problem = self._perturbation_record_for(field, "series")
+            meta = self._section_meta(entries, field) if kind == "section" else {}
+            record, problem = self._perturbation_record_for(field, kind, **meta)
             if record is None:
                 missing.append(f"{name}（{problem}）" if problem else name)
                 continue
-            if record.delta.ndim != 1 or record.delta.shape != field.request.shape:
-                missing.append(f"{name}（已保存的扰动值形状不是定点时间序列）")
+            if record.delta.ndim != (1 if kind == "series" else 2):
+                missing.append(f"{name}（已保存的扰动值形状不是{noun}）")
+                continue
+            if record.delta.shape != field.request.shape:
+                missing.append(f"{name}（已保存的扰动值形状与当前结果不一致）")
                 continue
             entry = self._entry_of(entries, field)
             notes.append(
@@ -1688,12 +1771,100 @@ class StudioState:
                 f"常量驱动 {_constant_text(record.inputs)}"
             )
             items.append((entry.short_label if entry is not None else "", field, record.delta))
+        return items, notes, missing
+
+    @staticmethod
+    def _delta_of(
+        items: Sequence[tuple[str, DensityField, FloatArray]], field: DensityField
+    ) -> FloatArray | None:
+        return next((delta for _label, item, delta in items if item is field), None)
+
+    def _perturbation_pair(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        kind: PerturbationKind,
+    ) -> tuple[FloatArray, FloatArray] | None:
+        """Both saved Δρ arrays, or ``None`` when either side has no record."""
+        if field_a is None or field_b is None:
+            return None
+        items, _notes, _missing = self._perturbation_items(
+            entries, field_a, field_b, kind, noun="定点时间序列" if kind == "series" else "时变剖面"
+        )
+        delta_a = self._delta_of(items, field_a)
+        delta_b = self._delta_of(items, field_b)
+        if delta_a is None or delta_b is None:
+            return None
+        return delta_a, delta_b
+
+    def _perturbation_pair_problem(
+        self,
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        kind: PerturbationKind,
+        *,
+        entries: Sequence[ResultEntry] | None = None,
+    ) -> str | None:
+        """Why Δρ cannot be differenced, or ``None`` when both sides have a record."""
+        if field_a is None or field_b is None:
+            return "扰动值差值需要 A、B 两个模型"
+        missing: list[str] = []
+        for field in (field_a, field_b):
+            name = str(field.calculation_metadata.get("model_name", field.model_id))
+            meta = self._section_meta(entries, field) if kind == "section" and entries else {}
+            record, _problem = self._perturbation_record_for(field, kind, **meta)
+            if record is None:
+                missing.append(name)
+        if missing:
+            return f"扰动值差值需要 A、B 都有已保存的 Δρ；缺少：{'、'.join(missing)}"
+        return None
+
+    def _series_perturbation_payload(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        *,
+        view: str,
+    ) -> dict[str, Any]:
+        """Overlay saved Δρ curves or draw the chosen difference of the A/B pair."""
+        items, notes, missing = self._perturbation_items(
+            entries, field_a, field_b, "series", noun="定点时间序列"
+        )
+        if view.startswith(DIFFERENCE_VIEW_PREFIX):
+            problem = self._series_difference_problem(field_a, field_b, PERTURBATION_QUANTITY)
+            if problem is not None:
+                raise ApiError(problem)
+            assert field_a is not None and field_b is not None
+            key = view.removeprefix(DIFFERENCE_VIEW_PREFIX)
+            if key not in DIFFERENCE_KEYS:
+                raise ApiError(f"未知差值类型 {key}")
+            delta_a = self._delta_of(items, field_a)
+            delta_b = self._delta_of(items, field_b)
+            assert delta_a is not None and delta_b is not None
+            difference = compare_perturbations(delta_a, delta_b)[DIFFERENCE_KEYS.index(key)]
+            try:
+                payload = series_perturbation_difference_view(
+                    field_a,
+                    field_b,
+                    difference,
+                    key=key,
+                    label_a=self._pair_label(entries, field_a),
+                    label_b=self._pair_label(entries, field_b),
+                )
+            except ValueError as error:
+                raise ApiError(f"扰动值差值无法绘制：{error}") from error
+            payload["quantity"] = PERTURBATION_QUANTITY
+            return payload
         if not items:
             problems = f"：{'；'.join(missing)}" if missing else ""
             raise ApiError("所选结果没有已保存的扰动值；请先在密度模拟页计算扰动值" + problems)
         if missing:
             notes.append(f"以下模型没有可用的扰动值，未绘制：{'、'.join(missing)}")
-        return series_perturbation_view(items, notes=notes)
+        payload = series_perturbation_view(items, notes=notes)
+        payload["quantity"] = PERTURBATION_QUANTITY
+        return payload
 
     def section_payload(self, query: dict[str, str]) -> dict[str, Any]:
         scale = cast(SectionScale, query.get("scale", "log10"))
@@ -1717,10 +1888,10 @@ class StudioState:
             field_a, field_b = self._result_refs(entries, query)
             view = str(query.get("view") or SECTION_PANELS_VIEW)
             if quantity == PERTURBATION_QUANTITY:
-                if view.startswith(DIFFERENCE_VIEW_PREFIX):
-                    raise ApiError("扰动值比较只提供并列分面；差值公式针对密度")
-                payload = self._section_perturbation_payload(entries, field_a, field_b)
-                view = SECTION_PANELS_VIEW
+                payload = self._section_perturbation_payload(
+                    entries, field_a, field_b, axis=axis, view=view
+                )
+                view = str(payload["view"])
             elif view.startswith(DIFFERENCE_VIEW_PREFIX):
                 problem = self._section_pair_problem(entries, field_a, field_b)
                 if problem is not None:
@@ -1768,11 +1939,7 @@ class StudioState:
             payload["view"] = view
             payload["views"] = self._section_views(entries, field_a, field_b, quantity)
             payload["quantities"] = self._section_quantities(entries, field_a, field_b)
-            payload["analysis"] = (
-                self._section_analysis(entries, field_a, field_b)
-                if quantity == DENSITY_QUANTITY
-                else None
-            )
+            payload["analysis"] = self._section_analysis(entries, field_a, field_b, quantity)
             return payload
         outcome = self.section
         if outcome is None or not outcome.fields:
@@ -1817,6 +1984,21 @@ class StudioState:
             return f"{label}要求同一 UTC 轴、同一条剖面线与同一高度：{error}"
         return None
 
+    def _section_difference_problem(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        quantity: str,
+    ) -> str | None:
+        label = "剖面差值" if quantity == DENSITY_QUANTITY else "扰动值比较"
+        problem = self._section_pair_problem(entries, field_a, field_b, label=label)
+        if problem is not None:
+            return problem
+        if quantity == PERTURBATION_QUANTITY:
+            return self._perturbation_pair_problem(field_a, field_b, "section", entries=entries)
+        return None
+
     def _section_views(
         self,
         entries: Sequence[ResultEntry],
@@ -1825,12 +2007,10 @@ class StudioState:
         quantity: str,
     ) -> list[dict[str, str]]:
         views = [{"key": SECTION_PANELS_VIEW, "label": "并列分面 · 统一色标"}]
-        if quantity != DENSITY_QUANTITY:
-            return views
-        if self._section_pair_problem(entries, field_a, field_b) is None:
+        if self._section_difference_problem(entries, field_a, field_b, quantity) is None:
             views.extend(
                 {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
-                for key, label in DIFFERENCE_LABELS.items()
+                for key, label in self._difference_labels(quantity).items()
             )
         return views
 
@@ -1874,52 +2054,65 @@ class StudioState:
         entries: Sequence[ResultEntry],
         field_a: DensityField | None,
         field_b: DensityField | None,
+        *,
+        axis: SectionAxis,
+        view: str,
     ) -> dict[str, Any]:
-        """Saved Δρ sections side by side, one panel per model.
+        """Saved Δρ sections side by side, or the chosen difference of the A/B pair.
 
-        与 ``_series_perturbation_payload`` 同一取舍：只画已保存的 Δρ，不补零、
-        不派生比值；各分面共用一个对称色标，因此 A/B 必须落在同一 UTC 轴、同一条
-        剖面线与同一高度上，否则色标会掩盖两组之间的坐标差异。
+        与 ``_series_perturbation_payload`` 同一取舍：只画已保存的 Δρ，不补零；
+        并列分面共用对称色标，因此 A/B 必须落在同一 UTC 轴、同一条剖面线与同一
+        高度，否则色标会掩盖两组之间的坐标差异；差值视图在此之上还要求两侧都有
+        记录，取差对象是 Δρ 而不是密度。
         """
-        fields = (
-            [field_a, field_b]
-            if field_a is not None and field_b is not None
-            else [field for entry in entries for field in entry.fields]
+        items, notes, missing = self._perturbation_items(
+            entries, field_a, field_b, "section", noun="时变剖面"
         )
-        if len(fields) > 1:
-            problem = self._section_pair_problem(entries, fields[0], fields[1], label="扰动值比较")
+        if view.startswith(DIFFERENCE_VIEW_PREFIX):
+            problem = self._section_difference_problem(
+                entries, field_a, field_b, PERTURBATION_QUANTITY
+            )
             if problem is not None:
                 raise ApiError(problem)
-        items: list[tuple[str, DensityField, FloatArray]] = []
-        notes: list[str] = []
-        missing: list[str] = []
-        for field in fields:
-            name = str(field.calculation_metadata.get("model_name", field.model_id))
-            record, problem = self._perturbation_record_for(
-                field, "section", **self._section_meta(entries, field)
+            assert field_a is not None and field_b is not None
+            key = view.removeprefix(DIFFERENCE_VIEW_PREFIX)
+            if key not in DIFFERENCE_KEYS:
+                raise ApiError(f"未知差值类型 {key}")
+            delta_a = self._delta_of(items, field_a)
+            delta_b = self._delta_of(items, field_b)
+            assert delta_a is not None and delta_b is not None
+            difference = compare_perturbations(delta_a, delta_b)[DIFFERENCE_KEYS.index(key)]
+            try:
+                payload = section_perturbation_difference_view(
+                    field_a,
+                    field_b,
+                    difference,
+                    key=key,
+                    axis=axis,
+                    label_a=self._pair_figure_label(entries, field_a),
+                    label_b=self._pair_figure_label(entries, field_b),
+                )
+            except ValueError as error:
+                raise ApiError(f"扰动值差值无法绘制：{error}") from error
+            payload["quantity"] = PERTURBATION_QUANTITY
+            return payload
+        if len(items) > 1:
+            problem = self._section_pair_problem(
+                entries, items[0][1], items[1][1], label="扰动值比较"
             )
-            if record is None:
-                missing.append(f"{name}（{problem}）" if problem else name)
-                continue
-            if record.delta.ndim != 2 or record.delta.shape != field.request.shape:
-                missing.append(f"{name}（已保存的扰动值形状不是时变剖面）")
-                continue
-            entry = self._entry_of(entries, field)
-            notes.append(
-                f"{name} · 参考运行 {record.reference_run_id or '未登记'} · "
-                f"常量驱动 {_constant_text(record.inputs)}"
-            )
-            items.append((entry.short_label if entry is not None else "", field, record.delta))
+            if problem is not None:
+                raise ApiError(problem)
         if not items:
             problems = f"：{'；'.join(missing)}" if missing else ""
             raise ApiError("所选结果没有已保存的扰动值；请先在密度模拟页计算扰动值" + problems)
         if missing:
             notes.append(f"以下模型没有可用的扰动值，未绘制：{'、'.join(missing)}")
-        axis = cast(SectionAxis, entries[0].outcome.axis)
         try:
-            return section_perturbation_view(items, axis=axis, notes=notes)
+            payload = section_perturbation_view(items, axis=axis, notes=notes)
         except ValueError as error:
             raise ApiError(f"扰动值剖面无法绘制：{error}") from error
+        payload["quantity"] = PERTURBATION_QUANTITY
+        return payload
 
     # ------------------------------------------------------------ perturbation
 
