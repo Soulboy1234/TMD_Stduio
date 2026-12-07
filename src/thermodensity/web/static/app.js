@@ -24,6 +24,7 @@ const S = {
     sectionA: "",
     sectionB: "",
     seriesQuantity: "density",
+    sectionQuantity: "density",
     seriesScale: "log",
     sectionScale: "log10",
     seriesView: "overlay",
@@ -3009,7 +3010,11 @@ function updateSectionNote() {
     return;
   }
   $("comparison-section-note").textContent =
-    `已选 ${count} 组结果（上限 ${limit} 组）；每组一个分面。A/B 决定差值图与偏差统计的比较对象。`;
+    `已选 ${count} 组结果（上限 ${limit} 组）；每组一个分面。${
+      S.compare.sectionQuantity === "perturbation"
+        ? "当前量为扰动值 Δρ：只并列已保存的扰动剖面，未计算的模型不绘制，也不计算差值。"
+        : "A/B 决定差值图与偏差统计的比较对象。"
+    }`;
 }
 
 function onSectionSelectionChange() {
@@ -3065,12 +3070,20 @@ async function loadComparisonSectionImage() {
     setView: (value) => { S.compare.sectionView = value; },
     fallback: "panels",
     emptyText: "选择至少一组保留的剖面结果",
-    params: () => ({ a: S.compare.sectionA, b: S.compare.sectionB }),
+    params: () => ({
+      a: S.compare.sectionA,
+      b: S.compare.sectionB,
+      quantity: S.compare.sectionQuantity,
+    }),
     onData: (data) => {
       const selection = data.selection || {};
       S.compare.sectionA = selection.a || "";
       S.compare.sectionB = selection.b || "";
       syncSectionPairSelects();
+      S.compare.sectionQuantity = fillQuantitySelect(
+        $("comparison-section-quantity"), data.quantities,
+        selection.quantity || S.compare.sectionQuantity,
+      );
       updateSectionNote();
       renderDeviationAnalysis("comparison-section", data.analysis);
     },
@@ -3235,6 +3248,10 @@ function bindEvents() {
     }
     [S.compare.sectionA, S.compare.sectionB] = [S.compare.sectionB, S.compare.sectionA];
     syncSectionPairSelects();
+    loadComparisonSectionImage();
+  });
+  $("comparison-section-quantity").addEventListener("change", () => {
+    S.compare.sectionQuantity = $("comparison-section-quantity").value;
     loadComparisonSectionImage();
   });
   $("comparison-section-view").addEventListener("change", () => {

@@ -612,6 +612,7 @@ def test_section_comparison_pairs_explicit_models_and_reports_deviations(
         "results": [group_a, group_b],
         "a": f"{group_a}:second",
         "b": f"{group_b}:first",
+        "quantity": "density",
     }
     analysis = panels["analysis"]
     assert analysis["aligned"] is True
@@ -661,6 +662,86 @@ def test_section_comparison_pairs_explicit_models_and_reports_deviations(
         f"&a={other_line}:second&b={group_a}:second&view=diff:relative"
     )
     assert status == 400 and "相同的固定坐标" in body["error"]
+
+
+def test_section_comparison_offers_saved_perturbation_values(
+    console_factory: Callable[..., Console],
+) -> None:
+    """时变剖面的比较量可选扰动值：只并列已保存的 Δρ，未计算的模型如实说明。"""
+    console = console_factory()
+    stamps = [f"2025-01-01T{hour:02d}:00:00Z" for hour in (12, 13, 14, 15)]
+    points = 37  # 5° 分辨率的纬度格点数
+
+    def payload(model: str, flux: float, filename: str) -> dict[str, Any]:
+        tags = [[stamp for _ in range(points)] for stamp in stamps]
+        manual = {model: {"flux": {"values": flux, "unit": "sfu", "time_tags": tags}}}
+        return grid_payload(
+            models=[{"model": model, "mode": "manual"}],
+            output="latitude_time",
+            section={
+                "end": "2025-01-01T15:00:00Z",
+                "step_hours": 1,
+                "fixed": 121.4737,
+                "resolution_deg": 5,
+            },
+            manual={"filename": filename, "content": json.dumps(manual)},
+        )
+
+    group_b = run_and_retain(console, payload("first", 10.0, "section-dr-b.json"))
+    group_a = run_and_retain(console, payload("second", 12.0, "section-dr-a.json"))
+    base = (
+        f"/api/section?scale=log10&results={group_a},{group_b}&a={group_a}:second&b={group_b}:first"
+    )
+
+    # 未计算时扰动值不可选，但比较量清单本身要在，密度仍是默认值。
+    status, before = console.client.get(f"{base}&quantity=density")
+    assert status == 200, before
+    quantities = {item["key"]: item["available"] for item in before["quantities"]}
+    assert quantities == {"density": True, "perturbation": False}, quantities
+    assert before["selection"]["quantity"] == "density"
+
+    status, body = console.client.get(f"{base}&quantity=perturbation")
+    assert status == 400 and "没有已保存的扰动值" in body["error"]
+
+    status, job = console.client.post(
+        "/api/perturbation", {"model": "second", "reference": {"flux": 2}}
+    )
+    assert status == 202, job
+    assert wait_job(console.client, job["id"])["status"] == "completed"
+
+    status, partial = console.client.get(f"{base}&quantity=perturbation")
+    assert status == 200, partial
+    assert partial["mode"] == "perturbation" and partial["panels"] == 1
+    assert image_bytes(partial).startswith(PNG_SIGNATURE)
+    lines = "\n".join(partial["diagnostics"])
+    assert "以下模型没有可用的扰动值" in lines and "first" in lines
+    assert "参考运行" in lines
+    assert partial["analysis"] is None
+    assert [view["key"] for view in partial["views"]] == ["panels"]
+    assert partial["selection"]["quantity"] == "perturbation"
+    quantities = {item["key"]: item["available"] for item in partial["quantities"]}
+    assert quantities == {"density": True, "perturbation": True}, quantities
+
+    # 清空内存缓存后仍能恢复：剖面指纹包含方向、固定坐标与分辨率。
+    console.state.perturbations.clear()
+    status, restored = console.client.get(f"{base}&quantity=perturbation")
+    assert status == 200, restored
+    assert restored["panels"] == 1
+    assert "参考运行" in "\n".join(restored["diagnostics"])
+
+    # 扰动值不参与比值型差值公式，换回密度后差值视图与统计表照常恢复。
+    status, body = console.client.get(f"{base}&quantity=perturbation&view=diff:relative")
+    assert status == 400 and "只提供并列分面" in body["error"]
+    status, density = console.client.get(f"{base}&quantity=density")
+    assert status == 200, density
+    assert [view["key"] for view in density["views"]] == [
+        "panels",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+    assert density["analysis"]["aligned"] is True
+    assert density["analysis"]["rows"][0]["total_points"] == 4 * points
 
 
 def test_manual_validation_altitude_guard_and_cancellation(
@@ -1286,6 +1367,7 @@ def test_comparison_script_switches_difference_views_and_trims_long_text() -> No
         "comparison-section-a",
         "comparison-section-b",
         "comparison-section-swap",
+        "comparison-section-quantity",
         "comparison-section-analysis",
     ):
         assert f'id="{identifier}"' in markup
@@ -1304,8 +1386,11 @@ def test_comparison_script_switches_difference_views_and_trims_long_text() -> No
     assert "quantity: S.compare.seriesQuantity" in script
     assert "syncSeriesPairSelects()" in script
     assert 'renderDeviationAnalysis("comparison-series", data.analysis)' in script
-    # 剖面比较提交 A/B 的方式与时序一致，统计表也走同一个渲染函数。
-    assert "params: () => ({ a: S.compare.sectionA, b: S.compare.sectionB })" in script
+    # 剖面比较提交 A/B 与比较量的方式与时序一致，统计表也走同一个渲染函数。
+    assert "a: S.compare.sectionA" in script
+    assert "b: S.compare.sectionB" in script
+    assert "quantity: S.compare.sectionQuantity" in script
+    assert '$("comparison-section-quantity"), data.quantities' in script
     assert "syncSectionPairSelects()" in script
     assert 'renderDeviationAnalysis("comparison-section", data.analysis)' in script
 

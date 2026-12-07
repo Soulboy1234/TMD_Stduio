@@ -99,6 +99,7 @@ from thermodensity.web.render import (
     map_view,
     png_data_url,
     section_difference_view,
+    section_perturbation_view,
     section_view,
     series_compare_view,
     series_difference_view,
@@ -108,9 +109,9 @@ from thermodensity.web.render import (
 
 logger = logging.getLogger(__name__)
 RUNNABLE = {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}
-#: 时序比较的两种可选比较量；扰动值只提供叠加曲线。
-SERIES_DENSITY = "density"
-SERIES_PERTURBATION = "perturbation"
+#: 时序与剖面共用的两种可选比较量；扰动值只提供叠加曲线/并列分面。
+DENSITY_QUANTITY = "density"
+PERTURBATION_QUANTITY = "perturbation"
 MODE_NAMES = {
     DriverMode.AUTOMATIC: "Automatic · 原生或官方",
     DriverMode.DATABASE: "Database · 本地历史库",
@@ -1369,8 +1370,8 @@ class StudioState:
         scale = cast(TimeSeriesScale, query.get("scale", "log"))
         if scale not in ("log", "linear"):
             raise ApiError("时间序列只支持对数或线性纵轴")
-        quantity = str(query.get("quantity") or SERIES_DENSITY)
-        if quantity not in (SERIES_DENSITY, SERIES_PERTURBATION):
+        quantity = str(query.get("quantity") or DENSITY_QUANTITY)
+        if quantity not in (DENSITY_QUANTITY, PERTURBATION_QUANTITY):
             raise ApiError("未知比较量；时序比较只提供密度或扰动值")
         requested = [part.strip() for part in str(query.get("results", "")).split(",")]
         ids = [item for item in requested if item]
@@ -1383,7 +1384,7 @@ class StudioState:
                 raise ApiError(str(error)) from error
             field_a, field_b = self._result_refs(entries, query)
             view = str(query.get("view") or SERIES_OVERLAY_VIEW)
-            if quantity == SERIES_PERTURBATION:
+            if quantity == PERTURBATION_QUANTITY:
                 if view.startswith(DIFFERENCE_VIEW_PREFIX):
                     raise ApiError("扰动值比较只提供叠加曲线；差值公式针对密度")
                 payload = self._series_perturbation_payload(entries, field_a, field_b)
@@ -1530,7 +1531,7 @@ class StudioState:
         quantity: str,
     ) -> list[dict[str, str]]:
         views = [{"key": SERIES_OVERLAY_VIEW, "label": "叠加曲线 · 各保留原始采样"}]
-        if quantity == SERIES_DENSITY and self._series_pair_problem(field_a, field_b) is None:
+        if quantity == DENSITY_QUANTITY and self._series_pair_problem(field_a, field_b) is None:
             views.extend(
                 {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
                 for key, label in DIFFERENCE_LABELS.items()
@@ -1554,8 +1555,8 @@ class StudioState:
             if field is not None
         )
         return [
-            {"key": SERIES_DENSITY, "label": "密度 ρ", "available": True},
-            {"key": SERIES_PERTURBATION, "label": "扰动值 Δρ", "available": available},
+            {"key": DENSITY_QUANTITY, "label": "密度 ρ", "available": True},
+            {"key": PERTURBATION_QUANTITY, "label": "扰动值 Δρ", "available": available},
         ]
 
     def _series_analysis(
@@ -1566,7 +1567,7 @@ class StudioState:
         quantity: str,
     ) -> dict[str, Any] | None:
         """Paired deviations for the explicit A/B models, in density only."""
-        if quantity != SERIES_DENSITY:
+        if quantity != DENSITY_QUANTITY:
             return None
         return self._pair_analysis(
             entries, field_a, field_b, noun="采样点", fallback="只提供叠加曲线"
@@ -1698,6 +1699,9 @@ class StudioState:
         scale = cast(SectionScale, query.get("scale", "log10"))
         if scale not in ("log10", "linear"):
             raise ApiError("时变剖面只支持 log10 或线性密度色标")
+        quantity = str(query.get("quantity") or DENSITY_QUANTITY)
+        if quantity not in (DENSITY_QUANTITY, PERTURBATION_QUANTITY):
+            raise ApiError("未知比较量；剖面比较只提供密度或扰动值")
         requested = [part.strip() for part in str(query.get("results", "")).split(",")]
         ids = [item for item in requested if item]
         if ids:
@@ -1712,7 +1716,12 @@ class StudioState:
                 raise ApiError("剖面比较要求相同的剖面方向（固定经度或固定纬度）")
             field_a, field_b = self._result_refs(entries, query)
             view = str(query.get("view") or SECTION_PANELS_VIEW)
-            if view.startswith(DIFFERENCE_VIEW_PREFIX):
+            if quantity == PERTURBATION_QUANTITY:
+                if view.startswith(DIFFERENCE_VIEW_PREFIX):
+                    raise ApiError("扰动值比较只提供并列分面；差值公式针对密度")
+                payload = self._section_perturbation_payload(entries, field_a, field_b)
+                view = SECTION_PANELS_VIEW
+            elif view.startswith(DIFFERENCE_VIEW_PREFIX):
                 problem = self._section_pair_problem(entries, field_a, field_b)
                 if problem is not None:
                     raise ApiError(problem)
@@ -1754,10 +1763,16 @@ class StudioState:
                 "results": list(ids),
                 "a": self._field_ref(entries, field_a),
                 "b": self._field_ref(entries, field_b),
+                "quantity": quantity,
             }
             payload["view"] = view
-            payload["views"] = self._section_views(entries, field_a, field_b)
-            payload["analysis"] = self._section_analysis(entries, field_a, field_b)
+            payload["views"] = self._section_views(entries, field_a, field_b, quantity)
+            payload["quantities"] = self._section_quantities(entries, field_a, field_b)
+            payload["analysis"] = (
+                self._section_analysis(entries, field_a, field_b)
+                if quantity == DENSITY_QUANTITY
+                else None
+            )
             return payload
         outcome = self.section
         if outcome is None or not outcome.fields:
@@ -1773,30 +1788,33 @@ class StudioState:
         entries: Sequence[ResultEntry],
         field_a: DensityField | None,
         field_b: DensityField | None,
+        *,
+        label: str = "剖面差值",
     ) -> str | None:
-        """Why the picked A/B sections cannot be subtracted, or ``None``.
+        """Why the picked A/B sections cannot be drawn together, or ``None``.
 
         与时序同一判定顺序：先要有 A、B 两个模型，再要求同一剖面方向、同一条
         剖面线、同一分辨率与同一 UTC 轴。断面元数据来自结果组，逐点一致性由
-        ``require_aligned()`` 承担，因此提示能指出是哪一项不一致。
+        ``require_aligned()`` 承担，因此提示能指出是哪一项不一致。``label``
+        只换提示的主语：扰动值同样要求两条剖面共用一个画布与色标。
         """
         if field_a is None or field_b is None:
             return (
-                "剖面差值需要 A、B 两个模型；未指定时要求恰好选择两组结果，或同一结果组内含两个模型"
+                f"{label}需要 A、B 两个模型；未指定时要求恰好选择两组结果，或同一结果组内含两个模型"
             )
         entry_a = self._entry_of(entries, field_a)
         entry_b = self._entry_of(entries, field_b)
         if entry_a is not None and entry_b is not None:
             if entry_a.outcome.axis != entry_b.outcome.axis:
-                return "剖面差值要求相同的剖面方向（固定经度或固定纬度）"
+                return f"{label}要求相同的剖面方向（固定经度或固定纬度）"
             if float(entry_a.outcome.fixed) != float(entry_b.outcome.fixed):
-                return "剖面差值要求相同的固定坐标"
+                return f"{label}要求相同的固定坐标"
             if int(entry_a.outcome.resolution_deg) != int(entry_b.outcome.resolution_deg):
-                return "剖面差值要求相同的剖面格点分辨率"
+                return f"{label}要求相同的剖面格点分辨率"
         try:
             require_aligned(field_a, field_b)
         except ValueError as error:
-            return f"剖面差值要求同一 UTC 轴、同一条剖面线与同一高度：{error}"
+            return f"{label}要求同一 UTC 轴、同一条剖面线与同一高度：{error}"
         return None
 
     def _section_views(
@@ -1804,14 +1822,104 @@ class StudioState:
         entries: Sequence[ResultEntry],
         field_a: DensityField | None,
         field_b: DensityField | None,
+        quantity: str,
     ) -> list[dict[str, str]]:
         views = [{"key": SECTION_PANELS_VIEW, "label": "并列分面 · 统一色标"}]
+        if quantity != DENSITY_QUANTITY:
+            return views
         if self._section_pair_problem(entries, field_a, field_b) is None:
             views.extend(
                 {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
                 for key, label in DIFFERENCE_LABELS.items()
             )
         return views
+
+    def _section_quantities(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+    ) -> list[dict[str, Any]]:
+        """与 ``_series_quantities`` 同构：扰动值只在已保存时可选。"""
+        candidates = (
+            [field_a, field_b]
+            if field_a is not None and field_b is not None
+            else [field for entry in entries for field in entry.fields]
+        )
+        available = any(
+            self._perturbation_record_for(field, "section", **self._section_meta(entries, field))[0]
+            is not None
+            for field in candidates
+            if field is not None
+        )
+        return [
+            {"key": DENSITY_QUANTITY, "label": "密度 ρ", "available": True},
+            {"key": PERTURBATION_QUANTITY, "label": "扰动值 Δρ", "available": available},
+        ]
+
+    def _section_meta(self, entries: Sequence[ResultEntry], field: DensityField) -> dict[str, Any]:
+        """剖面指纹用的方向、固定坐标与分辨率；缺失时不填，交给存储报为不一致。"""
+        entry = self._entry_of(entries, field)
+        if entry is None:
+            return {}
+        outcome = entry.outcome
+        return {
+            "axis": outcome.axis,
+            "fixed": outcome.fixed,
+            "resolution_deg": outcome.resolution_deg,
+        }
+
+    def _section_perturbation_payload(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+    ) -> dict[str, Any]:
+        """Saved Δρ sections side by side, one panel per model.
+
+        与 ``_series_perturbation_payload`` 同一取舍：只画已保存的 Δρ，不补零、
+        不派生比值；各分面共用一个对称色标，因此 A/B 必须落在同一 UTC 轴、同一条
+        剖面线与同一高度上，否则色标会掩盖两组之间的坐标差异。
+        """
+        fields = (
+            [field_a, field_b]
+            if field_a is not None and field_b is not None
+            else [field for entry in entries for field in entry.fields]
+        )
+        if len(fields) > 1:
+            problem = self._section_pair_problem(entries, fields[0], fields[1], label="扰动值比较")
+            if problem is not None:
+                raise ApiError(problem)
+        items: list[tuple[str, DensityField, FloatArray]] = []
+        notes: list[str] = []
+        missing: list[str] = []
+        for field in fields:
+            name = str(field.calculation_metadata.get("model_name", field.model_id))
+            record, problem = self._perturbation_record_for(
+                field, "section", **self._section_meta(entries, field)
+            )
+            if record is None:
+                missing.append(f"{name}（{problem}）" if problem else name)
+                continue
+            if record.delta.ndim != 2 or record.delta.shape != field.request.shape:
+                missing.append(f"{name}（已保存的扰动值形状不是时变剖面）")
+                continue
+            entry = self._entry_of(entries, field)
+            notes.append(
+                f"{name} · 参考运行 {record.reference_run_id or '未登记'} · "
+                f"常量驱动 {_constant_text(record.inputs)}"
+            )
+            items.append((entry.short_label if entry is not None else "", field, record.delta))
+        if not items:
+            problems = f"：{'；'.join(missing)}" if missing else ""
+            raise ApiError("所选结果没有已保存的扰动值；请先在密度模拟页计算扰动值" + problems)
+        if missing:
+            notes.append(f"以下模型没有可用的扰动值，未绘制：{'、'.join(missing)}")
+        axis = cast(SectionAxis, entries[0].outcome.axis)
+        try:
+            return section_perturbation_view(items, axis=axis, notes=notes)
+        except ValueError as error:
+            raise ApiError(f"扰动值剖面无法绘制：{error}") from error
 
     # ------------------------------------------------------------ perturbation
 
@@ -1973,14 +2081,27 @@ class StudioState:
         return records, problems
 
     def _perturbation_record_for(
-        self, field: DensityField, kind: PerturbationKind
+        self,
+        field: DensityField,
+        kind: PerturbationKind,
+        *,
+        axis: str | None = None,
+        fixed: float | None = None,
+        resolution_deg: int | None = None,
     ) -> tuple[PerturbationRecord | None, str | None]:
-        """One field's record from memory or disk, with a load problem if any."""
+        """One field's record from memory or disk, with a load problem if any.
+
+        剖面的指纹包含方向、固定坐标与分辨率，因此查剖面记录必须一并传入；
+        只按 ``run_id`` 命中是不够的，读盘时会用这些值重算指纹来确认数组确实
+        属于这条剖面。
+        """
         key = self._perturbation_key(field)
         record = self.perturbations.get(key)
         if record is not None:
             return record, None
-        loaded: LoadOutcome = self.perturbation_store.load(field, kind)
+        loaded: LoadOutcome = self.perturbation_store.load(
+            field, kind, axis=axis, fixed=fixed, resolution_deg=resolution_deg
+        )
         if loaded.problem:
             return None, loaded.problem
         if loaded.record is None:

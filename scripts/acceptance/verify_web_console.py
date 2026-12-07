@@ -488,11 +488,36 @@ def check_section_workflow(client: Client) -> dict[str, Any]:
 
     status, error = client.get(f"/api/section?results={pair}&b={ref_b}")
     assert status == 400 and "请先选择 A 模型" in str(error.get("error", "")), error
+
+    # 扰动值作为剖面比较量：先给当前结果算一份 Δρ，再按 A/B 并列各模型的分面。
+    status, inputs = client.get("/api/perturbation/inputs")
+    assert status == 200 and inputs["kind"] == "section", inputs
+    model = inputs["models"][0]
+    defaults = {item["name"]: item["value"] for item in model["reference"]}
+    assert defaults, inputs
+    status, job = client.post(
+        "/api/perturbation", {"model": model["model_id"], "reference": defaults}
+    )
+    assert status == 202, job
+    assert wait_job(client, job["id"])["status"] == "completed"
+    status, drift = client.get(f"/api/section?scale=log10&results={pair}&quantity=perturbation")
+    assert status == 200, drift
+    assert drift["mode"] == "perturbation" and drift["panels"] == 1, drift
+    assert drift["selection"]["quantity"] == "perturbation", drift
+    assert drift["analysis"] is None, drift
+    quantities = {item["key"]: item["available"] for item in drift["quantities"]}
+    assert quantities == {"density": True, "perturbation": True}, quantities
+    assert any("没有可用的扰动值" in line for line in drift["diagnostics"]), drift["diagnostics"]
+    status, error = client.get(
+        f"/api/section?scale=log10&results={pair}&quantity=perturbation&view=diff:relative"
+    )
+    assert status == 400 and "只提供并列分面" in str(error.get("error", "")), error
     return {
         "samples": 4,
         "coordinates": 37,
         "difference_views": keys[1:],
         "selection": {"a": ref_a, "b": ref_b},
+        "perturbation_panels": drift["panels"],
         "result_groups": [newest["id"], previous["id"]],
     }
 

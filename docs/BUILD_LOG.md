@@ -1702,3 +1702,15 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 未做与风险：剖面分面视图仍按所选结果组逐组出图，A/B 只影响差值图与统计；同模型、同窗口的两组剖面
   在标签上无法区分（几何一致时 `figure_label` 相同），只能靠运行 ID 追溯；剖面差值仍要求同一分辨率，
   5° 与 1° 混选被拒绝而不重采样。
+
+## 2026-12-07 · 剖面比较量的扰动值选项
+
+- 需求：修复时变剖面多模型比较中无法选择扰动值的问题，要求能从界面选择、切换并应用扰动值，比较结果随所选值更新，且不影响其他比较功能。
+- 现状与根因：剖面面板只有「视图」「色标」两个下拉，没有比较量控件；`section_payload()` 也不解析 `quantity`，因此无论前端还是后端都不存在剖面 Δρ 通路（时序在上一轮已有）。另外 `_perturbation_record_for(field, "section")` 调 `PerturbationStore.load()` 时没有传 `axis`/`fixed`/`resolution_deg`，而剖面指纹包含这三项，存储会用空几何重算指纹，把已保存的剖面 Δρ 一律判成「与当前结果的时间轴或坐标不一致」，即使补上控件也会显示为不可用。两处合起来导致「无法选择扰动值」。
+- 实现（后端）：`section_payload()` 解析 `quantity`（密度 / 扰动值），响应新增 `quantities` 与 `selection.quantity`，扰动模式下 `analysis` 为 `null`；新增 `_section_quantities()`（只在所选模型至少一个已有 Δρ 时把选项标为可用）与 `_section_perturbation_payload()`（按 A/B 取记录、核对形状为二维剖面、点名缺失模型、诊断行给参考运行与常量驱动）。`_perturbation_record_for()` 增加 `axis`/`fixed`/`resolution_deg` 透传，`_section_meta()` 从结果组取这三项。`_section_pair_problem()` 增加 `label` 参数，扰动模式复用同一判定但提示主语改为「扰动值比较」；`_section_views()` 在扰动模式下只返回并列分面。`SERIES_DENSITY`/`SERIES_PERTURBATION` 更名为 `DENSITY_QUANTITY`/`PERTURBATION_QUANTITY`，因为两类结果现在共用。
+- 实现（渲染）：`render.section_perturbation_view()` 复用 `draw_perturbation_deltas()`，每个模型一个分面、共用对称发散色标、零值居中；诊断行给出分面数、每模型 Δρ 的最小/最大/均值，并说明不派生比值。
+- 实现（界面）：剖面工具条新增 `comparison-section-quantity`；`S.compare.sectionQuantity` 参与 `params`，`onData` 用 `fillQuantitySelect()` 根据 `quantities` 启用或禁用「扰动值 Δρ」并回填选择；`updateSectionNote()` 在扰动模式下说明「只并列已保存的扰动剖面，不计算差值」。切到扰动值时若当前停在差值视图，共用加载器按既有逻辑退回并列分面重试一次。
+- 测试：`tests/web/test_console.py` 新增 `test_section_comparison_offers_saved_perturbation_values`（计算前选项不可用且 400、算完 synthetic-b 后 1 个分面并点名 first、清空 `state.perturbations` 后仍从数据根恢复、`diff:relative` 报「只提供并列分面」、换回密度后三种差值视图与统计表恢复），静态检查补 `comparison-section-quantity` 与 `quantity: S.compare.sectionQuantity`。
+- 验证：全量 **359 通过、0 失败**（71.31 s，基线 358）；`verify_web_console.py --clean` 为 `status=passed`（12 项），`section_workflow` 增加 `perturbation_panels = 1` 并断言 `selection.quantity`、`analysis is None`、扰动选项可用；`ruff check`、`ruff format --check`（159 文件）、`mypy src`（103 源文件）、`node --check static/app.js` 通过。
+- 文档：需求把比较量写成时序与剖面共用、补充剖面扰动约束；用户指南第 7 步补剖面「量」下拉；决策新增「扰动值不派生比值、剖面需共用色标」一条；验收补界面条款与本轮证据；CHANGELOG 增补。
+- 未做与风险：剖面扰动仍是逐模型并列，不做 A/B 的 Δρ 差值（分母无意义）；`perturbations/` 的回收策略仍未实现；扰动面板本身仍只画当前显示结果，比较页读的是已保存记录，两者互不影响。

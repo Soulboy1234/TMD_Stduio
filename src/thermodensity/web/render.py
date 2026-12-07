@@ -47,6 +47,7 @@ from thermodensity.visualization.density_time_series import (
     draw_time_series,
 )
 from thermodensity.visualization.globe import render_difference_texture, render_texture
+from thermodensity.visualization.perturbation import draw_perturbation_deltas
 
 PNG_DPI = 110
 DIFFERENCE_KEYS = ("absolute", "relative", "log10")
@@ -581,6 +582,46 @@ def series_perturbation_view(
         "diagnostics": diagnostics,
         "mode": "perturbation",
         "curves": len(items),
+    }
+
+
+def section_perturbation_view(
+    items: Sequence[tuple[str, DensityField, FloatArray]],
+    *,
+    axis: SectionAxis,
+    notes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Draw saved Δρ sections side by side, one panel per model.
+
+    Δρ 已经是「当前结果 − 平静参考」，因此不再派生差值或百分比：与序列的扰动
+    叠加一致，这里只并列各模型自己的 Δρ。各分面共用同一对称发散色标，色标以 0
+    为中心，才能横向比较正负扰动的量级；``items`` 里的数组由调用方核对过形状与
+    坐标，不会被套到别的运行上。
+    """
+    if not items:
+        raise ValueError("当前没有可比较的扰动值")
+    fields = [field for _label, field, _delta in items]
+    deltas = [np.asarray(delta, dtype=float) for _label, _field, delta in items]
+    figure = draw_perturbation_deltas(fields, deltas, axis=axis)
+    diagnostics = [
+        f"{len(items)} 个 Δρ 剖面分面 · 共用对称发散色标 · 零值居中 · 不派生比值",
+        *notes,
+    ]
+    for _label, field, delta in items:
+        values = np.asarray(delta, dtype=float)
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        diagnostics.append(
+            f"{name} · Δρ 最小 {values.min():.6g} · 最大 {values.max():.6g} · "
+            f"均值 {values.mean():.6g} kg/m³"
+        )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "mode": "perturbation",
+        "panels": len(items),
     }
 
 
