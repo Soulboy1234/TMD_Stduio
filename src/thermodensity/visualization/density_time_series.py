@@ -126,3 +126,46 @@ def draw_series_comparison(
         frameon=False,
     )
     return figure
+
+
+def draw_series_difference(
+    curves: Sequence[SeriesCurve],
+    *,
+    unit: str,
+    title: str,
+    ylabel: str,
+) -> Figure:
+    """Per-model difference between two aligned series results.
+
+    差值有正负，纵轴固定为线性；两组的 UTC 采样必须一致，调用方已核对，
+    所以这里不会为任一条曲线插值或补齐。零基准线让符号方向一眼可读。
+    """
+    if not curves:
+        raise ValueError("At least one aligned density time series is required")
+    figure = Figure(figsize=(9.6, 5.0), layout="constrained")
+    axis: Axes = figure.add_subplot(1, 1, 1)
+    palette = colormaps[CURVE_COLORS]
+    for curve in curves:
+        axis.plot(
+            cast("Any", list(curve.times)),
+            np.asarray(curve.values),
+            color=palette(curve.color_index % 10),
+            linestyle=CURVE_STYLES[curve.group % len(CURVE_STYLES)],
+            marker="o" if len(curve.times) <= 48 else None,
+            markersize=2.8,
+            linewidth=1.35,
+            label=curve.label,
+        )
+    axis.axhline(0.0, color="#5f6b7a", linewidth=0.9, linestyle="--")
+    axis.set_yscale("linear")
+    axis.set_xlabel("UTC")
+    axis.set_ylabel(ylabel)
+    axis.set_title(title)
+    locator = AutoDateLocator()  # type: ignore[no-untyped-call]
+    axis.xaxis.set_major_locator(locator)
+    axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
+    axis.grid(True, which="both", linestyle=":", linewidth=0.6, alpha=0.65)
+    axis.legend(fontsize=8, frameon=False)
+    if unit == "%":
+        axis.margins(y=0.12)
+    return figure

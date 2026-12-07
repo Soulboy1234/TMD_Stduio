@@ -37,11 +37,13 @@ from thermodensity.visualization.density_section import (
     SectionAxis,
     SectionScale,
     draw_section,
+    draw_section_difference,
 )
 from thermodensity.visualization.density_time_series import (
     SeriesCurve,
     TimeSeriesScale,
     draw_series_comparison,
+    draw_series_difference,
     draw_time_series,
 )
 from thermodensity.visualization.globe import render_difference_texture, render_texture
@@ -53,6 +55,19 @@ DIFFERENCE_LABELS = {
     "relative": "相对差 100 × (A − B) / B [%]",
     "log10": "对数比 log10(A / B)",
 }
+#: 时序比较的叠加视图键；剖面比较的分面视图键。
+SERIES_OVERLAY_VIEW = "overlay"
+SECTION_PANELS_VIEW = "panels"
+DIFFERENCE_VIEW_PREFIX = "diff:"
+#: 差值纵轴说明：绝对值与百分比、对数比各自的语义不同，图与诊断行共用。
+#: 图内文字只用拉丁字符与单位符号：matplotlib 默认字体没有中文字形，
+#: 写入中文会在 PNG 上变成方框，中文解释统一放在诊断行里。
+DIFFERENCE_AXIS_LABELS = {
+    "absolute": "Δρ = A − B [kg m⁻³]",
+    "relative": "100 × (A − B) / B [%]",
+    "log10": "log10(A / B) [1]",
+}
+
 #: Every 30° of longitude is labelled with the corresponding local time.
 MERIDIAN_STEP_DEG = 30
 MERIDIANS = tuple(range(-150, 180, MERIDIAN_STEP_DEG))
@@ -469,7 +484,7 @@ def series_compare_view(
             f"{float(reference.altitude_km.flat[0]):g} km geometric altitude"
         )
     else:
-        title = "多组结果叠加比较 · 位置与高度见各曲线来源"
+        title = "Overlay of retained results · position and altitude per curve source"
     figure = draw_series_comparison(curves, scale=scale, title=title)
     groups = list(dict.fromkeys(label for label, _field in items))
     diagnostics = [
@@ -493,6 +508,148 @@ def series_compare_view(
         "mode": "compare",
         "groups": groups,
         "curves": len(items),
+    }
+
+
+def _difference_pairs(
+    fields_a: Sequence[DensityField],
+    fields_b: Sequence[DensityField],
+    *,
+    key: str,
+) -> list[tuple[DensityField, Difference]]:
+    """Pair the two result groups by model and apply the shared difference kernel."""
+    if key not in DIFFERENCE_KEYS:
+        raise ValueError(f"未知差值类型 {key}")
+    if len(fields_a) != len(fields_b) or not fields_a:
+        raise ValueError("差值视图要求两组结果包含相同的模型")
+    pairs: list[tuple[DensityField, Difference]] = []
+    for left, right in zip(fields_a, fields_b, strict=True):
+        if left.model_id != right.model_id:
+            raise ValueError("差值视图要求两组结果按同一模型逐一配对")
+        pairs.append((left, compare_fields(left, right)[DIFFERENCE_KEYS.index(key)]))
+    return pairs
+
+
+def _difference_diagnostics(
+    pairs: Sequence[tuple[DensityField, Difference]],
+    *,
+    key: str,
+    label_a: str,
+    label_b: str,
+    surface: str,
+) -> list[str]:
+    first = pairs[0][1]
+    lines = [
+        f"A = {label_a}，B = {label_b}；{first.formula} [{first.unit}]",
+        f"{surface}复用同一差值掩膜：非有限或负密度、"
+        f"B = 0 的分母与溢出的百分比均不计入；差值图纵轴固定线性。",
+    ]
+    for field, difference in pairs:
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        lines.append(f"{name} · 屏蔽 {difference.masked_count:,} 点")
+    if first.masked_count:
+        reasons = "、".join(
+            f"{reason} {count:,}" for reason, count in sorted(first.invalid.items())
+        )
+        lines.append(f"屏蔽原因（A 组首模型）：{reasons}")
+    return lines
+
+
+def series_difference_view(
+    fields_a: Sequence[DensityField],
+    fields_b: Sequence[DensityField],
+    *,
+    key: str,
+    label_a: str,
+    label_b: str,
+) -> dict[str, Any]:
+    """Absolute, relative or log difference of two aligned series result groups."""
+    pairs = _difference_pairs(fields_a, fields_b, key=key)
+    curves = []
+    for index, (field, difference) in enumerate(pairs):
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        curves.append(
+            SeriesCurve(
+                label=f"{name} · {difference.name}",
+                times=field.time_utc.reshape(-1).tolist(),
+                values=np.asarray(difference.values),
+                group=0,
+                color_index=index,
+            )
+        )
+    reference = fields_a[0]
+    title = (
+        f"{float(reference.latitude_deg.flat[0]):.4f}° latitude, "
+        f"{float(reference.longitude_deg.flat[0]):.4f}° longitude, "
+        f"{float(reference.altitude_km.flat[0]):g} km geometric altitude"
+    )
+    figure = draw_series_difference(
+        curves,
+        unit=pairs[0][1].unit,
+        title=title,
+        ylabel=DIFFERENCE_AXIS_LABELS[key],
+    )
+    diagnostics = _difference_diagnostics(
+        pairs, key=key, label_a=label_a, label_b=label_b, surface="两组 UTC 采样与位置一致，"
+    )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "mode": "difference",
+        "view": f"{DIFFERENCE_VIEW_PREFIX}{key}",
+        "formula": pairs[0][1].formula,
+        "unit": pairs[0][1].unit,
+        "curves": len(curves),
+    }
+
+
+def section_difference_view(
+    fields_a: Sequence[DensityField],
+    fields_b: Sequence[DensityField],
+    *,
+    key: str,
+    axis: SectionAxis,
+    label_a: str,
+    label_b: str,
+) -> dict[str, Any]:
+    """Absolute, relative or log difference of two aligned section result groups."""
+    pairs = _difference_pairs(fields_a, fields_b, key=key)
+    fields = [field for field, _difference in pairs]
+    differences = [np.asarray(difference.values) for _field, difference in pairs]
+    reference = fields[0]
+    where = "longitude" if axis == "latitude" else "latitude"
+    fixed = float(
+        reference.longitude_deg[0, 0] if axis == "latitude" else reference.latitude_deg[0, 0]
+    )
+    heading = (
+        f"A = {label_a}   |   B = {label_b}   |   "
+        f"{fixed:.4f}° {where}, {float(reference.altitude_km.flat[0]):g} km geometric altitude"
+    )
+    figure = draw_section_difference(
+        fields,
+        differences,
+        axis=axis,
+        label=DIFFERENCE_AXIS_LABELS[key],
+        heading=heading,
+    )
+    diagnostics = _difference_diagnostics(
+        pairs, key=key, label_a=label_a, label_b=label_b, surface="两组剖面同轴、同线、同高度，"
+    )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "axis": axis,
+        "mode": "difference",
+        "view": f"{DIFFERENCE_VIEW_PREFIX}{key}",
+        "formula": pairs[0][1].formula,
+        "unit": pairs[0][1].unit,
+        "panels": len(fields),
     }
 
 

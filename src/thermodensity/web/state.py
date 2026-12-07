@@ -79,17 +79,23 @@ from thermodensity.web.library import (
 )
 from thermodensity.web.perturbation import curve_payload
 from thermodensity.web.preferences import Preferences
+from thermodensity.web.provenance import provenance_records
 from thermodensity.web.render import (
     DIFFERENCE_KEYS,
     DIFFERENCE_LABELS,
+    DIFFERENCE_VIEW_PREFIX,
+    SECTION_PANELS_VIEW,
+    SERIES_OVERLAY_VIEW,
     browse_view,
     globe_compare_view,
     globe_difference_view,
     globe_view,
     map_view,
     png_data_url,
+    section_difference_view,
     section_view,
     series_compare_view,
+    series_difference_view,
     series_view,
 )
 
@@ -600,11 +606,16 @@ class StudioState:
     def _comparison_titles(
         self, fields: Sequence[DensityField]
     ) -> tuple[list[str] | None, str | None]:
+        """Cross-group panels caption each group's own UTC and altitude.
+
+        标题进 PNG，只用拉丁字符：matplotlib 默认字体没有中文字形，中文解释
+        留在诊断行（``map_view`` 未对齐时会写明「只并列展示，不计算差值」）。
+        """
         if len(fields) < 2 or self._same_time_altitude(fields[0], fields[1]):
             return None, None
         return (
             [self._field_caption(field) for field in fields],
-            "跨结果组比较 · 各组 UTC 与几何高度见分面标题",
+            "Cross-group comparison · UTC and altitude per panel",
         )
 
     def _grid_request(self, field: DensityField) -> GridRequest:
@@ -963,7 +974,7 @@ class StudioState:
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
             ],
-            "records": list(outcome.records),
+            "records": provenance_records(outcome.records),
             "views": self._views("grid"),
         }
 
@@ -977,7 +988,7 @@ class StudioState:
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
             ],
-            "records": list(outcome.records),
+            "records": provenance_records(outcome.records),
         }
 
     def _section_payload(self) -> dict[str, Any]:
@@ -997,7 +1008,7 @@ class StudioState:
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
             ],
-            "records": list(outcome.records),
+            "records": provenance_records(outcome.records),
             "axis": outcome.axis,
             "fixed": outcome.fixed,
             "resolution_deg": outcome.resolution_deg,
@@ -1042,7 +1053,7 @@ class StudioState:
             "fields": [
                 _field_summary(field, record) for field, record in zip(fields, records, strict=True)
             ],
-            "records": records,
+            "records": provenance_records(records),
             "views": self._comparison_views(fields),
             "selection": selection,
             "aligned": self._aligned(fields),
@@ -1333,14 +1344,31 @@ class StudioState:
                 entries = self.library.select("series", ids)
             except ValueError as error:
                 raise ApiError(str(error)) from error
-            items: list[tuple[str, DensityField]] = []
-            for entry in entries:
-                for field in entry.fields:
-                    if len(items) >= MAX_SERIES_CURVES:
-                        raise ApiError(f"时间序列比较最多绘制 {MAX_SERIES_CURVES} 条曲线")
-                    items.append((entry.short_label, field))
-            payload = series_compare_view(items, scale=scale)
+            view = str(query.get("view") or SERIES_OVERLAY_VIEW)
+            if view.startswith(DIFFERENCE_VIEW_PREFIX):
+                fields_a, fields_b, label_a, label_b = self._series_pair(entries)
+                try:
+                    payload = series_difference_view(
+                        fields_a,
+                        fields_b,
+                        key=view.removeprefix(DIFFERENCE_VIEW_PREFIX),
+                        label_a=label_a,
+                        label_b=label_b,
+                    )
+                except ValueError as error:
+                    raise ApiError(f"时序差值无法计算：{error}") from error
+            else:
+                items: list[tuple[str, DensityField]] = []
+                for entry in entries:
+                    for field in entry.fields:
+                        if len(items) >= MAX_SERIES_CURVES:
+                            raise ApiError(f"时间序列比较最多绘制 {MAX_SERIES_CURVES} 条曲线")
+                        items.append((entry.short_label, field))
+                payload = series_compare_view(items, scale=scale)
+                view = SERIES_OVERLAY_VIEW
             payload["selection"] = ids
+            payload["view"] = view
+            payload["views"] = self._series_views(entries)
             return payload
         outcome = self.series
         if outcome is None or not outcome.fields:
@@ -1348,7 +1376,7 @@ class StudioState:
         return series_view(outcome.fields, scale=scale)
 
     def section_payload(self, query: dict[str, str]) -> dict[str, Any]:
-        scale = query.get("scale", "log10")
+        scale = cast(SectionScale, query.get("scale", "log10"))
         if scale not in ("log10", "linear"):
             raise ApiError("时变剖面只支持 log10 或线性密度色标")
         requested = [part.strip() for part in str(query.get("results", "")).split(",")]
@@ -1363,26 +1391,44 @@ class StudioState:
             axis = cast(SectionAxis, entries[0].outcome.axis)
             if any(entry.outcome.axis != axis for entry in entries):
                 raise ApiError("剖面比较要求相同的剖面方向（固定经度或固定纬度）")
-            if len(entries) == 1:
-                fields = entries[0].fields
-                titles = None
+            view = str(query.get("view") or SECTION_PANELS_VIEW)
+            if view.startswith(DIFFERENCE_VIEW_PREFIX):
+                fields_a, fields_b, label_a, label_b = self._section_pair(entries)
+                try:
+                    payload = section_difference_view(
+                        fields_a,
+                        fields_b,
+                        key=view.removeprefix(DIFFERENCE_VIEW_PREFIX),
+                        axis=axis,
+                        label_a=label_a,
+                        label_b=label_b,
+                    )
+                except ValueError as error:
+                    raise ApiError(f"剖面差值无法计算：{error}") from error
             else:
-                fields = tuple(entry.fields[0] for entry in entries)
-                titles = [
-                    f"{field.calculation_metadata.get('model_name', field.model_id)}\n"
-                    f"{entry.short_label}"
-                    for field, entry in zip(fields, entries, strict=True)
-                ]
-            try:
-                payload = section_view(
-                    fields,
-                    axis=axis,
-                    scale=cast(SectionScale, scale),
-                    titles=titles,
-                )
-            except ValueError as error:
-                raise ApiError(f"剖面无法比较：{error}") from error
+                if len(entries) == 1:
+                    fields = entries[0].fields
+                    titles = None
+                else:
+                    fields = tuple(entry.fields[0] for entry in entries)
+                    titles = [
+                        f"{field.calculation_metadata.get('model_name', field.model_id)}\n"
+                        f"{entry.figure_label}"
+                        for field, entry in zip(fields, entries, strict=True)
+                    ]
+                try:
+                    payload = section_view(
+                        fields,
+                        axis=axis,
+                        scale=scale,
+                        titles=titles,
+                    )
+                except ValueError as error:
+                    raise ApiError(f"剖面无法比较：{error}") from error
+                view = SECTION_PANELS_VIEW
             payload["selection"] = ids
+            payload["view"] = view
+            payload["views"] = self._section_views(entries)
             return payload
         outcome = self.section
         if outcome is None or not outcome.fields:
@@ -1390,8 +1436,90 @@ class StudioState:
         return section_view(
             outcome.fields,
             axis=outcome.axis,
-            scale=cast(SectionScale, scale),
+            scale=scale,
         )
+
+    @staticmethod
+    def _pair_problem(entries: Sequence[ResultEntry]) -> str | None:
+        """Why two result groups cannot be paired, or ``None`` when they can."""
+        if len(entries) != 2:
+            return "差值视图需要恰好选择两组结果"
+        left, right = entries
+        left_models = [field.model_id for field in left.fields]
+        right_models = [field.model_id for field in right.fields]
+        if left_models != right_models:
+            return "差值视图要求两组结果包含相同的模型，且模型顺序一致"
+        return None
+
+    def _series_pair(
+        self, entries: Sequence[ResultEntry]
+    ) -> tuple[tuple[DensityField, ...], tuple[DensityField, ...], str, str]:
+        """Two series groups whose UTC axis and point match model by model."""
+        problem = self._pair_problem(entries)
+        if problem is not None:
+            raise ApiError(problem)
+        left, right = entries
+        for field_a, field_b in zip(left.fields, right.fields, strict=True):
+            try:
+                require_aligned(field_a, field_b)
+            except ValueError as error:
+                raise ApiError(
+                    f"时序差值要求两组使用同一 UTC 轴、同一位置与高度：{error}"
+                ) from error
+        return left.fields, right.fields, left.short_label, right.short_label
+
+    def _section_pair(
+        self, entries: Sequence[ResultEntry]
+    ) -> tuple[tuple[DensityField, ...], tuple[DensityField, ...], str, str]:
+        """Two section groups with the same direction, fixed line and grid.
+
+        返回的标签只含拉丁字符：它们会进入 PNG 标题与诊断行，中文措辞留给
+        ``short_label``（结果选择器用）。
+        """
+        problem = self._pair_problem(entries)
+        if problem is not None:
+            raise ApiError(problem)
+        left, right = entries
+        if left.outcome.axis != right.outcome.axis:
+            raise ApiError("剖面差值要求相同的剖面方向（固定经度或固定纬度）")
+        if float(left.outcome.fixed) != float(right.outcome.fixed):
+            raise ApiError("剖面差值要求相同的固定坐标")
+        if int(left.outcome.resolution_deg) != int(right.outcome.resolution_deg):
+            raise ApiError("剖面差值要求相同的剖面格点分辨率")
+        for field_a, field_b in zip(left.fields, right.fields, strict=True):
+            try:
+                require_aligned(field_a, field_b)
+            except ValueError as error:
+                raise ApiError(
+                    f"剖面差值要求两组使用同一 UTC 轴、同一条剖面线与同一高度：{error}"
+                ) from error
+        return left.fields, right.fields, left.figure_label, right.figure_label
+
+    def _series_views(self, entries: Sequence[ResultEntry]) -> list[dict[str, str]]:
+        views = [{"key": SERIES_OVERLAY_VIEW, "label": "叠加曲线 · 各保留原始采样"}]
+        if self._pair_problem(entries) is None:
+            try:
+                self._series_pair(entries)
+            except ApiError:
+                return views
+            views.extend(
+                {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
+                for key, label in DIFFERENCE_LABELS.items()
+            )
+        return views
+
+    def _section_views(self, entries: Sequence[ResultEntry]) -> list[dict[str, str]]:
+        views = [{"key": SECTION_PANELS_VIEW, "label": "并列分面 · 统一色标"}]
+        if self._pair_problem(entries) is None:
+            try:
+                self._section_pair(entries)
+            except ApiError:
+                return views
+            views.extend(
+                {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
+                for key, label in DIFFERENCE_LABELS.items()
+            )
+        return views
 
     # ------------------------------------------------------------ perturbation
 

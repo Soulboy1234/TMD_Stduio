@@ -1,5 +1,14 @@
 # 更新日志
 
+## 2026-12-07 · 时序与剖面的差值视图、控制台溯源摘要
+
+- 「多模型比较」的定点时间序列与时变剖面新增「视图」下拉框：叠加曲线 / 并列分面之外，可切到绝对差 `A−B`、相对差 `100×(A−B)/B`、对数比 `log10(A/B)`。时序差值图用线性纵轴并画零基线；剖面差值图每模型一栏，用对称 `Normalize(−limit, limit)` 的 `RdBu_r` 发散色标。公式、单位、屏蔽点数与原因写入诊断行，A/B 各自的时刻与剖面线写入图题；掩膜与全球网格差值图同源（`_difference_pairs()` 逐模型调用 `compare_fields()`）。
+- 差值视图的可用性由后端判定并以 `views` 下发：需恰好两组结果、模型集合与顺序一致、`require_aligned` 逐模型通过，剖面另要求同方向、同固定坐标、同分辨率。不满足时下拉框只列叠加/分面，直接请求 `diff:*` 返回写明原因的中文错误；页面在换选使当前视图失效时回退一次叠加/分面重试，不会把面板留在报错状态。
+- 修复「模型比较 → 密度模拟 → 计算扰动值」点击后界面假死：根因不是扰动计算，而是结果载荷把每次运行的逐点驱动与坐标数组整包发给页面（193 采样 × 2° 剖面单条记录 41 MB JSON，页面 `JSON.stringify` 成 68 MB 文本节点，赋值 240 ms、布局 1371 ms）。新增 `web/provenance.py` 把记录投影成摘要（标量原样，坐标与驱动数组只给 `count`/`valid`/`min`/`max`/`median` 与嵌套 `shape`，时间标签只给 `count`/`first`/`last`，来源最多 8 条并显式记 `omitted`，记录带 `per_point_arrays: "summarized"`），页面侧再用 `MAX_CODE_CHARS` 截断兜底。完整数组仍在运行历史与导出文件中。
+- 图内文字统一只用默认字体可渲染的字符：跨结果组比较的分面标题、剖面分面标题与差值纵轴说明改为 ASCII，中文解释留在诊断行；`ResultEntry.figure_label` 供图内使用，中文 `short_label` 继续用于结果选择器。此前这些标题在本机缺中文字体时会被渲染成方框。
+- 测试：新增 `tests/unit/test_provenance.py`（7 项，含体积上界 `> 2 MB → < 20 kB`）、`tests/web/test_console.py` 的时序与剖面差值视图切换／单组与不匹配报错／视图回退 2 项、前端视图下拉与文本上限 1 项；`tests/unit/test_section.py`、`tests/unit/test_time_series.py` 补差值图契约（对称范围、零基线、无中文字形）3 项；`test_section_comparison_uses_one_panel_per_group` 改为校验 ASCII 分面标题。
+- 验证：`env -u PYTHONPATH .venv/bin/python -m pytest tests -q` 348 通过、0 失败；`ruff check`、`ruff format --check`、`mypy src` 全通过；Chrome + CDP 驱动真实控制台确认四种视图切换、差值失效回退与「计算扰动值」403–405 ms 返回且页面不阻塞。
+
 ## 2026-12-07 · 多模型比较的偏差统计
 
 - 多模型比较在并列图、绝对差、相对差与对数比之外，新增按模型汇总的偏差统计。参照固定为结果 B：绝对偏差为 `模型 − B`，相对偏差以 B 为分母，与差值公式方向一致；A 行即差值图的逐点汇总，B 行为参照零值。交换 A/B 后参照改为新的 B。

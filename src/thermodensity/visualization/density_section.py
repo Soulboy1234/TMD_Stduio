@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Literal, cast
 
 import numpy as np
+from matplotlib import colormaps
 from matplotlib import dates as mdates
 from matplotlib.axes import Axes
 from matplotlib.colors import Normalize
@@ -20,6 +21,8 @@ from thermodensity.visualization.density_map import (
 
 SectionAxis = Literal["latitude", "longitude"]
 SectionScale = Literal["log10", "linear"]
+#: 差值有正负：以 0 为中心的红蓝发散色标，正为暖色、负为冷色。
+DIVERGING_COLORMAP = "RdBu_r"
 COORDINATE_LABELS = {
     "latitude": "Geographic latitude [°]",
     "longitude": "Geographic longitude [°]",
@@ -147,4 +150,74 @@ def draw_section(
     assert mesh is not None
     bar = figure.colorbar(mesh, ax=panels, orientation="horizontal", shrink=0.78, pad=0.10)
     bar.set_label(label)
+    return figure
+
+
+def draw_section_difference(
+    fields: Sequence[DensityField],
+    differences: Sequence[np.ndarray],
+    *,
+    axis: SectionAxis,
+    label: str,
+    heading: str | None = None,
+) -> Figure:
+    """One panel per model, showing a signed difference on a symmetric color scale.
+
+    ``fields`` supplies the shared geometry (the A group); ``differences`` holds
+    ``A − B``-style values with the same shape. Both groups are already proven
+    to share the UTC axis, section line, resolution and altitude, so the panels
+    stay directly comparable. 以 0 为中心的对称范围让正负差值颜色可互换比较。
+    """
+    if not differences:
+        raise ValueError("A section difference needs at least one model")
+    if len(fields) != len(differences):
+        raise ValueError("A section difference needs one field and one panel per model")
+    if axis not in ("latitude", "longitude"):
+        raise ValueError("Unsupported density section axis")
+    times, coordinates, fixed = _aligned(fields, axis)
+    limit = max(
+        (float(np.max(np.abs(data[np.isfinite(data)]))) if np.isfinite(data).any() else 0.0)
+        for data in differences
+    )
+    limit = limit if limit > 0 else 1e-30
+    norm = Normalize(-limit, limit)
+    stamps = mdates.date2num(_time_edges(times))  # type: ignore[no-untyped-call]
+    edges = _coordinate_edges(axis, coordinates)
+    figure = Figure(figsize=(7.6 * len(differences), 4.9), layout="constrained")
+    if heading is not None:
+        figure.suptitle(heading, fontsize=12)
+    panels: list[Axes] = []
+    mesh = None
+    colormap = colormaps[DIVERGING_COLORMAP]
+    for index, (field, data) in enumerate(zip(fields, differences, strict=True), start=1):
+        panel = figure.add_subplot(1, len(differences), index)
+        panels.append(panel)
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        panel.set_title(f"{name} · difference {axis}–time section")
+        mesh = panel.pcolormesh(
+            stamps,
+            edges,
+            np.asarray(data).T,
+            cmap=colormap,
+            norm=norm,
+            shading="flat",
+        )
+        panel.set_xlabel("UTC")
+        panel.set_ylabel(COORDINATE_LABELS[axis])
+        locator = AutoDateLocator()  # type: ignore[no-untyped-call]
+        panel.xaxis.set_major_locator(locator)
+        panel.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
+        panel.set_yticks(np.arange(-90, 91, 30) if axis == "latitude" else np.arange(-180, 181, 60))
+        panel.set_xlim(float(stamps[0]), float(stamps[-1]))
+        panel.set_ylim(float(edges[0]), float(edges[-1]))
+        panel.grid(True, linestyle=":", linewidth=0.6, alpha=0.65)
+        panel.set_axisbelow(True)
+    assert mesh is not None
+    bar = figure.colorbar(mesh, ax=panels, orientation="horizontal", shrink=0.78, pad=0.10)
+    bar.set_label(label)
+    where = "longitude" if axis == "latitude" else "latitude"
+    figure.supxlabel(
+        f"{times[0]:%Y-%m-%d %H:%M} → {times[-1]:%Y-%m-%d %H:%M} UTC · {fixed:.4f}° {where}",
+        fontsize=8,
+    )
     return figure

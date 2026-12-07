@@ -7,7 +7,15 @@ import pytest
 from thermodensity.core.grid import GlobalGrid
 from thermodensity.core.schemas import DensityField
 from thermodensity.core.section import SectionTimeSeriesRequest
-from thermodensity.visualization.density_section import draw_section
+from thermodensity.visualization.density_section import (
+    DIVERGING_COLORMAP,
+    draw_section,
+    draw_section_difference,
+)
+
+
+def has_cjk(text: str) -> bool:
+    return any("\u4e00" <= char <= "\u9fff" for char in text)
 
 
 def request(**changes):
@@ -138,3 +146,40 @@ def test_section_figure_rejects_the_other_axis():
 
     with pytest.raises(ValueError, match="same UTC axis"):
         draw_section([field(section, "First")], axis="longitude")
+
+
+def figure_texts(figure) -> list[str]:
+    """Every string drawn inside the figure, titles and colour-bar labels included."""
+    return [text.get_text() for text in figure.findobj(lambda item: hasattr(item, "get_text"))]
+
+
+def test_section_difference_figure_is_symmetric_and_labeled_in_ascii():
+    first = field(request(), "First")
+    second = field(request(model="second"), "Second", factor=2.0)
+    difference = np.asarray(first.density_kg_m3) - np.asarray(second.density_kg_m3)
+
+    figure = draw_section_difference(
+        [first, second], [difference, difference], axis="latitude", label="Δρ = A − B [kg m⁻³]"
+    )
+    panels = figure.axes[:2]
+
+    assert [panel.get_title() for panel in panels] == [
+        "First · difference latitude–time section",
+        "Second · difference latitude–time section",
+    ]
+    assert panels[0].get_ylabel() == "Geographic latitude [°]"
+    # 有正有负：对称范围必须让 0 落在中间，否则符号被色标强调得不一致。
+    norm = panels[0].collections[0].norm
+    assert norm.vmin == -norm.vmax and norm.vmax > 0
+    assert panels[0].collections[0].cmap.name == DIVERGING_COLORMAP
+    assert figure.axes[-1].get_xlabel() == "Δρ = A − B [kg m⁻³]"
+    # 图内文字只用可渲染字符：默认字体没有中文字形。
+    assert not any(has_cjk(text) for text in figure_texts(figure))
+
+
+def test_section_difference_figure_rejects_mismatched_models():
+    first = field(request(), "First")
+    difference = np.zeros_like(np.asarray(first.density_kg_m3))
+
+    with pytest.raises(ValueError, match="one field and one panel per model"):
+        draw_section_difference([first], [difference, difference], axis="latitude", label="Δρ")

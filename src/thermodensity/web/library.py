@@ -39,6 +39,7 @@ class ResultEntry:
     created_at: datetime
     label: str
     short_label: str
+    figure_label: str
     summary: dict[str, Any]
 
     @property
@@ -80,6 +81,7 @@ class ResultLibrary:
             created_at=datetime.now(UTC),
             label=label,
             short_label=short_label,
+            figure_label=figure_label(kind, outcome),
             summary=summary,
         )
         bucket = self._entries[kind]
@@ -129,6 +131,38 @@ def record_for(outcome: Any, run_id: str | None) -> dict[str, Any] | None:
         (item for item in outcome.records if str(item.get("run_id")) == str(run_id)),
         None,
     )
+
+
+def figure_label(kind: ResultKind, outcome: Any) -> str:
+    """ASCII-only group label for text drawn inside a PNG.
+
+    matplotlib 的默认字体没有中文字形，写进图里的中文会变成方框；中文措辞留给
+    结果选择器和诊断行，图内只用这段只含拉丁字符的标签。
+    """
+    fields = tuple(outcome.fields)
+    if not fields:
+        return ""
+    if kind == "grid":
+        moment = cast(datetime, fields[0].time_utc.flat[0])
+        altitude = float(fields[0].altitude_km.flat[0])
+        return f"{_short(moment)} · {altitude:g} km"
+    if kind in ("series", "section"):
+        times = fields[0].time_utc if kind == "section" else fields[0].time_utc.reshape(-1)
+        window = (
+            f"{_short(cast(datetime, times[0, 0]))}→{_short(cast(datetime, times[-1, 0]))}"
+            if kind == "section"
+            else f"{_short(cast(datetime, times[0]))}→{_short(cast(datetime, times[-1]))}"
+        )
+        if kind == "series":
+            return window
+        detail = "latitude section" if str(outcome.axis) == "latitude" else "longitude section"
+        line = (
+            _longitude(float(outcome.fixed))
+            if str(outcome.axis) == "latitude"
+            else _latitude(float(outcome.fixed))
+        )
+        return f"{window} · {line} {detail}"
+    return ""
 
 
 def describe(kind: ResultKind, outcome: Any) -> tuple[str, str, dict[str, Any]]:

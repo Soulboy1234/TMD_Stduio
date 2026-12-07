@@ -187,7 +187,10 @@ def test_time_series_runs_and_renders(console_factory: Callable[..., Console]) -
     assert finished["status"] == "completed", finished
     assert finished["result"]["kind"] == "series"
     assert finished["result"]["fields"][0]["shape"] == [4]
-    assert len(finished["result"]["records"][0]["request"]["time_utc"]) == 4
+    request = finished["result"]["records"][0]["request"]
+    assert request["time_utc"]["count"] == 4
+    assert request["time_utc"]["first"].startswith("2025-01-01T12:00")
+    assert request["time_utc"]["last"].startswith("2025-01-01T15:00")
 
     status, view = console.client.get("/api/series?scale=log")
     assert status == 200
@@ -277,6 +280,154 @@ def test_section_views_run_and_render(console_factory: Callable[..., Console]) -
     assert status == 400 and "分辨率" in body["error"]
     status, body = console.client.post("/api/simulation", grid_payload(output="latitude_time"))
     assert status == 400 and "缺少时变剖面参数" in body["error"]
+
+
+def run_and_retain(console: Console, payload: dict[str, Any]) -> str:
+    """提交一次模拟，返回新结果组 ID（同一轮里结果库按类型保留）。"""
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    status, library = console.client.get(f"/api/library?kind={finished['result']['kind']}")
+    assert status == 200 and library["results"]
+    return library["results"][0]["id"]
+
+
+def test_series_difference_views_switch_and_require_a_pair(
+    console_factory: Callable[..., Console],
+) -> None:
+    """定点时序的两组结果可按同一 UTC 轴出绝对差、相对差与对数比。"""
+    console = console_factory(adapters=(ExampleAdapter("first"),))
+    stamps = [f"2025-01-01T{hour:02d}:00:00Z" for hour in (12, 13, 14, 15)]
+    series = {
+        "end": "2025-01-01T15:00:00Z",
+        "step_hours": 1,
+        "latitude": 31.2304,
+        "longitude": 121.4737,
+    }
+
+    def payload(flux: float, filename: str) -> dict[str, Any]:
+        manual = {"first": {"flux": {"values": flux, "unit": "sfu", "time_tags": stamps}}}
+        return grid_payload(
+            models=[{"model": "first", "mode": "manual"}],
+            output="time_series",
+            series=series,
+            manual={"filename": filename, "content": json.dumps(manual)},
+        )
+
+    # B 组驱动较小，A 组驱动较大，差值恒为正，便于核对符号。
+    group_b = run_and_retain(console, payload(10.0, "series-b.json"))
+    group_a = run_and_retain(console, payload(12.0, "series-a.json"))
+    pair = f"{group_a},{group_b}"
+
+    status, overlay = console.client.get(f"/api/series?scale=log&results={pair}&view=overlay")
+    assert status == 200, overlay
+    assert overlay["view"] == "overlay"
+    assert [view["key"] for view in overlay["views"]] == [
+        "overlay",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+
+    expected = {
+        "absolute": ("A − B", "kg m-3"),
+        "relative": ("100 × (A − B) / B", "%"),
+        "log10": ("log10(A / B)", "1"),
+    }
+    for key, (formula, unit) in expected.items():
+        status, view = console.client.get(f"/api/series?scale=log&results={pair}&view=diff:{key}")
+        assert status == 200, view
+        assert view["mode"] == "difference" and view["view"] == f"diff:{key}"
+        assert view["formula"] == formula and view["unit"] == unit
+        assert image_bytes(view).startswith(PNG_SIGNATURE)
+        lines = "\n".join(view["diagnostics"])
+        assert "两组 UTC 采样与位置一致" in lines
+        assert "屏蔽 0 点" in lines
+
+    # 视图重新切回叠加不需要另外的接口，默认视图永远可用。
+    status, again = console.client.get(f"/api/series?scale=log&results={pair}")
+    assert status == 200 and again["view"] == "overlay"
+
+    status, body = console.client.get(f"/api/series?results={group_a}&view=diff:absolute")
+    assert status == 400 and "恰好选择两组" in body["error"]
+    status, body = console.client.get(f"/api/series?results={pair}&view=diff:bogus")
+    assert status == 400 and "未知差值类型" in body["error"]
+
+    # 位置不同则两组不可配对：视图清单只剩叠加，直接请求差值会得到明确原因。
+    elsewhere = payload(10.0, "series-c.json")
+    elsewhere["series"] = {**series, "latitude": 10.0}
+    group_c = run_and_retain(console, elsewhere)
+    status, mixed = console.client.get(f"/api/series?results={group_a},{group_c}&view=overlay")
+    assert status == 200
+    assert [view["key"] for view in mixed["views"]] == ["overlay"]
+    status, body = console.client.get(f"/api/series?results={group_a},{group_c}&view=diff:absolute")
+    assert status == 400 and "同一 UTC 轴" in body["error"]
+
+
+def test_section_difference_views_switch_and_reject_mismatched_lines(
+    console_factory: Callable[..., Console],
+) -> None:
+    """时变剖面的两组结果可出三种差值视图，剖面线不同则只保留并列分面。"""
+    console = console_factory(adapters=(ExampleAdapter("first"),))
+    stamps = [f"2025-01-01T{hour:02d}:00:00Z" for hour in (12, 13, 14, 15)]
+    # 剖面把时间轴广播到整条剖面线：手动驱动必须逐点带 UTC 标签。
+    points = 37  # 5° 分辨率的纬度格点数
+
+    def payload(flux: float, filename: str, *, fixed: float) -> dict[str, Any]:
+        tags = [[stamp for _ in range(points)] for stamp in stamps]
+        manual = {"first": {"flux": {"values": flux, "unit": "sfu", "time_tags": tags}}}
+        return grid_payload(
+            models=[{"model": "first", "mode": "manual"}],
+            output="latitude_time",
+            section={
+                "end": "2025-01-01T15:00:00Z",
+                "step_hours": 1,
+                "fixed": fixed,
+                "resolution_deg": 5,
+            },
+            manual={"filename": filename, "content": json.dumps(manual)},
+        )
+
+    group_b = run_and_retain(console, payload(10.0, "section-b.json", fixed=121.4737))
+    group_a = run_and_retain(console, payload(12.0, "section-a.json", fixed=121.4737))
+    pair = f"{group_a},{group_b}"
+
+    status, panels = console.client.get(f"/api/section?scale=log10&results={pair}")
+    assert status == 200, panels
+    assert panels["view"] == "panels"
+    assert [view["key"] for view in panels["views"]] == [
+        "panels",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+
+    for key in ("absolute", "relative", "log10"):
+        status, view = console.client.get(
+            f"/api/section?scale=log10&results={pair}&view=diff:{key}"
+        )
+        assert status == 200, view
+        assert view["mode"] == "difference" and view["view"] == f"diff:{key}"
+        assert image_bytes(view).startswith(PNG_SIGNATURE)
+        lines = "\n".join(view["diagnostics"])
+        assert "两组剖面同轴、同线、同高度" in lines
+        assert "屏蔽 0 点" in lines
+
+    status, body = console.client.get(f"/api/section?results={group_a}&view=diff:absolute")
+    assert status == 400 and "恰好选择两组" in body["error"]
+
+    # 只选一组时并列分面照常可用，差值视图不出现在清单里。
+    status, single = console.client.get(f"/api/section?scale=log10&results={group_a}&view=panels")
+    assert status == 200, single
+    assert [view["key"] for view in single["views"]] == ["panels"]
+
+    # 同方向、不同剖面线的两组无法逐点相减，报错要指出是哪一条不一致。
+    other_line = run_and_retain(console, payload(10.0, "section-c.json", fixed=100.0))
+    status, body = console.client.get(
+        f"/api/section?results={group_a},{other_line}&view=diff:absolute"
+    )
+    assert status == 400 and "相同的固定坐标" in body["error"]
 
 
 def test_manual_validation_altitude_guard_and_cancellation(
@@ -883,6 +1034,36 @@ def test_invalid_requests_are_rejected(console_factory: Callable[..., Console]) 
     status, body = console.client.get("/api/results?page=comparison")
     assert status == 200 and body["kind"] is None
     assert body["analysis"] is None
+
+
+def test_comparison_script_switches_difference_views_and_trims_long_text() -> None:
+    """差值视图下拉框带 view 参数、失效时回退一次，超长溯源文本有上限。"""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+    script = (static / "app.js").read_text(encoding="utf-8")
+
+    for identifier in ("comparison-series-view", "comparison-section-view"):
+        assert f'id="{identifier}"' in markup
+    assert "绝对差、相对差或对数比视图" in markup
+
+    loader = script.split("async function loadSeriesOrSectionImage", 1)[1].split(
+        "async function loadComparisonSection()", 1
+    )[0]
+    assert 'params.set("view", requested)' in loader
+    assert "fillViewSelect(config.select, data.views, data.view || requested)" in loader
+    # 视图失效时退回叠加/分面重试一次，而不是把面板留在报错状态。
+    assert "requested !== config.fallback" in loader
+    assert "await loadSeriesOrSectionImage(config)" in loader
+
+    for fallback in ('fallback: "overlay"', 'fallback: "panels"'):
+        assert fallback in script
+    assert "seriesView:" in script and "sectionView:" in script
+
+    # 溯源文本可能很大：截断并说明，不能让整块 JSON 直接进 DOM。
+    assert "MAX_CODE_CHARS" in script
+    assert "setCodeText(" in script
+    for node in ("provenance-text", "history-details-text"):
+        assert f'setCodeText($("{node}")' in script
 
 
 def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:

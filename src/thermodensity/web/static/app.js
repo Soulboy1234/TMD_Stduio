@@ -21,6 +21,8 @@ const S = {
     section: [],
     seriesScale: "log",
     sectionScale: "log10",
+    seriesView: "overlay",
+    sectionView: "panels",
     meta: null,
   },
   seriesScale: "log",
@@ -108,6 +110,22 @@ function fillTable(table, columns, rows) {
     return `<td>${escapeHtml(text)}</td>`;
   }).join("")}</tr>`).join("");
   table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+}
+
+/* Per-point arrays are summarized on the server; this cap is a second guard so
+   an oversized text node can never stall layout again (a 41 MB payload used to
+   freeze the tab). 超出上限时明确写出截断，不静默丢内容。 */
+const MAX_CODE_CHARS = 200000;
+
+function setCodeText(node, text) {
+  if (!node) return;
+  const value = String(text ?? "");
+  if (value.length <= MAX_CODE_CHARS) {
+    node.textContent = value;
+    return;
+  }
+  node.textContent = `${value.slice(0, MAX_CODE_CHARS)}\n\n…（已截断，仅显示前 ` +
+    `${MAX_CODE_CHARS.toLocaleString("zh-CN")} 个字符；完整记录见运行历史或导出文件）`;
 }
 
 /* --------------------------------------------------------------------- boot */
@@ -625,24 +643,26 @@ function renderSimulation() {
     fillViewSelect($("view-select"), result.views, S.map.view);
     S.map.view = $("view-select").value;
     $("provenance").hidden = false;
-    $("provenance-text").textContent = JSON.stringify((result.records || []).map((record) => ({
+    setCodeText($("provenance-text"), JSON.stringify((result.records || []).map((record) => ({
       model_name: record.model_name,
       driver_mode: record.driver_mode,
       provider_id: record.provider_id,
       status: record.status,
       cached_from_run_id: record.cached_from_run_id,
       calculation_metadata: record.calculation_metadata,
+      request: record.request,
       inputs: record.inputs,
-    })), null, 2);
+    })), null, 2));
+
     // 切到其它页面时不要抢占主显示区的令牌；回到「密度模拟」会重新加载。
     if (S.page === "simulation") loadMap("simulation");
   } else if (series) {
     $("provenance").hidden = false;
-    $("provenance-text").textContent = JSON.stringify(result.records || [], null, 2);
+    setCodeText($("provenance-text"), JSON.stringify(result.records || [], null, 2));
     if (S.page === "simulation") loadSeries();
   } else if (section) {
     $("provenance").hidden = false;
-    $("provenance-text").textContent = JSON.stringify(result.records || [], null, 2);
+    setCodeText($("provenance-text"), JSON.stringify(result.records || [], null, 2));
     if (S.page === "simulation") loadSection();
   } else {
     $("map-diagnostics").textContent = "运行全球模拟或从历史打开结果";
@@ -1087,7 +1107,7 @@ async function historyAction(kind) {
   try {
     if (kind === "details") {
       const data = await api("/api/history/details", { run_ids: ids });
-      $("history-details-text").textContent = JSON.stringify(data.details, null, 2);
+      setCodeText($("history-details-text"), JSON.stringify(data.details, null, 2));
       return;
     }
     const job = await api(kind === "open" ? "/api/history/open" : "/api/history/rerun", { run_ids: ids });
@@ -2791,20 +2811,46 @@ async function loadComparisonSeriesImage() {
     $("comparison-series-diagnostics").textContent = "选择至少一组保留的时间序列结果";
     return;
   }
-  const params = new URLSearchParams({
+  await loadSeriesOrSectionImage({
+    kind: "series",
+    image,
+    empty,
+    diagnostics: $("comparison-series-diagnostics"),
+    select: $("comparison-series-view"),
     scale: S.compare.seriesScale,
-    results: S.compare.series.join(","),
+    ids: S.compare.series,
+    view: () => S.compare.seriesView,
+    setView: (value) => { S.compare.seriesView = value; },
+    fallback: "overlay",
+    emptyText: "选择至少一组保留的时间序列结果",
   });
+}
+
+/* 差值视图只在两组同轴结果时可切换；若选择变化使当前视图失效，退回叠加/分面
+   视图重试一次，而不是把整块面板留在报错状态。 */
+async function loadSeriesOrSectionImage(config) {
+  const params = new URLSearchParams({ scale: config.scale, results: config.ids.join(",") });
+  const requested = config.view();
+  if (requested) params.set("view", requested);
   try {
-    const data = await api(`/api/series?${params.toString()}`);
-    image.src = data.image;
-    image.hidden = false;
-    empty.hidden = true;
-    $("comparison-series-diagnostics").textContent = (data.diagnostics || []).join("\n");
+    const data = await api(`/api/${config.kind}?${params.toString()}`);
+    fillViewSelect(config.select, data.views, data.view || requested);
+    config.setView(config.select.value || config.fallback);
+    config.image.src = data.image;
+    config.image.hidden = false;
+    config.empty.hidden = true;
+    config.diagnostics.textContent = (data.diagnostics || []).join("\n");
   } catch (error) {
-    image.hidden = true;
-    empty.hidden = false;
-    $("comparison-series-diagnostics").textContent = error.message;
+    if (requested && requested !== config.fallback) {
+      config.setView(config.fallback);
+      await loadSeriesOrSectionImage(config);
+      return;
+    }
+    config.image.hidden = true;
+    config.empty.hidden = false;
+    config.empty.textContent = config.emptyText;
+    config.diagnostics.textContent = error.message;
+    config.select.innerHTML = "";
   }
 }
 
@@ -2834,21 +2880,19 @@ async function loadComparisonSectionImage() {
     $("comparison-section-diagnostics").textContent = "选择至少一组保留的剖面结果";
     return;
   }
-  const params = new URLSearchParams({
+  await loadSeriesOrSectionImage({
+    kind: "section",
+    image,
+    empty,
+    diagnostics: $("comparison-section-diagnostics"),
+    select: $("comparison-section-view"),
     scale: S.compare.sectionScale,
-    results: S.compare.section.join(","),
+    ids: S.compare.section,
+    view: () => S.compare.sectionView,
+    setView: (value) => { S.compare.sectionView = value; },
+    fallback: "panels",
+    emptyText: "选择至少一组保留的剖面结果",
   });
-  try {
-    const data = await api(`/api/section?${params.toString()}`);
-    image.src = data.image;
-    image.hidden = false;
-    empty.hidden = true;
-    $("comparison-section-diagnostics").textContent = (data.diagnostics || []).join("\n");
-  } catch (error) {
-    image.hidden = true;
-    empty.hidden = false;
-    $("comparison-section-diagnostics").textContent = error.message;
-  }
 }
 
 /* ------------------------------------------------------------------ actions */
@@ -2965,8 +3009,16 @@ function bindEvents() {
     S.compare.seriesScale = $("comparison-series-scale").value;
     loadComparisonSeriesImage();
   });
+  $("comparison-series-view").addEventListener("change", () => {
+    S.compare.seriesView = $("comparison-series-view").value;
+    loadComparisonSeriesImage();
+  });
   $("comparison-section-scale").addEventListener("change", () => {
     S.compare.sectionScale = $("comparison-section-scale").value;
+    loadComparisonSectionImage();
+  });
+  $("comparison-section-view").addEventListener("change", () => {
+    S.compare.sectionView = $("comparison-section-view").value;
     loadComparisonSectionImage();
   });
   $("comparison-sample").addEventListener("click", () => samplePoint(

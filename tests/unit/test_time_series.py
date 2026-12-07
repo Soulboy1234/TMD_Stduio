@@ -6,7 +6,11 @@ import pytest
 
 from thermodensity.core.schemas import DensityField
 from thermodensity.core.time_series import PointTimeSeriesRequest
-from thermodensity.visualization.density_time_series import draw_time_series
+from thermodensity.visualization.density_time_series import (
+    SeriesCurve,
+    draw_series_difference,
+    draw_time_series,
+)
 
 
 def request(**changes):
@@ -88,3 +92,38 @@ def test_time_series_figure_rejects_misaligned_samples():
 
     with pytest.raises(ValueError, match="same UTC samples and location"):
         draw_time_series(fields)
+
+
+def test_series_difference_figure_keeps_a_zero_baseline_and_sign():
+    first_request = request()
+    sampling = first_request.sampling_request()
+    curves = [
+        SeriesCurve(
+            label="First · absolute_difference",
+            times=sampling.time_utc.reshape(-1).tolist(),
+            values=np.array([1.0e-13, -2.0e-13, 0.0, -1.0e-13]),
+            group=0,
+            color_index=0,
+        )
+    ]
+
+    figure = draw_series_difference(
+        curves,
+        unit="kg m-3",
+        title="0.0000° latitude, 0.0000° longitude, 400 km geometric altitude",
+        ylabel="Δρ = A − B [kg m⁻³]",
+    )
+    axis = figure.axes[0]
+
+    # 差值有正负：纵轴固定线性，并画一条零基准线而不是对数轴。
+    assert axis.get_yscale() == "linear"
+    assert axis.get_ylabel() == "Δρ = A − B [kg m⁻³]"
+    line, baseline = axis.lines
+    assert line.get_label() == "First · absolute_difference"
+    assert baseline.get_ydata() == [0.0, 0.0]
+    assert baseline.get_linestyle() == "--"
+
+
+def test_series_difference_figure_rejects_an_empty_curve_set():
+    with pytest.raises(ValueError, match="At least one aligned density time series"):
+        draw_series_difference([], unit="%", title="", ylabel="%")

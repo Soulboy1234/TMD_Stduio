@@ -377,9 +377,12 @@
         </div>
 
         <div id="comparison-series-pane" class="comparison-pane" hidden>
-          <p class="hint">叠加比较保留的定点时间序列结果；每条曲线保留各自的 UTC 采样，不对时间轴做插值对齐。颜色区别模型，线型区别结果组。</p>
+          <p class="hint">叠加比较保留的定点时间序列结果；每条曲线保留各自的 UTC 采样，不对时间轴做插值对齐。颜色区别模型，线型区别结果组。选择两组结果后可切到绝对差、相对差或对数比视图，差值要求两组使用同一 UTC 轴与同一位置、高度。</p>
           <div id="comparison-series-picker" class="result-picker" role="group" aria-label="选择要叠加的时间序列结果组"></div>
           <div class="toolbar">
+            <label>视图
+              <select id="comparison-series-view"></select>
+            </label>
             <label>纵轴
               <select id="comparison-series-scale">
                 <option value="log">对数</option>
@@ -396,9 +399,12 @@
         </div>
 
         <div id="comparison-section-pane" class="comparison-pane" hidden>
-          <p class="hint">并排列出保留的时变剖面结果；只接受方向与固定坐标一致、且网格相同的剖面。</p>
+          <p class="hint">并排列出保留的时变剖面结果；只接受方向与固定坐标一致、且网格相同的剖面。选择两组同轴剖面后可切到绝对差、相对差或对数比视图。</p>
           <div id="comparison-section-picker" class="result-picker" role="group" aria-label="选择要并列的剖面结果组"></div>
           <div class="toolbar">
+            <label>视图
+              <select id="comparison-section-view"></select>
+            </label>
             <label>色标
               <select id="comparison-section-scale">
                 <option value="log10">log₁₀ 密度</option>

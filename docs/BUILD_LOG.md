@@ -1522,6 +1522,60 @@ D.7 不勾选；本次工程复验不改变其状态。
   检查）；球面标注在极区高俯仰角时纬线标注会因接近地平线而淡出，属预期行为；结果库只在
   内存中，进程退出后需从运行历史重新打开。
 
+## 2026-12-07 · 时序与剖面的差值视图、控制台溯源摘要
+
+- 需求：① 多模型比较中为定点时序与时变剖面新增相对差、绝对差、对数差三种视图并可正常切换；
+  ② 修复从模型比较切回密度模拟点击「计算扰动值」导致界面卡死的故障，且不影响既有功能。
+- 卡死根因（实测，不是扰动计算）：`/api/results?page=simulation` 把 `model_run_inputs` 的逐点
+  驱动数组与 `request` 的坐标数组整包下发，193 采样 × 2° 剖面单条记录 **41.79 MB** JSON
+  （`inputs` 27.2 MB、`request` 1.7 MB）；页面 `JSON.stringify(…, null, 2)` 生成 68,440,783
+  字符的文本节点，赋值 240 ms、布局 1371 ms，其间标签页无响应，点击看起来像卡死。后端
+  `.workbuddy/tmp/repro_hang.py` 与 `stress_figures.py` 连续 6 轮扰动计算均 0.17–0.21 s 完成，
+  说明计算路径本身正常。
+- 实现（摘要）：新增 `web/provenance.py`。标量原样保留；`request.time_utc` 与
+  `inputs.driver_time_tags` 只留 `count`/`first`/`last`；`altitude_km`/`latitude_deg`/
+  `longitude_deg` 与 `actual_driver_values` 只留 `count`（元素总数，含空值）/`valid`（有限值
+  个数）/`min`/`max`/`median`，另给嵌套 `shape`（最多 3 维，标量驱动为 `[]`）；`source_records`
+  最多 8 条并在超出时记 `{"omitted": n}`；记录带 `per_point_arrays: "summarized"` 与中文说明。
+  `_grid_payload`/`_series_payload`/`_section_payload`/`_comparison_payload` 与比较页的 `records`
+  统一走该投影，单条真实记录由 384 ms 降到 6.6 kB（原先 `ap_history` 180 个分量使
+  `component_ranges` 单项 87.6 kB，故只给 `shape`）。前端 `setCodeText()` 加 `MAX_CODE_CHARS`
+  上限并说明截断，避免任何来源再把巨型文本塞进 DOM。
+- 实现（差值视图）：`render.py` 新增 `_difference_pairs()`（逐模型 `compare_fields()`，与网格差值
+  图同掩膜）、`_difference_diagnostics()`、`series_difference_view()`、`section_difference_view()`；
+  `density_time_series.draw_series_difference()` 用线性纵轴 + 零基准线；`density_section.
+  draw_section_difference()` 每模型一栏、对称 `Normalize(−limit, limit)`、`RdBu_r`（与扰动图共用
+  `DIVERGING_COLORMAP`）。`StudioState.series_payload()`/`section_payload()` 接受 `view`，返回
+  `view` 与 `views`；`_pair_problem()`/`_series_pair()`/`_section_pair()` 决定可用性：恰好两组、
+  模型集合与顺序一致、`require_aligned` 逐模型通过，剖面另需同方向、同固定坐标、同分辨率。
+  不满足时 `views` 只列叠加/分面，直接请求 `diff:*` 返回中文 `ApiError`。前端两个 `view` 下拉框
+  与 `loadSeriesOrSectionImage()` 共用一条加载路径，请求带 `view`、按 `data.views` 重填下拉框，
+  视图失效时回退 `overlay`/`panels` 重试一次。
+- 实现（图内文字）：默认字体 DejaVu Sans 无中文字形，原先进图的标题会被渲染成方框。跨结果组
+  分面标题（`_comparison_titles()`）、剖面分面标题与差值纵轴说明改为 ASCII；新增
+  `ResultEntry.figure_label` 专供图内使用，中文 `short_label` 保留给结果选择器；诊断行仍用中文。
+- 测试：`tests/unit/test_provenance.py`（7 项，含 `> 2 MB → < 20 kB` 体积上界与标量驱动）；
+  `tests/web/test_console.py` 新增时序/剖面差值视图切换与 `views` 清单、单组报错、未知键报错、
+  未对齐与不同剖面线报错、视图回退，以及前端下拉框与 `MAX_CODE_CHARS` 静态检查（3 项）；
+  `tests/unit/test_section.py`、`tests/unit/test_time_series.py` 补差值图契约（对称范围、
+  零基线、无中文字形）3 项；`test_section_comparison_uses_one_panel_per_group` 改为校验 ASCII
+  分面标题。`tests/web/test_console.py::test_time_series_runs_and_renders` 的断言改为摘要形态。
+- 验证：`env -u PYTHONPATH .venv/bin/python -m pytest tests -q --basetemp=…` 全量 348 通过、0 失败
+  （64.27 s）；`scripts/acceptance/verify_web_console.py --clean` 为 `status=passed`，
+  `series_workflow.difference_views` 返回三种差值视图；`ruff check`、`ruff format --check`
+  （150 文件）、`mypy src`（102 源文件）通过。浏览器端用 Chrome + CDP 驱动真实控制台复验：
+  四种视图逐一可切换并更新图片与诊断；只留一组而当前仍是差值视图时下拉框自动退为叠加且图片
+  照常显示；从比较页回到密度模拟点「计算」后 Δρ 图与统计表 403–405 ms 出现，点击后立即执行的
+  一次强制布局为 0 ms，`provenance-text` 3,619 字符、DOM 1,085 节点、JS 堆 2 MB。
+- 文档：需求补充三种差值视图、可用性判定、图内文字与溯源摘要三条；架构补三条契约（差值渲染、
+  图内字符集、溯源投影）；数据字典新增「控制台溯源摘要」；用户指南补充视图下拉框与回退说明；
+  CHANGELOG 增补。
+- 未做与风险：差值视图仍只在两组之间成立，三组及以上只给叠加/分面；剖面差值要求同分辨率，
+  2° 与 1° 混选会被拒绝而不是重采样；溯源摘要不含逐点数组，逐点核对必须打开运行历史或导出文件；
+  直接跑 `pytest` 时宿主的 `Path.mkdir` 垫片不透传 `exist_ok`，会让
+  `test_backup_uses_filesystem_spelling_for_ap_paths` 在大小写不敏感路径上报 `EEXIST`，
+  按既有约定用 `env -u PYTHONPATH` 运行即通过（已在 HEAD 同一代码上复现同一差异）。
+
 ## 2026-12-07 · 多模型比较的偏差统计
 
 - 需求：恢复多模型比较分析能力，在保留并列展示与三种差值视图的前提下，为每个模型结果补充

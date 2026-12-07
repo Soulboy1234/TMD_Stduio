@@ -346,7 +346,24 @@ def check_series_workflow(client: Client) -> dict[str, Any]:
     assert status == 200, view
     assert image_bytes(view).startswith(PNG_SIGNATURE)
     assert "4 个 UTC 采样点" in "\n".join(view["diagnostics"])
-    return {"samples": 4, "scale": "log"}
+
+    # 同参数再跑一组：两组几何完全一致，三种差值视图都应在清单里并可出图。
+    status, job = client.post("/api/simulation", payload)
+    assert status == 202, job
+    assert wait_job(client, job["id"])["status"] == "completed"
+    status, groups = client.get("/api/library?kind=series")
+    assert status == 200 and len(groups["results"]) >= 2, groups
+    pair = f"{groups['results'][0]['id']},{groups['results'][1]['id']}"
+    status, overlay = client.get(f"/api/series?scale=log&results={pair}&view=overlay")
+    assert status == 200, overlay
+    keys = [item["key"] for item in overlay["views"]]
+    assert keys[0] == "overlay" and keys[1:] == ["diff:absolute", "diff:relative", "diff:log10"]
+    for key in keys[1:]:
+        status, difference = client.get(f"/api/series?scale=log&results={pair}&view={key}")
+        assert status == 200, difference
+        assert difference["view"] == key and difference["mode"] == "difference"
+        assert image_bytes(difference).startswith(PNG_SIGNATURE)
+    return {"samples": 4, "scale": "log", "difference_views": keys[1:]}
 
 
 def check_perturbation(client: Client) -> dict[str, Any]:

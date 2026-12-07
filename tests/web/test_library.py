@@ -15,6 +15,10 @@ def image_bytes(payload: dict[str, Any]) -> bytes:
     return base64.b64decode(payload["image"].split(",", 1)[1])
 
 
+def _has_cjk(text: str) -> bool:
+    return any("\u4e00" <= char <= "\u9fff" for char in text)
+
+
 def run(console: Console, payload: dict[str, Any]) -> dict[str, Any]:
     status, job = console.client.post("/api/simulation", payload)
     assert status == 202, job
@@ -309,7 +313,9 @@ def test_section_comparison_uses_one_panel_per_group(
     assert status == 200, view
     assert view["selection"] == [groups[0]["id"], groups[1]["id"]]
     assert view["titles"] and len(view["titles"]) == 2
-    assert "纬度剖面" in view["titles"][0]
+    # 分面标题进 PNG：matplotlib 默认字体没有中文字形，只放拉丁字符。
+    assert "121.47°E latitude section" in view["titles"][0]
+    assert not any(_has_cjk(title) for title in view["titles"])
     assert image_bytes(view).startswith(PNG_SIGNATURE)
 
     other = grid_payload(

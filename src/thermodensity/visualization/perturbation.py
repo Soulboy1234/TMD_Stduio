@@ -15,13 +15,14 @@ from matplotlib.figure import Figure
 from thermodensity.core.schemas import DensityField
 from thermodensity.visualization.density_section import (
     COORDINATE_LABELS,
+    DIVERGING_COLORMAP,
     SectionAxis,
     _coordinate_edges,
     _time_edges,
 )
 
 #: 红升蓝降：正扰动为暖色，负扰动为冷色，与中文语境的红涨绿跌不冲突。
-PERTURBATION_COLORMAP = "RdBu_r"
+PERTURBATION_COLORMAP = DIVERGING_COLORMAP
 
 
 def _delta(current: DensityField, reference: DensityField) -> np.ndarray:

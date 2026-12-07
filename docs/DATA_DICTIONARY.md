@@ -118,6 +118,12 @@ Automatic 来源能力不足和手工未提供证据时标记 `partial`。Databa
 
 复现时应能找回完整 SimulationRequest、模型和第三方包版本、软件 Git commit、实际来源及版本和质量、输入和输出哈希及运行耗时。相同模型版本、时空、网格和驱动应尽可能复现相同结果。平台或编译器引入的数值差异以实证确定并记录容差。 [固定基准](MODEL_VALIDATION.md#固定基准密度误差)
 
+### 控制台溯源摘要
+
+页面上的「查看模型实际驱动、来源与质量」与运行历史详情读的是数据库记录的摘要投影，不是原始记录：标量字段（`run_id`、模型及版本、模式、Provider、质量状态、时间、高度、哈希与输出路径）原样保留；`request` 中的 `time_utc` 只留 `count`/`first`/`last`，`altitude_km`、`latitude_deg`、`longitude_deg` 只留 `count`（元素总数，含空值）、`valid`（有限数值个数）、`min`、`max`、`median`；`inputs` 每个驱动的 `actual_driver_values` 与 `driver_time_tags` 同样摘要，并额外给出嵌套 `shape`（最多 3 维，标量驱动为 `[]`），`source_records` 最多保留 8 条、超出以 `{"omitted": n}` 明示。摘要记录带 `per_point_arrays: "summarized"` 与说明文案。
+
+摘要不等于原始数据：逐点数组仍只存在于 `model_runs.request`、`model_run_inputs` 与导出文件中，需要逐点核对时必须打开运行历史详情或导出结果。摘要的目的是让页面不再因 41 MB 级别的 JSON 与随之而来的文本节点布局阻塞而假死；省略是显式的，不会被当成缺测或插值。
+
 ### 全球网格与科学文件
 
 DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分辨率、坐标定义和维序。已归一为 UTC 的单一时刻和几何高度沿两轴广播。 `model_run_inputs` 中每种驱动只保存当次实际使用的一份标量或向量及其时间标签，标签数可以与数值个数不同。每个来源的文件 SHA-256、数据修订和质量仍可查询。旧广播行使用原来的逐点请求结构。
