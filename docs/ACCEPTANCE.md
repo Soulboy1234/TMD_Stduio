@@ -175,6 +175,19 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 ## 实测证据
 
+### 2026-12-07 · 合并扰动值比较分支并确认 v2.0.0
+
+`feat/comparison-deviation-metrics` 以快进方式并入 `main`（10 个提交，无冲突），项目版本由 1.3.0 提升到 2.0.0。本轮核对的是版本一致性、回归结果与推送前的仓库状态；[正式发布门槛](#正式发布门槛) 中的干净环境安装、完整全球网格、多模型对比、NetCDF 元数据、目标平台实测与最终验收报告未在本轮执行，因此 2.0.0 只是本地开发基线，不打版本标签。
+
+| 核验 | 结果 |
+| --- | --- |
+| `git merge-tree --write-tree main feat/comparison-deviation-metrics`、`git merge --ff-only` | 预检无冲突，快进 10 个提交至 `24fe2cd`，不产生合并提交，工作区干净 |
+| `uv lock --check`、`env -u PYTHONPATH uv sync --locked` | 锁文件与 `pyproject.toml` 一致；可编辑包由 1.3.0 重装为 2.0.0 |
+| `python -c "import thermodensity; print(thermodensity.__version__)"` | `2.0.0`，与 `pyproject.toml`、`uv.lock` 及 `/api/bootstrap` 断言一致 |
+| `env -u PYTHONPATH .venv/bin/python -m pytest tests -q` | 362 通过、0 失败（70.92 s），与合并前基线一致 |
+| `ruff check src tests scripts`、`ruff format --check`、`mypy src`、`node --check static/app.js` | 通过（159 文件格式、103 源文件类型检查） |
+| `scripts/acceptance/verify_web_console.py --clean` | `status=passed`（12 项检查），`failures` 为空 |
+
 ### 2026-12-07 · 扰动值的差值视图与偏差统计
 
 「量」选到扰动值后，视图下拉框此前只剩叠加/分面，统计表也被隐藏；用户无法像密度那样比较两个模型的 Δρ。本轮把同形的三种差值视图与两行统计接到 Δρ 上，密度分支不变。

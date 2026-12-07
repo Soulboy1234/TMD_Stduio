@@ -1728,3 +1728,27 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 验证：全量 **362 通过、0 失败**（68.85 s，基线 359）；`verify_web_console.py --clean` 为 `status=passed`（12 项），`section_workflow` 新增同组双模型剖面的 Δρ 三视图与 `formula` 断言，返回 `perturbation_difference_views`；`ruff check`、`ruff format --check`（159 文件）、`mypy src`（103 源文件）、`node --check static/app.js` 通过。
 - 文档：需求改写比较量段落（三种 Δρ 视图与统计）；用户指南第 6–9 步更新；架构补 `compare_perturbations()`/`perturbation_summary()` 与两条渲染路径；决策条目从「不派生比值」改为「有符号公式与 |B| 分母」；验收更新界面条款并新增本轮证据；CHANGELOG 增补。
 - 未做与风险：Δρ 的差值只比较两侧已保存记录，任一模型没算过扰动就没有差值视图（不补零、不重算）；相对差在 `Δρ_B = 0` 处仍然无定义并被屏蔽；剖面的 Δρ 差值仍要求同方向、同固定坐标、同分辨率与同一 UTC 轴，跨分辨率不重采样。
+
+## 2026-12-07 · 合并扰动值比较分支并标记 v2.0.0 本地开发基线
+
+- 需求：把当前工作分支 `feat/comparison-deviation-metrics` 合并到 `main`，将项目版本固定为 2.0.0 并同步所有版本相关文件，确认无冲突、测试通过后推送到 GitHub 远程仓库的 `main` 分支。
+- 合并：`main`（`910793b`，v1.3.0 基线）是 `feat/comparison-deviation-metrics`（`24fe2cd`）的祖先，落后 10 个提交且前向无提交；`git merge-tree --write-tree` 预检无冲突，随后 `git merge --ff-only` 快进到 `24fe2cd`，工作区保持干净。本轮不产生合并提交，历史为线性。
+- 版本：`pyproject.toml` 1.3.0 → 2.0.0，`uv.lock` 同步（仅项目版本一行，`uv lock --check` 一致）；README 的「当前版本」、`docs/PROJECT_HANDOVER.md` 的「现行版本」与 `tests/web/test_console.py` 的 `/api/bootstrap` 断言随之改为 2.0.0；CHANGELOG 新增 v2.0.0 汇总段。
+- 基线性质：2.0.0 仍是本地开发基线，不是正式发布。[MVP 清单](ACCEPTANCE.md#mvp-验收清单) 仍为 45/46（D.7 因两个模型均为 `experimental`、权利待确认而未勾选），[正式发布门槛](ACCEPTANCE.md#正式发布门槛) 的干净环境安装、完整全球网格、多模型对比、NetCDF 元数据、目标平台实测与最终验收报告未在本轮执行，因此不新建版本标签。
+- 远端：`origin` 指向 `https://github.com/Soulboy1234/TMD_Stduio.git`。远端 `main` 只有一条「导入 v1.2.0 源码」的提交（`a2210b1`），与本地历史无共同祖先（`git merge-base` 无输出，文件树相差 39 个），普通推送会被拒绝；经用户明确授权，改用强制推送覆盖远端 `main`。
+- 未做与风险：强制推送会移除远端那条 import 提交及其引入的 `LICENSE`（本地没有该文件，[发布权利](RELEASE_RIGHTS.md#权利与分发要求) 仍记「当前仓库没有独立的项目 LICENSE」）；`perturbations/` 的回收策略、正式发布门槛各项仍未执行。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `git merge-tree --write-tree main feat/comparison-deviation-metrics`、`git merge --ff-only` | 无冲突，快进 10 个提交至 `24fe2cd` |
+| `uv lock --check` | 通过，锁文件与 `pyproject.toml` 一致 |
+| `env -u PYTHONPATH uv sync --locked` | 重新安装可编辑包，`thermodensity-studio` 1.3.0 → 2.0.0 |
+| `env -u PYTHONPATH .venv/bin/python -c "import thermodensity; print(thermodensity.__version__)"` | `2.0.0` |
+| `env -u PYTHONPATH .venv/bin/python -m pytest tests -q` | 362 通过、0 失败（70.92 s），与合并前基线一致 |
+| `ruff check src tests scripts`、`ruff format --check src tests scripts` | 通过，159 个文件格式正确 |
+| `mypy src` | 通过，103 个源文件 |
+| `node --check src/thermodensity/web/static/app.js` | 通过 |
+| `scripts/acceptance/verify_web_console.py --clean` | 见本轮证据小节，`status=passed`（12 项） |
+| `git status`、`git log --oneline -1` | 工作区干净，`main` 位于 `24fe2cd` 之后的本轮版本提交 |
