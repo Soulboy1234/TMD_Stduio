@@ -120,6 +120,32 @@ def _section(
     return figure
 
 
+def draw_perturbation_deltas(
+    fields: Sequence[DensityField],
+    deltas: Sequence[np.ndarray],
+    *,
+    axis: SectionAxis | None = None,
+) -> Figure:
+    """Draw precomputed Δρ arrays that belong to the given fields.
+
+    The live path and a record restored from disk share this renderer: the
+    caller proves the array matches the field's shape and coordinates, so the
+    figure does not silently recompute a difference from another run.
+    """
+    if not fields or len(fields) != len(deltas):
+        raise ValueError("Perturbation needs one delta per current result")
+    for field, delta in zip(fields, deltas, strict=True):
+        if np.asarray(delta).shape != field.request.shape:
+            raise ValueError("Perturbation delta shape differs from the current result")
+    if np.asarray(deltas[0]).ndim == 1:
+        return _series(fields, deltas)
+    if np.asarray(deltas[0]).ndim == 2:
+        if axis not in ("latitude", "longitude"):
+            raise ValueError("A section perturbation requires its section axis")
+        return _section(fields, deltas, axis=axis)
+    raise ValueError("Perturbation supports point series and UTC sections only")
+
+
 def draw_perturbation(
     fields: Sequence[DensityField],
     references: Sequence[DensityField],
@@ -132,10 +158,4 @@ def draw_perturbation(
     deltas = [
         _delta(current, reference) for current, reference in zip(fields, references, strict=True)
     ]
-    if deltas[0].ndim == 1:
-        return _series(fields, deltas)
-    if deltas[0].ndim == 2:
-        if axis not in ("latitude", "longitude"):
-            raise ValueError("A section perturbation requires its section axis")
-        return _section(fields, deltas, axis=axis)
-    raise ValueError("Perturbation supports point series and UTC sections only")
+    return draw_perturbation_deltas(fields, deltas, axis=axis)

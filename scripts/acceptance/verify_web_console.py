@@ -347,23 +347,80 @@ def check_series_workflow(client: Client) -> dict[str, Any]:
     assert image_bytes(view).startswith(PNG_SIGNATURE)
     assert "4 个 UTC 采样点" in "\n".join(view["diagnostics"])
 
-    # 同参数再跑一组：两组几何完全一致，三种差值视图都应在清单里并可出图。
-    status, job = client.post("/api/simulation", payload)
+    # 同几何再跑一组换成另一模型：两组 UTC 轴与位置一致，三种差值视图都应可出图。
+    status, job = client.post(
+        "/api/simulation",
+        {**payload, "models": [{"model": "synthetic-b", "mode": "automatic", "options": {}}]},
+    )
     assert status == 202, job
     assert wait_job(client, job["id"])["status"] == "completed"
     status, groups = client.get("/api/library?kind=series")
     assert status == 200 and len(groups["results"]) >= 2, groups
-    pair = f"{groups['results'][0]['id']},{groups['results'][1]['id']}"
+    newest, previous = groups["results"][0], groups["results"][1]
+    pair = f"{newest['id']},{previous['id']}"
+    ref_a = f"{previous['id']}:{previous['models'][0]['model_id']}"
+    ref_b = f"{newest['id']}:{newest['models'][0]['model_id']}"
+
     status, overlay = client.get(f"/api/series?scale=log&results={pair}&view=overlay")
     assert status == 200, overlay
     keys = [item["key"] for item in overlay["views"]]
     assert keys[0] == "overlay" and keys[1:] == ["diff:absolute", "diff:relative", "diff:log10"]
+    # 未指定 A/B 时后端也给出可用的默认一对，并标明比较量。
+    assert overlay["selection"]["a"] and overlay["selection"]["b"], overlay["selection"]
+    assert overlay["selection"]["a"] != overlay["selection"]["b"], overlay["selection"]
+    assert overlay["selection"]["quantity"] == "density", overlay["selection"]
+    quantities = {item["key"]: item["available"] for item in overlay["quantities"]}
+    assert quantities == {"density": True, "perturbation": False}, quantities
     for key in keys[1:]:
         status, difference = client.get(f"/api/series?scale=log&results={pair}&view={key}")
         assert status == 200, difference
         assert difference["view"] == key and difference["mode"] == "difference"
+        assert difference["curves"] == 1, difference
         assert image_bytes(difference).startswith(PNG_SIGNATURE)
-    return {"samples": 4, "scale": "log", "difference_views": keys[1:]}
+
+    # 显式 A/B：跨结果组指定两个模型，差值方向与参照都由选择决定。
+    status, forward = client.get(
+        f"/api/series?scale=log&results={pair}&a={ref_a}&b={ref_b}&view=diff:absolute"
+    )
+    assert status == 200, forward
+    assert forward["selection"]["a"] == ref_a, forward["selection"]
+    assert forward["selection"]["b"] == ref_b, forward["selection"]
+    rows = forward["analysis"]["rows"]
+    assert [row["role"] for row in rows] == ["A", "B"], rows
+    assert [row["result_id"] for row in rows] == [previous["id"], newest["id"]], rows
+    assert forward["analysis"]["reference"]["result_id"] == newest["id"], forward["analysis"]
+    assert forward["diagnostics"][0].startswith("A = synthetic-a"), forward["diagnostics"]
+
+    status, swapped = client.get(
+        f"/api/series?scale=log&results={pair}&a={ref_b}&b={ref_a}&view=diff:absolute"
+    )
+    assert status == 200, swapped
+    assert [row["result_id"] for row in swapped["analysis"]["rows"]] == [
+        newest["id"],
+        previous["id"],
+    ], swapped["analysis"]
+    assert swapped["diagnostics"][0].startswith("A = synthetic-b"), swapped["diagnostics"]
+    mean_forward = float(forward["analysis"]["rows"][0]["absolute"]["mean"])
+    mean_swapped = float(swapped["analysis"]["rows"][0]["absolute"]["mean"])
+    assert mean_forward != 0 and abs(mean_forward + mean_swapped) <= abs(mean_forward) * 1e-12, (
+        mean_forward,
+        mean_swapped,
+    )
+
+    # 不完整的 A/B 与未知比较量都必须明确报错，而不是静默回退。
+    status, error = client.get(f"/api/series?scale=log&results={pair}&b={ref_b}")
+    assert status == 400 and "请先选择 A 模型" in str(error.get("error", "")), error
+    status, error = client.get(f"/api/series?scale=log&results={pair}&quantity=energy")
+    assert status == 400 and "未知比较量" in str(error.get("error", "")), error
+    status, error = client.get(f"/api/series?scale=log&results={pair}&quantity=perturbation")
+    assert status == 400 and "没有已保存的扰动值" in str(error.get("error", "")), error
+    return {
+        "samples": 4,
+        "scale": "log",
+        "difference_views": keys[1:],
+        "selection": {"a": ref_a, "b": ref_b},
+        "result_groups": [newest["id"], previous["id"]],
+    }
 
 
 def check_perturbation(client: Client) -> dict[str, Any]:
@@ -394,10 +451,29 @@ def check_perturbation(client: Client) -> dict[str, Any]:
     reference_id = str(result["rows"][0][1])
     assert reference_id and reference_id != "未登记", result["rows"]
     assert any("常量驱动" in line for line in result["diagnostics"]), result["diagnostics"]
+
+    # 扰动值持久化后作为时序比较的可选量：Δρ 直接叠加，只给曲线不给偏差统计。
+    status, groups = client.get("/api/library?kind=series")
+    assert status == 200 and len(groups["results"]) >= 2, groups
+    pair = f"{groups['results'][0]['id']},{groups['results'][1]['id']}"
+    status, overlay = client.get(f"/api/series?scale=log&results={pair}&quantity=perturbation")
+    assert status == 200, overlay
+    assert overlay["mode"] == "perturbation" and overlay["view"] == "overlay", overlay
+    assert overlay["curves"] == 1, overlay
+    assert overlay["analysis"] is None, overlay["analysis"]
+    assert [item["key"] for item in overlay["views"]] == ["overlay"], overlay["views"]
+    quantities = {item["key"]: item["available"] for item in overlay["quantities"]}
+    assert quantities == {"density": True, "perturbation": True}, quantities
+    assert any("参考运行" in line for line in overlay["diagnostics"]), overlay["diagnostics"]
+    assert any("没有可用的扰动值" in line for line in overlay["diagnostics"]), overlay[
+        "diagnostics"
+    ]
+    assert image_bytes(overlay).startswith(PNG_SIGNATURE)
     return {
         "model": model["model_id"],
         "drivers": sorted(defaults),
         "reference_run_id": reference_id,
+        "series_perturbation_curves": overlay["curves"],
     }
 
 

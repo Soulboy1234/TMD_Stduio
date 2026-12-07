@@ -1607,3 +1607,61 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 未做与风险：统计只在同一结果组且 `require_aligned` 成立时计算，跨结果组仍只并列；时变剖面
   与定点时间序列的曲线比较不做偏差统计，因为各自 UTC 采样可能不同且明确禁止插值对齐；统计
   不写入比较 NetCDF 与 JSON 摘要，导出格式未变。
+
+## 2026-12-07 · 扰动值持久化与时序比较的 A/B 选择
+
+- 需求：① 同一组模拟下为不同模型补相对差、绝对差等差异指标，并支持以「A 模型 − B 模型」组合
+  出差分图，且该能力覆盖多模型比较的全部绘图场景；② 时序图扰动值在计算完成后持久化保存，并作为
+  可选比较量；③ 时序比较界面增加 A 模型、B 模型选择与交换按钮。
+- 分支沿革：网格偏差统计在 `baf792d`，时序与剖面差值视图在 `92bfd86`（均已提交）。本轮补上剩余
+  部分——Δρ 落盘、时序显式 A/B（含交换）、扰动值作为比较量，以及整条链路的文档与验收。
+- 实现（持久化）：新增 `services/perturbation_store.py`，在活动数据根下写
+  `perturbations/<key>.json` + `<key>.npy`，`key = sha256(source_run_id, model_id, kind)[:32]`。
+  清单记录 source/reference 运行 ID、`kind`、创建时刻、形状、剖面轴/固定坐标/分辨率、实际常量驱动与
+  统计量，另带 `version`、`key`、`fingerprint`、`array`、`array_sha256`、`array_dtype`；数组与清单
+  都先写 `.tmp` 再 `os.replace`，`OSError` 时清理临时文件。`load()` 逐项校验版本、键、`kind`、指纹、
+  路径、哈希、dtype 与形状，任何一项不符都返回 `LoadOutcome.problem` 而不是静默忽略。指纹由模型、
+  `kind` 与 `request` 的 `time_utc`（ISO 文本）/`altitude_km`/`latitude_deg`/`longitude_deg`
+  （float64 字节）算出，换结果、换网格或换时间轴都不会套用旧 Δρ。
+- 实现（状态层）：`StudioState.perturbation_store` 随数据根重建；`perturbations` 退化为按源运行 ID
+  的内存缓存，`_perturbation_records()`/`_perturbation_record_for()` 先查内存再查磁盘并汇总问题；
+  `start_perturbation()` 算完即存，写盘失败只记日志并在诊断行注明「未保存到数据根」，本次结果仍可用；
+  `_perturbation_payload()` 改用 `draw_perturbation_deltas()` 直接画已保存的 Δρ，并标注「已保存」或
+  「仅本次会话」；`perturbation_inputs()` 在内存或磁盘存在时都给出 `result`；`set_root()` 清空缓存并
+  指向新根的 `perturbations/`。
+- 实现（时序 A/B）：`series_payload()` 接受 `a`、`b`、`quantity`，`_series_refs()` 解析
+  「结果组 ID:模型 ID」引用；未指定时 `_default_series_pair()` 优先取跨结果组的同一模型，其次同组的两个
+  模型。`diff:*` 走 `series_difference_view(..., single_pair=True)`，曲线标签为「A 模型 − B 模型」，
+  不再要求两组模型集合一致，跨结果组同样可比；`_series_analysis()` 用 `deviation_summary(B, A)` 给出
+  A/B 两行统计，参照固定为 B。`quantity=perturbation` 走 `series_perturbation_view()`，只给叠加曲线，
+  诊断行列出参考运行、实际常量驱动与缺少 Δρ 的模型；此时请求 `diff:*` 明确拒绝。`_series_views()` 与
+  `_series_quantities()` 决定下拉框可用项（无 Δρ 时扰动值不可选）。
+- 实现（绘图）：`visualization/perturbation.py` 拆出 `draw_perturbation_deltas(fields, deltas)`，先校验
+  每个 Δρ 与当前结果形状一致再画，`draw_perturbation()` 仍按参考场求差后转调它；`render.py` 新增
+  `series_perturbation_view()`（线性纵轴、零基线、纵轴 `Δρ = ρ − ρ_ref`、诊断含逐模型最小/最大/均值）；
+  `draw_series_comparison()` 增加 `zero_line` 与可换纵轴标签。
+- 实现（界面）：时序比较面板新增 A/B 两个模型下拉框与「交换」按钮（`comparison-series-swap`），工具条
+  新增「比较量」下拉（密度 ρ / 扰动值 Δρ）。`app.js` 新增 `updateSeriesNote()`、
+  `onSeriesSelectionChange()`、`syncSeriesPairSelects()`、`fillQuantitySelect()`，并用统一的
+  `fillModelSelect()` 按结果组分组填充；图片请求带 `a`/`b`/`quantity`，响应回填选择并渲染 A/B 偏差表
+  （`renderDeviationAnalysis("comparison-series", …)`，与网格共用）。只选定一个模型时点「交换」提示
+  「交换需要同时选定 A、B 两个模型」，不静默改选。
+- 测试：`tests/unit/test_perturbation.py` 新增 5 项（时序与剖面记录往返、篡改数组被拒、缺少运行 ID 与
+  形状不符被拒、`draw_perturbation_deltas` 形状校验后照常出图）；`tests/web/test_console.py` 新增 2 项
+  （显式 A/B 与偏差统计：默认选择、跨组指定、交换后参照与均值反号、A/B 引用校验、仅选 B 的提示、
+  单模型结果的配对提示、跨组单对差分；扰动值作为比较量：计算前 400、逐模型缺失名单、一个模型算完 1 条
+  曲线、两个模型算完 2 条、`analysis is None`、只给叠加）并补元素 ID 与前端参数的静态检查；
+  `tests/web/test_perturbation_console.py`
+  新增 1 项（`perturbations/*.json`+`*.npy` 落盘、清单字段、清空内存后仍能恢复、诊断显示「已保存」）。
+- 验证：`env -u PYTHONPATH .venv/bin/python -m pytest tests -q` 全量 **356 通过、0 失败**（68.53 s，
+  基线 348）；`scripts/acceptance/verify_web_console.py --clean` 为 `status=passed`（11 项检查，
+  3.08 s），`series_workflow` 返回 `selection.a/b` 与三种差值视图、`perturbation.series_perturbation_curves = 1`；
+  `ruff check`、`ruff format --check`（159 文件）、`mypy src/thermodensity scripts`（111 源文件）、
+  `node --check static/app.js` 通过。
+- 文档：需求补 Δρ 持久化、A/B 选择与交换、扰动值作为比较量与时序偏差统计；架构补两条契约（时序 A/B
+  单对差值、`PerturbationStore` 的指纹与哈希校验）；数据字典新增「扰动值记录」字段表；用户指南补
+  持久化说明与比较步骤；验收补界面条款与本轮证据；CHANGELOG 增补。
+- 未做与风险：`perturbations/` 没有自动回收，换结果后旧 Δρ 仍留在磁盘，保留与清理策略见
+  [未决问题](OPEN_ISSUES.md)；时序偏差统计只在 A/B 同一 UTC 轴、同一位置与高度时给出，采样不同仍只
+  叠加、不插值；扰动值比较只提供叠加曲线，不派生相对差（分母为参考密度，语义与密度差不同）；结果库
+  仍只存在内存中，进程退出后需从运行历史重新打开才能继续比较。

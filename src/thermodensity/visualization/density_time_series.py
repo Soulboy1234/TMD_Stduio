@@ -84,11 +84,14 @@ def draw_series_comparison(
     *,
     scale: TimeSeriesScale = "log",
     title: str,
+    ylabel: str = "Mass density [kg m⁻³]",
+    zero_line: bool = False,
 ) -> Figure:
     """Overlay retained series results without resampling or filling gaps.
 
     Each curve keeps its own UTC samples; the shared axis is only a display
-    scale, so a gap in one group never invents values for another.
+    scale, so a gap in one group never invents values for another. ``zero_line``
+    marks the sign of a derived quantity such as a density perturbation.
     """
     if not curves:
         raise ValueError("At least one density time series is required")
@@ -112,8 +115,10 @@ def draw_series_comparison(
         )
     axis.set_yscale(scale)
     axis.set_xlabel("UTC")
-    axis.set_ylabel("Mass density [kg m⁻³]")
+    axis.set_ylabel(ylabel)
     axis.set_title(title)
+    if zero_line:
+        axis.axhline(0.0, color="#5f6b7a", linewidth=0.9, linestyle="--")
     locator = AutoDateLocator()  # type: ignore[no-untyped-call]
     axis.xaxis.set_major_locator(locator)
     axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]

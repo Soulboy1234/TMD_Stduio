@@ -1,6 +1,7 @@
 """HTTP-level coverage of the perturbation panel's driver curves and reference runs."""
 
 import base64
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -94,6 +95,42 @@ def test_perturbation_compute_subtracts_the_quiet_reference(
     status, history = console.client.get("/api/history?model=first")
     manual = [run for run in history["runs"] if run["driver_mode"] == "manual"]
     assert manual and manual[0]["run_id"] == reference_id
+
+
+def test_perturbation_is_saved_under_the_data_root_and_restored(
+    console_factory: Callable[..., Console],
+) -> None:
+    """计算完成后写入 perturbations/，内存清空后仍能从数据根恢复。"""
+    console = console_factory()
+    run_series(console)
+    status, job = console.client.post(
+        "/api/perturbation", {"model": "first", "reference": {"flux": 1}}
+    )
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    reference_id = finished["result"]["rows"][0][1]
+
+    directory = console.state.settings.data_root / "perturbations"
+    manifests = list(directory.glob("*.json"))
+    arrays = list(directory.glob("*.npy"))
+    assert len(manifests) == 1 and len(arrays) == 1
+    manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+    assert manifest["version"] == 1
+    assert manifest["model_id"] == "first"
+    assert manifest["kind"] == "series"
+    assert manifest["reference_run_id"] == reference_id
+    assert manifest["source_run_id"] == console.state.series.fields[0].run_id
+    assert manifest["stats"]["mean"] == pytest.approx(9e-16, rel=1e-9)
+    assert "已保存" in "\n".join(finished["result"]["diagnostics"])
+
+    # 结果仍保留在结果库，但内存缓存被清空后，面板应按源运行 ID 从磁盘恢复。
+    console.state.perturbations.clear()
+    status, inputs = console.client.get("/api/perturbation/inputs")
+    assert status == 200, inputs
+    assert inputs["result"] is not None
+    assert inputs["result"]["rows"][0][0] == "first"
+    assert "已保存" in "\n".join(inputs["result"]["diagnostics"])
 
 
 def test_perturbation_keeps_one_row_per_model(console_factory: Callable[..., Console]) -> None:

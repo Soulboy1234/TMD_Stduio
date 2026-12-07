@@ -1,6 +1,8 @@
 """Unit coverage for quiet-reference runs, perturbation math and curve payloads."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -33,7 +35,8 @@ from thermodensity.services.perturbation_service import (
     resolve_inputs,
     run_reference,
 )
-from thermodensity.visualization.perturbation import draw_perturbation
+from thermodensity.services.perturbation_store import PerturbationStore
+from thermodensity.visualization.perturbation import draw_perturbation, draw_perturbation_deltas
 from thermodensity.web.perturbation import compress_curve, curve_payload, decimate
 
 START = datetime(2025, 1, 1, 0, tzinfo=UTC)
@@ -485,3 +488,157 @@ def test_draw_perturbation_requires_a_section_axis() -> None:
             [_field(section, _drivers(section, metadata), values)],
             [_field(section, _drivers(section, metadata), np.full(section.shape, 1e-12))],
         )
+
+
+def test_perturbation_store_round_trips_a_series_record(tmp_path: Path) -> None:
+    """Δρ 及其统计、参考运行与常量都落在数据根，读回时逐项一致。"""
+    request = _request()
+    metadata = _metadata()
+    drivers = _drivers(request, metadata)
+    field = replace(_field(request, drivers), run_id="run-source-1")
+    inputs = reference_inputs(field, driver_traces("demo", request, drivers), metadata)
+    delta = np.array([1e-15, 2e-15, 3e-15, 4e-15])
+    stats = perturbation_stats(delta)
+    store = PerturbationStore(tmp_path / "perturbations")
+
+    saved = store.save(
+        field,
+        kind="series",
+        delta=delta,
+        inputs=inputs,
+        stats=stats,
+        reference_run_id="run-reference-1",
+    )
+    assert saved.model_name == "Demo"
+    assert store.exists(field, "series")
+    assert len(list((tmp_path / "perturbations").glob("*.json"))) == 1
+    assert len(list((tmp_path / "perturbations").glob("*.npy"))) == 1
+
+    loaded = store.load(field, "series")
+    assert loaded.problem is None
+    assert loaded.record is not None
+    assert np.array_equal(loaded.record.delta, delta)
+    assert loaded.record.reference_run_id == "run-reference-1"
+    assert loaded.record.stats == stats
+    assert loaded.record.inputs == inputs
+    assert loaded.record.payload()["source_run_id"] == "run-source-1"
+
+    # A record is bound to the exact UTC axis and coordinates it was computed on.
+    elsewhere = replace(
+        field,
+        request=SimulationRequest(
+            model="demo",
+            time=TIMES,
+            altitude_km=400.0,
+            latitude=11.0,
+            longitude=20.0,
+        ),
+    )
+    mismatch = store.load(elsewhere, "series")
+    assert mismatch.record is None
+    assert mismatch.problem is not None and "不一致" in mismatch.problem
+
+
+def test_perturbation_store_rejects_a_tampered_array(tmp_path: Path) -> None:
+    request = _request()
+    metadata = _metadata()
+    drivers = _drivers(request, metadata)
+    field = replace(_field(request, drivers), run_id="run-source-2")
+    inputs = reference_inputs(field, driver_traces("demo", request, drivers), metadata)
+    delta = np.full(4, 1e-15)
+    store = PerturbationStore(tmp_path / "perturbations")
+    store.save(
+        field,
+        kind="series",
+        delta=delta,
+        inputs=inputs,
+        stats=perturbation_stats(delta),
+        reference_run_id=None,
+    )
+    array_path = next((tmp_path / "perturbations").glob("*.npy"))
+    with array_path.open("r+b") as handle:
+        handle.seek(0)
+        handle.write(b"not-an-npy")
+
+    loaded = store.load(field, "series")
+    assert loaded.record is None
+    assert loaded.problem is not None and "校验失败" in loaded.problem
+
+
+def test_perturbation_store_requires_a_run_and_matching_shape(tmp_path: Path) -> None:
+    request = _request()
+    metadata = _metadata()
+    drivers = _drivers(request, metadata)
+    field = _field(request, drivers)
+    inputs = reference_inputs(field, driver_traces("demo", request, drivers), metadata)
+    store = PerturbationStore(tmp_path / "perturbations")
+    with pytest.raises(ValueError, match="运行 ID"):
+        store.save(
+            field,
+            kind="series",
+            delta=np.zeros(4),
+            inputs=inputs,
+            stats=perturbation_stats(np.zeros(4)),
+            reference_run_id=None,
+        )
+    with pytest.raises(ValueError, match="形状"):
+        store.save(
+            replace(field, run_id="run-source-3"),
+            kind="series",
+            delta=np.zeros(3),
+            inputs=inputs,
+            stats=perturbation_stats(np.zeros(4)),
+            reference_run_id=None,
+        )
+
+
+def test_perturbation_store_round_trips_a_section_record(tmp_path: Path) -> None:
+    times = np.array([START + timedelta(hours=index) for index in range(2)], dtype=object)[:, None]
+    request = SimulationRequest(
+        model="demo",
+        time=times,
+        altitude_km=400.0,
+        latitude=np.array([[0.0, 30.0]]),
+        longitude=np.array([[120.0, 120.0]]),
+    )
+    metadata = _metadata()
+    drivers = _drivers(request, metadata)
+    field = replace(
+        _field(request, drivers, np.full(request.shape, 2e-12)),
+        run_id="run-section-1",
+    )
+    inputs = reference_inputs(field, driver_traces("demo", request, drivers), metadata)
+    delta = np.full(request.shape, 5e-16)
+    store = PerturbationStore(tmp_path / "perturbations")
+    store.save(
+        field,
+        kind="section",
+        delta=delta,
+        inputs=inputs,
+        stats=perturbation_stats(delta),
+        reference_run_id="run-reference-2",
+        axis="latitude",
+        fixed=120.0,
+        resolution_deg=5,
+    )
+    loaded = store.load(field, "section", axis="latitude", fixed=120.0, resolution_deg=5)
+    assert loaded.problem is None and loaded.record is not None
+    assert loaded.record.kind == "section"
+    assert loaded.record.axis == "latitude"
+    assert loaded.record.fixed == pytest.approx(120.0)
+    assert np.array_equal(loaded.record.delta, delta)
+
+    wrong_line = store.load(field, "section", axis="latitude", fixed=121.0, resolution_deg=5)
+    assert wrong_line.record is None and wrong_line.problem is not None
+
+
+def test_draw_perturbation_deltas_checks_the_shape_and_draws_saved_values() -> None:
+    request = _request()
+    metadata = _metadata()
+    drivers = _drivers(request, metadata)
+    field = _field(request, drivers)
+    delta = np.array([1e-15, -1e-15, 2e-15, -2e-15])
+    figure = draw_perturbation_deltas([field], [delta])
+    assert figure.axes[0].get_ylabel().startswith("Δρ")
+    with pytest.raises(ValueError, match="shape"):
+        draw_perturbation_deltas([field], [np.zeros(3)])

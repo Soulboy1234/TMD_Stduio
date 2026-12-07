@@ -22,7 +22,7 @@ from matplotlib.figure import Figure
 
 from thermodensity.compute.comparison import Difference, compare_fields
 from thermodensity.core.grid import GridRequest
-from thermodensity.core.schemas import DensityField
+from thermodensity.core.schemas import DensityField, FloatArray
 from thermodensity.data.types import TimeWindow
 from thermodensity.services.desktop_data import BrowseResult, Series
 from thermodensity.visualization.density_map import (
@@ -511,11 +511,85 @@ def series_compare_view(
     }
 
 
+def series_perturbation_view(
+    items: Sequence[tuple[str, DensityField, FloatArray]],
+    *,
+    notes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Overlay saved Δρ arrays for the selected series result groups.
+
+    ``items`` carries a group caption, the field whose UTC axis is drawn and
+    the Δρ array already validated against that field. Curves are linear with a
+    zero baseline; no ratio or percentage is derived from a perturbation.
+    """
+    if not items:
+        raise ValueError("当前没有可比较的扰动值")
+    model_order: list[str] = []
+    curves: list[SeriesCurve] = []
+    for group, (group_label, field, delta) in enumerate(items):
+        if field.model_id not in model_order:
+            model_order.append(field.model_id)
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        curves.append(
+            SeriesCurve(
+                label=f"{group_label} · {name} · Δρ",
+                times=field.time_utc.reshape(-1).tolist(),
+                values=np.asarray(delta, dtype=float),
+                group=group,
+                color_index=model_order.index(field.model_id),
+            )
+        )
+    reference = items[0][1]
+    same_place = all(
+        np.array_equal(field.latitude_deg, reference.latitude_deg)
+        and np.array_equal(field.longitude_deg, reference.longitude_deg)
+        and np.array_equal(field.altitude_km, reference.altitude_km)
+        for _label, field, _delta in items
+    )
+    if same_place:
+        title = (
+            f"{float(reference.latitude_deg.flat[0]):.4f}° latitude, "
+            f"{float(reference.longitude_deg.flat[0]):.4f}° longitude, "
+            f"{float(reference.altitude_km.flat[0]):g} km geometric altitude"
+        )
+    else:
+        title = "Overlay of saved perturbations · position and altitude per curve source"
+    figure = draw_series_comparison(
+        curves,
+        scale="linear",
+        title=title,
+        ylabel="Δρ = ρ − ρ_ref [kg m⁻³]",
+        zero_line=True,
+    )
+    diagnostics = [
+        f"{len(items)} 条 Δρ 曲线 · 纵轴固定线性并画出零基准线 · "
+        "每条曲线保留自身 UTC 采样，未插值对齐",
+        *notes,
+    ]
+    for _label, field, delta in items:
+        values = np.asarray(delta, dtype=float)
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        diagnostics.append(
+            f"{name} · Δρ 最小 {values.min():.6g} · 最大 {values.max():.6g} · "
+            f"均值 {values.mean():.6g} kg/m³"
+        )
+    image, width, height = png_data_url(figure)
+    return {
+        "image": image,
+        "width": width,
+        "height": height,
+        "diagnostics": diagnostics,
+        "mode": "perturbation",
+        "curves": len(items),
+    }
+
+
 def _difference_pairs(
     fields_a: Sequence[DensityField],
     fields_b: Sequence[DensityField],
     *,
     key: str,
+    require_same_model: bool = True,
 ) -> list[tuple[DensityField, Difference]]:
     """Pair the two result groups by model and apply the shared difference kernel."""
     if key not in DIFFERENCE_KEYS:
@@ -524,7 +598,7 @@ def _difference_pairs(
         raise ValueError("差值视图要求两组结果包含相同的模型")
     pairs: list[tuple[DensityField, Difference]] = []
     for left, right in zip(fields_a, fields_b, strict=True):
-        if left.model_id != right.model_id:
+        if require_same_model and left.model_id != right.model_id:
             raise ValueError("差值视图要求两组结果按同一模型逐一配对")
         pairs.append((left, compare_fields(left, right)[DIFFERENCE_KEYS.index(key)]))
     return pairs
@@ -551,7 +625,8 @@ def _difference_diagnostics(
         reasons = "、".join(
             f"{reason} {count:,}" for reason, count in sorted(first.invalid.items())
         )
-        lines.append(f"屏蔽原因（A 组首模型）：{reasons}")
+        role = "A 模型" if len(pairs) == 1 else "A 组首模型"
+        lines.append(f"屏蔽原因（{role}）：{reasons}")
     return lines
 
 
@@ -562,15 +637,27 @@ def series_difference_view(
     key: str,
     label_a: str,
     label_b: str,
+    single_pair: bool = False,
 ) -> dict[str, Any]:
-    """Absolute, relative or log difference of two aligned series result groups."""
-    pairs = _difference_pairs(fields_a, fields_b, key=key)
+    """Absolute, relative or log difference of two aligned series results.
+
+    ``single_pair`` compares one explicitly chosen A/B model pair and labels the
+    curve ``model A − model B``. Without it, two groups are paired model by
+    model, which is the retained behaviour for callers that do not pass picks.
+    """
+    pairs = _difference_pairs(fields_a, fields_b, key=key, require_same_model=not single_pair)
     curves = []
     for index, (field, difference) in enumerate(pairs):
         name = str(field.calculation_metadata.get("model_name", field.model_id))
+        if single_pair:
+            other = fields_b[index]
+            other_name = str(other.calculation_metadata.get("model_name", other.model_id))
+            label = f"{name} − {other_name}"
+        else:
+            label = f"{name} · {difference.name}"
         curves.append(
             SeriesCurve(
-                label=f"{name} · {difference.name}",
+                label=label,
                 times=field.time_utc.reshape(-1).tolist(),
                 values=np.asarray(difference.values),
                 group=0,

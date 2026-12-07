@@ -3,7 +3,7 @@
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, RLock
@@ -55,6 +55,12 @@ from thermodensity.services.perturbation_service import (
     resolve_inputs,
     run_reference,
 )
+from thermodensity.services.perturbation_store import (
+    LoadOutcome,
+    PerturbationKind,
+    PerturbationStore,
+    StoredPerturbation,
+)
 from thermodensity.services.simulation_service import ManualDriversByModel
 from thermodensity.visualization.density_map import (
     ColorLimits,
@@ -65,7 +71,7 @@ from thermodensity.visualization.density_map import (
 )
 from thermodensity.visualization.density_section import SectionScale
 from thermodensity.visualization.density_time_series import TimeSeriesScale
-from thermodensity.visualization.perturbation import draw_perturbation
+from thermodensity.visualization.perturbation import draw_perturbation_deltas
 from thermodensity.web.jobs import Job
 from thermodensity.web.library import (
     MAX_COMPARISON_GROUPS,
@@ -96,11 +102,15 @@ from thermodensity.web.render import (
     section_view,
     series_compare_view,
     series_difference_view,
+    series_perturbation_view,
     series_view,
 )
 
 logger = logging.getLogger(__name__)
 RUNNABLE = {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}
+#: 时序比较的两种可选比较量；扰动值只提供叠加曲线。
+SERIES_DENSITY = "density"
+SERIES_PERTURBATION = "perturbation"
 MODE_NAMES = {
     DriverMode.AUTOMATIC: "Automatic · 原生或官方",
     DriverMode.DATABASE: "Database · 本地历史库",
@@ -262,13 +272,25 @@ class SectionOutcome:
 
 @dataclass(frozen=True)
 class PerturbationRecord:
-    """One model's quiet reference, kept so several models share one figure."""
+    """One model's Δρ plus the quiet reference that produced it.
+
+    ``persisted`` says whether the same array was written under the data root;
+    a record restored from disk carries the source run it was validated against.
+    Several models share one figure, and the key is the source run ID so a
+    later result never overwrites an earlier record for the same model.
+    """
 
     field: DensityField
-    reference: DensityField
     delta: FloatArray
     inputs: tuple[ReferenceInput, ...]
     stats: PerturbationStats
+    reference_run_id: str | None
+    created_at: datetime
+    persisted: bool = False
+
+    @property
+    def run_id(self) -> str | None:
+        return self.field.run_id
 
 
 def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any]:
@@ -294,17 +316,17 @@ def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any
     }
 
 
-def _deviation_notes(row: Mapping[str, Any]) -> list[str]:
+def _deviation_notes(row: Mapping[str, Any], *, noun: str = "网格点") -> list[str]:
     """Explain which pairs each deviation family had to exclude, without guessing."""
     total = int(row.get("total_points", 0))
     absolute = int(row.get("absolute_points", 0))
     relative = int(row.get("relative_points", 0))
     excluded = row.get("excluded") or {}
     if total == 0:
-        return ["没有网格点，偏差指标留空。"]
+        return [f"没有{noun}，偏差指标留空。"]
     notes: list[str] = []
     if absolute == 0:
-        notes.append("没有可配对的网格点，偏差指标留空。")
+        notes.append(f"没有可配对的{noun}，偏差指标留空。")
     elif absolute < total:
         reasons = [
             f"{label} {int(excluded[key])} 点"
@@ -342,6 +364,16 @@ def _deviation_text(value: float | None, *, percent: bool = False) -> str:
     return f"{value:+.4f}" if percent else f"{value:+.6e}"
 
 
+def _constant_text(inputs: Sequence[ReferenceInput]) -> str:
+    """The quiet constants actually used, marking derived entries."""
+    return "、".join(
+        f"{item.name}={item.value:g}"
+        if item.derived_from is None
+        else f"{item.name}={item.value:g}（随 {item.derived_from}）"
+        for item in inputs
+    )
+
+
 class StudioState:
     def __init__(
         self,
@@ -355,7 +387,9 @@ class StudioState:
         self.grid: GridOutcome | None = None
         self.series: SeriesOutcome | None = None
         self.section: SectionOutcome | None = None
+        #: Keyed by source run ID: the same model can appear in several groups.
         self.perturbations: dict[str, PerturbationRecord] = {}
+        self.perturbation_store = PerturbationStore(settings.data_root / "perturbations")
         self.library = ResultLibrary()
         self.browse_result: BrowseResult | None = None
         self._job: Job | None = None
@@ -1335,6 +1369,9 @@ class StudioState:
         scale = cast(TimeSeriesScale, query.get("scale", "log"))
         if scale not in ("log", "linear"):
             raise ApiError("时间序列只支持对数或线性纵轴")
+        quantity = str(query.get("quantity") or SERIES_DENSITY)
+        if quantity not in (SERIES_DENSITY, SERIES_PERTURBATION):
+            raise ApiError("未知比较量；时序比较只提供密度或扰动值")
         requested = [part.strip() for part in str(query.get("results", "")).split(",")]
         ids = [item for item in requested if item]
         if ids:
@@ -1344,16 +1381,26 @@ class StudioState:
                 entries = self.library.select("series", ids)
             except ValueError as error:
                 raise ApiError(str(error)) from error
+            field_a, field_b = self._series_refs(entries, query)
             view = str(query.get("view") or SERIES_OVERLAY_VIEW)
-            if view.startswith(DIFFERENCE_VIEW_PREFIX):
-                fields_a, fields_b, label_a, label_b = self._series_pair(entries)
+            if quantity == SERIES_PERTURBATION:
+                if view.startswith(DIFFERENCE_VIEW_PREFIX):
+                    raise ApiError("扰动值比较只提供叠加曲线；差值公式针对密度")
+                payload = self._series_perturbation_payload(entries, field_a, field_b)
+                view = SERIES_OVERLAY_VIEW
+            elif view.startswith(DIFFERENCE_VIEW_PREFIX):
+                problem = self._series_pair_problem(field_a, field_b)
+                if problem is not None:
+                    raise ApiError(problem)
+                assert field_a is not None and field_b is not None
                 try:
                     payload = series_difference_view(
-                        fields_a,
-                        fields_b,
+                        (field_a,),
+                        (field_b,),
                         key=view.removeprefix(DIFFERENCE_VIEW_PREFIX),
-                        label_a=label_a,
-                        label_b=label_b,
+                        label_a=self._series_pair_label(entries, field_a),
+                        label_b=self._series_pair_label(entries, field_b),
+                        single_pair=True,
                     )
                 except ValueError as error:
                     raise ApiError(f"时序差值无法计算：{error}") from error
@@ -1366,14 +1413,241 @@ class StudioState:
                         items.append((entry.short_label, field))
                 payload = series_compare_view(items, scale=scale)
                 view = SERIES_OVERLAY_VIEW
-            payload["selection"] = ids
+            payload["selection"] = {
+                "results": list(ids),
+                "a": self._series_ref(entries, field_a),
+                "b": self._series_ref(entries, field_b),
+                "quantity": quantity,
+            }
             payload["view"] = view
-            payload["views"] = self._series_views(entries)
+            payload["views"] = self._series_views(entries, field_a, field_b, quantity)
+            payload["quantities"] = self._series_quantities(entries, field_a, field_b)
+            payload["analysis"] = self._series_analysis(entries, field_a, field_b, quantity)
             return payload
         outcome = self.series
         if outcome is None or not outcome.fields:
             raise ApiError("暂无时间序列结果")
         return series_view(outcome.fields, scale=scale)
+
+    @staticmethod
+    def _entry_of(entries: Sequence[ResultEntry], field: DensityField) -> ResultEntry | None:
+        return next(
+            (entry for entry in entries if any(item is field for item in entry.fields)), None
+        )
+
+    def _series_ref(self, entries: Sequence[ResultEntry], field: DensityField | None) -> str:
+        if field is None:
+            return ""
+        entry = self._entry_of(entries, field)
+        return self._result_ref(entry, field) if entry is not None else ""
+
+    def _series_pair_label(self, entries: Sequence[ResultEntry], field: DensityField) -> str:
+        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        entry = self._entry_of(entries, field)
+        return f"{name}（{entry.short_label}）" if entry is not None else name
+
+    @staticmethod
+    def _default_series_pair(
+        entries: Sequence[ResultEntry],
+    ) -> tuple[DensityField | None, DensityField | None]:
+        """Prefer the same model across two groups, then two models in one group."""
+        if not entries or not entries[0].fields:
+            return None, None
+        first = entries[0]
+        if len(entries) > 1:
+            matching = entries[1].field(first.fields[0].model_id)
+            if matching is not None:
+                return first.fields[0], matching
+        if len(first.fields) > 1:
+            return first.fields[0], first.fields[1]
+        if len(entries) > 1 and entries[1].fields:
+            return first.fields[0], entries[1].fields[0]
+        return first.fields[0], None
+
+    def _series_refs(
+        self, entries: Sequence[ResultEntry], query: Mapping[str, str]
+    ) -> tuple[DensityField | None, DensityField | None]:
+        """Resolve the explicit A/B picks, defaulting to a useful pair."""
+        selected = {entry.result_id for entry in entries}
+        a_ref = str(query.get("a") or "").strip()
+        b_ref = str(query.get("b") or "").strip()
+        if b_ref and not a_ref:
+            raise ApiError("请先选择 A 模型，再选择 B 模型")
+
+        def resolve(ref: str, label: str) -> DensityField | None:
+            if not ref:
+                return None
+            entry, field = self._parse_result_ref(ref)
+            if entry.result_id not in selected:
+                raise ApiError(f"所选 {label} 不在已选择的结果组中")
+            return field
+
+        field_a = resolve(a_ref, "A 模型")
+        field_b = resolve(b_ref, "B 模型")
+        if field_a is None and field_b is None:
+            return self._default_series_pair(entries)
+        if field_b is None:
+            candidates = [
+                field
+                for entry in entries
+                for field in entry.fields
+                if field_a is None or field is not field_a
+            ]
+            field_b = candidates[0] if candidates else None
+        return field_a, field_b
+
+    @staticmethod
+    def _series_pair_problem(
+        field_a: DensityField | None, field_b: DensityField | None
+    ) -> str | None:
+        if field_a is None or field_b is None:
+            return "差值视图需要 A、B 两个模型；未指定模型时要求恰好选择两组结果"
+        try:
+            require_aligned(field_a, field_b)
+        except ValueError as error:
+            return f"时序差值要求两个模型使用同一 UTC 轴、同一位置与高度：{error}"
+        return None
+
+    def _series_views(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        quantity: str,
+    ) -> list[dict[str, str]]:
+        views = [{"key": SERIES_OVERLAY_VIEW, "label": "叠加曲线 · 各保留原始采样"}]
+        if quantity == SERIES_DENSITY and self._series_pair_problem(field_a, field_b) is None:
+            views.extend(
+                {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
+                for key, label in DIFFERENCE_LABELS.items()
+            )
+        return views
+
+    def _series_quantities(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+    ) -> list[dict[str, Any]]:
+        candidates = (
+            [field_a, field_b]
+            if field_a is not None and field_b is not None
+            else [field for entry in entries for field in entry.fields]
+        )
+        available = any(
+            self._perturbation_record_for(field, "series")[0] is not None
+            for field in candidates
+            if field is not None
+        )
+        return [
+            {"key": SERIES_DENSITY, "label": "密度 ρ", "available": True},
+            {"key": SERIES_PERTURBATION, "label": "扰动值 Δρ", "available": available},
+        ]
+
+    def _series_analysis(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+        quantity: str,
+    ) -> dict[str, Any] | None:
+        """Paired deviations for the explicit A/B models, in density only."""
+        if quantity != SERIES_DENSITY or field_a is None or field_b is None:
+            return None
+        entry_a = self._entry_of(entries, field_a)
+        entry_b = self._entry_of(entries, field_b)
+        name_a = str(field_a.calculation_metadata.get("model_name", field_a.model_id))
+        name_b = str(field_b.calculation_metadata.get("model_name", field_b.model_id))
+        analysis: dict[str, Any] = {
+            "reference": {
+                "role": "B",
+                "model_id": field_b.model_id,
+                "model_name": name_b,
+                "run_id": field_b.run_id,
+                "result_id": entry_b.result_id if entry_b is not None else None,
+            },
+            "aligned": True,
+            "formula": {
+                "absolute": "A − B",
+                "relative": "100 × (A − B) / B",
+            },
+            "unit": DENSITY_UNIT,
+            "rows": [],
+            "messages": [],
+        }
+        try:
+            require_aligned(field_a, field_b)
+        except ValueError:
+            analysis["aligned"] = False
+            analysis["messages"].append(
+                "A 与 B 模型的 UTC 轴、位置、高度或密度单位不同，只提供叠加曲线，不计算偏差。"
+            )
+            return analysis
+        summary = deviation_summary(field_b.density_kg_m3, field_a.density_kg_m3)
+        analysis["rows"] = [
+            {
+                "role": "A",
+                "model_id": field_a.model_id,
+                "model_name": name_a,
+                "run_id": field_a.run_id,
+                "result_id": entry_a.result_id if entry_a is not None else None,
+                "is_reference": False,
+                **summary.payload(),
+            },
+            {
+                "role": "B",
+                "model_id": field_b.model_id,
+                "model_name": name_b,
+                "run_id": field_b.run_id,
+                "result_id": entry_b.result_id if entry_b is not None else None,
+                "is_reference": True,
+                **deviation_summary(field_b.density_kg_m3, field_b.density_kg_m3).payload(),
+            },
+        ]
+        analysis["messages"].append(
+            f"参照 B 模型 · {name_b}：绝对偏差 = A − B，相对偏差 = 100 × (A − B) / B。"
+        )
+        analysis["messages"].extend(_deviation_notes(analysis["rows"][0], noun="采样点"))
+        return analysis
+
+    def _series_perturbation_payload(
+        self,
+        entries: Sequence[ResultEntry],
+        field_a: DensityField | None,
+        field_b: DensityField | None,
+    ) -> dict[str, Any]:
+        """Overlay saved Δρ curves for the A/B models or the whole selection."""
+        candidates = (
+            [field_a, field_b]
+            if field_a is not None and field_b is not None
+            else [field for entry in entries for field in entry.fields]
+        )
+        items: list[tuple[str, DensityField, FloatArray]] = []
+        notes: list[str] = []
+        missing: list[str] = []
+        for field in candidates:
+            if field is None:
+                continue
+            name = str(field.calculation_metadata.get("model_name", field.model_id))
+            record, problem = self._perturbation_record_for(field, "series")
+            if record is None:
+                missing.append(f"{name}（{problem}）" if problem else name)
+                continue
+            if record.delta.ndim != 1 or record.delta.shape != field.request.shape:
+                missing.append(f"{name}（已保存的扰动值形状不是定点时间序列）")
+                continue
+            entry = self._entry_of(entries, field)
+            notes.append(
+                f"{name} · 参考运行 {record.reference_run_id or '未登记'} · "
+                f"常量驱动 {_constant_text(record.inputs)}"
+            )
+            items.append((entry.short_label if entry is not None else "", field, record.delta))
+        if not items:
+            problems = f"：{'；'.join(missing)}" if missing else ""
+            raise ApiError("所选结果没有已保存的扰动值；请先在密度模拟页计算扰动值" + problems)
+        if missing:
+            notes.append(f"以下模型没有可用的扰动值，未绘制：{'、'.join(missing)}")
+        return series_perturbation_view(items, notes=notes)
 
     def section_payload(self, query: dict[str, str]) -> dict[str, Any]:
         scale = cast(SectionScale, query.get("scale", "log10"))
@@ -1451,23 +1725,6 @@ class StudioState:
             return "差值视图要求两组结果包含相同的模型，且模型顺序一致"
         return None
 
-    def _series_pair(
-        self, entries: Sequence[ResultEntry]
-    ) -> tuple[tuple[DensityField, ...], tuple[DensityField, ...], str, str]:
-        """Two series groups whose UTC axis and point match model by model."""
-        problem = self._pair_problem(entries)
-        if problem is not None:
-            raise ApiError(problem)
-        left, right = entries
-        for field_a, field_b in zip(left.fields, right.fields, strict=True):
-            try:
-                require_aligned(field_a, field_b)
-            except ValueError as error:
-                raise ApiError(
-                    f"时序差值要求两组使用同一 UTC 轴、同一位置与高度：{error}"
-                ) from error
-        return left.fields, right.fields, left.short_label, right.short_label
-
     def _section_pair(
         self, entries: Sequence[ResultEntry]
     ) -> tuple[tuple[DensityField, ...], tuple[DensityField, ...], str, str]:
@@ -1494,19 +1751,6 @@ class StudioState:
                     f"剖面差值要求两组使用同一 UTC 轴、同一条剖面线与同一高度：{error}"
                 ) from error
         return left.fields, right.fields, left.figure_label, right.figure_label
-
-    def _series_views(self, entries: Sequence[ResultEntry]) -> list[dict[str, str]]:
-        views = [{"key": SERIES_OVERLAY_VIEW, "label": "叠加曲线 · 各保留原始采样"}]
-        if self._pair_problem(entries) is None:
-            try:
-                self._series_pair(entries)
-            except ApiError:
-                return views
-            views.extend(
-                {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
-                for key, label in DIFFERENCE_LABELS.items()
-            )
-        return views
 
     def _section_views(self, entries: Sequence[ResultEntry]) -> list[dict[str, str]]:
         views = [{"key": SECTION_PANELS_VIEW, "label": "并列分面 · 统一色标"}]
@@ -1559,6 +1803,11 @@ class StudioState:
             )
         reference = outcome.fields[0]
         times = np.asarray(reference.request.time_utc).reshape(reference.request.shape[0], -1)[:, 0]
+        stored = any(
+            self._perturbation_key(field) in self.perturbations
+            or self.perturbation_store.exists(field, cast(PerturbationKind, kind))
+            for field in outcome.fields
+        )
         return {
             "kind": kind,
             "window": {
@@ -1568,12 +1817,13 @@ class StudioState:
             },
             "models": models,
             "truncated": truncated,
-            "result": self._perturbation_payload() if self.perturbations else None,
+            "result": self._perturbation_payload() if stored else None,
         }
 
     def start_perturbation(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Recompute one model with constant drivers and keep Δρ for comparison."""
-        outcome, _kind = self._time_outcome()
+        outcome, kind_name = self._time_outcome()
+        kind = cast(PerturbationKind, kind_name)
         model_id = str(payload.get("model", ""))
         field = next((item for item in outcome.fields if item.model_id == model_id), None)
         if field is None:
@@ -1597,51 +1847,136 @@ class StudioState:
                 run = run_reference(models, field, resolved)
                 checkpoint()
                 delta = perturbation_delta(field, run.field)
-            self.perturbations[model_id] = PerturbationRecord(
-                field, run.field, delta, resolved, perturbation_stats(delta)
+            stats = perturbation_stats(delta)
+            record = PerturbationRecord(
+                field,
+                delta,
+                resolved,
+                stats,
+                run.field.run_id,
+                datetime.now(UTC),
             )
-            return self._perturbation_payload()
+            note = None
+            try:
+                self.perturbation_store.save(
+                    field,
+                    kind=kind,
+                    delta=delta,
+                    inputs=resolved,
+                    stats=stats,
+                    reference_run_id=run.field.run_id,
+                    axis=outcome.axis if isinstance(outcome, SectionOutcome) else None,
+                    fixed=outcome.fixed if isinstance(outcome, SectionOutcome) else None,
+                    resolution_deg=(
+                        outcome.resolution_deg if isinstance(outcome, SectionOutcome) else None
+                    ),
+                )
+            except (OSError, ValueError) as error:
+                logger.exception("Failed to persist the perturbation for run %s", field.run_id)
+                note = f"扰动值未保存到数据根：{error}"
+            else:
+                record = replace(record, persisted=True)
+            self.perturbations[self._perturbation_key(field)] = record
+            return self._perturbation_payload((note,) if note else ())
 
         return self._start("perturbation", operation).view()
 
-    def _perturbation_payload(self) -> dict[str, Any]:
-        outcome, kind = self._time_outcome()
-        records = [
-            (field, self.perturbations[field.model_id])
-            for field in outcome.fields
-            if field.model_id in self.perturbations
-        ]
+    @staticmethod
+    def _perturbation_key(field: DensityField) -> str:
+        """A run ID when available; unregistered results still share the panel."""
+        return field.run_id or f"unregistered:{field.model_id}"
+
+    @staticmethod
+    def _record_from_stored(field: DensityField, stored: StoredPerturbation) -> PerturbationRecord:
+        return PerturbationRecord(
+            field,
+            stored.delta,
+            stored.inputs,
+            stored.stats,
+            stored.reference_run_id,
+            stored.created_at,
+            True,
+        )
+
+    def _perturbation_records(
+        self, outcome: SeriesOutcome | SectionOutcome, kind: PerturbationKind
+    ) -> tuple[list[tuple[DensityField, PerturbationRecord]], list[str]]:
+        """Records for the current fields, restoring saved ones run by run."""
+        axis = outcome.axis if isinstance(outcome, SectionOutcome) else None
+        fixed = outcome.fixed if isinstance(outcome, SectionOutcome) else None
+        resolution = outcome.resolution_deg if isinstance(outcome, SectionOutcome) else None
+        records: list[tuple[DensityField, PerturbationRecord]] = []
+        problems: list[str] = []
+        for field in outcome.fields:
+            key = self._perturbation_key(field)
+            record = self.perturbations.get(key)
+            if record is None:
+                loaded = self.perturbation_store.load(
+                    field, kind, axis=axis, fixed=fixed, resolution_deg=resolution
+                )
+                if loaded.problem:
+                    name = str(field.calculation_metadata.get("model_name", field.model_id))
+                    problems.append(f"{name}：{loaded.problem}")
+                if loaded.record is not None:
+                    record = self._record_from_stored(field, loaded.record)
+                    self.perturbations[key] = record
+            if record is not None:
+                records.append((field, record))
+        return records, problems
+
+    def _perturbation_record_for(
+        self, field: DensityField, kind: PerturbationKind
+    ) -> tuple[PerturbationRecord | None, str | None]:
+        """One field's record from memory or disk, with a load problem if any."""
+        key = self._perturbation_key(field)
+        record = self.perturbations.get(key)
+        if record is not None:
+            return record, None
+        loaded: LoadOutcome = self.perturbation_store.load(field, kind)
+        if loaded.problem:
+            return None, loaded.problem
+        if loaded.record is None:
+            return None, None
+        record = self._record_from_stored(field, loaded.record)
+        self.perturbations[key] = record
+        return record, None
+
+    def _perturbation_payload(self, notes: Sequence[str] = ()) -> dict[str, Any]:
+        outcome, kind_name = self._time_outcome()
+        records, problems = self._perturbation_records(outcome, cast(PerturbationKind, kind_name))
         empty: dict[str, Any] = {
             "image": None,
             "width": 0,
             "height": 0,
             "rows": [],
             "columns": [],
-            "kind": kind,
+            "kind": kind_name,
         }
         if not records:
-            return {**empty, "diagnostics": ["尚无扰动值结果"]}
-        figure = draw_perturbation(
+            return {
+                **empty,
+                "diagnostics": ["尚无扰动值结果", *notes, *problems],
+            }
+        figure = draw_perturbation_deltas(
             [field for field, _record in records],
-            [record.reference for _field, record in records],
+            [record.delta for _field, record in records],
             axis=outcome.axis if isinstance(outcome, SectionOutcome) else None,
         )
         image, width, height = png_data_url(figure)
         lines = [
             "Δρ = 当前结果 − 平静参考：参考运行保留同一 UTC 轴与空间位置，"
             "只把该模型实际使用的空间环境驱动换成下方常量，按 Manual 模式重新计算并单独登记。"
+            "算出的 Δρ 按源运行 ID 保存在数据根的 perturbations/ 下，结果列表刷新后仍可恢复。",
+            *notes,
+            *problems,
         ]
         rows = []
         for field, record in records:
             name = str(field.calculation_metadata.get("model_name", field.model_id))
-            reference_id = record.reference.run_id or "未登记"
-            drivers = "、".join(
-                f"{item.name}={item.value:g}"
-                if item.derived_from is None
-                else f"{item.name}={item.value:g}（随 {item.derived_from}）"
-                for item in record.inputs
-            )
-            lines.append(f"{name} · 参考运行 {reference_id} · 常量驱动 {drivers}")
+            reference_id = record.reference_run_id or "未登记"
+            drivers = _constant_text(record.inputs)
+            state = "已保存" if record.persisted else "仅本次会话"
+            lines.append(f"{name} · 参考运行 {reference_id} · 常量驱动 {drivers} · {state}")
             rows.append(
                 [
                     name,
@@ -1654,7 +1989,7 @@ class StudioState:
                 ]
             )
         return {
-            "kind": kind,
+            "kind": kind_name,
             "image": image,
             "width": width,
             "height": height,
@@ -2387,6 +2722,7 @@ class StudioState:
             self.series = None
             self.section = None
             self.perturbations.clear()
+            self.perturbation_store = PerturbationStore(self.settings.data_root / "perturbations")
             self.library.clear()
             self.browse_result = None
             self._map_request = None

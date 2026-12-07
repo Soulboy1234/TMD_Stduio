@@ -377,9 +377,20 @@
         </div>
 
         <div id="comparison-series-pane" class="comparison-pane" hidden>
-          <p class="hint">叠加比较保留的定点时间序列结果；每条曲线保留各自的 UTC 采样，不对时间轴做插值对齐。颜色区别模型，线型区别结果组。选择两组结果后可切到绝对差、相对差或对数比视图，差值要求两组使用同一 UTC 轴与同一位置、高度。</p>
+          <p class="hint">叠加比较保留的定点时间序列结果；每条曲线保留各自的 UTC 采样，不对时间轴做插值对齐。颜色区别模型，线型区别结果组。A、B 模型决定差值图与偏差统计的比较对象，交换按钮互换两侧；选择「扰动值 Δρ」时改为叠加各模型已保存的扰动曲线。</p>
           <div id="comparison-series-picker" class="result-picker" role="group" aria-label="选择要叠加的时间序列结果组"></div>
+          <div class="compare-pickers">
+            <label>A 模型 <select id="comparison-series-a"></select></label>
+            <label>B 模型 <select id="comparison-series-b"></select></label>
+            <button id="comparison-series-swap" class="secondary" type="button">交换 A / B</button>
+          </div>
           <div class="toolbar">
+            <label>量
+              <select id="comparison-series-quantity">
+                <option value="density">密度 ρ</option>
+                <option value="perturbation">扰动值 Δρ</option>
+              </select>
+            </label>
             <label>视图
               <select id="comparison-series-view"></select>
             </label>
@@ -396,6 +407,16 @@
             <p id="comparison-series-empty" class="empty">先运行定点时间序列模拟，再选择要比较的结果组</p>
           </div>
           <p id="comparison-series-diagnostics" class="diagnostics"></p>
+          <div id="comparison-series-analysis" class="comparison-analysis" hidden>
+            <div class="analysis-head">
+              <strong>偏差统计</strong>
+              <span id="comparison-series-analysis-note" class="hint"></span>
+            </div>
+            <div class="table-scroll">
+              <table id="comparison-series-analysis-table" class="table compact analysis-table"></table>
+            </div>
+            <p id="comparison-series-analysis-footer" class="diagnostics"></p>
+          </div>
         </div>
 
         <div id="comparison-section-pane" class="comparison-pane" hidden>

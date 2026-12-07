@@ -19,6 +19,9 @@ const S = {
     b: "",
     series: [],
     section: [],
+    seriesA: "",
+    seriesB: "",
+    seriesQuantity: "density",
     seriesScale: "log",
     sectionScale: "log10",
     seriesView: "overlay",
@@ -2612,10 +2615,16 @@ async function loadComparison() {
 }
 
 function fillResultSelect(select, entries, value) {
+  fillModelSelect(select, entries, value, "（默认：最新结果组）");
+}
+
+/* A/B 模型下拉框的数据源与网格比较相同：按结果组分组，值为「结果组:模型」。
+   空值保留为「未指定」，由服务端给出默认配对。 */
+function fillModelSelect(select, entries, value, placeholder) {
   select.replaceChildren();
   const fallback = document.createElement("option");
   fallback.value = "";
-  fallback.textContent = entries.length ? "（默认：最新结果组）" : "（本次会话没有保留的全球结果）";
+  fallback.textContent = entries.length ? placeholder : "（本次会话没有保留的结果）";
   select.appendChild(fallback);
   for (const entry of entries) {
     const group = document.createElement("optgroup");
@@ -2692,19 +2701,24 @@ function formatDeviation(value, { percent = false, signed = false } = {}) {
    zero row. Metrics come from the same masks as the difference maps, and an
    undefined formula arrives as null, never as a fabricated zero. */
 function renderComparisonAnalysis(analysis) {
-  const box = $("comparison-analysis");
-  const table = $("comparison-analysis-table");
+  renderDeviationAnalysis("comparison", analysis);
+}
+
+function renderDeviationAnalysis(prefix, analysis) {
+  const box = $(`${prefix}-analysis`);
+  const table = $(`${prefix}-analysis-table`);
+  if (!box || !table) return;
   if (!analysis || !analysis.aligned || !(analysis.rows || []).length) {
     box.hidden = true;
     table.innerHTML = "";
-    $("comparison-analysis-note").textContent = "";
-    $("comparison-analysis-footer").textContent = "";
+    $(`${prefix}-analysis-note`).textContent = "";
+    $(`${prefix}-analysis-footer`).textContent = "";
     return;
   }
   box.hidden = false;
   const reference = analysis.reference || {};
-  $("comparison-analysis-note").textContent =
-    `参照 B · ${reference.model_name || reference.model_id || "—"} · ${analysis.rows.length} 个模型`;
+  $(`${prefix}-analysis-note`).textContent =
+    `参照 B · ${reference.model_name || reference.model_id || "—"} · ${analysis.rows.length} 行统计`;
   const head = `
     <thead>
       <tr>
@@ -2736,7 +2750,7 @@ function renderComparisonAnalysis(analysis) {
     </tr>`;
   }).join("");
   table.innerHTML = head + `<tbody>${body}</tbody>`;
-  $("comparison-analysis-footer").textContent = (analysis.messages || []).join("\n");
+  $(`${prefix}-analysis-footer`).textContent = (analysis.messages || []).join("\n");
 }
 
 async function loadComparisonGrid() {
@@ -2792,14 +2806,90 @@ async function loadComparisonSeries() {
   S.compare.series = S.compare.series.filter((id) => known.has(id));
   if (!S.compare.series.length) S.compare.series = entries.slice(0, 2).map((entry) => entry.id);
   $("comparison-retention").textContent = library.note;
+  S.compare.limits = library.limits || null;
   const limit = (library.limits && library.limits.max_series_groups) || 4;
-  renderResultPicker(
-    $("comparison-series-picker"), entries, S.compare.series, limit, loadComparisonSeriesImage,
+  const selected = S.compare.series
+    .map((id) => entries.find((entry) => entry.id === id))
+    .filter(Boolean);
+  S.compare.seriesEntries = entries;
+  const references = new Set(
+    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
   );
-  $("comparison-series-note").textContent = entries.length
-    ? `已选 ${S.compare.series.length} 组结果（上限 ${limit} 组）；颜色区分模型，线型区分结果组。`
-    : "";
+  /* 被新运行挤出保留窗口的 A/B 引用只剔除自身，其余选择保持不变。 */
+  if (S.compare.seriesA && !references.has(S.compare.seriesA)) S.compare.seriesA = "";
+  if (S.compare.seriesB && !references.has(S.compare.seriesB)) S.compare.seriesB = "";
+  renderResultPicker(
+    $("comparison-series-picker"), entries, S.compare.series, limit, onSeriesSelectionChange,
+  );
+  fillModelSelect(
+    $("comparison-series-a"), selected, S.compare.seriesA, "（默认：最新模型）",
+  );
+  fillModelSelect(
+    $("comparison-series-b"), selected, S.compare.seriesB, "（默认：配对模型）",
+  );
+  updateSeriesNote();
   await loadComparisonSeriesImage();
+}
+
+function updateSeriesNote() {
+  const count = S.compare.series.length;
+  const limit = (S.compare.limits && S.compare.limits.max_series_groups) || 4;
+  if (!count) {
+    $("comparison-series-note").textContent = "";
+    return;
+  }
+  const detail = S.compare.seriesQuantity === "perturbation"
+    ? "当前量为扰动值 Δρ：只叠加已保存的扰动曲线，未计算的模型不绘制。"
+    : "A/B 模型决定差值图与偏差统计的比较对象。";
+  $("comparison-series-note").textContent =
+    `已选 ${count} 组结果（上限 ${limit} 组）；颜色区分模型，线型区分结果组。${detail}`;
+}
+
+function onSeriesSelectionChange() {
+  const entries = S.compare.seriesEntries || [];
+  const selected = S.compare.series
+    .map((id) => entries.find((entry) => entry.id === id))
+    .filter(Boolean);
+  const references = new Set(
+    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
+  );
+  if (S.compare.seriesA && !references.has(S.compare.seriesA)) S.compare.seriesA = "";
+  if (S.compare.seriesB && !references.has(S.compare.seriesB)) S.compare.seriesB = "";
+  fillModelSelect(
+    $("comparison-series-a"), selected, S.compare.seriesA, "（默认：最新模型）",
+  );
+  fillModelSelect(
+    $("comparison-series-b"), selected, S.compare.seriesB, "（默认：配对模型）",
+  );
+  updateSeriesNote();
+  loadComparisonSeriesImage();
+}
+
+function syncSeriesPairSelects() {
+  for (const [id, ref] of [
+    ["comparison-series-a", S.compare.seriesA],
+    ["comparison-series-b", S.compare.seriesB],
+  ]) {
+    const select = $(id);
+    const known = [...select.options].some((option) => option.value === ref);
+    select.value = ref && known ? ref : "";
+  }
+}
+
+function fillQuantitySelect(select, quantities, preferred) {
+  select.replaceChildren();
+  for (const item of quantities || []) {
+    const option = document.createElement("option");
+    option.value = item.key;
+    option.textContent = item.available === false
+      ? `${item.label}（所选结果没有已保存的值）`
+      : item.label;
+    option.disabled = item.available === false;
+    select.appendChild(option);
+  }
+  const usable = [...select.options].filter((option) => !option.disabled).map((option) => option.value);
+  select.value = usable.includes(preferred) ? preferred : (usable[0] || "density");
+  return select.value;
 }
 
 async function loadComparisonSeriesImage() {
@@ -2809,6 +2899,7 @@ async function loadComparisonSeriesImage() {
     image.hidden = true;
     empty.hidden = false;
     $("comparison-series-diagnostics").textContent = "选择至少一组保留的时间序列结果";
+    renderDeviationAnalysis("comparison-series", null);
     return;
   }
   await loadSeriesOrSectionImage({
@@ -2823,6 +2914,22 @@ async function loadComparisonSeriesImage() {
     setView: (value) => { S.compare.seriesView = value; },
     fallback: "overlay",
     emptyText: "选择至少一组保留的时间序列结果",
+    params: () => ({
+      a: S.compare.seriesA,
+      b: S.compare.seriesB,
+      quantity: S.compare.seriesQuantity,
+    }),
+    onData: (data) => {
+      const selection = data.selection || {};
+      S.compare.seriesA = selection.a || "";
+      S.compare.seriesB = selection.b || "";
+      syncSeriesPairSelects();
+      S.compare.seriesQuantity = fillQuantitySelect(
+        $("comparison-series-quantity"), data.quantities, selection.quantity || S.compare.seriesQuantity,
+      );
+      updateSeriesNote();
+      renderDeviationAnalysis("comparison-series", data.analysis);
+    },
   });
 }
 
@@ -2830,6 +2937,11 @@ async function loadComparisonSeriesImage() {
    视图重试一次，而不是把整块面板留在报错状态。 */
 async function loadSeriesOrSectionImage(config) {
   const params = new URLSearchParams({ scale: config.scale, results: config.ids.join(",") });
+  if (config.params) {
+    for (const [key, value] of Object.entries(config.params())) {
+      if (value) params.set(key, value);
+    }
+  }
   const requested = config.view();
   if (requested) params.set("view", requested);
   try {
@@ -2840,6 +2952,7 @@ async function loadSeriesOrSectionImage(config) {
     config.image.hidden = false;
     config.empty.hidden = true;
     config.diagnostics.textContent = (data.diagnostics || []).join("\n");
+    if (config.onData) config.onData(data);
   } catch (error) {
     if (requested && requested !== config.fallback) {
       config.setView(config.fallback);
@@ -3007,6 +3120,27 @@ function bindEvents() {
   });
   $("comparison-series-scale").addEventListener("change", () => {
     S.compare.seriesScale = $("comparison-series-scale").value;
+    loadComparisonSeriesImage();
+  });
+  $("comparison-series-a").addEventListener("change", () => {
+    S.compare.seriesA = $("comparison-series-a").value;
+    loadComparisonSeriesImage();
+  });
+  $("comparison-series-b").addEventListener("change", () => {
+    S.compare.seriesB = $("comparison-series-b").value;
+    loadComparisonSeriesImage();
+  });
+  $("comparison-series-swap").addEventListener("click", () => {
+    if (!S.compare.seriesA || !S.compare.seriesB) {
+      toast("交换需要同时选定 A、B 两个模型", true);
+      return;
+    }
+    [S.compare.seriesA, S.compare.seriesB] = [S.compare.seriesB, S.compare.seriesA];
+    syncSeriesPairSelects();
+    loadComparisonSeriesImage();
+  });
+  $("comparison-series-quantity").addEventListener("change", () => {
+    S.compare.seriesQuantity = $("comparison-series-quantity").value;
     loadComparisonSeriesImage();
   });
   $("comparison-series-view").addEventListener("change", () => {

@@ -365,6 +365,147 @@ def test_series_difference_views_switch_and_require_a_pair(
     assert status == 400 and "同一 UTC 轴" in body["error"]
 
 
+def test_series_comparison_pairs_explicit_models_and_reports_deviations(
+    console_factory: Callable[..., Console],
+) -> None:
+    """同一组结果的两个模型可用 A/B 指定，差值方向与偏差统计随交换改变。"""
+    console = console_factory()
+    series = {
+        "end": "2025-01-01T15:00:00Z",
+        "step_hours": 1,
+        "latitude": 10.0,
+        "longitude": 20.0,
+    }
+    group = run_and_retain(console, grid_payload(output="time_series", series=series))
+    first, second = f"{group}:first", f"{group}:second"
+
+    status, overlay = console.client.get(f"/api/series?scale=log&results={group}")
+    assert status == 200, overlay
+    assert overlay["selection"] == {
+        "results": [group],
+        "a": first,
+        "b": second,
+        "quantity": "density",
+    }
+    assert [view["key"] for view in overlay["views"]] == [
+        "overlay",
+        "diff:absolute",
+        "diff:relative",
+        "diff:log10",
+    ]
+    analysis = overlay["analysis"]
+    assert analysis["aligned"] is True
+    assert [row["role"] for row in analysis["rows"]] == ["A", "B"]
+    assert analysis["rows"][0]["absolute"]["mean"] == pytest.approx(-1e-15, rel=1e-9)
+    assert analysis["rows"][1]["absolute"]["mean"] == pytest.approx(0.0, abs=1e-30)
+    assert analysis["rows"][0]["total_points"] == 4
+    assert "参照 B 模型" in "\n".join(analysis["messages"])
+
+    status, view = console.client.get(
+        f"/api/series?scale=log&results={group}&a={first}&b={second}&view=diff:absolute"
+    )
+    assert status == 200, view
+    assert view["mode"] == "difference" and view["formula"] == "A − B"
+    assert image_bytes(view).startswith(PNG_SIGNATURE)
+
+    # 交换 A/B：绝对偏差反号，相对偏差的分母改为原来的 A。
+    status, swapped = console.client.get(
+        f"/api/series?scale=log&results={group}&a={second}&b={first}"
+    )
+    assert status == 200, swapped
+    assert swapped["selection"]["a"] == second and swapped["selection"]["b"] == first
+    assert swapped["analysis"]["rows"][0]["absolute"]["mean"] == pytest.approx(1e-15, rel=1e-9)
+    assert "A − B" in swapped["analysis"]["messages"][0]
+
+    status, body = console.client.get(f"/api/series?results={group}&a={group}:missing&b={second}")
+    assert status == 400 and "不包含该模型" in body["error"]
+    status, body = console.client.get(f"/api/series?results={group}&b={second}")
+    assert status == 400 and "请先选择 A 模型" in body["error"]
+
+    # 只有一个模型时没有可配对的 B；直接请求差值须写明原因。
+    single = run_and_retain(
+        console,
+        grid_payload(
+            models=[{"model": "first", "mode": "database", "options": {}}],
+            output="time_series",
+            series=series,
+        ),
+    )
+    status, body = console.client.get(f"/api/series?results={single}&view=diff:absolute")
+    assert status == 400 and "恰好选择两组" in body["error"]
+
+    # A/B 可以跨结果组：单模型组 A 与另一单模型组 B 仍能按显式模型对出差值。
+    second_only = run_and_retain(
+        console,
+        grid_payload(
+            models=[{"model": "second", "mode": "automatic", "options": {}}],
+            output="time_series",
+            series=series,
+        ),
+    )
+    cross = f"{single},{second_only}"
+    status, body = console.client.get(
+        f"/api/series?scale=log&results={cross}"
+        f"&a={single}:first&b={second_only}:second&view=diff:absolute"
+    )
+    assert status == 200, body
+    assert body["mode"] == "difference" and body["formula"] == "A − B"
+    status, body = console.client.get(f"/api/series?scale=log&results={cross}")
+    assert status == 200, body
+    assert body["analysis"]["aligned"] is True
+    assert [row["model_name"] for row in body["analysis"]["rows"]] == ["first", "second"]
+
+
+def test_series_comparison_offers_saved_perturbation_values(
+    console_factory: Callable[..., Console],
+) -> None:
+    """扰动值作为比较量：只画已保存的 Δρ，未计算的模型如实说明且不补零。"""
+    console = console_factory()
+    series = {
+        "end": "2025-01-01T15:00:00Z",
+        "step_hours": 1,
+        "latitude": 10.0,
+        "longitude": 20.0,
+    }
+    group = run_and_retain(console, grid_payload(output="time_series", series=series))
+    first, second = f"{group}:first", f"{group}:second"
+    url = f"/api/series?scale=log&results={group}&a={first}&b={second}&quantity=perturbation"
+    status, body = console.client.get(url)
+    assert status == 400 and "没有已保存的扰动值" in body["error"]
+
+    status, job = console.client.post(
+        "/api/perturbation", {"model": "first", "reference": {"flux": 1}}
+    )
+    assert status == 202, job
+    assert wait_job(console.client, job["id"])["status"] == "completed"
+
+    status, partial = console.client.get(url)
+    assert status == 200, partial
+    assert partial["mode"] == "perturbation" and partial["curves"] == 1
+    assert image_bytes(partial).startswith(PNG_SIGNATURE)
+    assert "以下模型没有可用的扰动值" in "\n".join(partial["diagnostics"])
+    assert "second" in "\n".join(partial["diagnostics"])
+    quantities = {item["key"]: item for item in partial["quantities"]}
+    assert quantities["density"]["available"] is True
+    assert quantities["perturbation"]["available"] is True
+    assert "参考运行" in "\n".join(partial["diagnostics"])
+
+    status, job = console.client.post(
+        "/api/perturbation", {"model": "second", "reference": {"flux": 2}}
+    )
+    assert status == 202, job
+    assert wait_job(console.client, job["id"])["status"] == "completed"
+    status, both = console.client.get(url)
+    assert status == 200, both
+    assert both["curves"] == 2
+    assert "以下模型没有可用的扰动值" not in "\n".join(both["diagnostics"])
+    assert both["analysis"] is None
+
+    # 扰动值不参与比值型差值公式。
+    status, body = console.client.get(f"{url}&view=diff:absolute")
+    assert status == 400 and "只提供叠加曲线" in body["error"]
+
+
 def test_section_difference_views_switch_and_reject_mismatched_lines(
     console_factory: Callable[..., Console],
 ) -> None:
@@ -1044,16 +1185,29 @@ def test_comparison_script_switches_difference_views_and_trims_long_text() -> No
 
     for identifier in ("comparison-series-view", "comparison-section-view"):
         assert f'id="{identifier}"' in markup
+    for identifier in (
+        "comparison-series-a",
+        "comparison-series-b",
+        "comparison-series-swap",
+        "comparison-series-quantity",
+        "comparison-series-analysis",
+    ):
+        assert f'id="{identifier}"' in markup
     assert "绝对差、相对差或对数比视图" in markup
 
     loader = script.split("async function loadSeriesOrSectionImage", 1)[1].split(
         "async function loadComparisonSection()", 1
     )[0]
     assert 'params.set("view", requested)' in loader
+    assert "config.params" in loader
     assert "fillViewSelect(config.select, data.views, data.view || requested)" in loader
     # 视图失效时退回叠加/分面重试一次，而不是把面板留在报错状态。
     assert "requested !== config.fallback" in loader
     assert "await loadSeriesOrSectionImage(config)" in loader
+    # 时序比较把 A/B 与比较量一起提交，并在返回后同步下拉框与统计表。
+    assert "quantity: S.compare.seriesQuantity" in script
+    assert "syncSeriesPairSelects()" in script
+    assert 'renderDeviationAnalysis("comparison-series", data.analysis)' in script
 
     for fallback in ('fallback: "overlay"', 'fallback: "panels"'):
         assert fallback in script

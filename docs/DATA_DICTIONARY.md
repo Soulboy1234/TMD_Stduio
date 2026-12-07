@@ -104,7 +104,29 @@ DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和
 
 来源对象固定为 `data_source=user`、`product_id=quiet-reference`，`source_version` 对独立参数为 `manual constant`、对派生分量为 `manual constant from <源驱动>`，`quality_flags` 为 `synthetic`、`not_predicted`、`not_interpolated`，`interpolation_status=none`、`prediction_status=not_predicted`。这组标记说明该值由用户给定、既非观测也非预报，同时避免被缺测、预测与插值策略拦截；它不表示数据可信度，不得当作观测证据引用。
 
-Δρ = 当前结果 − 参考结果，只要求两者形状、UTC 轴、空间坐标与模型一致；Δρ 的最小值、最大值、均值、中位数与 RMS 在内存中计算，用于面板表格与诊断文案，不写入 `model_runs`、不进入网格缓存，也不产生导出文件。参考运行本身的密度结果按普通 Manual 运行登记，`run_id` 显示在面板诊断行，可经运行历史复查其常量与来源。当前结果被替换或重新打开历史时，已算出的扰动值一并清除。
+Δρ = 当前结果 − 参考结果，只要求两者形状、UTC 轴、空间坐标与模型一致；Δρ 的最小值、最大值、均值、中位数与 RMS 用于面板表格、诊断文案与多模型比较。Δρ 不写入 `model_runs`、不进入网格缓存，也不产生导出文件；它按源运行 ID 存在当前数据根的 `perturbations/` 下，供同一运行的结果组在本次会话内重复读取。参考运行本身的密度结果按普通 Manual 运行登记，`run_id` 显示在面板诊断行，可经运行历史复查其常量与来源。当前结果被替换或重新打开历史时，面板不显示旧结果的扰动值；旧记录仍留在原运行键下，不得配到新结果。
+
+### 扰动值记录
+
+`perturbations/` 下每条记录由 `<key>.json` 与 `<key>.npy` 组成，`key = sha256(源运行 ID + 模型 ID + 结果类型)[:32]`。JSON 清单字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `version` | 记录格式版本，当前为 1 |
+| `key` | 记录键，须与文件名一致 |
+| `model_id` / `model_name` | 计算该 Δρ 的模型 |
+| `source_run_id` | 当前结果（被减数）的运行 ID |
+| `reference_run_id` | 平静参考运行的运行 ID；缺失时记 `null`，不伪造 |
+| `kind` | `series` 或 `section` |
+| `shape` | Δρ 数组形状，须与源结果一致 |
+| `axis` / `fixed` / `resolution_deg` | 剖面记录的方向、固定坐标与分辨率；时间序列为 `null` |
+| `created_at` | 保存时刻（UTC） |
+| `fingerprint` | 源结果的模型、结果类型、UTC 轴与全部坐标的 SHA-256 |
+| `inputs` | 实际使用的常量驱动（名称、单位、范围、值、`derived_from`） |
+| `stats` | 最小值、最大值、均值、中位数与 RMS |
+| `array` / `array_sha256` / `array_dtype` | Δρ 数组文件名、SHA-256 与 `float64` |
+
+写入时先替换 `.npy`、再替换 `.json`，读取时核对版本、键、结果类型、坐标指纹、数组哈希、`dtype` 与形状；任一不符即视为不可用并返回中文原因，不以零、前值或插值补齐。记录随数据根迁移；切换数据根只读取新根下的记录。
 
 ## 模型运行追溯
 
