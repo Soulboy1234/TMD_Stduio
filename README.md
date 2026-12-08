@@ -108,6 +108,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./da
 
 ## 文档
 
+- [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN.md)
 - [用户指南](docs/USER_GUIDE.md) · [架构](docs/ARCHITECTURE.md) · [数据字典](docs/DATA_DICTIONARY.md)
 - [模型驱动与验证](docs/MODEL_VALIDATION.md) · [发布权利](docs/RELEASE_RIGHTS.md)
 - [代理指引](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [测试、验收与发布门槛](docs/ACCEPTANCE.md)

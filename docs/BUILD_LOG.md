@@ -1935,3 +1935,9 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `node --check src/thermodensity/web/static/app.js` | 通过 |
 | `.venv/bin/python -m ruff check tests/web/test_console.py`、`ruff format --check tests/web/test_console.py` | 通过，测试文件格式正确 |
 | `git diff --check` | 通过 |
+
+## 2026-12-08 · v3 轨道模拟开发规划
+
+- 基于 `24ade19` 编写 [v3 开发计划](DEVELOPMENT_PLAN.md)，并在 README 添加入口。规划只在模型管理前新增「轨道模拟」，所有相关操作留在页内。本次未实现页面、改动软件版本或更改已有模型状态。
+- 对照现有导航检查目标顺序，核对计划相对链接及标题锚点、JSON 示例和 Markdown 围栏。独立复算合成算例得到初始半长轴变化率约 −790.4 m/day。文档差异检查通过，未运行应用测试或构建。
+- 复核未决问题，已有模型许可事项保持开放。新增设计待核实项列入计划 P0，后续按实施证据更新。
