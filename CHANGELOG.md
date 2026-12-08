@@ -1,5 +1,26 @@
 # 更新日志
 
+## 2.1.0 · 2026-12-08 · 可移植工作区与历史残留清理
+
+- 将当前开发基线从 2.0.0 提升为 2.1.0；版本元数据、锁文件、README 与运行时版本读取保持一致。
+- 项目内数据根、导出目录、偏好与运行记录改用相对路径，启停脚本从自身位置解析项目根，复制源码目录后不再依赖原开发机路径。
+- 后台实例按不可逆安装副本标识隔离，避免新副本静默复用旧目录进程；复制来的失效虚拟环境可由启动脚本通过 `uv` 重建。
+- 删除已由现行文档、正式测试和 Git 历史承接的一次性接管报告、审计探针、旧 Phase 5 harness 与重复 Windows launcher。
+- 该版本仍为本地开发基线：两个模型保持 `experimental`，D.7、第三方发布权利与目标平台正式验收尚未完成，因此不创建正式版本标签。
+
+## 2026-12-08 · 项目历史残留与本地 harness 清理
+
+- 删除 2026-11-24 一次性项目接管报告、下一阶段计划、审计报告与审计探针；其中已完成事项由现行专题文档承接，历史原文仍可从 Git 历史查阅。
+- 删除绑定已不存在的 Phase 4/5 历史数据根与固定运行 ID 的恢复、稳定性验收脚本；保留仍在使用的 D.7 科学验收与浏览器控制台验收。
+- Windows 启动入口统一为仓库根的 `start-windows.cmd` / `stop-windows.cmd` 和可选快捷方式生成器，删除 `launcher/` 下的重复启动脚本及其重复测试。
+- 清理被忽略的自动化临时目录、旧发布克隆、Python/pytest/Ruff/mypy/覆盖率缓存和系统元数据；不改动 `data/`、`.venv/` 或 Git 历史。
+
+## 2026-12-08 · 复制工作区后的路径隔离
+
+- 后台运行记录新增不可逆的安装副本标识，不再保存源码目录；从另一份仓库副本启动时不会静默复用旧进程，而是先关闭旧实例再从当前副本启动。旧格式记录没有该标识时按其他安装副本处理，因此升级后会安全重启一次。
+- 项目内的数据根、导出目录和偏好改存相对路径，读取时以启动目录解析；项目外路径仍保留绝对值，避免改变用户显式选择。四个双击脚本及 Windows launcher 从自身位置计算项目根、强制加载当前 `src/`，并在复制来的 `.venv` 缺失或失效时调用 `uv sync` 重建。
+- 本地开发环境迁移到根目录的 `app/` 后，用户偏好的默认数据根切到相对的 `data`；旧目录和其中的数据均保留不动。
+
 ## 2026-12-07 · 许可定为 MIT 与元数据占位符落定
 
 - 许可确定为 **MIT**：`LICENSE` 由 `LicenseRef-TBD` 占位声明换成 MIT 全文（`Copyright (c) 2026 Wenbo`）；`pyproject.toml` 增 `license = "MIT"`、`license-files = ["LICENSE"]` 与作者名，构建元数据随之输出 `License-Expression: MIT` 并把许可全文装进 `dist-info/licenses/`。MIT 只覆盖本仓库自写代码与文档，NRLMSIS 2.1、JB2008 与各数据供应方的条款独立适用，理由见[决策](docs/DECISIONS.md#仓库治理与元数据)。
@@ -26,7 +47,7 @@
 
 本节汇总 v1.3.0 之后完成的界面重组、球面标注、结果组比较与扰动值比较。它是本地开发基线，不是正式发布：MVP 清单仍为 45/46（D.7 因 NRLMSIS 2.1 与 JB2008 的注册状态均为 `experimental`、正式使用与分发许可待确认而未勾选），[正式发布门槛](docs/ACCEPTANCE.md#正式发布门槛) 中的干净环境安装、完整全球网格、多模型对比、NetCDF 元数据、目标平台实测与最终验收报告未在本轮执行。相关缺口见 [验收](docs/ACCEPTANCE.md) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
-- 版本：`pyproject.toml` 1.3.0 → 2.0.0，`uv.lock` 同步（仅项目版本一行）；README 的当前版本、[接管报告](docs/PROJECT_HANDOVER.md) 的现行版本与 `/api/bootstrap` 的版本断言随之更新。
+- 版本：`pyproject.toml` 1.3.0 → 2.0.0，`uv.lock` 同步（仅项目版本一行）；README 的当前版本、当时的接管报告与 `/api/bootstrap` 的版本断言随之更新。接管报告已在 2026-12-08 清理，可从 Git 历史查阅。
 - 一级导航重组为「密度模拟」「多模型比较」「环境参数预览」「模型管理」「数据源管理」「Studio设置」六项，「总览」与「运行历史」合入设置页的两个分区，目标统一为 `data-page` 并支持左右方向键切换。
 - 球面视图补 30° 经纬网与经线标注（按经度推算的地方平太阳时），并列视图渲染两个独立球面并共用一个色标；新增会话内结果库，全球网格、定点时间序列与时变剖面各保留最近 8 组已完成结果。
 - 「多模型比较」可按结果组手动指定 A/B（全球网格，可交换）、叠加最多 4 组（时序，不插值对齐）与并排最多 2 组（剖面）；三种差值视图（绝对差、相对差、对数比）与按模型汇总的偏差统计统一到网格、时序与剖面三条路径，参照固定为 B。
@@ -107,7 +128,7 @@
 - 偏好从 `QSettings` 改为用户级 JSON（`%APPDATA%\ThermoDensity Studio\preferences.json` 或 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），支持 `THERMODENSITY_PREFERENCES` 覆盖；损坏文件只告警并回退默认值。`THERMODENSITY_DATA_ROOT` 继续锁定数据根。
 - 仓库根新增四个双击脚本：`start-macos.command`、`stop-macos.command`、`start-windows.cmd`、`stop-windows.cmd`。启动脚本以 `thermodensity --start` 在后台拉起服务并打开浏览器，关闭脚本以 `thermodensity --stop` 先请求 `/api/shutdown`、超时再按进程终止；两者都自行 `cd` 到仓库根、只用 `.venv`，缺少环境时给出同步命令，失败时保留窗口显示原因。
 - 新增运行状态记录 `runtime.json`（pid、真实端口、URL、数据根，`THERMODENSITY_RUNTIME` 可覆盖）：`--start` 用它复用已在运行的实例，`--stop` 用它关闭实例（包括在终端里前台启动的那个），`--status` 以 JSON 打印状态并在未运行时返回非零退出码。
-- Windows 启动入口统一为 `--start`：`launcher/ThermoDensity Studio.cmd` 与 `scripts/create_windows_shortcut.py`（PowerShell 写桌面/开始菜单 `.lnk`，工作目录指向仓库根，最小化窗口，`--dry-run` 可预览）都走同一套逻辑。
+- Windows 启动入口统一为 `--start`：根目录启动脚本与 `scripts/create_windows_shortcut.py`（PowerShell 写桌面/开始菜单 `.lnk`，工作目录指向仓库根，最小化窗口，`--dry-run` 可预览）都走同一套逻辑。重复的 `launcher/` 脚本已在 2026-12-08 清理。
 - 新增 `tests/web/`（HTTP 级控制台流程、偏好、启停生命周期、快捷方式与静态资源一致性共 24 项）与 `scripts/acceptance/verify_web_console.py`（10 项端到端检查，可追加真实数据根只读复验）。全量离线测试 169 通过、22 项原生后端用例按标记跳过。
 - 文档同步：README、需求、架构、用户指南、验收、决策、发布权利、交接报告均按浏览器控制台与 Windows 入口改写；原“Phase 4 原生桌面”证据标注为已退役。
 
@@ -150,7 +171,7 @@
 - 清理根目录 7 个 `.handover-*` 隔离目录（426 MiB 自动化临时产物），核查并删除迁移遗留的 `前项目隐藏文件/`；两个真实数据根未改动。
 - 旧版本快照 `appVersion/v0`、`appVersion/v1.1.0` 经负责人确认未随迁移保留、无需恢复；README 与验收记录改为如实说明，不再假定其存在。D.7 与 S6.1 的模型使用依据核查暂缓，两个后端保持 `experimental`。
 - 恢复迁移副本缺失的 Git 基线、忽略规则、pre-commit 和构建修订链；全量 178 项测试及质量检查通过，发行包重新包含正确的提交修订。模型实验状态与 D.7 结论不变。
-- 新增项目接管报告与下一阶段开发计划，登记当前副本的证据口径、风险清单和 Phase 6 工作分解。 [接管报告](docs/PROJECT_HANDOVER.md) · [开发计划](docs/NEXT_PHASE_PLAN.md)
+- 新增项目接管报告与下一阶段开发计划，登记当时副本的证据口径、风险清单和 Phase 6 工作分解；两份一次性文档已在 2026-12-08 清理，可从 Git 历史查阅。
 - 桌面模拟页新增固定经纬度和几何高度的 UTC 密度时间序列，支持一至两个模型、显式小时步长以及对数/线性纵轴。
 - 修复 Manual 输入快照、NRLMSIS 风暴 ap 六分量、过期驱动拒绝和同键缓存重算的追溯一致性。
 - 修复逐参数来源、预测质量冲突、UTC 精度与 JB2008 Manual dTc 校验。

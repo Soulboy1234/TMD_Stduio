@@ -9,6 +9,7 @@ from thermodensity.web.preferences import Preferences, default_preferences_path
 def test_preferences_persist_and_tolerate_corruption(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("THERMODENSITY_DATA_ROOT", raising=False)
     path = tmp_path / "preferences.json"
     preferences = Preferences(path)
@@ -33,6 +34,7 @@ def test_preferences_persist_and_tolerate_corruption(
     assert reloaded.parameter_order == ("Dst", "Kp", "AE")
     assert json.loads(path.read_text())["disabled_models"] == ["nrlmsis21"]
     assert json.loads(path.read_text())["parameter_order"] == ["Dst", "Kp", "AE"]
+    assert json.loads(path.read_text())["data_root"] == "data"
 
     path.write_text("{not json", encoding="utf-8")
     broken = Preferences(path)
@@ -41,6 +43,21 @@ def test_preferences_persist_and_tolerate_corruption(
 
     with pytest.raises(ValueError):
         preferences.disabled("unknown")
+
+
+def test_preferences_keep_external_data_roots_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    external = tmp_path / "external-data"
+    monkeypatch.chdir(workspace)
+    path = tmp_path / "preferences.json"
+
+    Preferences(path).set_data_root(external)
+
+    assert json.loads(path.read_text())["data_root"] == str(external.resolve())
+    assert Preferences(path).data_root == external.resolve()
 
 
 def test_default_path_honours_environment_override(

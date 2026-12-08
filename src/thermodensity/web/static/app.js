@@ -3351,7 +3351,7 @@ function bindEvents() {
   });
   $("change-root").addEventListener("click", async () => {
     const current = S.bootstrap ? S.bootstrap.data_root : "";
-    const value = window.prompt("输入新的数据根绝对路径", current);
+    const value = window.prompt("输入相对当前项目或绝对数据根路径", current);
     if (!value || value.trim() === current) return;
     try {
       applyBootstrap(await api("/api/workspace", { data_root: value.trim() }));

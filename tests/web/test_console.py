@@ -11,6 +11,7 @@ import httpx
 import pytest
 from conftest import TIME, Console, ExampleAdapter, grid_payload, mock_http, wait_job
 
+from thermodensity import __version__
 from thermodensity.core.config import AppSettings
 from thermodensity.core.schemas import DriverInterpolation, DriverMode
 from thermodensity.data.types import TimeWindow, parse_utc
@@ -33,7 +34,7 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
 
     status, bootstrap = console.client.get("/api/bootstrap")
     assert status == 200
-    assert bootstrap["version"] == "2.0.0"
+    assert bootstrap["version"] == __version__
     assert bootstrap["data_root"] == str(console.state.settings.data_root)
     assert [model["id"] for model in bootstrap["models"]][:2] == ["first", "second"]
     assert bootstrap["defaults"]["resolution_deg"] == 2
@@ -128,7 +129,7 @@ def test_simulation_accepts_more_than_two_models(
     status, view = console.client.get("/api/map?page=grid&view=2")
     assert status == 200 and [axis["title"] for axis in view["axes"]] == ["third"]
 
-    status, job = console.client.post("/api/export", {"directory": str(tmp_path / "exports")})
+    status, job = console.client.post("/api/export", {"directory": "exports"})
     assert status == 202, job
     exported = wait_job(console.client, job["id"])
     assert exported["status"] == "completed", exported
@@ -1043,7 +1044,7 @@ def test_sync_retry_browse_and_csv_export(
     assert status == 400 and "参数" in body["error"]
 
     output = tmp_path / "observations.csv"
-    status, job = console.client.post("/api/browse/export", {"path": str(output)})
+    status, job = console.client.post("/api/browse/export", {"path": "observations.csv"})
     assert status == 202
     exported = wait_job(console.client, job["id"])
     assert exported["status"] == "completed"
@@ -1432,10 +1433,11 @@ def test_settings_data_root_and_pinned_environment(
     assert status == 400 and "未知" in body["error"]
 
     new_root = tmp_path / "switched"
-    status, bootstrap = console.client.post("/api/workspace", {"data_root": str(new_root)})
+    status, bootstrap = console.client.post("/api/workspace", {"data_root": "switched"})
     assert status == 200, bootstrap
     assert bootstrap["data_root"] == str(new_root.resolve())
     assert console.state.preferences.data_root == new_root.resolve()
+    assert json.loads(console.state.preferences.path.read_text())["data_root"] == "switched"
 
     monkeypatch.setenv("THERMODENSITY_DATA_ROOT", str(new_root))
     status, body = console.client.post("/api/workspace", {"data_root": str(tmp_path / "other")})

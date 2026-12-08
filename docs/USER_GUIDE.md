@@ -2,13 +2,13 @@
 
 ## 启动与数据目录
 
-按 [README](../README.md) 安装后启动 ThermoDensity Studio。最省事的方式是双击仓库根目录的启动脚本：macOS 用 `start-macos.command`，Windows 用 `start-windows.cmd`。它们在后台拉起只供本机访问的本地服务，随即用系统默认浏览器打开页面，终端窗口不在前台常驻；要停止时双击同目录的 `stop-macos.command` 或 `stop-windows.cmd`。
+按 [README](../README.md) 安装后启动 ThermoDensity Studio。最省事的方式是双击仓库根目录的启动脚本：macOS 用 `start-macos.command`，Windows 用 `start-windows.cmd`。它们从自身位置确定仓库根，复制项目后不需要改脚本；已有 `.venv` 失效时会用 PATH 中的 `uv` 重建。启动后在后台拉起只供本机访问的本地服务，随即用系统默认浏览器打开页面，终端窗口不在前台常驻；要停止时双击同目录的 `stop-macos.command` 或 `stop-windows.cmd`。
 
 启动器也可在终端里直接调用：`thermodensity` 前台运行并打印控制台地址（`Ctrl-C` 结束），`thermodensity --start` 后台运行后立即返回，`thermodensity --stop` 停止全部已登记的控制台实例（包括记录丢失后仍在服务的那一个），`thermodensity --status` 打印 pid、真实端口、URL、数据根与实例数。工作区会自行初始化，空库可从「数据源管理」开始下载历史数据。顶栏显示当前数据根、日志目录和「退出」。
 
 > 一键脚本只负责开和关，不隐藏诊断信息：启动失败时会提醒查看数据根下的 `logs/console.out`，重复双击启动只会打开已有实例的页面。
 
-首次启动使用默认数据根：环境变量 `THERMODENSITY_DATA_ROOT`，否则上次保存的路径，最后回落到配置文件里的 `data_root`（默认是启动目录下的 `data/`）。工作区会自行创建缺失的目录并初始化空库，空库可在「Studio设置 → 总览」查看状态，再到「数据源管理」下载历史数据。顶栏的「更改」可以换成已有数据根或任意空目录；切换成功后地图、运行历史与总览一起换到新根，该路径同时被记住。
+首次启动使用默认数据根：环境变量 `THERMODENSITY_DATA_ROOT`，否则上次保存的路径，最后回落到配置文件里的 `data_root`（默认是启动目录下的 `data/`）。工作区会自行创建缺失的目录并初始化空库，空库可在「Studio设置 → 总览」查看状态，再到「数据源管理」下载历史数据。顶栏的「更改」可以填写相对启动目录或绝对路径，换成已有数据根或任意空目录；项目内目录在偏好中保存为相对路径，复制后自动跟随新位置。
 
 显式设置的非空 `THERMODENSITY_DATA_ROOT` 优先于页面保存的路径，此时「更改」按钮不可用，页面会说明数据根由环境变量锁定。未设置该变量时，控制台记住上次成功打开的目录（保存在用户级 `preferences.json`，可用 `THERMODENSITY_PREFERENCES` 改位置），可在后台任务结束后切换。CLI 使用该环境变量指定的数据根，否则以命令启动时的当前目录为基准解析 `data/`。
 
@@ -159,11 +159,11 @@ Manual 的 JSON 顶层按模型 ID 分组。以下是 NRLMSIS 日 Ap 模式的�
 
 ## 备份和恢复
 
-1. 令 `THERMODENSITY_DATA_ROOT` 指向所需目录。运行 `thermodensity-data backup /path/to/new-backup`。备份会独占该工作区，检查 DuckDB WAL 并保存逻辑一致的文件集。遇其他活跃进程、磁盘不足、缺失或已损坏的本地引用时会报告错误。请保留现有数据根并按错误处理后重试。
-2. 运行 `thermodensity-data verify-backup /path/to/new-backup`，逐文件检查 SHA-256、大小、数据库 schema 和本地引用。加 `--check-external` 可主动核查清单所列原路径。缺文件、原哈希未知或哈希不一致会报告相应状态。
-3. 运行 `thermodensity-data restore /path/to/new-backup /path/to/new-root`。恢复目标必须是新目录，父目录需存在。旧 schema 在临时恢复目录内迁移，通过校验后才发布目标目录。已有目录请另选路径。
+1. 令 `THERMODENSITY_DATA_ROOT` 指向所需目录。运行 `thermodensity-data backup ./backups/latest`。备份会独占该工作区，检查 DuckDB WAL 并保存逻辑一致的文件集。遇其他活跃进程、磁盘不足、缺失或已损坏的本地引用时会报告错误。请保留现有数据根并按错误处理后重试。
+2. 运行 `thermodensity-data verify-backup ./backups/latest`，逐文件检查 SHA-256、大小、数据库 schema 和本地引用。加 `--check-external` 可主动核查清单所列原路径。缺文件、原哈希未知或哈希不一致会报告相应状态。
+3. 运行 `thermodensity-data restore ./backups/latest ./restored-data`。恢复目标必须是新目录，父目录须存在。旧 schema 在临时恢复目录内迁移，通过校验后才发布目标目录。已有目录请另选路径。
 4. 用顶栏的「更改」打开新根，或者重启并用 `THERMODENSITY_DATA_ROOT` 指向新根。按原任务或运行 ID 打开历史并检查导出。备份最后一次成功完成的内容可以按原值核验。
 
 备份保存 DuckDB、观测修订、原始响应、SET 快照、模型结果 NPZ、标准科学目录和已登记的根内文件。日志、控制台偏好及根外文件由本机另行管理。根外 Manual JSON、CelesTrak CSV 和导出链接在清单保留路径及已知 SHA-256。可将原文件按清单校验后放回记录的外部路径。若只能放在新位置，可在 Manual 模拟中重新导入并生成新的运行记录。缺少外部 Manual 文件时，已有运行的实际驱动和已保存网格仍可离线查看，按原设置重跑需补齐原文件。根内旧版绝对路径会映射到新根，运行原有来源及哈希保留在库中。
 
-若已通过文件复制搬迁过 Phase 4 数据根，可在首次备份该副本时用 `--previous-root /path/to/recorded-root` 声明其库中登记的旧根。该路径只用于识别历史绝对路径，备份从当前副本读取文件。异地恢复和发布条件见 [Phase 5 验收](ACCEPTANCE.md#phase-5-稳定性和原-mvp-审计)。
+若已通过文件复制搬迁过 Phase 4 数据根，可在首次备份该副本时用 `--previous-root "<历史记录中的旧根>"` 声明其库中登记的旧根。该参数必须填写历史记录里的原值，只用于识别旧版绝对路径，备份仍从当前副本读取文件。异地恢复和发布条件见 [Phase 5 验收](ACCEPTANCE.md#phase-5-稳定性和原-mvp-审计)。

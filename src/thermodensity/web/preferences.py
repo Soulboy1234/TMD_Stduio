@@ -14,7 +14,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 
-from thermodensity.core.files import atomic_output
+from thermodensity.core.files import atomic_output, portable_path, resolve_portable_path
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,9 @@ def default_preferences_path() -> Path:
 
 
 class Preferences:
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, *, base_dir: Path | None = None) -> None:
         self.path = path if path is not None else default_preferences_path()
+        self.base_dir = (base_dir or Path.cwd()).resolve()
         self._lock = RLock()
         self._values = self._read()
 
@@ -46,10 +47,14 @@ class Preferences:
     @property
     def data_root(self) -> Path | None:
         value = self._values.get("data_root")
-        return Path(value) if isinstance(value, str) and value else None
+        return (
+            resolve_portable_path(value, self.base_dir)
+            if isinstance(value, str) and value
+            else None
+        )
 
     def set_data_root(self, path: Path) -> None:
-        self._update({"data_root": str(path)})
+        self._update({"data_root": portable_path(path, self.base_dir)})
 
     def disabled(self, kind: str) -> set[str]:
         if kind not in KINDS:

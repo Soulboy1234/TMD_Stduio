@@ -40,7 +40,7 @@ def build_spec(
     if sys.platform != "win32":
         raise SystemExit(
             "此脚本只能在 Windows 上创建快捷方式。请在目标机运行 "
-            "`python scripts/create_windows_shortcut.py`，或改用 launcher 目录下的 .cmd。"
+            "`python scripts/create_windows_shortcut.py`，或双击项目根目录的 start-windows.cmd。"
         )
     executable = "python.exe" if console else "pythonw.exe"
     python = project_root / ".venv" / "Scripts" / executable

@@ -17,6 +17,30 @@ def build(source: Path, destination: Path, *targets: str) -> None:
     )
 
 
+def test_tracked_text_has_no_workstation_paths() -> None:
+    root = Path(__file__).resolve().parents[2]
+    names = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=False).split(b"\0")
+    markers = (
+        "/" + "Users/",
+        "C:" + "\\Users\\",
+        "Synology" + "Drive",
+        "Work" + "Buddy",
+    )
+    found: list[str] = []
+    for raw_name in names:
+        if not raw_name:
+            continue
+        name = raw_name.decode()
+        try:
+            text = (root / name).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        if any(marker in text for marker in markers):
+            found.append(name)
+
+    assert found == []
+
+
 def test_distribution_allowlist_and_revision(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[2]
     checkout = tmp_path / "checkout"

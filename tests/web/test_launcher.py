@@ -12,6 +12,8 @@ from urllib.request import Request, urlopen
 import pytest
 
 from thermodensity import APP_NAME, __version__
+from thermodensity.app import lifecycle
+from thermodensity.web import runtime
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 URL_PATTERN = re.compile(r"http://127\.0\.0\.1:\d+/")
@@ -160,7 +162,7 @@ def test_console_reuses_the_saved_data_root(console_process, tmp_path: Path) -> 
             bootstrap = json.loads(response.read())
         assert bootstrap["data_root"] == str(saved.resolve())
         assert bootstrap["pinned"] is False
-        assert json.loads(prefs.read_text())["data_root"] == str(saved.resolve())
+        assert json.loads(prefs.read_text())["data_root"] == "saved-root"
         stop(url)
         assert process.wait(timeout=20) == 0
     finally:
@@ -206,16 +208,6 @@ def test_windows_shortcut_dry_run_and_platform_guard(tmp_path: Path) -> None:
     assert "Windows" in blocked.stderr
 
 
-def test_windows_launcher_is_ascii_and_targets_the_console() -> None:
-    script = PROJECT_ROOT / "launcher" / "ThermoDensity Studio.cmd"
-    raw = script.read_bytes()
-    raw.decode("ascii")
-    text = raw.decode("ascii")
-    assert ".venv\\Scripts\\python.exe" in text
-    assert "-m thermodensity --start" in text
-    assert "uv sync --locked --python 3.11" in text
-
-
 def test_root_start_and_stop_scripts() -> None:
     """The repository root carries one start and one stop script per platform."""
     for name in ("start-macos.command", "stop-macos.command"):
@@ -224,6 +216,7 @@ def test_root_start_and_stop_scripts() -> None:
         flag = "--start" if name.startswith("start") else "--stop"
         assert f"-m thermodensity {flag}" in text
         assert ".venv/bin/python" in text
+        assert "PYTHONPATH" in text
         assert os.access(path, os.X_OK), f"{name} is not executable"
 
     for name in ("start-windows.cmd", "stop-windows.cmd"):
@@ -232,6 +225,7 @@ def test_root_start_and_stop_scripts() -> None:
         flag = "--start" if name.startswith("start") else "--stop"
         assert f"-m thermodensity {flag}" in text
         assert ".venv\\Scripts\\python.exe" in text
+        assert "PYTHONPATH" in text
         assert b"\r\n" in raw and raw.count(b"\n") == raw.count(b"\r\n")
 
 
@@ -260,7 +254,10 @@ def test_background_start_reuses_then_stops(tmp_path: Path) -> None:
     record = json.loads((tmp_path / "runtime.json").read_text())
     assert record["pid"] > 0
     assert record["url"].startswith("http://127.0.0.1:")
-    assert Path(record["data_root"]) == (tmp_path / "bg-root").resolve()
+    assert record["data_root"] == "bg-root"
+    assert len(record["installation_id"]) == 64
+    assert "installation_root" not in record
+    assert str(tmp_path) not in (tmp_path / "runtime.json").read_text()
 
     try:
         status = run_module("--status", env=environment, cwd=tmp_path)
@@ -278,6 +275,30 @@ def test_background_start_reuses_then_stops(tmp_path: Path) -> None:
     assert "已停止" in stopped.stdout
     assert not (tmp_path / "runtime.json").exists()
     assert run_module("--status", env=environment, cwd=tmp_path).returncode == 1
+
+
+def test_start_does_not_reuse_console_from_another_installation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    foreign = runtime.RuntimeState(
+        pid=123,
+        url="http://127.0.0.1:8765/",
+        port=8765,
+        data_root="foreign-data",
+        started_at="2026-12-07T00:00:00+00:00",
+        installation_id="another-copy",
+    )
+    closed: list[runtime.RuntimeState] = []
+
+    def close(state: runtime.RuntimeState, timeout: float) -> bool:
+        closed.append(state)
+        return True
+
+    monkeypatch.setattr(lifecycle, "_candidates", lambda: [foreign])
+    monkeypatch.setattr(lifecycle, "_close", close)
+
+    assert lifecycle._reuse() is None
+    assert closed == [foreign]
 
 
 def launcher_environment(tmp_path: Path) -> dict[str, str]:
@@ -367,7 +388,7 @@ def test_stale_runtime_record_is_replaced(tmp_path: Path) -> None:
     try:
         record = json.loads(runtime.read_text())
         assert record["pid"] != 999_999
-        assert Path(record["data_root"]) == (tmp_path / "fresh-root").resolve()
+        assert record["data_root"] == "fresh-root"
     finally:
         run_module("--stop", env=environment, cwd=tmp_path)
 

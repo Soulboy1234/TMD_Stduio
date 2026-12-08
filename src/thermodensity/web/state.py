@@ -22,6 +22,7 @@ from thermodensity.compute.comparison import (
     single_deviation,
 )
 from thermodensity.core.config import AppSettings
+from thermodensity.core.files import resolve_portable_path
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.operation import checkpoint, operation_context
 from thermodensity.core.schemas import (
@@ -2486,9 +2487,7 @@ class StudioState:
     def _export_directory(self, payload: dict[str, Any], prefix: str) -> Path:
         value = payload.get("directory")
         if isinstance(value, str) and value.strip():
-            directory = Path(value).expanduser()
-            if not directory.is_absolute():
-                raise ApiError("导出目录必须是绝对路径")
+            directory = resolve_portable_path(value, self.preferences.base_dir)
         else:
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
             directory = self.settings.data_root / "exports" / f"{prefix}-{stamp}"
@@ -2807,9 +2806,7 @@ class StudioState:
             raise ApiError("请先查询本地记录")
         value = payload.get("path")
         if isinstance(value, str) and value.strip():
-            path = Path(value).expanduser()
-            if not path.is_absolute():
-                raise ApiError("导出路径必须是绝对路径")
+            path = resolve_portable_path(value, self.preferences.base_dir)
             if path.suffix.lower() != ".csv":
                 raise ApiError("导出文件须以 .csv 结尾")
         else:
@@ -3066,9 +3063,7 @@ class StudioState:
         value = payload.get("data_root")
         if not isinstance(value, str) or not value.strip():
             raise ApiError("请填写数据根目录")
-        path = Path(value).expanduser()
-        if not path.is_absolute():
-            raise ApiError("数据根必须是绝对路径")
+        path = resolve_portable_path(value, self.preferences.base_dir)
         with self._lock:
             if self._job is not None and self._job.active:
                 raise ApiError("请等待后台任务结束后再切换数据根", 409)

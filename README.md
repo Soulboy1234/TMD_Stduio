@@ -1,10 +1,13 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v2.0.0 本地开发基线**。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
+ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v2.1.0 本地开发基线**。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
 ## 安装与启动
 
-在仓库根目录使用 Python 3.11 与 uv 安装锁定依赖。
+在仓库根目录使用 Python 3.11 与 uv 安装锁定依赖。`.venv/` 是可随时重建的
+本机产物，不属于可移植源码；把整个目录复制到其它位置后，优先直接运行对应平台的
+一键启动脚本，它会从当前目录加载 `src/`，检查 Python 与依赖，并在环境失效时调用
+`uv sync --locked --python 3.11` 重建。
 
 ```bash
 uv sync --locked --python 3.11
@@ -15,7 +18,9 @@ uv run --locked thermodensity
 
 ### 一键启动与关闭
 
-仓库根目录有四份双击脚本，按平台选一份即可，脚本会自行 `cd` 到仓库根并使用 `.venv`，不依赖 PATH：
+仓库根目录有四份双击脚本，按平台选一份即可。脚本会自行 `cd` 到仓库根，所有项目
+路径都从脚本位置计算；可用的 `.venv` 会直接复用，缺失、跨平台或复制后失效时通过
+PATH 中的 `uv` 自动重建：
 
 | 平台 | 启动 | 关闭 |
 | --- | --- | --- |
@@ -24,7 +29,7 @@ uv run --locked thermodensity
 
 启动脚本等价于 `thermodensity --start`：控制台在后台运行并打开浏览器，终端窗口随即退出；若已经有实例在监听，则只打开它的页面，不会重复启动。关闭脚本等价于 `thermodensity --stop`：逐个请求 `/api/shutdown`，超时后再按进程终止，最后清理运行记录；没有实例时提示“未在运行”并正常退出。
 
-运行状态记录在用户级 `runtime.json`（Windows `%APPDATA%\ThermoDensity Studio\runtime.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/runtime.json`，可用 `THERMODENSITY_RUNTIME` 覆盖），内容含 pid、真实端口、URL 与数据根。同目录的 `instances/<pid>.json` 为每个运行中的控制台各留一条登记：`runtime.json` 会被下一次启动覆盖，而实例登记只由该进程退出时删除，因此 `--stop` 能关掉全部实例（包括记录丢失后仍在服务的那一个，以及终端里前台启动的实例），`--start` 也会接管它而不是再开一个。
+运行状态记录在用户级 `runtime.json`（Windows `%APPDATA%\ThermoDensity Studio\runtime.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/runtime.json`，可用 `THERMODENSITY_RUNTIME` 覆盖），内容含 pid、真实端口、URL、数据根与不可逆的安装副本标识；项目内数据根写成相对路径，不泄露或固化项目位置。同目录的 `instances/<pid>.json` 为每个运行中的控制台各留一条登记：`runtime.json` 会被下一次启动覆盖，而实例登记只由该进程退出时删除，因此 `--stop` 能关掉全部实例（包括记录丢失后仍在服务的那一个，以及终端里前台启动的实例），`--start` 也会接管它而不是再开一个。
 
 ```bash
 uv run --locked thermodensity --start   # 后台启动并返回
@@ -50,15 +55,15 @@ uv run --locked thermodensity-grid --version
 
 ## 数据目录与备份
 
-控制台首次启动时选择数据目录，之后记住上次打开的位置（保存在用户级 `preferences.json`，Windows 为 `%APPDATA%\ThermoDensity Studio\preferences.json`，macOS/Linux 为 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`；可用 `THERMODENSITY_PREFERENCES` 指向其它文件）。CLI 默认使用当前目录的 `data/`。设置 `THERMODENSITY_DATA_ROOT` 可为控制台或 CLI 指定数据根，此时页面上的“切换数据根”入口会被锁定。数据库、原始响应、缓存、日志和导出随各自数据根保存。继续使用现有根可以保留旧结果引用。
+控制台首次启动时选择数据目录，之后记住上次打开的位置（保存在用户级 `preferences.json`，Windows 为 `%APPDATA%\ThermoDensity Studio\preferences.json`，macOS/Linux 为 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`；可用 `THERMODENSITY_PREFERENCES` 指向其它文件）。项目内目录保存为相对启动目录的路径，复制项目后会自然指向新副本；项目外目录保留绝对路径。CLI 默认使用当前目录的 `data/`。设置 `THERMODENSITY_DATA_ROOT` 可为控制台或 CLI 指定数据根，此时页面上的“切换数据根”入口会被锁定。数据库、原始响应、缓存、日志和导出随各自数据根保存。继续使用现有根可以保留旧结果引用。
 
 对日常数据根，在空闲时使用应用的备份命令。恢复目标为新的目录，父目录须存在。
 
 ```bash
-export THERMODENSITY_DATA_ROOT=/path/to/data-root
-uv run --locked thermodensity-data backup /path/to/new-backup
-uv run --locked thermodensity-data verify-backup /path/to/new-backup
-uv run --locked thermodensity-data restore /path/to/new-backup /path/to/new-data-root
+export THERMODENSITY_DATA_ROOT=./data
+uv run --locked thermodensity-data backup ./backups/latest
+uv run --locked thermodensity-data verify-backup ./backups/latest
+uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 ```
 
 整理前的完整工作区快照与本地开发基线 v1.1.0 的源码快照曾保存在本机 `appVersion/v0/` 和 `appVersion/v1.1.0/`，含各自跟踪文件、校验说明与解包方法。该目录受 `.gitignore` 覆盖，未随当前工作区迁移保留，当前基线不依赖它；需要历史快照时由项目负责人另行提供。日常备份和历史路径恢复参见 [用户指南](docs/USER_GUIDE.md#备份和恢复)。
@@ -85,7 +90,7 @@ uv run --locked python -m build --outdir "$(mktemp -d)"
 
 ```bash
 uv run --locked python scripts/acceptance/verify_web_console.py --json acceptance-web.json
-uv run --locked python scripts/acceptance/verify_web_console.py --data-root /path/to/data-root
+uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./data
 ```
 
 第二条命令在合成用例之后追加一次真实数据根的只读检查（模型注册表、总览告警、运行历史）。脚本默认保留临时数据根以便查看导出物，加 `--clean` 则在结束时删除。
@@ -94,7 +99,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root /pat
 
 - 找不到 `uv` 或 Python 版本不匹配时，检查 PATH，运行 `uv python install 3.11` 后重新同步锁定环境。
 - 启动后浏览器没有自动打开时，直接访问终端打印的地址（默认 `http://127.0.0.1:8765/`）。端口被占用会自动换端口，所以以打印结果为准；只想自己开浏览器就加 `--no-browser`。页面提示“本地服务已停止”说明进程已退出，重新启动即可。`thermodensity --status` 会给出真实端口与 pid。
-- 双击脚本一闪而过时，在仓库根用 `thermodensity --start` 或 `thermodensity --stop` 复现以获得完整输出；`.cmd` 与 `.command` 在缺少 `.venv` 时会提示先执行 `uv sync --locked --python 3.11`。macOS 上如果系统提示“无法验证开发者”，在 Finder 里右键选择“打开”一次即可。
+- 双击脚本一闪而过时，在仓库根用 `uv run --locked thermodensity --start` 或 `uv run --locked thermodensity --stop` 复现以获得完整输出；`.cmd` 与 `.command` 会检查 `.venv`，失效时自动调用 `uv sync`，只有 PATH 中也找不到 `uv` 才提示手动安装。macOS 上如果系统提示“无法验证开发者”，在 Finder 里右键选择“打开”一次即可。
 - 关闭脚本提示“未在运行”但页面仍可访问时，说明那个实例是用别的 `THERMODENSITY_RUNTIME`/数据根启动的；用 `--status` 核对记录路径，或直接在页面点“退出”。
 - Windows 双击 `.cmd` 后一闪而过时，改用 `uv run --locked thermodensity` 在终端里启动以看到错误信息。快捷方式指向仓库当前路径，移动仓库后需重新运行 `scripts/create_windows_shortcut.py`。
 - 数据根忙碌时，等待同根进程完成操作再重试。缺驱动或覆盖不足时，用数据同步页核对来源和区间。JB2008 的 Database 模式需要两份 SET 专用数据。查看数据根的 `logs/` 获取失败详情。 [用户指南](docs/USER_GUIDE.md)

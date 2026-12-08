@@ -187,7 +187,10 @@ def console_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable
                     )
             workspace.simulation.models.resolver = DriverResolver(providers)
             workspace.simulation.models.resolver.modes = modes  # type: ignore[attr-defined]
-        preferences = Preferences(tmp_path / f"prefs-{uuid4().hex}.json")
+        preferences = Preferences(
+            tmp_path / f"prefs-{uuid4().hex}.json",
+            base_dir=tmp_path,
+        )
         state = StudioState(workspace.settings, preferences, workspace)
         server = create_server(state, "127.0.0.1", 0)
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)

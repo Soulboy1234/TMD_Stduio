@@ -62,7 +62,7 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 
 ## 数据根与归档
 
-路径按配置解析，禁止硬编码本机绝对路径。GUI 首次打开可选数据根，CLI 默认相对启动目录使用 `data/`，两者均支持 `THERMODENSITY_DATA_ROOT`。数据库位于该根的 `db/thermodensity.duckdb`。用 `raw/` 存原始响应和快照、`processed/` 预留规范化或 Parquet 快照、`cache/` 存可复用结果和清单、`exports/` 放制品、`logs/` 放日志。可按来源、产品和输出格式组织子目录。 [目录与备份](USER_GUIDE.md#启动与数据目录)
+路径按配置解析，禁止硬编码本机绝对路径。GUI 与导出接口接受相对启动目录或绝对路径；项目内数据根在偏好和运行记录中保存为相对路径，根外目录保留用户给出的绝对位置。CLI 默认相对启动目录使用 `data/`，两者均支持 `THERMODENSITY_DATA_ROOT`。数据库位于该根的 `db/thermodensity.duckdb`。用 `raw/` 存原始响应和快照、`processed/` 预留规范化或 Parquet 快照、`cache/` 存可复用结果和清单、`exports/` 放制品、`logs/` 放日志。可按来源、产品和输出格式组织子目录。 [目录与备份](USER_GUIDE.md#启动与数据目录)
 
 ## DuckDB 结构
 

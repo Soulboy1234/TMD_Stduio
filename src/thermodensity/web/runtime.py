@@ -9,7 +9,9 @@ otherwise keep serving with no way to address it.
 
 The start/stop commands read the record to reuse a live console, and read the
 instance list to find every console that still runs, so a double-click script
-only has to call ``thermodensity --start`` or ``--stop``.
+only has to call ``thermodensity --start`` or ``--stop``.  Each record also
+contains an opaque identity for the package copy that created it, so it does
+not expose a machine path or silently reuse a console from another checkout.
 """
 
 import json
@@ -19,18 +21,25 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from threading import RLock
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from thermodensity.core.files import atomic_output
+from thermodensity.core.files import atomic_output, portable_path
 
 RUNTIME_ENV = "THERMODENSITY_RUNTIME"
 PROBE_TIMEOUT = 2.0
 INSTANCE_DIR = "instances"
 _lock = RLock()
+
+
+def installation_id() -> str:
+    """Return an opaque identity for this package copy without storing its path."""
+    package = Path(__file__).resolve().parents[1]
+    return sha256(os.fsencode(package)).hexdigest()
 
 
 def default_runtime_path() -> Path:
@@ -52,10 +61,22 @@ class RuntimeState:
     port: int
     data_root: str
     started_at: str
+    installation_id: str | None = None
 
     @classmethod
     def create(cls, pid: int, url: str, port: int, data_root: Path) -> "RuntimeState":
-        return cls(pid, url, port, str(data_root), datetime.now(UTC).isoformat())
+        return cls(
+            pid,
+            url,
+            port,
+            portable_path(data_root),
+            datetime.now(UTC).isoformat(),
+            installation_id(),
+        )
+
+    def belongs_to_current_installation(self) -> bool:
+        """True when this console was launched from the current package copy."""
+        return self.installation_id == installation_id()
 
     def healthy(self, timeout: float = PROBE_TIMEOUT) -> bool:
         return probe(self.url, timeout) is not None
@@ -130,6 +151,9 @@ def _read_state(target: Path) -> RuntimeState | None:
             return None
     if not isinstance(payload, dict):
         return None
+    state_installation = payload.get("installation_id")
+    if not isinstance(state_installation, str):
+        state_installation = None
     try:
         return RuntimeState(
             pid=int(payload["pid"]),
@@ -137,6 +161,7 @@ def _read_state(target: Path) -> RuntimeState | None:
             port=int(payload["port"]),
             data_root=str(payload["data_root"]),
             started_at=str(payload.get("started_at", "")),
+            installation_id=state_installation,
         )
     except (KeyError, TypeError, ValueError):
         return None

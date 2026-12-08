@@ -116,10 +116,14 @@ def status() -> int:
 
 
 def _reuse() -> runtime.RuntimeState | None:
-    """Return the healthy console to reuse, closing every other leftover."""
+    """Reuse this installation's healthy console and close every other leftover."""
     kept: runtime.RuntimeState | None = None
     for state in _candidates():
-        if kept is None and state.healthy(REUSE_TIMEOUT):
+        if (
+            kept is None
+            and state.belongs_to_current_installation()
+            and state.healthy(REUSE_TIMEOUT)
+        ):
             kept = state
             # Repair a record that was overwritten by another instance or lost.
             runtime.publish(state)

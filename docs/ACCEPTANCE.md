@@ -175,6 +175,22 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 ## 实测证据
 
+### 2026-12-08 · 确认 v2.1.0 本地开发基线
+
+当前工作区的路径相对化、副本隔离、跨副本启动与历史残留清理统一纳入 2.1.0。版本号从 2.0.0 提升到 2.1.0，`pyproject.toml`、`uv.lock`、README、运行时包元数据和 `/api/bootstrap` 保持一致。测试中的版本断言改为读取包元数据，不再把旧版本号写死。
+
+本轮没有完成[正式发布门槛](#正式发布门槛)要求的全部真实模型、完整全球网格、NetCDF、网络断开和目标平台验收；D.7 与第三方分发权利也仍有未决项。因此 2.1.0 继续标记为本地开发基线，不创建正式 Git 标签。
+
+| 核验 | 结果 |
+| --- | --- |
+| `.venv/bin/uv lock --check` | 通过，解析 75 个包；项目锁定版本为 2.1.0 |
+| `env -u PYTHONPATH .venv/bin/python -c "import thermodensity; print(thermodensity.__version__)"` | `2.1.0` |
+| `env -u PYTHONPATH .venv/bin/python -m pytest tests -q` | 364 通过、0 失败（69.09 s）；仅保留 pyatmos 的 `pkg_resources` 上游弃用警告 |
+| `ruff check .`、`ruff format --check .`、`mypy src/thermodensity scripts` | 通过；174 个文件格式正确，109 个源文件类型检查通过 |
+| `node --check`、`zsh -n`、`git diff --check` | 前端脚本、macOS 启停脚本与差异检查通过 |
+| `python -m build --no-isolation` | sdist 与 wheel 构建成功，文件名和 wheel `METADATA` 均为 2.1.0 |
+| `scripts/acceptance/verify_web_console.py --clean` | `status=passed`，12 项检查全部通过，bootstrap 报告 2.1.0 |
+
 ### 2026-12-07 · 合并扰动值比较分支并确认 v2.0.0
 
 `feat/comparison-deviation-metrics` 以快进方式并入 `main`（10 个提交，无冲突），项目版本由 1.3.0 提升到 2.0.0。本轮核对的是版本一致性、回归结果与推送前的仓库状态；[正式发布门槛](#正式发布门槛) 中的干净环境安装、完整全球网格、多模型对比、NetCDF 元数据、目标平台实测与最终验收报告未在本轮执行，因此 2.0.0 只是本地开发基线，不打版本标签。
@@ -495,13 +511,9 @@ uv run --locked python scripts/smoke_test_models.py \
 uv run --locked python scripts/acceptance/verify_phase3.py --data-root "$SCIENCE_ROOT"
 uv run --locked python scripts/acceptance/verify_web_console.py --json "$REPORT_ROOT/acceptance-web.json"
 uv run --locked python scripts/acceptance/verify_web_console.py --data-root "$CONSOLE_ROOT"
-uv run --locked python scripts/acceptance/verify_phase5_stability.py --root "$CYCLE_A" "$CYCLE_B" --cycles 24
-uv run --locked python scripts/acceptance/verify_phase5_restore.py --data-root "$RESTORED_PHASE4_ROOT"
 ```
 
-`verify_phase5_stability.py` 从同目录的 `verify_phase3.py` 导入固定时间和 RSS 工具。两份循环数据根均含真实历史驱动，分别独立保存运行。若系统断网策略拦截 macOS 的 `/bin/ps`，可在保留进程采样的情况下禁止 Python 连接外部网络。本次对循环使用 Python 网络审计钩子，其余数据验证使用 macOS 沙箱断网。已有失败记录扣除后形成零计数，先前的字典比较会把它误判为新错误。脚本改为比较两个 `Counter`，继续严格核验每类新增记录。24 轮复验完成 48 个网格、48 个缓存命中、24 次取消和 336 个制品，日志轮转一次。进程 RSS 从第 12 轮的 1,086,357,504 字节升到第 24 轮的 1,146,748,928 字节，长期内存上限仍待验证。
-
-`verify_phase5_restore.py` 需要含运行 `eb418a20-b451-489a-9196-545e579f6f89` 和 `5c7b723d-5cf1-4a5f-be21-ffc68520f760` 的 Phase 4 已恢复数据根。将 v0 包内成员 `./data/phase4-accepted.Xs0VFe/` 提取到仓库外，使用 `thermodensity-data backup --previous-root` 传入库中登记的旧数据根，再用 `verify-backup` 和 `restore` 解开。基线从 v0 内的原数据完成这一流程，复验 102 条观测及修订、两条原运行和 14 个制品。 [应用数据备份](USER_GUIDE.md#备份和恢复)
+历史 Phase 5 稳定性脚本曾在两份含真实驱动的循环数据根上完成 24 轮复验：48 个网格、48 个缓存命中、24 次取消和 336 个制品，日志轮转一次；进程 RSS 从第 12 到 24 轮增长约 60 MB，长期内存上限仍待验证。恢复脚本曾依赖两个固定运行 ID 和已不再保留的 Phase 4 归档，复验 102 条观测及修订、两条原运行和 14 个制品。两份脚本及其输入在当前项目中均不可独立复现，已于 2026-12-08 清理；实现原文仍可从 Git 历史查阅。 [应用数据备份](USER_GUIDE.md#备份和恢复)
 
 ### 历史证据
 

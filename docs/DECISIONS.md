@@ -52,7 +52,7 @@
 - 图形用 Agg 后端在服务端渲染并被编码为 PNG data URL 返回，避免在浏览器侧重写绘图逻辑。点选采样由后端返回 `GeoAxes` 像素包围盒，前端据此反算经纬度，仅 `plate_carree` 投影支持点选。
 - 三维球面作为投影选择器里的一个显示方式，放在主显示区内，不再用独立浮层，也不再保留服务端的正射投影。原因：同时维护 matplotlib 正射与 WebGL 球面会产生两份需要对齐的色标与交互语义，而浮层同时只能看一处，主面板仍停在近半球；现在拖动、复位与色标都在同一区域完成，切回平面投影即恢复 PNG。代价是球面无法用 matplotlib 导出，`/api/map` 与导出接口对球面值直接报错，页面在球面视图下提示先切回 Plate Carrée 或 Robinson，不做静默替换。
 - 球面画布绝对定位在固定高度的舞台内：canvas 的 `width` 属性会让它向父级贡献固有宽度，在窄屏把整列挤出视口，绝对定位后不再参与内在尺寸计算。≤720 px 的侧栏改为顶部横条、工具条允许换行，否则主显示区只剩一百多像素可用。
-- 偏好从 `QSettings` 改为用户级 JSON 文件（Windows `%APPDATA%\ThermoDensity Studio\preferences.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），`THERMODENSITY_PREFERENCES` 可覆盖。这样启动器与测试都能显式指定偏好路径，也不引入额外的桌面依赖。损坏文件只告警并回退默认值。
+- 偏好从 `QSettings` 改为用户级 JSON 文件（Windows `%APPDATA%\ThermoDensity Studio\preferences.json`，其它平台 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`），`THERMODENSITY_PREFERENCES` 可覆盖。项目启动目录内的数据根保存为相对路径，复制仓库后自动跟随新位置；显式选择的根外目录保留绝对路径，避免改变用户意图。损坏文件只告警并回退默认值。
 - 一键启停做成两个薄脚本加三个入口子命令，而不是在 shell 里解析端口或用 `pkill` 猜进程：控制台自己知道 pid 与真实端口，因此由它在 `runtime.json` 里登记，`--stop` 读取后先走 `/api/shutdown`、再按 pid 兜底。这样 `--stop` 既能关掉后台实例，也能关掉在终端里前台启动的实例，且不需要管理员权限或按名字杀进程。
 - 实例定位从单一记录改为“当前记录 + `instances/<pid>.json` 登记”，并保留记录作为最近实例的指针。原因：`runtime.json` 会被下一次启动覆盖，健康探测超时也会让它被当作过期记录清掉，而原进程仍在服务，于是 `--stop` 只看到“未运行”而关不掉它，`--start` 又会在新端口再起一个，最终堆积多个无法寻址的实例（2026-12-03 本机出现 8765 与 51439 两个孤儿）。登记文件由进程自己在退出时删除，`--stop` 因此能关闭全部实例；`--start` 接管健康实例而不是再开一个。判定“已关闭”改用 `/api/bootstrap` 是否仍应答，不用 pid 是否存在：已退出但未被父进程回收的进程仍会让 `kill -0` 成功，按 pid 判断会误报“无法停止”。
 - `--start` 复用已有实例而不是再开一个：控制台是单用户单实例的本地服务，重复启动只会换端口并让用户困惑；复用判断同时看记录与 `/api/bootstrap` 探测，避免崩溃留下的过期记录挡住启动。
@@ -84,5 +84,6 @@
 
 - 2026-12-07 项目所有者确认项目许可为 MIT，版权行 `Copyright (c) 2026 Wenbo`。理由：与 pymsis、pyatmos、three.js 等依赖的 MIT 许可一致，条款最短、最便于学术代码复用；风险是 MIT 只覆盖本仓库自写代码，不解除 NRLMSIS 2.1 与 JB2008 的非商业限制，模型与数据的对外使用仍按 [发布权利](RELEASE_RIGHTS.md#权利与分发要求) 逐项核对。元数据通过 `license = "MIT"` 与 `license-files = ["LICENSE"]` 声明，构建产物随附许可全文。
 - 2026-12-07 暂不引入 CI 工作流。理由：锁定依赖含 cartopy、pymsis、pyatmos（Numba JIT）等平台相关 wheel，远端 Linux 运行器未实测，先加一条可能长期为红的流水线会削弱“状态必须有证据”的约定；质量门继续由本地 pre-commit（ruff check、ruff format、mypy）与 [README](../README.md#测试与构建) 的测试命令承担。迁移成本：日后启用 CI 需先在目标运行器复验 `uv sync --locked`、全量测试与模型回归，再把同一组命令写入工作流。
-- 2026-12-07 清理 Qt 时代残留：`src/thermodensity/gui/` 只剩 `__pycache__`，`tests/gui/` 为空目录，二者无受跟踪文件、无 import 引用。删除只涉及被忽略的缓存与空目录，`CHANGELOG`、`docs/BUILD_LOG.md` 与 `docs/audit/` 的历史记录按原文保留，便于追溯 v1.2.0 的界面替换。
+- 2026-12-07 清理 Qt 时代残留：`src/thermodensity/gui/` 只剩 `__pycache__`，`tests/gui/` 为空目录，二者无受跟踪文件、无 import 引用。删除只涉及被忽略的缓存与空目录；相关历史由 `CHANGELOG` 与 `docs/BUILD_LOG.md` 保留。一次性 `docs/audit/` 交付物已于 2026-12-08 清理，原文仍可从 Git 历史查阅。
+- 2026-12-08 清理历史开发残留：一次性接管/计划文档和审计探针已被现行专题文档、正式测试及 Git 历史取代；两个 Phase 5 harness 绑定不再存在的历史归档与固定运行 ID；`launcher/` 下 Windows 脚本与根目录启动脚本功能重复。上述文件删除后，保留 D.7、Web 控制台验收以及全部生产模块和正式 pytest 套件。
 - 2026-12-07 本地 `.git/info/exclude` 中的忽略项（`.publish/`、`.workbuddy/`、`.handover-*/`）并入 `.gitignore`。理由：`info/exclude` 不随克隆分发，新环境会把这些目录当成待提交内容；共享规则同时覆盖私钥、凭据文件名、`*.sqlite`、`*.npz` 与编辑器目录，并用 `!.env.example` 保留示例配置。

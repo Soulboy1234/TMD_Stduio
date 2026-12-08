@@ -388,7 +388,7 @@ index：HEAD 为 `6bc4bc6`（`codex/feature-density-time-series`），保留 Pha
 清空 `PYTHONPATH` 使该 shim 不加载后即全绿，与接管报告对同类失败的判断一致。
 
 D.7 与两个模型的 `experimental` 状态未因本次工程复验而改变。
-[接管报告](PROJECT_HANDOVER.md) · [下一阶段计划](NEXT_PHASE_PLAN.md)
+当时的接管报告与下一阶段计划已于 2026-12-08 清理，原文可从 Git 历史查阅。
 
 ## 2026-11-24 · 基线整理、启动器路径修复与残留清理
 
@@ -398,7 +398,7 @@ D.7 与两个模型的 `experimental` 状态未因本次工程复验而改变。
 发现并处理：
 
 - **桌面启动器硬编码旧路径（缺陷）**：`ThermoDensity Studio.app/Contents/MacOS/launch-thermodensity`
-  固定指向迁移前的 `$HOME/SynologyDrive/AI/ThermoDensityStudio`，迁移后双击只会弹出
+  固定指向迁移前的项目目录，迁移后双击只会弹出
   “无法启动”告警，而 README 声称该入口可用。改为由 `.app` 包自身位置推导项目根
   （`${0:A:h}` 上溯三级），保留 `THERMODENSITY_PROJECT` 显式覆盖，告警文案带出实际
   查找路径。以 `--version` 经该启动器调用返回 `ThermoDensity Studio 1.1.0`。该 `.app`
@@ -1768,7 +1768,7 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 缺口：仓库根只有 `README.md`、`CHANGELOG.md`、`AGENTS.md`、`.gitignore`、`.pre-commit-config.yaml`、`.python-version` 与四份启停脚本；缺 `LICENSE`、`CONTRIBUTING.md`、`SECURITY.md`、`.env.example`、`.editorconfig`、`.gitattributes`，也没有 `.github/` 模板。`pyproject.toml` 无许可字段与项目 URL。
 - 忽略规则：`.publish/`、`.workbuddy/` 只写在本地 `.git/info/exclude`，新克隆拿不到这层保护；`.gitignore` 未覆盖私钥、凭据文件名、`*.sqlite`、`*.npz`、编辑器目录。以上全部并入 `.gitignore`，并加 `!.env.example` 放行示例配置；`git ls-files -ci --exclude-standard` 为空，新规则未误伤已跟踪文件。
 - 许可：`LICENSE` 写成占位声明（`LicenseRef-TBD`），明确不授予任何权利，不采用任何未确认的开源许可。远端历史提交 `a2210b1` 曾含 MIT 文本，本地 `.publish/` 克隆保留该文件，但 v2.0.0 推送已移除该提交，[发布权利](RELEASE_RIGHTS.md#权利与分发要求) 与 [待核查事项](OPEN_ISSUES.md) 均记为待所有者确认。`pyproject.toml` 未加许可字段，`uv lock --check` 因此不受影响。
-- 敏感信息：对受跟踪文件与未忽略文件按密钥关键词、`ghp_`/`github_pat_`/`sk-`/`AKIA`/`AIza`/`xox*-` 特征、私钥块、邮箱、手机号、内网地址（`10.`/`192.168.`/`172.16-31.`/`127.`）与个人绝对路径（`/Users/<name>`、`C:\Users\<name>`）扫描，均无命中；`git log --diff-filter=A` 的文件名中也没有 `.env`、凭据、私钥、数据库与日志文件。`.venv/`、`.pytest_cache/`、`.mypy_cache/`、`.ruff_cache/`、`__pycache__/`、`vendor/*.min.js` 与 `uv.lock` 按依赖与构建产物排除，未纳入模式匹配。真实值未出现在任何文件中，本轮只做规则加固，未删除用户数据，也未改动两个真实数据根。
+- 敏感信息：对受跟踪文件与未忽略文件按密钥关键词、令牌前缀、私钥块、邮箱、手机号、内网地址与 macOS/Windows 个人目录特征扫描，均无命中；`git log --diff-filter=A` 的文件名中也没有 `.env`、凭据、私钥、数据库与日志文件。`.venv/`、`.pytest_cache/`、`.mypy_cache/`、`.ruff_cache/`、`__pycache__/`、`vendor/*.min.js` 与 `uv.lock` 按依赖与构建产物排除，未纳入模式匹配。真实值未出现在任何文件中，本轮只做规则加固，未删除用户数据，也未改动两个真实数据根。
 - 文档同步：[README](../README.md#仓库贡献与许可) 增「仓库、贡献与许可」；[发布权利](RELEASE_RIGHTS.md#权利与分发要求) 的本项目行改写为「占位声明 + 历史 MIT 待确认」；[待核查事项](OPEN_ISSUES.md) 增许可、仓库卫生、文档三条。新增文件中的相对链接与锚点已用脚本核对，全部可解析。
 
 ### 验收记录
@@ -1830,3 +1830,83 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `git push origin main` | `2b32fcc..504ed1e  main -> main`，普通快进推送，未使用 `--force` 或 `--force-with-lease` |
 | `git rev-parse HEAD refs/remotes/origin/main` | 两侧同为 `504ed1e` |
 | `git ls-tree origin/main LICENSE SECURITY.md CONTRIBUTING.md` | 三个文件均存在于远端 `main` 根目录 |
+
+## 2026-12-08 · 工作区迁移到根目录的 app 子目录
+
+- 需求：把根目录下的 `app/` 作为后续唯一当前版本，排查并修复从迁移前目录复制后产生的开发路径问题；`appVersion/` 只保留为历史归档入口。
+- 起点：Git 仓库位于 `app/.git`，`main` 为 `f1637bb`；源码、测试、文档与数据根都在 `app/`。根目录新增本地 `AGENTS.md` 路由说明，确保后续任务先进入 `app/` 并继续读取项目自己的代理指引。
+- 环境修复：复制来的 `.venv` 有 43 个命令入口、4 类激活脚本、可编辑安装 `.pth` 与 `direct_url.json` 仍指向迁移前目录，导致新目录的 Python 实际导入旧源码。修复后 `thermodensity.__file__` 已解析到相对的 `app/src/thermodensity/__init__.py`；随后启动脚本进一步改为始终从当前 `src/` 加载并在环境失效时重建。用户偏好的默认数据根改存相对的 `data`；旧目录及其数据未删除。
+- 后台隔离：迁移时仍有旧目录的控制台进程在运行，原 `--start` 会跨仓库副本静默复用它。运行记录现保存不可逆的 `installation_id`，不再写入源码绝对路径；只有同一副本启动的健康实例才能复用。新增回归测试覆盖跨副本拒绝复用。
+- 工作区状态：复制过程留下的三份 Windows `.cmd` 只存在 Git 换行规范化差异，文本语义未变；本轮未覆盖任何用户数据、数据库、缓存、导出或历史归档。当前 shell 没有可用的 `uv` 命令，因此验证使用已修复的 `.venv/bin/python -m ...` 等价入口。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest tests/web/test_launcher.py -q` | 15 通过、0 失败 |
+| `.venv/bin/python -m pytest tests -q` | 363 通过、0 失败；仅保留 pyatmos 的 `pkg_resources` 上游弃用告警 |
+| `.venv/bin/python -m ruff check .`、`ruff format --check .` | 通过，182 个文件格式正确 |
+| `.venv/bin/python -m mypy src/thermodensity scripts` | 111 个源文件通过 |
+| 隔离数据根执行 `thermodensity --start --no-browser --port 0`、`--status`、`--stop` | 启停成功；运行记录使用不可逆安装副本标识，不含源码路径 |
+| `compileall`、`git diff --check`、受跟踪文件绝对路径扫描 | 通过；活动源码和本地入口均无迁移前路径 |
+
+## 2026-12-08 · 项目路径相对化与复制启动
+
+- 需求：消除当前项目对开发机绝对目录的依赖，使源码目录整体复制到其他位置后无需改代码或配置即可启动。
+- 路径契约：新增 `portable_path()` / `resolve_portable_path()`。数据根、导出目录与偏好位于启动目录内时持久化为 POSIX 相对路径，读取时以启动目录解析；用户明确选择的项目外目录仍保留绝对值，避免破坏外部数据、科学来源与备份证据。当前用户偏好的数据根由机器路径改为 `data`。
+- 运行记录：`installation_root` 改为不可逆的 `installation_id`（包目录 SHA-256），项目内 `data_root` 写成相对路径。副本隔离能力保持不变，`runtime.json` 不再暴露或固化源码目录。
+- 启动器：macOS 与 Windows 的启停脚本、Windows launcher 都从自身位置进入项目根并把当前 `src/` 放在 `PYTHONPATH` 首位；复制来的 `.venv` 可用时复用，缺失、跨平台或依赖自检失败时调用 PATH 中的 `uv sync --locked --python 3.11` 重建。`.venv` 继续作为可删除、不可跨平台保证的本机产物，不纳入源码可移植性契约。
+- 界面与示例：数据根、模拟导出目录和观测 CSV 路径均接受相对当前项目的输入；`.env.example`、README 与用户指南的项目路径示例全部改为相对写法。新增受跟踪文本扫描，阻止个人工作站目录重新进入仓库。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| 临时复制 `src/` 与启动脚本，并复用原位置 `.venv` 启停 | 新副本从其自身 `src/thermodensity` 导入；启动、状态和停止成功 |
+| 临时副本 `runtime.json` | `data_root` 为 `data`，只含 64 位十六进制安装标识，不含临时副本绝对目录 |
+| `.venv/bin/python -m pytest tests -q` | 365 通过、0 失败；仅保留 pyatmos 的 `pkg_resources` 上游弃用告警 |
+| `ruff check .`、`ruff format --check .`、`mypy src/thermodensity scripts` | 通过；182 个文件格式正确，111 个源文件类型检查通过 |
+| `zsh -n`、`node --check`、`git diff --check` | macOS 脚本、前端脚本与差异检查通过 |
+
+## 2026-12-08 · 全面项目审查与历史残留清理
+
+- 审查范围：受跟踪的生产源码、测试、文档、开发脚本与启动入口，以及项目根被忽略的本地自动化目录、发布副本、检查器缓存和系统元数据。`data/`、`.venv/`、`.git/` 与仓库外 `appVersion/` 明确排除，不读取或删除业务数据。
+- 本地残留：`.workbuddy/` 为 8.73 GiB 的 pytest 临时数据根、浏览器配置、克隆对象与自动化截图；`.publish/` 为 3.9 MiB 的干净旧发布克隆。两者均被 `.gitignore` 覆盖、不是当前运行入口，已删除。工具缓存与元数据在最终验证后清理。
+- 版本化残留：删除 2026-11-24 的一次性接管报告、下一阶段计划、三份审计报告及审计探针；这些文件描述旧 PySide6/v1.1.0 快照，结论已由现行专题文档、正式回归测试和 Git 历史承接。
+- 验收 harness：删除依赖不再存在的 Phase 4/5 历史归档、两个固定运行 ID 和 macOS 进程采样的恢复/稳定性脚本；保留仍用于 D.7 门槛的 `verify_phase3.py` 与当前 HTTP 控制台的 `verify_web_console.py`。
+- 启动入口：删除与根目录 `start-windows.cmd` 重复的 `launcher/ThermoDensity Studio.cmd` 及其重复结构测试；快捷方式生成器的提示改为指向根目录入口。macOS/Windows 四个根启动/停止脚本及其测试保留。
+- 生产代码结论：全量覆盖率复跑收集并执行所有生产模块，8,628 条语句覆盖 91%，各模块均有动态执行；结合导入/入口引用、Ruff 与严格 mypy 检查，没有找到能够证明无用且可安全删除的生产模块。兼容旧缓存、旧数据库和备份迁移的 `legacy` 分支属于数据兼容契约，予以保留。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest tests --cov=thermodensity --cov-report=term-missing -q` | 清理前基线 365 通过、0 失败；8,628 条语句覆盖率 91%，仅 pyatmos 的 `pkg_resources` 上游弃用告警 |
+| `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests -q -p no:cacheprovider` | 清理后 364 通过、0 失败；减少的一项仅为已删除重复 launcher 的结构测试，同一根目录 Windows 入口继续由保留测试覆盖 |
+| `ruff check --no-cache .`、`ruff format --check --no-cache .` | 通过，174 个文件格式正确 |
+| `mypy --cache-dir <临时目录> src/thermodensity scripts` | 109 个源文件通过，临时缓存随后删除 |
+| `node --check`、`zsh -n`、`git diff --check`、Markdown 本地链接检查、个人绝对路径扫描 | 全部通过 |
+| 受跟踪文件引用与入口核对 | 被删除的一次性文档、Phase 5 harness 与重复 launcher 均无现行生产调用；D.7、Web 验收及全部生产模块保留 |
+| 本地目录盘点 | 删除 `.workbuddy/` 8.73 GiB、`.publish/` 3.9 MiB；`data/`、`.venv/`、`.git/` 未改动 |
+
+## 2026-12-08 · v2.1.0 本地开发基线与 GitHub 同步
+
+- 需求：把当前工作区标记为 2.1.0 并同步到 GitHub。当前工作区包括路径相对化、安装副本隔离、跨副本启停修复和历史开发残留清理，全部保留并纳入本次基线。
+- 版本：`pyproject.toml` 与 `uv.lock` 从 2.0.0 提升到 2.1.0；README 与 CHANGELOG 标记 2.1.0 本地开发基线；本地可编辑安装、构建产物和 `/api/bootstrap` 均读取 2.1.0。
+- 测试修正：首次全量测试发现 `tests/web/test_console.py` 仍把 bootstrap 版本写死为 2.0.0，实际接口已正确返回 2.1.0；断言改为读取 `thermodensity.__version__` 后全量复跑通过。
+- 发布边界：D.7、第三方使用与再分发权利、完整真实模型流程和目标平台验收仍未满足正式发布门槛，因此本轮不创建 `v2.1.0` 正式 Git 标签，不声称已经正式验收。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `.venv/bin/uv lock --check` | 通过，解析 75 个包 |
+| `env -u PYTHONPATH .venv/bin/python -c "import thermodensity; print(thermodensity.__version__)"` | `2.1.0` |
+| `env -u PYTHONPATH .venv/bin/python -m pytest tests -q` | 364 通过、0 失败（69.09 s）；仅 pyatmos 的 `pkg_resources` 上游弃用警告 |
+| `.venv/bin/python -m ruff check .`、`ruff format --check .` | 通过，174 个文件格式正确 |
+| `.venv/bin/python -m mypy src/thermodensity scripts` | 109 个源文件通过 |
+| `node --check src/thermodensity/web/static/app.js`、`zsh -n start-macos.command stop-macos.command`、`git diff --check` | 全部通过 |
+| `.venv/bin/python -m build --no-isolation` | 成功生成 `thermodensity_studio-2.1.0.tar.gz` 与 `thermodensity_studio-2.1.0-py3-none-any.whl`，wheel 元数据为 `Version: 2.1.0` |
+| `.venv/bin/python scripts/acceptance/verify_web_console.py --clean` | `status=passed`，12 项检查全部通过，bootstrap 为 2.1.0 |
+
+- 未做与风险：没有执行正式发布门槛要求的全部真实模型、完整全球网格、NetCDF、断网与多平台实测；两个模型继续保持 `experimental`。本轮只同步本地开发基线，不打正式标签。
