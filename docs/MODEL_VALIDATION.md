@@ -86,7 +86,7 @@ Automatic 调用 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=False)`
 
 Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ Fobs 日样本，从同一窗口取前一日 F10.7。日 F10.7 的来源只记录该日样本，81 日均值记录全部 81 个实际样本及各自修订。另独立读取 GFZ 日 Ap，风暴模式同时要求连续 20 个 3 h ap 源样本。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错；在线模式补齐和刷新后仍缺失或过期时，默认停止计算并报告错误及 UTC 窗口。
 
-Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。控制台的平静参考是 Manual 的一类特殊用法：它按 `DriverRequirement.quiet_reference_from="Ap"` 把日 Ap 常数复制到全部六列，不再单独索取 3 h 历史输入。这是合成参考对「该时段活动水平稳定」的建模假设，不是对观测历史的简化，Automatic 与 Database 的暴时历史仍按 20 个 bin 逐项解析与核对。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒，任何非零亚微秒或微秒输入会被显式拒绝；额外的零精度位可归一化为整秒。
+Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。控制台的平静参考是 Manual 的一类特殊用法：它按 `DriverRequirement.quiet_reference_from="Ap"` 把日 Ap 常数复制到全部六列，不再单独索取 3 h 历史输入。这是合成参考对「该时段活动水平稳定」的建模假设，不是对观测历史的简化，Automatic 与 Database 的暴时历史仍按 20 个 bin 逐项解析与核对。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒。`time_sampling="strict"`（原点/网格路径默认）仍拒绝非零微秒；额外的零精度位可归一化为整秒。`previous_second` 显式允许把模型 UTC 向下取整到当前整秒，偏移为 [0, 1) s；只调整传入内核的模型时刻，位置、高度、驱动取值和标签仍按真实请求 UTC，输出请求时间不变。沿轨默认选用该策略，这是 2026-12-08 用户确认的时间近似，不是缺测填补或观测插值。`calculation_metadata.model_time` 记录策略、实际整秒 UTC（广播点按 C 顺序展开）和偏移上界；不提供亚秒精确内核的声明。
 
 #### 驱动时间插值
 
@@ -180,4 +180,4 @@ with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) 
 
 ## 沿轨模型能力
 
-沿轨能力由 ModelMetadata 的 orbit_supported/orbit_disabled_reason 声明，与 available/experimental 和许可状态分别管理。当前 JB2008 沿用 experimental 并开放冻结 Manual 接口；NRLMSIS 因整秒时间限制禁用沿轨路径，DTM 等占位仍禁用。通用耦合以伪第三模型验证，不能替代两个原生模型的 V06。原生高频、亚秒、跨日/年、驱动滞后及舍入证据尚待补齐，参见 [轨道验证](ORBIT_VALIDATION.md)。
+沿轨能力由 ModelMetadata 的 orbit_supported/orbit_disabled_reason 声明，与 available/experimental 和许可状态分别管理。当前 JB2008 沿用 experimental 并开放冻结 Manual 接口；NRLMSIS 采用用户确认的当前整秒时间近似，开放冻结 Manual 沿轨接口，保持 experimental；DTM 等占位仍禁用。通用耦合以伪第三模型验证，不能替代两个原生模型的 V06。原生高频、整秒近似的原生耦合对照、驱动滞后及舍入证据尚待补齐，参见 [轨道验证](ORBIT_VALIDATION.md)。

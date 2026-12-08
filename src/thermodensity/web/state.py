@@ -167,6 +167,16 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
 }
 MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
     "nrlmsis21": {
+        "time_sampling": {
+            "default": "strict",
+            "default_text": "密度模拟默认要求整秒 UTC；轨道模拟使用当前整秒近似。",
+            "values": {
+                "strict": "请求 UTC 必须是整秒。",
+                "previous_second": (
+                    "模型时刻向下取整，时间差小于 1 秒；位置、高度和驱动仍取实际请求值。"
+                ),
+            },
+        },
         "geomagnetic_activity": {
             "default": "storm",
             "default_text": (
@@ -193,7 +203,7 @@ MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
                     "并写明方法；它不放宽缺测、预测与质量策略的判定。"
                 ),
             },
-        }
+        },
     }
 }
 SYNC_MODES = {

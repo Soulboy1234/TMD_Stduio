@@ -46,7 +46,7 @@ Pydantic 配置，未知字段拒绝。模板全部标为合成，不代表真�
 研究模式与获取模式分别保存。预报须有签发时间和有效期。常密度仅允许假设情景。
 当前只开放冻结 Manual 模式；Automatic/Database 沿轨快照未实现，明确拒绝。
 JB2008 保留 experimental 和原许可限制，仅开放 Manual 路径；其沿轨原生 V06
-仍待验证。NRLMSIS 当前整秒适配器不满足亚秒阶段契约，沿轨禁用并给出原因。
+仍待验证。NRLMSIS 也开放冻结 Manual 路径，沿轨默认通过模型元数据选择 `time_sampling=previous_second`；仅将内核模型 UTC 向下取整到当前秒，位置、高度和驱动保持真实阶段值。具体时间契约见 [模型验证](MODEL_VALIDATION.md#nrlmsis-21-驱动)。环境快照保存有效模型选项，输出 `drivers_json._model_evaluation` 保存实际模型 UTC；页面、预检与清单显示近似说明。
 DTM 等占位继续禁用。此能力声明不将任何模型提升为正式可用。
 
 ## 力与积分

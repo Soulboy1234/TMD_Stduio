@@ -1,0 +1,217 @@
+"""MSIS time approximation uses a synthetic kernel, never native model output."""
+
+import csv
+import json
+from datetime import timedelta
+from io import StringIO
+from threading import Event
+from zipfile import ZipFile
+
+import numpy as np
+import pytest
+
+from thermodensity.core.config import AppSettings
+from thermodensity.core.exceptions import ModelError
+from thermodensity.orbit.schemas import EnvironmentConfig, OrbitSimulationRequest
+from thermodensity.orbit.time_system import utc
+from thermodensity.services.desktop_workspace import DesktopWorkspace
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    calls = []
+
+    def kernel(dates, lons, lats, alts, **kwargs):
+        assert np.all(dates == dates.astype("datetime64[s]"))
+        calls.append((dates.copy(), lons.copy(), lats.copy(), alts.copy(), kwargs))
+        result = np.ones((len(dates), 11))
+        result[:, 0] = (4 + np.asarray(alts) / 1000) * 1e-12
+        result[:, -1] = 1000
+        return result
+
+    monkeypatch.setattr("thermodensity.models.nrlmsis21.pymsis.calculate", kernel)
+    with_workspace = DesktopWorkspace.open(AppSettings(data_root=tmp_path / "isolated"))
+
+    # Any stage reaching a data provider or recording a point run is a regression.
+    def forbidden(*args, **kwargs):
+        raise AssertionError("stage must not access providers or point history")
+
+    monkeypatch.setattr(with_workspace.simulation.models.resolver, "_providers", {})
+    monkeypatch.setattr(with_workspace.simulation.models.history, "record", forbidden)
+    yield with_workspace, calls
+    with_workspace.close()
+
+
+def config(start, end, *, storm=False):
+    values = {"F10.7": (100, "sfu"), "F10.7_81d": (110, "sfu"), "Ap": (4, "index")}
+    drivers = [
+        (name, [{"value": value, "unit": unit, "source": "synthetic"}])
+        for name, (value, unit) in values.items()
+    ]
+    if storm:
+        drivers.append(
+            (
+                "ap_history",
+                [
+                    {"value": value, "unit": "index", "source": "synthetic"}
+                    for value in (1, 2, 3, 4, 5, 6)
+                ],
+            )
+        )
+    return EnvironmentConfig.model_validate(
+        {
+            "kind": "model",
+            "scenario": "hypothetical",
+            "source": "synthetic mock",
+            "model": "nrlmsis21",
+            "valid_start": start,
+            "valid_end": end,
+            "drivers": drivers,
+            "model_options": [("geomagnetic_activity", "storm" if storm else "daily")],
+        }
+    )
+
+
+@pytest.mark.parametrize("storm", [False, True])
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        "2024-12-31T23:59:59.999999Z",
+        "2025-01-01T00:00:00Z",
+        "2025-01-01T02:59:59.999999Z",
+        "2025-01-01T03:00:00.123456Z",
+    ],
+)
+def test_stage_keeps_position_and_actual_driver_time(workspace, storm, stamp):
+    workspace, calls = workspace
+    epoch = utc(stamp)
+    start, end = epoch - timedelta(seconds=1), epoch + timedelta(seconds=1)
+    environment = workspace.simulation.models.prepare_orbit_evaluator(
+        config(start, end, storm=storm), (start, end)
+    )
+    first = environment.sample(epoch, 53.5, 122.3, 400123)
+    second = environment.sample(epoch, -20, -80, 450456)
+    assert first.density_kg_m3 != second.density_kg_m3  # no time-bucket density cache
+    dates, lons, lats, alts, inputs = calls[-2]
+    assert str(dates[0]) == epoch.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%S")
+    np.testing.assert_array_equal([lons[0], lats[0], alts[0]], [122.3, 53.5, 400.123])
+    assert inputs["geomagnetic_activity"] == (-1 if storm else 1)
+    np.testing.assert_array_equal(inputs["aps"][0], [4, 1, 2, 3, 4, 5, 6] if storm else [4] * 7)
+    audit = json.loads(first.drivers)
+    assert audit["_model_evaluation"]["time_sampling"] == "previous_second"
+    assert audit["_model_evaluation"]["effective_time_utc"] == [
+        epoch.replace(microsecond=0).isoformat()
+    ]
+    assert [utc(tag) for tag in audit["Ap"]["time_tags"]] == [
+        epoch.replace(hour=0, minute=0, second=0, microsecond=0)
+    ]
+
+
+def test_fractional_driver_boundary_and_coverage(workspace):
+    workspace, calls = workspace
+    start = utc("2024-12-31T23:59:59.750000Z")
+    boundary = start + timedelta(seconds=0.5)
+    end = start + timedelta(seconds=2)
+    cfg = config(start, end)
+    drivers = dict(cfg.drivers)
+    drivers["Ap"] = (
+        drivers["Ap"][0].model_copy(
+            update={
+                "mode": "series",
+                "value": None,
+                "interpolation": "step",
+                "samples": ((start, 4), (boundary, 80), (end, 80)),
+            }
+        ),
+    )
+    cfg = cfg.model_copy(update={"drivers": tuple(drivers.items())})
+    environment = workspace.simulation.models.prepare_orbit_evaluator(cfg, (start, end))
+    for stamp, expected in [
+        (start, 4),
+        (boundary - timedelta(microseconds=1), 4),
+        (boundary, 80),
+        (end, 80),
+    ]:
+        environment.sample(stamp, 0, 0, 400000)
+        assert calls[-1][-1]["aps"][0, 0] == expected
+    assert boundary in environment.breakpoints(start, end)
+    with pytest.raises(ValueError, match="coverage"):
+        environment.sample(end + timedelta(microseconds=1), 0, 0, 400000)
+    for mode in ("automatic", "database"):
+        with pytest.raises(ValueError, match="snapshots are not implemented"):
+            workspace.simulation.models.prepare_orbit_evaluator(
+                cfg.model_copy(update={"driver_mode": mode}), (start, end)
+            )
+
+
+@pytest.mark.parametrize(
+    "invalid,error_type,match",
+    [
+        ("missing", ValueError, "missing required"),
+        ("range", ValueError, "outside model range"),
+        ("strict", ModelError, "whole-second"),
+    ],
+)
+def test_approximation_keeps_input_validation(workspace, invalid, error_type, match):
+    workspace, calls = workspace
+    start = utc("2025-01-01T00:00:00.123456Z")
+    end = start + timedelta(seconds=10)
+    cfg = config(start, end)
+    drivers = dict(cfg.drivers)
+    if invalid == "missing":
+        del drivers["Ap"]
+    elif invalid == "range":
+        drivers["Ap"] = (drivers["Ap"][0].model_copy(update={"value": 401}),)
+    else:
+        cfg = cfg.model_copy(
+            update={
+                "model_options": (*cfg.model_options, ("time_sampling", "strict")),
+            }
+        )
+    cfg = cfg.model_copy(update={"drivers": tuple(drivers.items())})
+    with pytest.raises(error_type, match=match):
+        workspace.simulation.models.prepare_orbit_evaluator(cfg, (start, end))
+    assert not calls
+
+
+def test_propagation_saves_time_policy_and_can_reopen(workspace, orbit_request):
+    workspace, calls = workspace
+    start = utc("2024-12-31T23:59:59.750000Z")
+    end = start + timedelta(seconds=8.5)
+    payload = orbit_request.model_dump(mode="json")
+    payload["initial_state"]["epoch"] = start.isoformat()
+    payload["end"] = end.isoformat()
+    payload["environment"] = config(start, end).model_dump(mode="json")
+    payload["forces"]["drag"] = True
+    payload["output_step_s"] = 2
+    service = workspace.orbit
+    option = next(m for m in service.options()["models"] if m["id"] == "nrlmsis21")
+    assert option["enabled"] and option["orbit_model_options"] == {
+        "time_sampling": "previous_second"
+    }
+    preflight = service.preflight(payload)
+    assert any("整秒" in warning for warning in preflight["warnings"])
+    result = service.run(payload, Event(), lambda _: None)
+    assert result["manifest"]["status"] == "completed"
+    run_id = result["run_id"]
+    snapshot = json.loads(
+        (service.store.directory(run_id) / "environment_snapshot.json").read_text()
+    )
+    assert snapshot["effective_model_options"]["time_sampling"] == "previous_second"
+    points = service.store.read(run_id)["columns"]
+    assert points["time_utc"][0] == start.isoformat()
+    assert points["time_utc"][-1] == end.isoformat()
+    assert json.loads(points["drivers_json"][0])["_model_evaluation"]["effective_time_utc"] == [
+        "2024-12-31T23:59:59+00:00"
+    ]
+    assert calls
+    request = OrbitSimulationRequest.model_validate(service.rerun_payload(run_id))
+    assert request.environment.model == "nrlmsis21"
+    exported = service.export(run_id, Event())
+    with ZipFile(service.download(run_id, exported["export_id"])) as archive:
+        frozen = json.loads(archive.read("environment_snapshot.json"))
+        assert frozen["effective_model_options"]["time_sampling"] == "previous_second"
+        row = next(csv.DictReader(StringIO(archive.read("trajectory.csv").decode())))
+        assert json.loads(row["drivers_json"])["_model_evaluation"]["effective_time_utc"] == [
+            "2024-12-31T23:59:59+00:00"
+        ]

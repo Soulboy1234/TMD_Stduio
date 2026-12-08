@@ -34,6 +34,7 @@ class PreparedModelEnvironment:
         self.adapter = models.registry.get(config.model)
         self.metadata = self.adapter.get_metadata()
         metadata = self.metadata
+        self.model_options = dict(metadata.orbit_model_options) | dict(config.model_options)
         if metadata.status not in {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}:
             raise ValueError(f"environment.model: {metadata.status}; {metadata.license_status}")
         if not metadata.orbit_supported:
@@ -81,6 +82,8 @@ class PreparedModelEnvironment:
         self.provenance: dict[str, object] = {
             "metadata": asdict(metadata),
             "environment_snapshot": config.model_dump(mode="json"),
+            "effective_model_options": self.model_options,
+            "warnings": metadata.orbit_warnings,
             "driver_sampling": "prepared model-facing values sampled on request UTC; "
             "no repeated lag or averaging",
             "native_validation": "existing point references only; "
@@ -101,7 +104,7 @@ class PreparedModelEnvironment:
             longitude=longitude,
             driver_mode="manual",
             synchronize=False,
-            model_options=dict(self.config.model_options),
+            model_options=self.model_options,
         )
         specs = {
             r.name: r for r in (*self.metadata.required_drivers, *self.metadata.optional_drivers)
@@ -161,6 +164,8 @@ class PreparedModelEnvironment:
                 "quality": sorted(flags),
                 "source_ref": f"environment_snapshot.json:{trace.parameter}",
             }
+        if "model_time" in field.calculation_metadata:
+            traces["_model_evaluation"] = field.calculation_metadata["model_time"]
         return AtmosphereSample(density, json.dumps(traces, sort_keys=True))
 
     def breakpoints(self, start: datetime, end: datetime) -> tuple[datetime, ...]:

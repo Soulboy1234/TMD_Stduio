@@ -1997,3 +1997,37 @@ D.7 不勾选；本次工程复验不改变其状态。
 - 本次 `.venv/bin/python -m pytest -q tests/unit/test_model_contract.py tests/orbit/test_services.py tests/web/test_orbit.py -m 'not native_model'`
   为 **40 通过、0 失败**，5.79 s；`git diff --check` 与新增/修改文档的相对文件链接、
   新增引用锚点核对通过。没有新增原生数值精度证据。
+
+## 2026-12-08 · MSIS 沿轨采用当前整秒时间近似
+
+- 用户确认亚秒模型时间可以用邻近整秒替代。在干净诊断基线 `6e55321` 上建立
+  `codex/msis-orbit-whole-second`；macOS、项目 Python 3.11.18，使用已有虚拟环境，
+  未更新依赖、应用版本或用户数据。
+- MSIS 增加显式 `time_sampling=previous_second`，只把内核 UTC 向下取整，偏移
+  小于 1 s；当前位置、高度、驱动和标签使用真实阶段，按位置重新求值，不缓存
+  整秒密度。原点/网格路径默认 `strict`，仍拒绝微秒。
+- 沿轨默认选项与说明由 ModelMetadata 声明，通用环境服务合并、校验和冻结，
+  传播器没有模型特例。MSIS 开放冻结 Manual 路径并保留 experimental；
+  Automatic/Database 的完整驱动快照继续单独登记，未宣称完成原生双模型 V06。
+- 页面、预检与运行清单显示整秒近似，新增时间取样中文说明。环境快照保存有效
+  模型选项，轨迹 `drivers_json._model_evaluation` 与导出保存实际模型 UTC。
+  初始插值方案已按用户确认修订，相关规范和未决问题同步更新。
+
+| 本次命令/核对 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest -q -m 'not native_model'` | **392 通过、0 失败、27 取消选择**，87.25 s |
+| `.venv/bin/python -m pytest -q tests/orbit/test_msis_time_sampling.py tests/unit/test_model_contract.py tests/web/test_orbit.py` | **46 通过、0 失败**，2.72 s；含新增 13 个案例 |
+| `.venv/bin/python -m pytest -q tests/web/test_console.py -k 'model_option or storm_interp'` | 3 通过、36 取消选择；核对后续界面帮助变更 |
+| `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .` | 均通过，209 个格式文件 |
+| `.venv/bin/mypy src/thermodensity scripts` | 132 个源文件通过 |
+| `node --check` app.js、orbit.js | 均通过 |
+| `git diff --check`、修改文档的相对链接/新增锚点核对 | 通过，日志追加前 8 份文档 104 个相对文件链接有效 |
+
+新增案例以合成内核覆盖 daily/storm、跨年/日界、3 h 边界、亚秒驱动跳变左右值、
+真实位置/高度、缺项/范围/严格模式拒绝、传播、保存/打开、冻结重跑请求与 ZIP/CSV
+导出。初测曾将严格模式错误预期为 ValueError，已按既有 ModelService 契约改为
+ModelError，未改变产品异常或验收标准，最终完整回归通过。
+
+未调用尚存权利缺口的原生密度后端；上述数字为离线接口/耦合证据，不是新的原生
+亚秒精度或真实轨道精度验证。方案和后续范围见 [实现说明](MSIS_ORBIT_PLAN.md)。
+未推送或发布。

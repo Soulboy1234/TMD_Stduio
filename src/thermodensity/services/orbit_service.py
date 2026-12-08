@@ -63,6 +63,8 @@ class OrbitService:
                     "disabled_reason": m.orbit_disabled_reason,
                     "altitude_range_km": m.valid_altitude_range,
                     "model_options": dict(m.model_options),
+                    "orbit_model_options": dict(m.orbit_model_options),
+                    "warnings": m.orbit_warnings,
                     "drivers": [
                         {
                             "name": r.name,
@@ -184,6 +186,9 @@ class OrbitService:
         if not request.stop_altitude_km * 1000 < height <= environment.altitude_range_m[1]:
             raise ValueError("initial_state.altitude: already at/beyond a stop boundary")
         warnings = ["假想卫星科研模拟；数值容差不代表真实星历精度"]
+        environment_warnings = environment.provenance.get("warnings", ())
+        if isinstance(environment_warnings, (tuple, list)):
+            warnings.extend(str(warning) for warning in environment_warnings)
         if eop.mode == "simplified_zero":
             warnings.append("显式简化 EOP：UT1−UTC、极移取零；未验证实际位置误差")
         if eop.predicted:

@@ -82,6 +82,8 @@ class ModelMetadata:
     model_options: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     orbit_supported: bool = False
     orbit_disabled_reason: str = "沿轨亚秒求值与冻结驱动能力尚未验证"
+    orbit_model_options: Mapping[str, str] = field(default_factory=dict)
+    orbit_warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

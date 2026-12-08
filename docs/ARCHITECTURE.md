@@ -115,4 +115,6 @@ DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交
 
 `orbit/` 为无网络、无数据库的状态/坐标、卫星参数、环境协议、力、DOP853、事件与比较内核。`ModelService.prepare_orbit_evaluator` 在运行前冻结适配器、解析器及 Manual 输入；`orbit_environment_service` 在阶段求值时复用原驱动和模型验证，不反复查库或创建模型运行记录。`OrbitService` 编排预检、任务、历史和导出，`OrbitStore` 分块写入科学文件，`OrbitRunRepository` 管理 schema v6 索引。
 
+`ModelMetadata.orbit_model_options` 声明沿轨默认模型选项，由环境服务与用户显式选项合并并冻结；`orbit_warnings` 进入页面、预检和运行清单。模型时间策略仍由适配器执行，不改变传播器的真实阶段 UTC。具体 MSIS 整秒近似见 [模型验证](MODEL_VALIDATION.md#nrlmsis-21-驱动)。
+
 `web/orbit.py` 只通过 Service 操作，长操作复用现有 Job/409/取消机制；工作区统一装配 OrbitService。轨迹引用独立于 grid/series/section 结果库。前端使用本地 Three.js 展示保存样本，导出使用独立 Cartopy 绘图。完整契约及当前限制见 [轨道动力学](ORBIT_DYNAMICS.md#文件比较与服务)。

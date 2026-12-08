@@ -257,11 +257,11 @@ function renderModelRows() {
       const field = document.createElement("div");
       field.className = "model-field";
       const label = document.createElement("label");
-      label.textContent = name === "geomagnetic_activity" ? "地磁活动" : name;
+      label.textContent = ({geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样"})[name] || name;
       const combo = document.createElement("select");
       combo.dataset.option = name;
       combo.innerHTML = '<option value="">模型默认</option>' +
-        values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join("");
+        values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(name === "time_sampling" ? ({strict: "严格整秒", previous_second: "使用当前整秒（时间差小于 1 秒）"})[value] || value : value)}</option>`).join("");
       if (prior) {
         const value = prior.options[name];
         if (value && [...combo.options].some((item) => item.value === value)) combo.value = value;

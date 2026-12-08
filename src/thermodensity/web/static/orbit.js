@@ -76,7 +76,7 @@
   function modelInfo() {
     const id=el("model").value, m=(O.options?.models||[]).find(x=>x.id===id);
     el("density-label").hidden=Boolean(id);
-    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"冻结 Manual 驱动；沿轨原生验证仍待补齐"}`:"恒密度为合成假设，不代表真实热层观测或预报。";
+    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"冻结 Manual 驱动；沿轨原生验证仍待补齐"}\n${(m.warnings||[]).join("；")}`:"恒密度为合成假设，不代表真实热层观测或预报。";
   }
   async function history() {
     const generation=O.generation;

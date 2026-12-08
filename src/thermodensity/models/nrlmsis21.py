@@ -115,8 +115,17 @@ class Nrlmsis21:
             native_automatic_supported=True,
             driver_provider="pymsis / DuckDB GFZ Fobs, Ap, ap / manual",
             driver_interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
-            model_options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
-            orbit_disabled_reason="pymsis 0.13.0 仅接受整秒 UTC，尚无经验证的沿轨亚秒接口",
+            model_options={
+                "geomagnetic_activity": ("daily", "storm", "storm_interp"),
+                "time_sampling": ("strict", "previous_second"),
+            },
+            orbit_supported=True,
+            orbit_disabled_reason="",
+            orbit_model_options={"time_sampling": "previous_second"},
+            orbit_warnings=(
+                "MSIS 模型时间取当前 UTC 整秒（向下取整，时间差小于 1 秒）；"
+                "位置、高度与驱动仍按实际阶段取值",
+            ),
         )
 
     def validate_inputs(
@@ -141,7 +150,7 @@ class Nrlmsis21:
         )
         if needs_history and not history_available:
             return ValidationReport(("NRLMSIS storm mode requires 20 contiguous ap bins",))
-        if any(
+        if request.model_options.get("time_sampling", "strict") != "previous_second" and any(
             stamp.microsecond for stamp in cast(list[datetime], request.time_utc.ravel().tolist())
         ):
             return ValidationReport(("pymsis 0.13.0 requires whole-second UTC timestamps",))
@@ -149,6 +158,19 @@ class Nrlmsis21:
 
     def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
         dates = numpy_dates(request.time_utc)
+        time_sampling = request.model_options.get("time_sampling", "strict")
+        time_metadata: dict[str, object] = {}
+        # Only the native model clock is quantized. Driver resolution, coordinate
+        # conversion and the saved request continue to use the actual stage UTC.
+        if time_sampling == "previous_second":
+            dates = dates.astype("datetime64[s]")
+            time_metadata["model_time"] = {
+                "time_sampling": time_sampling,
+                "effective_time_utc": [
+                    stamp.isoformat() + "+00:00" for stamp in cast(list[datetime], dates.tolist())
+                ],
+                "maximum_time_offset_s_exclusive": 1,
+            }
         n = dates.size
         values = drivers.values
         history = values.get("ap_history")
@@ -193,5 +215,6 @@ class Nrlmsis21:
                 "coordinate_system": "WGS84 geodetic latitude/longitude, geometric altitude km",
                 "backend": "NRLMSIS 2.1 Fortran via pymsis",
                 "model_source_release": "NRL NRLMSIS 2.1, April 2022",
+                **time_metadata,
             },
         )
