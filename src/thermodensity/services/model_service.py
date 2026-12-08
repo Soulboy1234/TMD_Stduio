@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from numpy.typing import ArrayLike
@@ -51,6 +51,10 @@ from thermodensity.models.registry import ModelRegistry
 from thermodensity.services.data_service import DataService
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from thermodensity.orbit.atmosphere import PreparedEnvironment
+    from thermodensity.orbit.schemas import EnvironmentConfig
 
 
 def _git_commit() -> str | None:
@@ -136,6 +140,14 @@ class ModelService:
             self._logging_scope.close()
             self._logging_scope = None
 
+    def prepare_orbit_evaluator(
+        self, config: "EnvironmentConfig", window: tuple[datetime, datetime]
+    ) -> "PreparedEnvironment":
+        """Build a run-owned evaluator; stage calls do not query history or providers."""
+        from thermodensity.services.orbit_environment_service import prepare_environment
+
+        return prepare_environment(self, config, window)
+
     def calculate(
         self,
         *,
@@ -172,6 +184,8 @@ class ModelService:
         request: SimulationRequest,
         metadata: ModelMetadata,
         manual_drivers: Mapping[str, ManualValue] | None,
+        *,
+        resolver: DriverResolver | None = None,
     ) -> ResolvedDrivers:
         if metadata.status in (ModelStatus.UNAVAILABLE, ModelStatus.LICENSE_PENDING):
             raise ModelError(f"{metadata.model_id} status is {metadata.status}")
@@ -182,7 +196,7 @@ class ModelService:
         geometry = validate_altitude(request, metadata)
         if not geometry.allowed:
             raise ModelError("; ".join(geometry.errors))
-        return self.resolver.resolve(metadata, request, manual_drivers)
+        return (resolver or self.resolver).resolve(metadata, request, manual_drivers)
 
     @staticmethod
     def validate_resolved(

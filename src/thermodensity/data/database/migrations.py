@@ -94,7 +94,7 @@ _PRODUCT_VIEWS = (
     """
 )
 
-MIGRATIONS = (
+MIGRATIONS: tuple[str, ...] = (
     """
     CREATE SEQUENCE acquisition_order;
     CREATE TABLE raw_files (
@@ -211,6 +211,20 @@ MIGRATIONS = (
     UPDATE model_runs SET output_availability = 'not_applicable'
     WHERE output_path IS NULL;
     """,
+)
+
+MIGRATIONS += (
+    """
+    CREATE TABLE orbit_runs (
+        run_id UUID PRIMARY KEY,
+        name VARCHAR NOT NULL,
+        status VARCHAR NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL,
+        epoch TIMESTAMPTZ NOT NULL,
+        actual_end TIMESTAMPTZ NOT NULL,
+        manifest JSON NOT NULL
+    );
+""",
 )
 
 assert {field.name for field in OMNI_PHYSICAL_FIELDS} <= OMNI_COLUMNS.keys()

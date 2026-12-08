@@ -110,3 +110,9 @@ DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交
 ## 日志与错误
 
 `core/logging.py` 配置 UTC 滚动日志，至少有 `app.log`、`download.log`、`model.log`、`error.log`。每个工作区以规范化数据根注册独立处理器和引用计数，任务通过上下文绑定工作区；并行工作区的记录不得串写。关闭或初始化失败只释放本工作区，不能移除其他活动工作区的处理器。记录时间、级别、模块、任务 ID 和可用的错误上下文，禁止记录密码、密钥和其他敏感信息。模型计算须记录耗时和内存异常。客户端需提供清楚的错误提示，同时留存诊断堆栈供排查。尚未验证的长期资源上限见 [未决事项](OPEN_ISSUES.md)。
+
+## 轨道模拟分层
+
+`orbit/` 为无网络、无数据库的状态/坐标、卫星参数、环境协议、力、DOP853、事件与比较内核。`ModelService.prepare_orbit_evaluator` 在运行前冻结适配器、解析器及 Manual 输入；`orbit_environment_service` 在阶段求值时复用原驱动和模型验证，不反复查库或创建模型运行记录。`OrbitService` 编排预检、任务、历史和导出，`OrbitStore` 分块写入科学文件，`OrbitRunRepository` 管理 schema v6 索引。
+
+`web/orbit.py` 只通过 Service 操作，长操作复用现有 Job/409/取消机制；工作区统一装配 OrbitService。轨迹引用独立于 grid/series/section 结果库。前端使用本地 Three.js 展示保存样本，导出使用独立 Cartopy 绘图。完整契约及当前限制见 [轨道动力学](ORBIT_DYNAMICS.md#文件比较与服务)。

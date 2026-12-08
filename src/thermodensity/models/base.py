@@ -80,6 +80,8 @@ class ModelMetadata:
     driver_interpolations: tuple[DriverInterpolation, ...] = (DriverInterpolation.STEP,)
     provenance_capability: ProvenanceStatus = ProvenanceStatus.PARTIAL
     model_options: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    orbit_supported: bool = False
+    orbit_disabled_reason: str = "沿轨亚秒求值与冻结驱动能力尚未验证"
 
 
 @dataclass(frozen=True)

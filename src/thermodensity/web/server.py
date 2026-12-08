@@ -18,6 +18,7 @@ from uuid import UUID
 import numpy as np
 
 from thermodensity.core.exceptions import ThermoDensityError
+from thermodensity.web import orbit
 from thermodensity.web.state import ApiError, StudioState
 
 logger = logging.getLogger(__name__)
@@ -156,7 +157,34 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_bytes(b"", "image/x-icon", HTTPStatus.NO_CONTENT)
             return
 
-        if method == "GET" and path == "/api/bootstrap":
+        if path.startswith("/api/orbit/"):
+            endpoint = path.removeprefix("/api/orbit/")
+            if method == "GET" and endpoint == "download":
+                file = state.workspace.orbit.download(query["run_id"], query["export_id"])
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="orbit-export.zip"')
+                self.send_header("Content-Length", str(file.stat().st_size))
+                self.end_headers()
+                with file.open("rb") as stream:
+                    while chunk := stream.read(1024 * 1024):
+                        self.wfile.write(chunk)
+            else:
+                response = (
+                    orbit.get(state, endpoint, query)
+                    if method == "GET"
+                    else orbit.post(state, endpoint, payload)
+                )
+                accepted = method == "POST" and endpoint in {
+                    "run",
+                    "validate",
+                    "rerun",
+                    "compare",
+                    "export",
+                    "preview",
+                }
+                self._send_json(response, HTTPStatus.ACCEPTED if accepted else HTTPStatus.OK)
+        elif method == "GET" and path == "/api/bootstrap":
             self._send_json(state.bootstrap())
         elif method == "GET" and path == "/api/job":
             view = state.job_view(query.get("id"))

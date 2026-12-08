@@ -177,3 +177,7 @@ with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) 
 #### Apple Silicon 编译试验
 
 使用隔离的 GNU Fortran 16.2.0 环境和作者系数。Operational 原样编译后，`lecdtm` 在读系数时因读入单元 `iu10` 未设置而失败。Research 原样编译遇到对 `intent(in)` 的 `XLONG` 赋值，且 `ap60(7)` 声明与使用第 8–10 项冲突。两项都保留原始文件，未获得可用于正式接入的运行结果。复查作者支持的发布件及授权范围后再进行本地适配。
+
+## 沿轨模型能力
+
+沿轨能力由 ModelMetadata 的 orbit_supported/orbit_disabled_reason 声明，与 available/experimental 和许可状态分别管理。当前 JB2008 沿用 experimental 并开放冻结 Manual 接口；NRLMSIS 因整秒时间限制禁用沿轨路径，DTM 等占位仍禁用。通用耦合以伪第三模型验证，不能替代两个原生模型的 V06。原生高频、亚秒、跨日/年、驱动滞后及舍入证据尚待补齐，参见 [轨道验证](ORBIT_VALIDATION.md)。

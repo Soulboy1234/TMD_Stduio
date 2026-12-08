@@ -118,6 +118,8 @@ class Jb2008:
             package_version=version("pyatmos"),
             native_automatic_supported=True,
             driver_provider="SET snapshots / DuckDB SET observations / manual",
+            orbit_supported=True,
+            orbit_disabled_reason="",
         )
 
     def validate_inputs(

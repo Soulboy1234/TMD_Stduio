@@ -1649,7 +1649,7 @@ def test_simulation_script_renders_model_help_next_to_controls() -> None:
     assert "syncModeHelp" in script and "syncOptionHelp" in script
 
 
-def test_navigation_has_six_entries_and_nests_overview_in_settings() -> None:
+def test_navigation_has_seven_entries_and_nests_overview_in_settings() -> None:
     """总览与运行历史并入 Studio 设置，一级导航不再保留这两个旧入口。"""
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
     markup = (static / "index.html").read_text(encoding="utf-8")
@@ -1661,6 +1661,7 @@ def test_navigation_has_six_entries_and_nests_overview_in_settings() -> None:
         ("simulation", "密度模拟"),
         ("comparison", "多模型比较"),
         ("browse", "环境参数预览"),
+        ("orbit", "轨道模拟"),
         ("models", "模型管理"),
         ("sync", "数据源管理"),
         ("settings", "Studio设置"),

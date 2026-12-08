@@ -1,0 +1,202 @@
+/* Orbit page. Scientific calculations live in Python services; JS only displays saved samples. */
+"use strict";
+(() => {
+  const el = (id) => document.getElementById(`orbit-${id}`);
+  const O = { root:null, draft:null, run:null, data:null, history:[], view:"3d", generation:0,
+    sequence:0, globe:null, timer:null, active:false, dirty:true, checked:null, configDirty:false };
+  const initialFields = {
+    elements:[["a_km","半长轴 (km)"],["e","偏心率"],["i_deg","倾角 (°)"],["raan_deg","升交点赤经 (°)"],["argp_deg","近地点幅角 (°)"],["nu_deg","真近点角 (°)"]],
+    cartesian:[["position_km","位置 x,y,z (km)"],["velocity_km_s","速度 x,y,z (km/s)"]],
+    geographic:[["longitude_deg","东经 (°)"],["latitude_deg","纬度 (°)"],["altitude_km","椭球高 (km)"],["speed_km_s","速度 (km/s)"],["heading_deg","自北顺时针航向 (°)"],["flight_path_deg","飞行路径角 (°)"]],
+  };
+  const units = {mass_kg:"kg",area_m2:"m2",cd:"1",area_mass_ratio_m2_kg:"m2/kg",ballistic_coefficient_kg_m2:"kg/m2"};
+  const labels = {mass_kg:"质量 (kg)",area_m2:"迎风面积 (m²)",cd:"Cd (无量纲)",area_mass_ratio_m2_kg:"面质比 (m²/kg)",ballistic_coefficient_kg_m2:"B (kg/m²)"};
+  const constant = (key,value) => ({mode:"constant",unit:units[key],value,source:"合成假想卫星，可编辑假设"});
+  const showError = (error) => { el("log").textContent=error.message; toast(error.message,true); };
+  const attempt = (fn) => async (event) => { try { await fn(event); } catch(error) { showError(error); } };
+  function template(kind="circular") {
+    const start="2025-01-01T00:00:00Z", end="2025-01-02T00:00:00Z";
+    const request={schema_version:1,name:`合成 · ${el("template").selectedOptions[0].textContent}`,
+      initial_state:{mode:"elements",epoch:start,a_km:6778.137,e:0,i_deg:51.6,raan_deg:0,argp_deg:0,nu_deg:0},
+      spacecraft:{parameterization:"mass_area_cd",mass_kg:constant("mass_kg",500),area_m2:constant("area_m2",10),cd:constant("cd",2.2)},
+      environment:{kind:"constant",scenario:"hypothetical",source:"合成恒密度示例，非观测",density_kg_m3:4e-12,valid_start:start,valid_end:end},
+      eop:{mode:"simplified_zero",source:"用户显式选择的合成模板：UT1−UTC=0、极移=0"},
+      forces:{j2:true,drag:true,corotation:true},integration:{max_step_s:60,rtol:1e-10,position_atol_m:1e-3,velocity_atol_m_s:1e-6},
+      end,output_step_s:60,stop_altitude_km:120};
+    if(kind==="polar") request.initial_state.i_deg=89;
+    if(kind==="eccentric") Object.assign(request.initial_state,{a_km:7078.137,e:.04});
+    if(kind==="sail") request.spacecraft.area_m2=constant("area_m2",100);
+    if(kind==="switch") request.spacecraft.area_m2={mode:"series",unit:"m2",interpolation:"step",source:"合成迎风面积切换",samples:[[start,10],["2025-01-01T12:00:00Z",20],[end,20]]};
+    return request;
+  }
+  function dirty() { O.dirty=true; O.checked=null; el("preflight").textContent="配置已修改，需要重新检查覆盖；正在查看的结果仍属于其冻结快照。"; }
+  function fields() {
+    const i=O.draft.initial_state;
+    el("initial-fields").innerHTML=initialFields[i.mode].map(([key,label])=>`<label>${label}<input data-orbit-initial="${key}" value="${escapeHtml(Array.isArray(i[key])?i[key].join(", "):i[key])}" ${Array.isArray(i[key])?'type="text"':'type="number" step="any"'}></label>`).join("");
+    if(i.mode==="cartesian") el("initial-fields").insertAdjacentHTML("beforeend",`<label>参考系<select id="orbit-input-frame"><option>GCRS</option><option>ITRS</option></select></label>`);
+    if(i.mode==="cartesian") el("input-frame").value=i.frame||"GCRS";
+    if(i.mode==="geographic") {
+      el("initial-fields").insertAdjacentHTML("beforeend",'<label>速度定义<select id="orbit-velocity-kind"><option value="earth_relative">地固相对速度</option><option value="inertial_enu">惯性速度在当地 ENU 的分量</option></select></label>');
+      el("velocity-kind").value=i.velocity_kind;
+    }
+    const s=O.draft.spacecraft;
+    el("spacecraft-fields").innerHTML=Object.keys(units).filter(key=>s[key]).map(key=>`<label>${labels[key]}${s[key].mode==="series"?`<span class="hint">${s[key].samples.length} 点 · ${escapeHtml(s[key].interpolation)} · 在完整配置中编辑</span>`:`<input type="number" step="any" data-orbit-spacecraft="${key}" value="${s[key].value}">`}</label>`).join("");
+  }
+  function fill() {
+    const d=O.draft;
+    el("name").value=d.name; el("epoch").value=d.initial_state.epoch; el("mode").value=d.initial_state.mode;
+    el("parameterization").value=d.spacecraft.parameterization;
+    el("model").value=d.environment.model||""; el("density").value=d.environment.density_kg_m3??4e-12;
+    el("scenario").value=d.environment.scenario; el("source").value=d.environment.source;
+    el("end").value=d.end; el("duration-unit").value="end"; el("step").value=d.output_step_s;
+    ["j2","drag","corotation"].forEach(key=>el(key).checked=d.forces[key]);
+    el("max-step").value=d.integration.max_step_s; el("rtol").value=d.integration.rtol; el("stop").value=d.stop_altitude_km;
+    fields(); modelInfo(); syncJSON(); dirty();
+  }
+  function read() {
+    if(O.configDirty) throw new Error("完整 JSON 尚未应用，请先点“应用配置”");
+    const d=structuredClone(O.draft), i=d.initial_state;
+    d.name=el("name").value; i.epoch=el("epoch").value;
+    document.querySelectorAll("[data-orbit-initial]").forEach(input=>{
+      const key=input.dataset.orbitInitial;
+      i[key]=["position_km","velocity_km_s"].includes(key)?input.value.split(",").map(Number):Number(input.value);
+    });
+    if(i.mode==="cartesian") i.frame=el("input-frame").value;
+    if(i.mode==="geographic") i.velocity_kind=el("velocity-kind").value;
+    document.querySelectorAll("[data-orbit-spacecraft]").forEach(input=>d.spacecraft[input.dataset.orbitSpacecraft].value=Number(input.value));
+    d.end=el("end").value; d.output_step_s=Number(el("step").value); d.stop_altitude_km=Number(el("stop").value);
+    d.environment.source=el("source").value; d.environment.scenario=el("scenario").value;
+    if(d.environment.kind==="constant") d.environment.density_kg_m3=Number(el("density").value);
+    if(d.environment.scenario==="hypothetical") { d.environment.valid_start=i.epoch; d.environment.valid_end=d.end; }
+    ["j2","drag","corotation"].forEach(key=>d.forces[key]=el(key).checked);
+    d.integration.max_step_s=Number(el("max-step").value); d.integration.rtol=Number(el("rtol").value);
+    O.draft=d; return d;
+  }
+  function syncJSON() { el("config").value=JSON.stringify(O.draft,null,2); O.configDirty=false; }
+  function modelInfo() {
+    const id=el("model").value, m=(O.options?.models||[]).find(x=>x.id===id);
+    el("density-label").hidden=Boolean(id);
+    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"冻结 Manual 驱动；沿轨原生验证仍待补齐"}`:"恒密度为合成假设，不代表真实热层观测或预报。";
+  }
+  async function history() {
+    const generation=O.generation;
+    const data=await api("/api/orbit/history"); if(generation!==O.generation) return;
+    O.history=data.runs;
+    ["history","compare-a","compare-b"].forEach(id=>{
+      const select=el(id), previous=select.value;
+      select.innerHTML=O.history.map(r=>`<option value="${escapeHtml(r.run_id)}">${escapeHtml(r.name)} · ${r.status} · ${escapeHtml(r.actual_end)}</option>`).join("");
+      if([...select.options].some(x=>x.value===previous)) select.value=previous;
+    });
+  }
+  async function open(runId) {
+    if(!runId) throw new Error("请先选择历史运行");
+    const generation=O.generation, sequence=++O.sequence;
+    const data=await api(`/api/orbit/trajectory?run_id=${encodeURIComponent(runId)}&budget=3000`);
+    if(generation!==O.generation||sequence!==O.sequence) return;
+    pause(); O.run=runId; O.data=data; el("cursor").max=Math.max(0,data.columns.elapsed_s.length-1); el("cursor").value=0;
+    const m=data.manifest;
+    el("revolution").innerHTML='<option value="0">起点</option>'+(m.diagnostics.orbit_statistics||[]).map((r,i)=>`<option value="${r.end_s}">${i+1}${r.complete?"":" · 不完整圈"}</option>`).join("");
+    el("run-info").textContent=`已保存结果：${m.name} · ${m.status}${m.partial?" · 部分结果":""}\n${m.scenario} · ${m.model} · ${m.epoch} → ${m.actual_end}\n${m.termination_reason}\n${m.warnings.join("；")}\n${data.display_sampling} · ${data.total} 个原始点`;
+    el("log").textContent=JSON.stringify(m.diagnostics,null,2); render();
+  }
+  function render() {
+    if(!O.data) return;
+    if(O.view==="3d"&&O.active) globe().catch(showError);
+    if(O.view==="ground") ground(); if(O.view==="analysis") chart();
+    sample();
+  }
+  function sample() {
+    if(!O.data) return; const c=O.data.columns, index=Number(el("cursor").value);
+    const keys=["time_utc","longitude_deg","latitude_deg","altitude_m","density_kg_m3","drag_acceleration_m_s2","semimajor_axis_m","drag_semimajor_change_m","relative_speed_m_s","area_m2","cd_area_over_mass_m2_kg"];
+    el("sample").textContent=keys.map(key=>`${key}: ${c[key]?.[index]??"不可用"}`).join("\n");
+    if(O.globe) updateGlobe(); if(O.view==="ground") ground(); if(O.view==="analysis") chart();
+  }
+  function ground() {
+    const c=O.data.columns, index=Number(el("cursor").value); let path="";
+    c.longitude_deg.forEach((lon,i)=>{ const x=(lon+180)*2,y=(90-c.latitude_deg[i])*2;
+      path+=`${i===0||Math.abs(lon-c.longitude_deg[i-1])>180?"M":"L"}${x.toFixed(3)},${y.toFixed(3)} `; });
+    const grid=Array.from({length:13},(_,i)=>`<path d="M${i*60},0V360" stroke="#ccd5df"/>`).join("")+Array.from({length:7},(_,i)=>`<path d="M0,${i*60}H720" stroke="#ccd5df"/>`).join("");
+    el("ground").innerHTML=grid+`<path d="${path}" fill="none" stroke="#2582c5" stroke-width="1"/><circle cx="${(c.longitude_deg[index]+180)*2}" cy="${(90-c.latitude_deg[index])*2}" r="4" fill="#ea7124"/>`;
+  }
+  function chart() {
+    const c=O.data.columns, key=el("quantity").value, raw=c[key], log=key==="density_kg_m3";
+    const values=raw.map(v=>v===null||!Number.isFinite(v)||(log&&v<=0)?null:log?Math.log10(v):v);
+    const valid=values.filter(v=>v!==null); if(!valid.length) {el("chart").innerHTML='<text x="30" y="50">该运行未计算此物理量</text>';return;}
+    const low=Math.min(...valid), high=Math.max(...valid), range=high-low||1;
+    let path="", previous=false; values.forEach((v,i)=>{if(v===null){previous=false;return;} path+=`${previous?"L":"M"}${50+i/Math.max(1,values.length-1)*650},${270-(v-low)/range*230} `;previous=true;});
+    const cursor=50+Number(el("cursor").value)/Math.max(1,values.length-1)*650;
+    el("chart").innerHTML=`<text x="50" y="22">${escapeHtml(log?"log10 density (kg/m³)":el("quantity").selectedOptions[0].textContent)}</text><text x="4" y="45">${high.toPrecision(4)}</text><text x="4" y="278">${low.toPrecision(4)}</text><path d="${path}" fill="none" stroke="#2582c5"/><path d="M${cursor},30V280" stroke="#ea7124"/><text x="50" y="310">${escapeHtml(c.time_utc[0])} → ${escapeHtml(c.time_utc.at(-1))}</text>`;
+  }
+  async function globe() {
+    if(O.globe) { updateGlobe(); return; }
+    const generation=O.generation; await ensureGlobeRuntime(); if(generation!==O.generation||!O.active||O.view!=="3d") return;if(O.globe){updateGlobe();return;}
+    const T=window.THREE, stage=el("globe"), renderer=new T.WebGLRenderer({antialias:true});
+    stage.replaceChildren(renderer.domElement); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    const scene=new T.Scene(), camera=new T.PerspectiveCamera(40,1,.01,100); camera.up.set(0,0,1);
+    const earth=new T.Group(); scene.add(earth);
+    const sphere=new T.Mesh(new T.SphereGeometry(1,48,32),new T.MeshBasicMaterial({color:0x173b61})); sphere.scale.z=6356752.314245/6378137;earth.add(sphere);
+    const wire=new T.Mesh(new T.SphereGeometry(1.002,24,12),new T.MeshBasicMaterial({color:0x467b9c,wireframe:true,transparent:true,opacity:.4})); wire.scale.z=sphere.scale.z;earth.add(wire);
+    const marker=new T.Mesh(new T.SphereGeometry(.018,12,8),new T.MeshBasicMaterial({color:0xffa04b}));scene.add(marker);
+    const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x5ee3dd}));scene.add(line);
+    const link=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffa04b}));scene.add(link);
+    const g={renderer,scene,camera,earth,marker,line,link,yaw:.8,pitch:.5,frame:0,observer:null,drag:null}; O.globe=g;
+    const down=e=>{g.drag={x:e.clientX,y:e.clientY};renderer.domElement.setPointerCapture(e.pointerId);};
+    const move=e=>{if(!g.drag)return;g.yaw-=(e.clientX-g.drag.x)*.008;g.pitch=Math.max(-1.4,Math.min(1.4,g.pitch+(e.clientY-g.drag.y)*.008));g.drag={x:e.clientX,y:e.clientY};};
+    renderer.domElement.onpointerdown=down; renderer.domElement.onpointermove=move; renderer.domElement.onpointerup=()=>g.drag=null;
+    g.observer=new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();});g.observer.observe(stage);
+    function tick(){if(O.globe!==g)return;camera.position.set(3.8*Math.cos(g.pitch)*Math.cos(g.yaw),3.8*Math.cos(g.pitch)*Math.sin(g.yaw),3.8*Math.sin(g.pitch));camera.lookAt(0,0,0);renderer.render(scene,camera);g.frame=requestAnimationFrame(tick);}tick(); updateGlobe();
+  }
+  function updateGlobe() {
+    const g=O.globe,c=O.data.columns,T=window.THREE,index=Number(el("cursor").value),inertial=el("frame").value==="GCRS";
+    const positions=c[inertial?"position_gcrs_m":"position_itrs_m"], range=el("range").value;
+    const start=range==="recent"?Math.max(0,index-100):0, stop=range==="recent"?index+1:positions.length;
+    const points=range==="satellite"?[]:positions.slice(start,stop).map(p=>new T.Vector3(...p.map(v=>v/6378137)));
+    g.line.geometry.dispose();g.line.geometry=new T.BufferGeometry().setFromPoints(points);
+    g.marker.position.set(...positions[index].map(v=>v/6378137));
+    const p=g.marker.position;g.link.geometry.dispose();g.link.geometry=new T.BufferGeometry().setFromPoints([p,p.clone().normalize()]);
+    if(inertial) {const matrix=new T.Matrix4().makeBasis(new T.Vector3(...c.earth_x_gcrs[index]),new T.Vector3(...c.earth_y_gcrs[index]),new T.Vector3(...c.earth_z_gcrs[index]));g.earth.quaternion.setFromRotationMatrix(matrix);} else g.earth.quaternion.identity();
+  }
+  function dispose() {pause();const g=O.globe;if(!g)return;cancelAnimationFrame(g.frame);g.observer.disconnect();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
+  function pause(){clearInterval(O.timer);O.timer=null;el("play").textContent="播放";}
+  function download(name,content,type="application/json"){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  async function duration(){if(el("duration-unit").value!=="end"){const result=await api("/api/orbit/duration",{epoch:el("epoch").value,value:Number(el("duration").value),unit:el("duration-unit").value});el("end").value=result.end;}}
+  async function submit(path,payload){const job=await api(`/api/orbit/${path}`,payload);trackJob(job);}
+  async function bind() {
+    el("form").addEventListener("submit",attempt(async e=>{e.preventDefault();await duration();const d=read();syncJSON();await submit("run",d);}));
+    el("form").addEventListener("change",()=>{dirty();if(!O.configDirty){try{read();syncJSON();}catch(_){}}});
+    el("name").addEventListener("input",dirty);
+    el("config").addEventListener("input",()=>{O.configDirty=true;dirty();});
+    el("template").addEventListener("change",()=>{O.draft=template(el("template").value);fill();});
+    el("mode").addEventListener("change",attempt(async()=>{const target=el("mode").value;const response=await api("/api/orbit/convert",read());O.draft.initial_state=response.representations[target];fill();}));
+    el("parameterization").addEventListener("change",()=>{const mode=el("parameterization").value;O.draft.spacecraft=mode==="mass_area_cd"?template().spacecraft:mode==="area_mass_ratio_cd"?{parameterization:mode,area_mass_ratio_m2_kg:constant("area_mass_ratio_m2_kg",.02),cd:constant("cd",2.2)}:{parameterization:mode,ballistic_coefficient_kg_m2:constant("ballistic_coefficient_kg_m2",500/22)};fields();syncJSON();dirty();});
+    el("model").addEventListener("change",()=>{read();const id=el("model").value;if(!id){O.draft.environment={...template().environment,valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end};}else{const m=O.options.models.find(x=>x.id===id);O.draft.environment={kind:"model",model:id,driver_mode:"manual",scenario:"hypothetical",source:"用户合成的模型时标输入，非观测",valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end,drivers:m.drivers.map(r=>[r.name,Array.from({length:r.width},()=>({mode:"constant",unit:r.unit,source:"合成假设，可编辑",value:(r.minimum+r.maximum)/2}))])};}fill();});
+    el("convert").onclick=attempt(async()=>{const converted=await api("/api/orbit/convert",read());el("initial-info").textContent=JSON.stringify({period_s:converted.period_s,elements:converted.elements,geodetic:converted.geodetic},null,2);});
+    el("preview").onclick=attempt(()=>submit("preview",read()));
+    el("revolution").onchange=()=>{if(!O.data)return;const target=Number(el("revolution").value),times=O.data.columns.elapsed_s;let nearest=0;times.forEach((t,i)=>{if(Math.abs(t-target)<Math.abs(times[nearest]-target))nearest=i;});el("cursor").value=nearest;sample();};
+    el("validate").onclick=attempt(async()=>{await duration();const d=read();syncJSON();O.checked=JSON.stringify(d);await submit("validate",d);});
+    el("apply-json").onclick=attempt(async()=>{const d=await api("/api/orbit/normalize",JSON.parse(el("config").value));O.draft=d;O.configDirty=false;fill();});
+    el("json-file").onchange=attempt(async e=>{const f=e.target.files[0];if(!f)return;if(f.size>2*1024*1024)throw new Error("配置文件最大 2 MiB");el("config").value=await f.text();O.configDirty=true;dirty();});
+    el("save-json").onclick=attempt(()=>download("orbit-request.json",JSON.stringify(read(),null,2)));
+    el("csv").onchange=attempt(async e=>{const f=e.target.files[0];if(!f)return;if(f.size>2*1024*1024)throw new Error("CSV 最大 2 MiB");const result=await api("/api/orbit/import",{content_base64:await (async()=>{const bytes=new Uint8Array(await f.arrayBuffer());let text="";for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);})(),interpolation:el("interpolation").value});read();Object.assign(O.draft.spacecraft,result.fields);el("import-info").textContent=JSON.stringify(result.fields,null,2);fields();syncJSON();dirty();});
+    el("csv-template").onclick=()=>{const d=read(),s=d.spacecraft,keys=Object.keys(units).filter(k=>s[k]);download("synthetic-spacecraft.csv",["time_utc,"+keys.join(","),...[d.initial_state.epoch,d.end].map(t=>t+","+keys.map(k=>s[k].value??s[k].samples[0][1]).join(","))].join("\n"),"text/csv");};
+    el("copy").onclick=attempt(async()=>{if(O.run)O.draft=await api(`/api/orbit/request?run_id=${encodeURIComponent(O.run)}`);else read();O.draft.name+=" · 副本";O.draft.parent_run_id=O.run;fill();});
+    el("history-refresh").onclick=attempt(history);el("open").onclick=attempt(()=>open(el("history").value));
+    el("frozen-rerun").onclick=attempt(()=>submit("rerun",{run_id:el("history").value}));
+    el("export").onclick=attempt(()=>{if(!O.run)throw new Error("请先打开轨道结果");return submit("export",{run_id:O.run});});
+    el("compare").onclick=attempt(()=>submit("compare",{a:el("compare-a").value,b:el("compare-b").value,mode:el("compare-mode").value}));
+    el("no-drag").onclick=attempt(async()=>{if(!O.run)throw new Error("请先打开参考结果");const d=await api(`/api/orbit/request?run_id=${O.run}`);d.parent_run_id=O.run;d.name+=" · 无阻力参考";d.forces.drag=false;await submit("run",d);});
+    el("page").onclick=attempt(async()=>{if(!O.run)throw new Error("请先打开轨道结果");const result=await api(`/api/orbit/sample?run_id=${O.run}&offset=${Number(el("offset").value)}&limit=100`);el("table").textContent=JSON.stringify(result.columns,null,2);});
+    document.querySelectorAll("[data-orbit-view]").forEach(button=>button.onclick=()=>{O.view=button.dataset.orbitView;document.querySelectorAll(".orbit-view").forEach(view=>view.hidden=view.id!==`orbit-view-${O.view}`);if(O.view!=="3d")dispose();render();});
+    ["frame","range"].forEach(id=>el(id).onchange=()=>{if(O.globe)updateGlobe();});
+    el("quantity").onchange=()=>{if(O.data)chart();};el("cursor").oninput=sample;
+    el("chart").onclick=e=>{if(!O.data)return;const bounds=el("chart").getBoundingClientRect();const fraction=Math.max(0,Math.min(1,((e.clientX-bounds.left)/bounds.width*720-50)/650));el("cursor").value=Math.round(fraction*Number(el("cursor").max));sample();};
+    el("play").onclick=()=>{if(O.timer){pause();return;}if(!O.data)return;el("play").textContent="暂停";const began=performance.now(),start=O.data.columns.elapsed_s[Number(el("cursor").value)];O.timer=setInterval(()=>{const times=O.data.columns.elapsed_s,target=start+(performance.now()-began)/1000*Number(el("speed").value);let low=0,high=times.length-1;while(low<high){const mid=Math.ceil((low+high)/2);if(times[mid]<=target)low=mid;else high=mid-1;}el("cursor").value=low;sample();if(target>=times.at(-1))pause();},100);};
+    ["duration","duration-unit","epoch"].forEach(id=>el(id).addEventListener("change",attempt(duration)));
+  }
+  window.OrbitUI={
+    workspace(data){if(O.root===data.data_root)return;dispose();O.draft=template();O.root=data.data_root;O.generation++;O.run=null;O.data=null;O.history=[];O.options=null;el("run-info").textContent="工作区已切换，尚未选择轨道结果。";["sample","table","log","comparison"].forEach(id=>el(id).textContent="");},
+    async show(page){O.active=page==="orbit";if(!O.active){dispose();return;}try{if(!O.options){const generation=O.generation;const options=await api("/api/orbit/options");if(generation!==O.generation)return;O.options=options;el("model").innerHTML='<option value="">合成恒密度</option>'+options.models.map(m=>`<option value="${escapeHtml(m.id)}" ${m.enabled?"":"disabled"}>${escapeHtml(m.name)} · ${m.status}${m.enabled?"":" · "+escapeHtml(m.disabled_reason)}</option>`).join("");if(!O.draft)O.draft=template();fill();await history();}render();}catch(error){showError(error);}},
+    async afterJob(job){el("log").textContent=(job.log||[]).join("\n");if(job.status!=="completed"){if(job.result?.run_id){await history();await open(job.result.run_id);}showError(new Error(job.error||job.status));return;}if(job.kind==="orbit_preview"){dispose();O.run=null;O.data={columns:job.result.columns,manifest:{diagnostics:{}}};el("cursor").max=job.result.columns.elapsed_s.length-1;el("cursor").value=0;el("run-info").textContent=job.result.assumptions;render();return;}if(job.kind==="orbit_validate"){const current=JSON.stringify(read());el("preflight").textContent=O.checked===current?[`覆盖检查通过 · 结束 UTC ${job.result.end_utc}`,`预计 ${job.result.estimated_output_points} 个输出点 · 约 ${(job.result.estimated_bytes/1048576).toFixed(2)} MiB`,`环境覆盖 ${job.result.coverage.environment_start} → ${job.result.coverage.environment_end}`, ...job.result.warnings].join("\n"):"预检期间配置已改变，请重新检查覆盖。";return;}if(job.kind==="orbit_compare"){el("comparison").textContent=JSON.stringify(job.result,null,2);return;}if(job.kind==="orbit_export"){const a=document.createElement("a");a.href=job.result.download_url;a.download="orbit-export.zip";a.click();return;}if(job.result?.run_id){await history();await open(job.result.run_id);}}
+  };
+  bind(); O.draft=template();fill();window.addEventListener("pagehide",dispose);
+})();

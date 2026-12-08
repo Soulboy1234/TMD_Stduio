@@ -2,6 +2,8 @@
 
 ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v2.1.0 本地开发基线**。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
+另有正在实施的「轨道模拟」开发增量：三种初值、离线耦合传播、单页展示、比较、历史和科学导出。当前完整 v3 尚未验收，支持范围见 [轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量) 与 [阶段证据](docs/ORBIT_VALIDATION.md)。
+
 ## 安装与启动
 
 在仓库根目录使用 Python 3.11 与 uv 安装锁定依赖。`.venv/` 是可随时重建的
@@ -108,7 +110,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./da
 
 ## 文档
 
-- [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN.md)
+- [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN.md) · [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md)
 - [用户指南](docs/USER_GUIDE.md) · [架构](docs/ARCHITECTURE.md) · [数据字典](docs/DATA_DICTIONARY.md)
 - [模型驱动与验证](docs/MODEL_VALIDATION.md) · [发布权利](docs/RELEASE_RIGHTS.md)
 - [代理指引](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [测试、验收与发布门槛](docs/ACCEPTANCE.md)

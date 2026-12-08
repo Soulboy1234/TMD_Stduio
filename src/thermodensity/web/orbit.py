@@ -1,0 +1,85 @@
+"""Console orchestration. HTTP accesses orbit capabilities only through services."""
+
+import base64
+import copy
+from typing import TYPE_CHECKING, Any
+
+from thermodensity.orbit.time_system import duration_end, utc
+from thermodensity.services.orbit_inputs import import_spacecraft_csv
+
+if TYPE_CHECKING:
+    from thermodensity.web.state import StudioState
+
+
+def get(state: "StudioState", path: str, query: dict[str, str]) -> dict[str, Any]:
+    service = state.workspace.orbit
+    if path == "options":
+        result = service.options()
+        for model in result["models"]:
+            if model["id"] in state.preferences.disabled("models"):
+                model.update(enabled=False, disabled_reason="用户已停用该模型")
+        return result
+    if path == "history":
+        return service.history(int(query.get("limit", 100)), int(query.get("offset", 0)))
+    if path == "request":
+        return service.request_snapshot(query["run_id"])
+    if path in {"results", "trajectory", "series", "sample"}:
+        if path == "sample" and "at_s" in query:
+            return service.sample_at(query["run_id"], float(query["at_s"]))
+        return service.results(
+            query["run_id"],
+            offset=int(query.get("offset", 0)),
+            limit=int(query.get("limit", 1000)),
+            budget=int(query["budget"]) if "budget" in query else None,
+            start_s=float(query["start_s"]) if "start_s" in query else None,
+            end_s=float(query["end_s"]) if "end_s" in query else None,
+        )
+    raise ValueError("unknown orbit endpoint")
+
+
+def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    service = state.workspace.orbit
+    if path == "convert":
+        return service.convert(payload)
+    if path == "normalize":
+        return service.normalize(payload)
+    if path == "duration":
+        return {
+            "end": duration_end(
+                utc(payload["epoch"]), float(payload["value"]), str(payload["unit"])
+            ).isoformat()
+        }
+    if path == "import":
+        content = (
+            base64.b64decode(payload["content_base64"], validate=True)
+            if "content_base64" in payload
+            else str(payload["content"])
+        )
+        return {"fields": import_spacecraft_csv(content, str(payload.get("interpolation", "step")))}
+    frozen = copy.deepcopy(payload)
+    if path in {"validate", "run", "preview"}:
+        model = frozen.get("environment", {}).get("model")
+        if model in state.preferences.disabled("models"):
+            raise ValueError("orbit: selected model is disabled")
+
+        def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            if path == "validate":
+                return service.preflight(frozen)
+            if path == "preview":
+                return service.preview(frozen, cancelled)
+            return service.run(frozen, cancelled, report)
+    elif path == "export":
+
+        def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            return service.export(str(frozen["run_id"]), cancelled)
+    elif path == "compare":
+
+        def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            return service.compare(frozen, cancelled, report)
+    elif path == "rerun":
+
+        def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            return service.run(service.rerun_payload(str(frozen["run_id"])), cancelled, report)
+    else:
+        raise ValueError("unknown orbit endpoint")
+    return state._start(f"orbit_{path}", operation).view()

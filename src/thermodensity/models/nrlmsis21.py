@@ -116,6 +116,7 @@ class Nrlmsis21:
             driver_provider="pymsis / DuckDB GFZ Fobs, Ap, ap / manual",
             driver_interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
             model_options={"geomagnetic_activity": ("daily", "storm", "storm_interp")},
+            orbit_disabled_reason="pymsis 0.13.0 仅接受整秒 UTC，尚无经验证的沿轨亚秒接口",
         )
 
     def validate_inputs(

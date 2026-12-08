@@ -65,7 +65,13 @@ class Job:
             logger.exception("Console job %s failed", self.kind)
             self._finish("failed", error=str(error) or type(error).__name__)
         else:
-            self._finish("completed", result=result)
+            orbit = result.get("manifest", {}) if self.kind.startswith("orbit_") else {}
+            if orbit.get("status") == "cancelled":
+                self._finish("cancelled", result=result)
+            elif orbit.get("status") == "failed":
+                self._finish("failed", error=orbit.get("termination_reason"), result=result)
+            else:
+                self._finish("completed", result=result)
 
     def _finish(
         self,

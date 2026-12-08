@@ -1,0 +1,182 @@
+"""Immutable, unit-explicit inputs shared by Python, JSON and the console."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+
+from thermodensity.orbit.frames import EarthOrientation
+from thermodensity.orbit.time_system import OrbitClock, utc
+
+
+class FrozenInput(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+class InitialState(FrozenInput):
+    mode: Literal["elements", "cartesian", "geographic"]
+    epoch: datetime
+    frame: Literal["GCRS", "ITRS"] = "GCRS"
+    a_km: FiniteFloat | None = None
+    e: FiniteFloat | None = None
+    i_deg: FiniteFloat | None = None
+    raan_deg: FiniteFloat | None = None
+    argp_deg: FiniteFloat | None = None
+    nu_deg: FiniteFloat | None = None
+    position_km: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+    velocity_km_s: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+    longitude_deg: FiniteFloat | None = None
+    latitude_deg: FiniteFloat | None = None
+    altitude_km: FiniteFloat | None = None
+    speed_km_s: FiniteFloat | None = None
+    heading_deg: FiniteFloat | None = None
+    flight_path_deg: FiniteFloat | None = None
+    velocity_kind: Literal["earth_relative", "inertial_enu"] | None = None
+
+    @model_validator(mode="after")
+    def check_representation(self) -> "InitialState":
+        utc(self.epoch)
+        groups = {
+            "elements": ("a_km", "e", "i_deg", "raan_deg", "argp_deg", "nu_deg"),
+            "cartesian": ("position_km", "velocity_km_s"),
+            "geographic": (
+                "longitude_deg",
+                "latitude_deg",
+                "altitude_km",
+                "speed_km_s",
+                "heading_deg",
+                "flight_path_deg",
+                "velocity_kind",
+            ),
+        }
+        for mode, fields in groups.items():
+            for field in fields:
+                value = getattr(self, field)
+                if (mode == self.mode) != (value is not None):
+                    raise ValueError(
+                        f"initial_state.{field}: missing or conflicts with {self.mode}"
+                    )
+        if self.mode != "cartesian" and self.frame != "GCRS":
+            raise ValueError("initial_state.frame: only Cartesian input accepts ITRS")
+        return self
+
+
+class EopConfig(FrozenInput):
+    mode: Literal["iers", "simplified_zero"]
+    source: str = Field(min_length=1, max_length=2000)
+    samples: tuple[tuple[datetime, FiniteFloat, FiniteFloat, FiniteFloat], ...] = ()
+    predicted: bool = False
+
+    def provider(self) -> EarthOrientation:
+        return EarthOrientation(self.mode, self.source, self.samples, self.predicted)
+
+
+class Parameter(FrozenInput):
+    mode: Literal["constant", "series"] = "constant"
+    unit: str
+    value: FiniteFloat | None = None
+    interpolation: Literal["step", "linear"] = "step"
+    samples: tuple[tuple[datetime, FiniteFloat], ...] = ()
+    source: str = Field(min_length=1, max_length=2000)
+    file_sha256: str | None = None
+
+    @model_validator(mode="after")
+    def check_samples(self) -> "Parameter":
+        if self.mode == "constant":
+            if self.value is None or self.samples:
+                raise ValueError("parameter: constant requires value and no samples")
+        else:
+            if self.value is not None or len(self.samples) < 2:
+                raise ValueError("parameter: series requires at least two samples and no value")
+            times = [utc(t) for t, _ in self.samples]
+            if any(a >= b for a, b in zip(times, times[1:], strict=False)):
+                raise ValueError(
+                    "parameter: UTC samples must be strictly increasing without duplicates"
+                )
+        return self
+
+
+class SpacecraftConfig(FrozenInput):
+    parameterization: Literal["mass_area_cd", "area_mass_ratio_cd", "ballistic_coefficient"]
+    mass_kg: Parameter | None = None
+    area_m2: Parameter | None = None
+    cd: Parameter | None = None
+    area_mass_ratio_m2_kg: Parameter | None = None
+    ballistic_coefficient_kg_m2: Parameter | None = None
+
+
+class EnvironmentConfig(FrozenInput):
+    kind: Literal["constant", "model"]
+    scenario: Literal["hypothetical", "historical", "forecast"]
+    source: str = Field(min_length=1, max_length=2000)
+    density_kg_m3: Annotated[FiniteFloat, Field(ge=0)] | None = None
+    model: str | None = None
+    driver_mode: Literal["manual", "database", "automatic"] = "manual"
+    model_options: tuple[tuple[str, str], ...] = ()
+    # Prepared MANUAL values, labelled at each DriverRequirement's model time tags.
+    drivers: tuple[tuple[str, tuple[Parameter, ...]], ...] = ()
+    issued_at: datetime | None = None
+    valid_start: datetime
+    valid_end: datetime
+
+    @model_validator(mode="after")
+    def check_environment(self) -> "EnvironmentConfig":
+        if utc(self.valid_start) >= utc(self.valid_end):
+            raise ValueError("environment: valid_end must follow valid_start")
+        if self.kind == "constant" and (self.density_kg_m3 is None or self.model is not None):
+            raise ValueError("environment: constant density requires density and no model")
+        if self.kind == "model" and (not self.model or self.density_kg_m3 is not None):
+            raise ValueError("environment: model requires model ID and no constant density")
+        if self.scenario == "forecast" and self.issued_at is None:
+            raise ValueError("environment: forecast requires issued_at")
+        if self.issued_at is not None and utc(self.issued_at) > utc(self.valid_start):
+            raise ValueError("environment: forecast issued_at exceeds valid_start")
+        if self.kind == "constant" and self.scenario != "hypothetical":
+            raise ValueError("environment: constant density is a synthetic hypothetical scenario")
+        if len(dict(self.drivers)) != len(self.drivers) or len(dict(self.model_options)) != len(
+            self.model_options
+        ):
+            raise ValueError("environment: duplicate driver or model option")
+        return self
+
+
+class Forces(FrozenInput):
+    j2: bool = True
+    drag: bool = True
+    corotation: bool = True
+
+
+class Integration(FrozenInput):
+    max_step_s: Annotated[FiniteFloat, Field(gt=0, le=600)] = 60
+    rtol: Annotated[FiniteFloat, Field(ge=1e-13, le=1e-5)] = 1e-10
+    position_atol_m: Annotated[FiniteFloat, Field(gt=0, le=100)] = 1e-3
+    velocity_atol_m_s: Annotated[FiniteFloat, Field(gt=0, le=1)] = 1e-6
+
+
+class OrbitSimulationRequest(FrozenInput):
+    schema_version: Literal[1] = 1
+    name: str = Field(min_length=1, max_length=200)
+    parent_run_id: str | None = None
+    initial_state: InitialState
+    spacecraft: SpacecraftConfig
+    environment: EnvironmentConfig
+    eop: EopConfig
+    forces: Forces = Forces()
+    integration: Integration = Integration()
+    end: datetime
+    output_step_s: Annotated[FiniteFloat, Field(gt=0)] = 60
+    stop_altitude_km: Annotated[FiniteFloat, Field(ge=0)] = 120
+
+    @model_validator(mode="after")
+    def check_window(self) -> "OrbitSimulationRequest":
+        duration = OrbitClock(self.initial_state.epoch).validate_window(self.end)
+        if duration > 180 * 86400 or duration / self.output_step_s > 300000:
+            raise ValueError("output: maximum 180 days and 300001 output points")
+        if self.forces.drag and not (
+            utc(self.environment.valid_start) <= utc(self.initial_state.epoch)
+            and utc(self.environment.valid_end) >= utc(self.end)
+        ):
+            raise ValueError(
+                "environment: requested UTC window is not covered; extrapolation refused"
+            )
+        return self

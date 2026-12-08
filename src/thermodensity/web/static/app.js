@@ -151,6 +151,7 @@ async function boot() {
 
 function applyBootstrap(data) {
   S.bootstrap = data;
+  window.OrbitUI?.workspace(data);
   $("version").textContent = `v${data.version}`;
   $("data-root").textContent = data.data_root;
   $("data-root").title = data.data_root;
@@ -560,6 +561,10 @@ async function pollJob(id) {
 }
 
 async function afterJob(job) {
+  if (job.kind.startsWith("orbit_")) {
+    await window.OrbitUI?.afterJob(job);
+    return;
+  }
   if (job.kind === "perturbation") {
     for (const status of document.querySelectorAll(".perturb-form-status")) status.textContent = "";
   }
@@ -2567,6 +2572,7 @@ async function retrySelectedJob() {
 
 function showPage(page) {
   S.page = page;
+  window.OrbitUI?.show(page);
   for (const button of document.querySelectorAll("#nav button")) {
     button.classList.toggle("active", button.dataset.page === page);
   }

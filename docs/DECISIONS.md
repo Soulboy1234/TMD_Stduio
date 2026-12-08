@@ -87,3 +87,9 @@
 - 2026-12-07 清理 Qt 时代残留：`src/thermodensity/gui/` 只剩 `__pycache__`，`tests/gui/` 为空目录，二者无受跟踪文件、无 import 引用。删除只涉及被忽略的缓存与空目录；相关历史由 `CHANGELOG` 与 `docs/BUILD_LOG.md` 保留。一次性 `docs/audit/` 交付物已于 2026-12-08 清理，原文仍可从 Git 历史查阅。
 - 2026-12-08 清理历史开发残留：一次性接管/计划文档和审计探针已被现行专题文档、正式测试及 Git 历史取代；两个 Phase 5 harness 绑定不再存在的历史归档与固定运行 ID；`launcher/` 下 Windows 脚本与根目录启动脚本功能重复。上述文件删除后，保留 D.7、Web 控制台验收以及全部生产模块和正式 pytest 套件。
 - 2026-12-07 本地 `.git/info/exclude` 中的忽略项（`.publish/`、`.workbuddy/`、`.handover-*/`）并入 `.gitignore`。理由：`info/exclude` 不随克隆分发，新环境会把这些目录当成待提交内容；共享规则同时覆盖私钥、凭据文件名、`*.sqlite`、`*.npz` 与编辑器目录，并用 `!.env.example` 保留示例配置。
+
+## 2026-12-08 · 轨道开发增量
+
+按 v3 计划先锁定离线数值链，再接入同一工作区/Job/页面；不修改既有密度模拟路径的时间规则。使用 SciPy DOP853（直接依赖，BSD 三条款），通过 24 h 解析解、J2 长期公式、Astropy 状态参考和 Orekit 12.2.1 独立程序建立证据。
+
+NRLMSIS 整秒限制不以静默取整绕过，沿轨禁用；Automatic/Database 未准备完整快照前同样不开放。首个可运行增量以显式合成恒密度和冻结 Manual 通用接口贯通页面。模型状态与许可限制保持原样，部分交付不升级成完整 v3。详细差距见 [轨道验证](ORBIT_VALIDATION.md)。

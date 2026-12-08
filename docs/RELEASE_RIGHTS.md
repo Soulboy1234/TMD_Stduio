@@ -42,3 +42,11 @@
 ## DTM 版本评估
 
 2026-11-21 权利核查针对 DTM2013 的具体源版本及 DTM2020 operational、research 两种变体。DTM2013 尚缺可核验源代码与系数版本，以及明确的本地运行许可。SWAMI/MCM 的 DTM2020 许可限定学术、非商业用途，并约束修改、传播和复制。业务、气象业务或其他非学术用途须先取得对应授权。项目尚未引入 DTM2020 原始源码、系数或 wrapper，两条目录记录保持 `license_pending`。 [MCM 许可](https://github.com/swami-h2020-eu/mcm/blob/a488a7c9d030bfbe86e88ab3d28a7ec5589b92e0/docs/license.rst) · [各变体驱动、基准和编译试验](MODEL_VALIDATION.md#dtm-验证)
+
+## 2026-12-08 · 轨道工具依赖与基准
+
+- SciPy 1.17.1 已是当前环境的间接依赖，本次列为 `>=1.15,<2` 的直接依赖并锁定，用于 DOP853、事件求根和极值定位。已核对安装分发件的 SciPy BSD 三条款许可；源码与引用见 [SciPy](https://github.com/scipy/scipy/tree/v1.17.1)。本项目通过依赖使用，不复制第三方求解器源码。
+- 独立数值参考采用 Orekit 12.2.1（[Apache-2.0 原文](https://github.com/CS-SI/Orekit/blob/12.2.1/LICENSE.txt)）与 Hipparchus 3.1，通过 Maven Central 获取本地 jar 并保存指纹。JPype1 1.8.1 和临时 Corretto 17 JVM 仅用于生成器，不作为应用依赖或分发内容。仓库只保存自编生成器、输入、数值输出及来源说明。
+- Astropy/随包 IERS_B 和 ERFA 公开参考用于离线坐标验证，版本与实际 EOP 在 fixture；没有引入实时自动下载。新增测试不调用尚存权利缺口的两个原生密度后端，也不将合成情景表述成观测。
+
+这些工具的许可不改变原有 MSIS、JB2008、驱动产品和输出的限制，不构成业务部署或对外分发授权。

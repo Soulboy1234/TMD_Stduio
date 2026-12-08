@@ -9,6 +9,7 @@ from thermodensity.services.desktop_data import DesktopDataService
 from thermodensity.services.export_service import GridExportService
 from thermodensity.services.history_service import HistoryService
 from thermodensity.services.model_service import ModelService
+from thermodensity.services.orbit_service import OrbitService
 from thermodensity.services.section_service import SectionService
 from thermodensity.services.simulation_service import SimulationService
 from thermodensity.services.time_series_service import TimeSeriesService
@@ -23,6 +24,7 @@ class DesktopWorkspace:
     history: HistoryService
     export: GridExportService
     data: DesktopDataService
+    orbit: OrbitService
 
     @classmethod
     def open(cls, settings: AppSettings) -> "DesktopWorkspace":
@@ -37,6 +39,7 @@ class DesktopWorkspace:
             HistoryService(simulation.history, simulation.cache),
             GridExportService(simulation.history),
             DesktopDataService(settings),
+            OrbitService(simulation.models, settings.data_root),
         )
 
     def close(self) -> None:

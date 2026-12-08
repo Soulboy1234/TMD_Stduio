@@ -1048,6 +1048,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pyerfa" },
     { name = "pymsis" },
+    { name = "scipy" },
     { name = "setuptools" },
     { name = "xarray" },
 ]
@@ -1079,6 +1080,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.8,<3" },
     { name = "pyerfa", specifier = ">=2,<3" },
     { name = "pymsis", specifier = "==0.13.0" },
+    { name = "scipy", specifier = ">=1.15,<2" },
     { name = "setuptools", specifier = ">=80,<81" },
     { name = "xarray", specifier = ">=2025.1,<2027" },
 ]

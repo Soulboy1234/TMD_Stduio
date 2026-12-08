@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "name": "synthetic 400 km",
+  "parent_run_id": null,
+  "initial_state": {
+    "mode": "elements",
+    "epoch": "2025-01-01T00:00:00Z",
+    "frame": "GCRS",
+    "a_km": 6778.137,
+    "e": 0.0,
+    "i_deg": 51.6,
+    "raan_deg": 0.0,
+    "argp_deg": 0.0,
+    "nu_deg": 0.0,
+    "position_km": null,
+    "velocity_km_s": null,
+    "longitude_deg": null,
+    "latitude_deg": null,
+    "altitude_km": null,
+    "speed_km_s": null,
+    "heading_deg": null,
+    "flight_path_deg": null,
+    "velocity_kind": null
+  },
+  "spacecraft": {
+    "parameterization": "mass_area_cd",
+    "mass_kg": {
+      "mode": "constant",
+      "unit": "kg",
+      "value": 500.0,
+      "interpolation": "step",
+      "samples": [],
+      "source": "synthetic",
+      "file_sha256": null
+    },
+    "area_m2": {
+      "mode": "constant",
+      "unit": "m2",
+      "value": 10.0,
+      "interpolation": "step",
+      "samples": [],
+      "source": "synthetic",
+      "file_sha256": null
+    },
+    "cd": {
+      "mode": "constant",
+      "unit": "1",
+      "value": 2.2,
+      "interpolation": "step",
+      "samples": [],
+      "source": "synthetic",
+      "file_sha256": null
+    },
+    "area_mass_ratio_m2_kg": null,
+    "ballistic_coefficient_kg_m2": null
+  },
+  "environment": {
+    "kind": "constant",
+    "scenario": "hypothetical",
+    "source": "synthetic",
+    "density_kg_m3": 4e-12,
+    "model": null,
+    "driver_mode": "manual",
+    "model_options": [],
+    "drivers": [],
+    "issued_at": null,
+    "valid_start": "2025-01-01T00:00:00Z",
+    "valid_end": "2025-01-02T00:00:00Z"
+  },
+  "eop": {
+    "mode": "simplified_zero",
+    "source": "explicit synthetic approximation",
+    "samples": [],
+    "predicted": false
+  },
+  "forces": {
+    "j2": false,
+    "drag": false,
+    "corotation": false
+  },
+  "integration": {
+    "max_step_s": 60.0,
+    "rtol": 1e-10,
+    "position_atol_m": 0.001,
+    "velocity_atol_m_s": 1e-6
+  },
+  "end": "2025-01-02T00:00:00Z",
+  "output_step_s": 600.0,
+  "stop_altitude_km": 120.0
+}

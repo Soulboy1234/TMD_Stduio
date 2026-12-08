@@ -21,6 +21,7 @@
     <button type="button" data-page="simulation" class="active">密度模拟</button>
     <button type="button" data-page="comparison">多模型比较</button>
     <button type="button" data-page="browse">环境参数预览</button>
+    <button type="button" data-page="orbit">轨道模拟</button>
     <button type="button" data-page="models">模型管理</button>
     <button type="button" data-page="sync">数据源管理</button>
     <button type="button" data-page="settings">Studio设置</button>
@@ -28,6 +29,97 @@
   </nav>
 
   <main class="main">
+    <section id="page-orbit" class="page">
+      <div class="toolbar">
+        <h2>轨道模拟</h2>
+        <input id="orbit-name" aria-label="方案名称" value="合成 · 400 km 近圆轨道">
+        <button id="orbit-copy" type="button">复制方案</button>
+        <button id="orbit-export" type="button">导出</button>
+      </div>
+      <p class="hint">假想卫星科研模拟 · 保留情景、参考系、驱动来源和主要假设。数值容差不代表真实星历精度。</p>
+      <div class="orbit-layout">
+        <form id="orbit-form" class="panel form" autocomplete="off">
+          <details open><summary>初始轨道</summary>
+            <label>合成模板 <select id="orbit-template"><option value="circular">400 km 近圆轨道</option><option value="polar">近极轨</option><option value="eccentric">偏心低轨</option><option value="sail">高面质比</option><option value="switch">迎风面积切换</option></select></label>
+            <label>初始 UTC <input id="orbit-epoch" value="2025-01-01T00:00:00Z"></label>
+            <label>输入方式 <select id="orbit-mode"><option value="elements">GCRS 密切六根数</option><option value="cartesian">笛卡尔位置与速度</option><option value="geographic">WGS84 位置与飞行方向</option></select></label>
+            <div id="orbit-initial-fields" class="field-grid"></div>
+            <button id="orbit-convert" type="button">检查初值与转换</button>
+            <button id="orbit-preview" type="button">一圈二体预览</button>
+            <pre id="orbit-initial-info" class="code small"></pre>
+          </details>
+          <details open><summary>卫星参数</summary>
+            <label>参数化 <select id="orbit-parameterization"><option value="mass_area_cd">质量、迎风面积、Cd</option><option value="area_mass_ratio_cd">面质比、Cd</option><option value="ballistic_coefficient">弹道系数 B</option></select></label>
+            <div id="orbit-spacecraft-fields" class="field-grid"></div>
+            <p class="hint">Cd=2.2 仅为可编辑的合成假设。时变质量只改变气动响应，假设无推力。</p>
+            <label>CSV 插值 <select id="orbit-interpolation"><option value="step">阶梯 · 左样本保持</option><option value="linear">线性</option></select></label>
+            <label>导入卫星参数 CSV <input id="orbit-csv" type="file" accept=".csv,text/csv"></label>
+            <button id="orbit-csv-template" type="button">下载 CSV 模板</button>
+            <pre id="orbit-import-info" class="code small"></pre>
+          </details>
+          <details open><summary>密度模型与环境</summary>
+            <label>密度 <select id="orbit-model"><option value="">合成恒密度</option></select></label>
+            <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
+            <p id="orbit-model-info" class="hint"></p>
+            <label>研究情景 <select id="orbit-scenario"><option value="hypothetical">假设情景</option><option value="historical">历史回算</option><option value="forecast">导入预报</option></select></label>
+            <label>来源与版本 <input id="orbit-source" value="合成恒密度示例，非观测"></label>
+            <p class="hint">模型路径当前使用已准备好的 Manual 驱动。通过下方配置导入完整时序、预报签发时间及有效期；不自动补缺或外推。</p>
+          </details>
+          <details open><summary>时间与输出</summary>
+            <div class="field-grid"><label>时长 <input id="orbit-duration" type="number" value="1" min="0.001" step="any"></label>
+              <label>单位 <select id="orbit-duration-unit"><option value="days">天 · 86400 SI 秒</option><option value="hours">小时</option><option value="minutes">分钟</option><option value="seconds">秒</option><option value="months">UTC 日历月</option><option value="end">结束 UTC</option></select></label>
+            </div>
+            <label>结束 UTC <input id="orbit-end" value="2025-01-02T00:00:00Z"></label>
+            <label>输出间隔 (s) <input id="orbit-step" type="number" value="60" min="0.001" step="any"></label>
+          </details>
+          <details><summary>动力学与积分</summary>
+            <label><input id="orbit-j2" type="checkbox" checked> J2</label>
+            <label><input id="orbit-drag" type="checkbox" checked> 大气阻力</label>
+            <label><input id="orbit-corotation" type="checkbox" checked> 共转大气 · 无风</label>
+            <label>最大积分步长 (s) <input id="orbit-max-step" type="number" value="60" min="0.001" max="600" step="any"></label>
+            <label>相对容差 <input id="orbit-rtol" type="number" value="1e-10" step="any"></label>
+            <label>停止椭球高 (km) <input id="orbit-stop" type="number" value="120" min="0" step="any"></label>
+            <p class="hint">模板显式采用简化 EOP（UT1−UTC 和极移取零）。可在完整配置中导入 IERS 样本，覆盖起止时间及两侧 0.5 秒。</p>
+          </details>
+          <details><summary>完整配置与时序 JSON</summary>
+            <label>导入配置 <input id="orbit-json-file" type="file" accept=".json,application/json"></label>
+            <textarea id="orbit-config" rows="22" spellcheck="false" aria-label="完整轨道配置 JSON"></textarea>
+            <button id="orbit-apply-json" type="button">应用配置</button>
+            <button id="orbit-save-json" type="button">保存配置 JSON</button>
+          </details>
+          <div class="toolbar"><button id="orbit-validate" type="button">检查覆盖</button><button id="orbit-run" type="submit">开始模拟</button></div>
+          <pre id="orbit-preflight" class="code small">请检查初值与输入覆盖。</pre>
+        </form>
+        <div class="orbit-results panel">
+          <p id="orbit-run-info" class="hint">尚无轨道结果。配置草稿与已保存结果分别显示。</p>
+          <div class="toolbar" role="tablist" aria-label="轨道结果视图">
+            <button type="button" data-orbit-view="3d">三维轨迹</button><button type="button" data-orbit-view="ground">地面轨迹</button><button type="button" data-orbit-view="analysis">轨道分析</button><button type="button" data-orbit-view="compare">方案比较</button><button type="button" data-orbit-view="data">数据与历史</button>
+          </div>
+          <div id="orbit-view-3d" class="orbit-view">
+            <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">最近 100 个显示点</option><option value="satellite">仅卫星</option></select></label></div>
+            <div id="orbit-globe" aria-label="轨道三维视图"></div>
+            <p class="hint">真实几何比例，无高度夸大。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
+          </div>
+          <div id="orbit-view-ground" class="orbit-view" hidden><svg id="orbit-ground" viewBox="0 0 720 360" role="img" aria-label="地面轨迹"></svg><p class="hint">WGS84 经纬度 · Plate Carrée · 跨 ±180° 分段。导出包含 Cartopy 地图。</p></div>
+          <div id="orbit-view-analysis" class="orbit-view" hidden><label>分析量 <select id="orbit-quantity"><option value="density_kg_m3">沿轨密度 (kg/m³，log10)</option><option value="altitude_m">椭球高 (m)</option><option value="semimajor_axis_m">半长轴 (m)</option><option value="drag_acceleration_m_s2">阻力加速度 (m/s²)</option><option value="drag_semimajor_change_m">仅阻力累计半长轴变化 (m)</option><option value="total_semimajor_change_m">总半长轴变化 (m)</option><option value="cumulative_drag_delta_v_m_s">累计阻力 Δv (m/s)</option><option value="drag_work_j_kg">累计阻力比功 (J/kg)</option><option value="relative_speed_m_s">相对速度 (m/s)</option><option value="period_s">瞬时周期 (s)</option></select></label><svg id="orbit-chart" viewBox="0 0 720 320" role="img" aria-label="联动轨道分析"></svg></div>
+          <div id="orbit-view-compare" class="orbit-view" hidden>
+            <p class="hint">候选 A − 参考 B；RTN 基由 B 的 GCRS 状态定义。仅使用重叠的相同 UTC 原始点，不外推。</p>
+            <label>候选 A <select id="orbit-compare-a"></select></label><label>参考 B <select id="orbit-compare-b"></select></label>
+            <label>对照实验 <select id="orbit-compare-mode"><option value="coupled">独立耦合传播 · RTN 与密度差</option><option value="same_trajectory">同轨迹密度 · 在 B 轨迹取样</option></select></label>
+            <button id="orbit-compare" type="button">比较独立传播结果</button><button id="orbit-no-drag" type="button">运行无阻力参考</button>
+            <pre id="orbit-comparison" class="code small"></pre>
+          </div>
+          <div id="orbit-view-data" class="orbit-view" hidden>
+            <div class="toolbar"><label>历史运行 <select id="orbit-history"></select></label><button id="orbit-history-refresh" type="button">刷新</button><button id="orbit-open" type="button">打开历史</button><button id="orbit-frozen-rerun" type="button">冻结输入重跑</button></div>
+            <label>原始点页起始索引 <input id="orbit-offset" type="number" value="0" min="0" step="100"></label><button id="orbit-page" type="button">读取 100 点</button>
+            <pre id="orbit-table" class="code small"></pre>
+          </div>
+          <div class="orbit-player toolbar"><button id="orbit-play" type="button">播放</button><label>倍速 <select id="orbit-speed"><option>1</option><option selected>10</option><option>100</option></select></label><label>圈界 <select id="orbit-revolution"><option value="0">起点</option></select></label><input id="orbit-cursor" type="range" min="0" max="0" value="0" aria-label="轨道 UTC 游标"></div>
+          <pre id="orbit-sample" class="code small"></pre>
+          <pre id="orbit-log" class="code small"></pre>
+        </div>
+      </div>
+    </section>
     <section id="page-simulation" class="page active">
       <div class="split">
         <form id="sim-form" class="panel form" autocomplete="off">
@@ -777,5 +869,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="/static/app.js"></script>
+<script src="/static/orbit.js"></script>
+<link rel="stylesheet" href="/static/orbit.css">
 </body>
 </html>
