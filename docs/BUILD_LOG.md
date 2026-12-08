@@ -1910,3 +1910,12 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `.venv/bin/python scripts/acceptance/verify_web_console.py --clean` | `status=passed`，12 项检查全部通过，bootstrap 为 2.1.0 |
 
 - 未做与风险：没有执行正式发布门槛要求的全部真实模型、完整全球网格、NetCDF、断网与多平台实测；两个模型继续保持 `experimental`。本轮只同步本地开发基线，不打正式标签。
+
+### 提交与同步结果
+
+| 检查 | 结果 |
+| --- | --- |
+| 发布提交 | `189b9f2`，`chore(release): mark 2.1.0 development baseline`，38 个文件、+397/-1694 |
+| `git push origin main` | `f1637bb..189b9f2  main -> main`，普通快进推送，未使用强制推送 |
+| `git rev-parse HEAD origin/main` | 推送后两侧同为 `189b9f2c543ddbe79640d478d4b596a507b8b3e1` |
+| `git ls-remote --tags origin refs/tags/v2.1.0` | 空；按发布门槛不创建正式标签 |
