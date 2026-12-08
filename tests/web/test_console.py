@@ -1684,6 +1684,20 @@ def test_navigation_has_six_entries_and_nests_overview_in_settings() -> None:
     assert 'if (target === "history") loadHistory();' in script
 
 
+def test_workspace_paths_are_shown_in_studio_settings_not_the_title_bar() -> None:
+    """数据根与日志目录属于 Studio 设置，标题栏只保留品牌、版本和退出。"""
+    static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
+    markup = (static / "index.html").read_text(encoding="utf-8")
+
+    topbar = markup.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
+    settings = markup.split('id="page-settings"', 1)[1].split("</section>", 1)[0]
+    for identifier in ("data-root", "change-root", "log-dir"):
+        assert f'id="{identifier}"' not in topbar
+        assert f'id="{identifier}"' in settings
+    assert 'class="panel workspace-settings"' in settings
+    assert settings.index('id="data-root"') < settings.index('id="settings-pane-overview"')
+
+
 def test_static_assets_reference_existing_elements() -> None:
     """Every element id used by the console script must exist in the markup."""
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"

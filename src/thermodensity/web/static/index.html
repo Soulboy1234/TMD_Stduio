@@ -13,13 +13,6 @@
     <span class="name">ThermoDensity Studio</span>
     <span id="version" class="muted"></span>
   </div>
-  <div class="paths">
-    <span class="muted">数据根</span>
-    <code id="data-root">…</code>
-    <button id="change-root" class="link" type="button">更改</button>
-    <span class="muted">日志</span>
-    <code id="log-dir" title=""></code>
-  </div>
   <button id="quit" class="ghost" type="button">退出</button>
 </header>
 
@@ -700,7 +693,7 @@
       <div class="settings-head">
         <div>
           <h2>Studio设置</h2>
-          <p class="hint">当前数据根的工作区概况与运行记录，两者共用同一份本地库。</p>
+          <p class="hint">管理工作区位置，并查看当前数据根的概况与运行记录。</p>
         </div>
         <div class="settings-tabs" role="tablist" aria-label="Studio设置分区">
           <button id="settings-tab-overview" class="settings-tab active" type="button" role="tab"
@@ -709,6 +702,24 @@
           <button id="settings-tab-history" class="settings-tab" type="button" role="tab"
             aria-selected="false" aria-controls="settings-pane-history"
             data-settings-tab="history">运行历史</button>
+        </div>
+      </div>
+
+      <div class="panel workspace-settings" aria-label="工作区设置">
+        <div class="workspace-setting">
+          <div class="workspace-setting-label">
+            <strong>数据根</strong>
+            <span class="hint">数据库、缓存、导出和日志共用此工作区。</span>
+          </div>
+          <code id="data-root">…</code>
+          <button id="change-root" type="button">更改</button>
+        </div>
+        <div class="workspace-setting">
+          <div class="workspace-setting-label">
+            <strong>日志目录</strong>
+            <span class="hint">运行与错误日志保存在当前数据根下。</span>
+          </div>
+          <code id="log-dir" title=""></code>
         </div>
       </div>
 

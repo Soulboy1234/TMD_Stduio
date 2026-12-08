@@ -1919,3 +1919,19 @@ D.7 不勾选；本次工程复验不改变其状态。
 | `git push origin main` | `f1637bb..189b9f2  main -> main`，普通快进推送，未使用强制推送 |
 | `git rev-parse HEAD origin/main` | 推送后两侧同为 `189b9f2c543ddbe79640d478d4b596a507b8b3e1` |
 | `git ls-remote --tags origin refs/tags/v2.1.0` | 空；按发布门槛不创建正式标签 |
+
+## 2026-12-08 · Studio 工作区设置归位
+
+- 需求：把标题栏里的数据根和日志选项移到「Studio设置」。
+- 实现：标题栏仅保留品牌、版本与退出；Studio 设置页在总览/运行历史分区上方新增工作区配置区，集中显示数据根、切换入口和日志目录。原 bootstrap 填充、任务运行期间禁用切换、`THERMODENSITY_DATA_ROOT` 锁定及底部日志查看器行为均保持不变。
+- 测试：新增静态 DOM 契约，断言 `data-root`、`change-root`、`log-dir` 不在标题栏且位于 Studio 设置页，并继续由通用元素引用测试保证脚本钩子完整。
+
+### 验收记录
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest tests/web/test_console.py -q` | 39 通过、0 失败 |
+| `.venv/bin/python -m pytest tests -q` | 365 通过、0 失败；仅保留 pyatmos 的 `pkg_resources` 上游弃用告警 |
+| `node --check src/thermodensity/web/static/app.js` | 通过 |
+| `.venv/bin/python -m ruff check tests/web/test_console.py`、`ruff format --check tests/web/test_console.py` | 通过，测试文件格式正确 |
+| `git diff --check` | 通过 |
