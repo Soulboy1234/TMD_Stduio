@@ -177,7 +177,7 @@ Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持�
 
 ### 2026-12-08 · 轨道模拟开发增量
 
-新增状态/坐标、参数、传播、独立基准、存储及 HTTP 流程测试。专项 `tests/orbit tests/web/test_orbit.py` 41 通过；首次完整离线套件 `pytest -q -m "not native_model"` 377 通过、27 取消选择。两个原生后端未在本轮执行，不能计为通过。Ruff、格式、mypy、锁文件和两份前端脚本语法检查通过。独立参考、阶段限制及当前性能证据见 [轨道验证](ORBIT_VALIDATION.md) 与 [构建日志](BUILD_LOG.md)。完整 v3 及正式发布门槛尚未满足。
+新增状态/坐标、参数、传播、独立基准、存储及 HTTP 流程测试。专项 `tests/orbit tests/web/test_orbit.py` 41 通过；最终完整离线套件 `pytest -q -m "not native_model"` 379 通过、0 失败、27 取消选择。两个原生后端未在本轮执行，不能计为通过。Ruff、格式、mypy、锁文件和两份前端脚本语法检查通过。独立参考、阶段限制及当前性能证据见 [轨道验证](ORBIT_VALIDATION.md) 与 [构建日志](BUILD_LOG.md)。完整 v3 及正式发布门槛尚未满足。
 
 ### 2026-12-08 · 确认 v2.1.0 本地开发基线
 

@@ -1,0 +1,50 @@
+{
+  "purpose": "numerical reference, not observations; all values at 600 s saved samples",
+  "reference": "Orekit 12.2.1; fixed inertial J2 axis; no EOP/corotation",
+  "fixture_sha256": "87153bf9d23b882de9b9966e555a8dc6f48da2cae1d43b9d233086434369a58e",
+  "code_revision": "d54ecb74a1582325be304e014c51c7b5715504cd",
+  "cases": [
+    {
+      "case": "two_body",
+      "samples": 145,
+      "maximum_position_difference_m": 6.38686444127041e-06,
+      "final_position_difference_m": 6.38686444127041e-06,
+      "maximum_velocity_difference_m_s": 7.319939679587426e-09,
+      "final_velocity_difference_m_s": 7.319939679587426e-09,
+      "maximum_absolute_rtn_m": [
+        2.478272409858508e-07,
+        6.384677564546686e-06,
+        2.003634945829062e-08
+      ],
+      "relative_energy_change": 1.1529330164956495e-14
+    },
+    {
+      "case": "j2",
+      "samples": 145,
+      "maximum_position_difference_m": 7.593635002002766e-07,
+      "final_position_difference_m": 7.421127877525393e-07,
+      "maximum_velocity_difference_m_s": 8.381250285630182e-10,
+      "final_velocity_difference_m_s": 8.333939704921076e-10,
+      "maximum_absolute_rtn_m": [
+        7.499867811261425e-08,
+        7.583486806378718e-07,
+        2.4108441966286628e-08
+      ],
+      "relative_energy_change": 0.0017672122481230588
+    },
+    {
+      "case": "constant_drag",
+      "samples": 145,
+      "maximum_position_difference_m": 3.4595410923344654e-06,
+      "final_position_difference_m": 3.4595410923344654e-06,
+      "maximum_velocity_difference_m_s": 3.874895239078359e-09,
+      "final_velocity_difference_m_s": 3.874895239078359e-09,
+      "maximum_absolute_rtn_m": [
+        1.4350065696761643e-07,
+        3.4595375674547357e-06,
+        1.075863707216422e-08
+      ],
+      "relative_energy_change": 0.0018703996391572033
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+{
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "machine": "arm64",
+  "purpose": "synthetic offline performance; no native-model or real-orbit accuracy claim",
+  "cases": [
+    {
+      "days": 0.064277,
+      "kind": "synthetic constant density, no native atmospheric kernel",
+      "status": "completed",
+      "sample_count": 94,
+      "diagnostics": {
+        "model_calls": 1552,
+        "accepted_steps": 97,
+        "boundary_retries": 0,
+        "runtime_seconds": 0.24706995900487527,
+        "maximum_relative_energy_change": 0.0017720658879083774,
+        "maximum_relative_angular_momentum_change": 0.004407775121114818,
+        "last_altitude_m": 399956.02804603317,
+        "initial_period_s": 5553.624271252229,
+        "orbit_definition": "GCRS ascending equator crossing"
+      },
+      "peak_process_rss_bytes": 272826368,
+      "trajectory_bytes": 237091,
+      "versions": {
+        "thermodensity-studio": "2.1.0",
+        "numpy": "2.4.6",
+        "scipy": "1.17.1",
+        "pyerfa": "2.0.1.5"
+      },
+      "code_revision": "d54ecb74a1582325be304e014c51c7b5715504cd"
+    },
+    {
+      "days": 1.0,
+      "kind": "synthetic constant density, no native atmospheric kernel",
+      "status": "completed",
+      "sample_count": 1441,
+      "diagnostics": {
+        "model_calls": 23104,
+        "accepted_steps": 1444,
+        "boundary_retries": 0,
+        "runtime_seconds": 3.0212054169969633,
+        "maximum_relative_energy_change": 0.0018709617241506763,
+        "maximum_relative_angular_momentum_change": 0.06837498081173042,
+        "last_altitude_m": 391832.176298901,
+        "initial_period_s": 5553.624271252229,
+        "orbit_definition": "GCRS ascending equator crossing"
+      },
+      "peak_process_rss_bytes": 275398656,
+      "trajectory_bytes": 948864,
+      "versions": {
+        "thermodensity-studio": "2.1.0",
+        "numpy": "2.4.6",
+        "scipy": "1.17.1",
+        "pyerfa": "2.0.1.5"
+      },
+      "code_revision": "d54ecb74a1582325be304e014c51c7b5715504cd"
+    },
+    {
+      "days": 7.0,
+      "kind": "synthetic constant density, no native atmospheric kernel",
+      "status": "completed",
+      "sample_count": 10081,
+      "diagnostics": {
+        "model_calls": 161344,
+        "accepted_steps": 10084,
+        "boundary_retries": 0,
+        "runtime_seconds": 20.515751541999634,
+        "maximum_relative_energy_change": 0.002521366295848079,
+        "maximum_relative_angular_momentum_change": 0.47351233738796666,
+        "last_altitude_m": 403165.0392748452,
+        "initial_period_s": 5553.624271252229,
+        "orbit_definition": "GCRS ascending equator crossing"
+      },
+      "peak_process_rss_bytes": 277004288,
+      "trajectory_bytes": 5445784,
+      "versions": {
+        "thermodensity-studio": "2.1.0",
+        "numpy": "2.4.6",
+        "scipy": "1.17.1",
+        "pyerfa": "2.0.1.5"
+      },
+      "code_revision": "d54ecb74a1582325be304e014c51c7b5715504cd"
+    },
+    {
+      "days": 30.0,
+      "kind": "synthetic constant density, no native atmospheric kernel",
+      "status": "completed",
+      "sample_count": 43201,
+      "diagnostics": {
+        "model_calls": 691264,
+        "accepted_steps": 43204,
+        "boundary_retries": 0,
+        "runtime_seconds": 87.25408854099805,
+        "maximum_relative_energy_change": 0.005015135893832384,
+        "maximum_relative_angular_momentum_change": 1.5178331761991974,
+        "last_altitude_m": 374464.16998364264,
+        "initial_period_s": 5553.624271252229,
+        "orbit_definition": "GCRS ascending equator crossing"
+      },
+      "peak_process_rss_bytes": 283312128,
+      "trajectory_bytes": 22443928,
+      "versions": {
+        "thermodensity-studio": "2.1.0",
+        "numpy": "2.4.6",
+        "scipy": "1.17.1",
+        "pyerfa": "2.0.1.5"
+      },
+      "code_revision": "d54ecb74a1582325be304e014c51c7b5715504cd"
+    },
+    {
+      "days": 90.0,
+      "kind": "synthetic constant density, no native atmospheric kernel",
+      "status": "completed",
+      "sample_count": 129601,
+      "diagnostics": {
+        "model_calls": 2073664,
+        "accepted_steps": 129604,
+        "boundary_retries": 0,
+        "runtime_seconds": 259.57252958300523,
+        "maximum_relative_energy_change": 0.011561993913237617,
+        "maximum_relative_angular_momentum_change": 1.5659122454869452,
+        "last_altitude_m": 327777.7889193128,
+        "initial_period_s": 5553.624271252229,
+        "orbit_definition": "GCRS ascending equator crossing"
+      },
+      "peak_process_rss_bytes": 286851072,
+      "trajectory_bytes": 66754060,
+      "versions": {
+        "thermodensity-studio": "2.1.0",
+        "numpy": "2.4.6",
+        "scipy": "1.17.1",
+        "pyerfa": "2.0.1.5"
+      },
+      "code_revision": "d54ecb74a1582325be304e014c51c7b5715504cd"
+    }
+  ],
+  "cpu": "Apple M5 Max",
+  "physical_memory_bytes": 68719476736,
+  "code_sha256": "3f55159c7cfb87897874afd6ea8e1aa818abb80944b2838a3d497a16d67d3644",
+  "date": "2026-12-08",
+  "timing_scope": "Propagation and chunk I/O only; excludes process/workspace preparation and final manifest publication. Desktop wall clock, not an idle-host benchmark."
+}

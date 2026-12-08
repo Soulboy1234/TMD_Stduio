@@ -37,6 +37,8 @@
    独立 DormandPrince853，实现与 SciPy 分离。各 jar SHA-256、JVM/桥接版本在 fixture。
    门槛锁定为最大位置差 <10 m、最大速度差 <0.02 m/s，不随结果放宽。
    这组基准不覆盖真实 EOP、共转风场或原生密度内核。
+   全时段保存采样的最大/末端位置速度差与 RTN 差记录在
+   [数值差值证据](evidence/orbit-reference-20261208.json)。
 
 参考生成器为 `scripts/acceptance/generate_orekit_reference.py`，只读取显式提供的本地
 jar/JVM，不自动下载。JPype1 仅在独立临时工具环境使用，不加入应用依赖。
@@ -55,7 +57,8 @@ uv run --locked python scripts/acceptance/verify_orbit.py --days 1 7 30 90 --out
 
 原生回归没有在本轮执行，沿用已有 experimental 与权利缺口，不将取消选择的原生
 用例计为通过。原生双模型沿轨 V06 也没有被合成第三模型测试替代。
-完整本轮数量、构建和性能结果见 [构建日志](BUILD_LOG.md)；性能脚本默认每个案例
+最终非原生套件 379 通过、27 取消选择；专项 41 通过，pre-commit 和 sdist/wheel 构建通过。最终合成 90 天为 129,601 点，传播及块写出 259.57 s，峰值 RSS 273.56 MiB。
+完整本轮数量、构建和性能结果见 [构建日志](BUILD_LOG.md) 和 [性能证据](evidence/orbit-performance-20261208.json)；性能脚本默认每个案例
 使用新进程与隔离临时根。它测合成恒密度及当前 I/O，不测获许可原生内核或真实预测。
 
 ## 未关闭的验收门槛
