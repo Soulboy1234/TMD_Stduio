@@ -4,8 +4,10 @@
 #orbit-form label { margin-top:8px; }
 #orbit-config { width:100%; font:12px/1.5 monospace; }
 .orbit-results { min-width:0; position:sticky; top:16px; }
-#orbit-globe { height:440px; width:100%; background:#08121e; border-radius:8px; touch-action:none; }
+#orbit-globe { position:relative; overflow:hidden; height:440px; width:100%; background:#08121e; border-radius:8px; touch-action:none; }
 #orbit-globe canvas { display:block; width:100%; height:100%; }
+.orbit-earth-labels { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+.orbit-earth-label { position:absolute; left:0; top:0; color:#e9f3fc; background:rgba(5,17,30,.78); border:1px solid rgba(148,190,218,.24); border-radius:4px; padding:2px 4px; font:11px/1.2 system-ui,sans-serif; white-space:nowrap; }
 .orbit-view svg { width:100%; background:#f1f5f8; border-radius:8px; }
 .orbit-player { margin-top:12px; }
 #orbit-cursor { flex:1; min-width:100px; }

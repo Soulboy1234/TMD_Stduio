@@ -16,6 +16,21 @@ def payload():
     return data
 
 
+def test_orbit_offline_geography_assets(console_factory):
+    console = console_factory()
+    status, _, page = console.client.get_raw("/")
+    assert status == 200
+    assert page.index("/static/orbit-earth.js") < page.index("/static/orbit.js")
+    status, content_type, asset = console.client.get_raw("/static/orbit-coastlines.geojson")
+    assert status == 200 and "json" in content_type
+    data = json.loads(asset)
+    assert data["geometry"]["type"] == "MultiLineString"
+    assert data["properties"]["source"] == "Natural Earth 1:110m coastline"
+    assert len(data["geometry"]["coordinates"]) == 134
+    status, _, script = console.client.get_raw("/static/orbit-earth.js")
+    assert status == 200 and "OrbitEarth" in script
+
+
 def test_orbit_http_run_history_compare_and_export(console_factory):
     console = console_factory()
     client = console.client

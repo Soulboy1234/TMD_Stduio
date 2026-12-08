@@ -2031,3 +2031,39 @@ ModelError，未改变产品异常或验收标准，最终完整回归通过。
 未调用尚存权利缺口的原生密度后端；上述数字为离线接口/耦合证据，不是新的原生
 亚秒精度或真实轨道精度验证。方案和后续范围见 [实现说明](MSIS_ORBIT_PLAN.md)。
 未推送或发布。
+
+## 2026-12-08 · 轨道地球海岸线与经纬度刻度
+
+- 从干净基线 `5896961` 建立 `codex/orbit-earth-geography`。macOS、Python 3.11.18；
+  使用现有依赖，未修改轨道计算、驱动、用户数据库或既有结果。
+- 原轨道三维地球仅有单色椭球与三角线框。本次新增 `orbit-earth.js`：按 WGS84
+  大地经纬度生成 ITRS 地理轮廓及真实经纬网，以地球组子对象统一切换 ITRS/GCRS。
+  每 30° 给出 E/W、N/S 刻度和赤道标签，赤道、本初子午线加亮；DOM 标签随视角
+  投影，背面/近轮廓边缘/重叠/越界标签隐藏。窄屏根据宽高比适配相机。
+- 从本机已有 Natural Earth 1:110m **4.1.0** shapefile 派生随包离线矢量，共 134 段、
+  106,668 字节；`scripts/build_orbit_coastlines.py` 保留原 .shp/.shx/.dbf 哈希、版本、
+  数据和公有领域许可入口。输出资产 SHA-256 为
+  `b96fe5a2ae18adfc835da97838073f00ed29958975d461b37f15d58789098ca3`。
+  未联网下载海岸数据；轮廓仅用于显示，不作为轨道科学输入。
+- 海岸资源失败时告警、保留经纬网，可重试；切换视图释放场景几何、材质和 DOM 标签。
+  HTTP 显式返回 `application/geo+json`，避免不同系统缺少 GeoJSON MIME 映射。
+  已更新现行契约、用户指南、验收和权利说明，复核未决问题：其余高级显示、
+  原生模型及正式 v3 门槛不因本项完成而关闭。
+
+| 本次验证 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest -q -m 'not native_model'` | **393 通过、0 失败、27 取消选择**，87.63 s |
+| `.venv/bin/python -m pytest -q tests/web/test_orbit.py tests/web/test_globe.py` | **11 通过、0 失败**，3.79 s |
+| `node tests/js/orbit-earth.cjs` | 7 组检查通过：ITRS/WGS84 轴、离线资产、海岸线段高于椭球、正背面标签、惯性旋转、响应/释放/降级、共享加载/失败重试 |
+| `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .` | 通过，210 个格式文件 |
+| `.venv/bin/mypy src/thermodensity scripts` | 133 个源文件通过 |
+| `node --check` orbit.js、orbit-earth.js | 均通过 |
+| `.venv/bin/python -m build --no-isolation --outdir <独立临时目录>` | sdist 和由其构建的 wheel 成功；两种发行件包含海岸线和新脚本，最终 wheel 两资源与工作区逐字节一致 |
+| `git diff --check`、受影响文档相对链接 | 通过，日志追加前 7 份文档 96 个相对文件链接有效 |
+
+浏览器在隔离临时数据根启动本地服务，以一圈合成二体预览实测：默认 524 px 窄屏
+和 1440×1000 双栏布局均显示轮廓和刻度；拖动后从欧亚非洲转至美洲，E/W 标注
+与地理位置一致，背面标注隐藏；切 GCRS 并移到一圈末尾后，地理参照随保存的
+地球定向更新，浏览器 error 日志为空。恢复默认视口、关闭验证页并通过其独立
+端口停止服务；没有操作用户真实工作区或原有服务。现有 three.js r155 弃用提示
+仍保留，见发布权利中的既有记录。未推送或发布。

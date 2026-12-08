@@ -264,7 +264,11 @@ class StudioHandler(BaseHTTPRequestHandler):
         path = STATIC_ROOT / relative
         if not path.is_file():
             raise ApiError("静态资源不存在", HTTPStatus.NOT_FOUND)
-        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        content_type = (
+            "application/geo+json"
+            if path.suffix == ".geojson"
+            else mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        )
         if content_type.startswith("text/") or content_type == "application/javascript":
             content_type += "; charset=utf-8"
         self._send_bytes(path.read_bytes(), content_type)

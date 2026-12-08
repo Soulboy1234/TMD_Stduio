@@ -79,6 +79,7 @@ uv lock --check
 uv run --locked pytest -q
 uv run --locked pytest -q -m "not native_model"  # 不调用待核查的具体模型实现
 uv run --locked pytest -q tests/web  # 只跑浏览器控制台与启动器
+node tests/js/orbit-earth.cjs  # 轨道地球坐标、海岸线与标签的离线几何检查
 uv run --locked pytest --cov=thermodensity --cov-report=term-missing
 uv run --locked pytest -q tests/model_regression
 uv run --locked ruff check .
