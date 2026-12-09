@@ -422,6 +422,8 @@
       );
     }
 
+    function capture() { renderer.render(scene, camera); }
+
     function dispose() {
       disposed = true;
       global.cancelAnimationFrame(frameHandle);
@@ -433,6 +435,7 @@
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("lostpointercapture", onPointerUp);
       canvas.removeEventListener("keydown", onKeyDown);
+      canvas.removeEventListener("thermodensity-capture", capture);
       clearGraticule();
       labels.replaceChildren();
       marks = [];
@@ -448,6 +451,7 @@
     canvas.addEventListener("pointercancel", onPointerUp);
     canvas.addEventListener("lostpointercapture", onPointerUp);
     canvas.addEventListener("keydown", onKeyDown);
+    canvas.addEventListener("thermodensity-capture", capture);
 
     const observer =
       typeof ResizeObserver !== "undefined"

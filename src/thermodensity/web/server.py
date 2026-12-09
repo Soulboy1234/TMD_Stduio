@@ -193,6 +193,27 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.results(query.get("page", "simulation"), query))
         elif method == "GET" and path == "/api/library":
             self._send_json(state.library_payload(query.get("kind", "grid")))
+        elif method == "GET" and path == "/api/results/trash":
+            state.ensure_idle()
+            self._send_json({"results": state.workspace.results.list_trash()})
+        elif method == "POST" and path == "/api/results/delete":
+            self._send_json(state.manage_results(payload))
+        elif method == "POST" and path == "/api/results/restore":
+            self._send_json(state.manage_results(payload, restore=True))
+        elif method == "POST" and path == "/api/results/export":
+            self._send_json(state.start_result_download(payload), HTTPStatus.ACCEPTED)
+        elif method == "GET" and path == "/api/results/download":
+            from thermodensity.services.result_archive import ResultArchiveService
+
+            file = ResultArchiveService(state.settings.data_root).download(query["id"])
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="simulation-results.zip"')
+            self.send_header("Content-Length", str(file.stat().st_size))
+            self.end_headers()
+            with file.open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    self.wfile.write(chunk)
         elif method == "GET" and path == "/api/map":
             self._send_json(state.map_payload(query))
         elif method == "GET" and path == "/api/globe":

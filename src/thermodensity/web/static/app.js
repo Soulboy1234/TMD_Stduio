@@ -152,6 +152,7 @@ async function boot() {
 function applyBootstrap(data) {
   S.bootstrap = data;
   window.OrbitUI?.workspace(data);
+  window.ResultControls?.refresh();
   $("version").textContent = `v${data.version}`;
   $("data-root").textContent = data.data_root;
   $("data-root").title = data.data_root;
@@ -561,6 +562,7 @@ async function pollJob(id) {
 }
 
 async function afterJob(job) {
+  window.ResultControls?.refresh();
   if (job.kind.startsWith("orbit_")) {
     await window.OrbitUI?.afterJob(job);
     return;
@@ -584,6 +586,7 @@ async function afterJob(job) {
   }
   if (job.status === "cancelled") return;
   const kind = job.kind;
+  if (kind === "result_download") { window.ResultControls.downloadURL(job.result.download_url,"simulation-results.zip"); return; }
   if (["grid", "series", "section", "open", "rerun"].includes(kind)) {
     await refreshResults(["series", "section"].includes(kind) ? kind : "grid");
   } else if (kind === "perturbation") {
@@ -883,6 +886,7 @@ function showGlobeStages(panel, count) {
 }
 
 function renderGlobeMeta(panel, data) {
+  panel.downloadLegend = { colors: [...data.colors], ticks: [...data.ticks], label: data.label };
   panel.legendBar.style.background = `linear-gradient(90deg, ${data.colors.join(", ")})`;
   panel.legendTicks.innerHTML = data.ticks
     .map((tick) => `<span>${escapeHtml(tick)}</span>`).join("");
@@ -2572,6 +2576,7 @@ async function retrySelectedJob() {
 
 function showPage(page) {
   S.page = page;
+  window.ResultControls?.refresh();
   window.OrbitUI?.show(page);
   for (const button of document.querySelectorAll("#nav button")) {
     button.classList.toggle("active", button.dataset.page === page);

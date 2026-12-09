@@ -21,6 +21,7 @@ from thermodensity.orbit.comparison import compare_trajectories
 from thermodensity.orbit.constants import EARTH_RADIUS_M, J2, MU
 from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
+from thermodensity.orbit.presets import PRESETS, height_elements, preset
 from thermodensity.orbit.propagation import OrbitPropagator
 from thermodensity.orbit.schemas import EopConfig, InitialState, OrbitSimulationRequest
 from thermodensity.orbit.spacecraft import SpacecraftProvider
@@ -51,6 +52,7 @@ class OrbitService:
 
     def options(self) -> dict[str, Any]:
         return {
+            "templates": [{"id": key, "label": value} for key, value in PRESETS.items()],
             "models": [
                 {
                     "id": m.model_id,
@@ -159,7 +161,26 @@ class OrbitService:
             "apogee_reference_height_m": elements.semimajor_axis_m * (1 + elements.eccentricity)
             - EARTH_RADIUS_M,
             "eop_mode": eop.mode,
+            "mean_reference_height_km": (elements.semimajor_axis_m - EARTH_RADIUS_M) / 1000,
         }
+
+    def initial_preset(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from thermodensity.orbit.time_system import utc
+
+        return preset(str(payload["template"]), utc(payload["epoch"]).isoformat())
+
+    def set_mean_height(self, payload: dict[str, Any]) -> dict[str, Any]:
+        converted = self.convert(payload["request"])
+        initial = converted["representations"]["elements"]
+        summary = height_elements(
+            float(payload["height_km"]),
+            float(initial["e"]),
+            sun_sync=bool(payload.get("sun_synchronous", False)),
+        )
+        initial["a_km"] = summary["a_km"]
+        if "i_deg" in summary:
+            initial["i_deg"] = summary["i_deg"]
+        return {"initial_state": initial, "summary": summary}
 
     def prepare(
         self, request: OrbitSimulationRequest

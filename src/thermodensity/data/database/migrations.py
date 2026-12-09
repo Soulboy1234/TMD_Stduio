@@ -227,4 +227,15 @@ MIGRATIONS += (
 """,
 )
 
+MIGRATIONS += (
+    """
+    CREATE TABLE result_trash (
+        kind VARCHAR NOT NULL CHECK(kind IN ('model','orbit')),
+        run_id UUID NOT NULL,
+        deleted_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY(kind, run_id)
+    );
+""",
+)
+
 assert {field.name for field in OMNI_PHYSICAL_FIELDS} <= OMNI_COLUMNS.keys()

@@ -40,10 +40,15 @@
       <div class="orbit-layout">
         <form id="orbit-form" class="panel form" autocomplete="off">
           <details open><summary>初始轨道</summary>
-            <label>合成模板 <select id="orbit-template"><option value="circular">400 km 近圆轨道</option><option value="polar">近极轨</option><option value="eccentric">偏心低轨</option><option value="sail">高面质比</option><option value="switch">迎风面积切换</option></select></label>
+            <label>合成模板 <select id="orbit-template"><option value="circular">400 km 低倾角近圆轨道</option><option value="polar">400 km 近极轨轨道</option><option value="sso">400 km 太阳同步轨道</option></select></label>
             <label>初始 UTC <input id="orbit-epoch" value="2025-01-01T00:00:00Z"></label>
             <label>输入方式 <select id="orbit-mode"><option value="elements">GCRS 密切六根数</option><option value="cartesian">笛卡尔位置与速度</option><option value="geographic">WGS84 位置与飞行方向</option></select></label>
             <div id="orbit-initial-fields" class="field-grid"></div>
+            <label>平均参考高度 (km)<input id="orbit-mean-height" type="number" min="0.001" max="100000" step="any" value="400"></label>
+            <label class="result-check"><input id="orbit-height-sso" type="checkbox"> 调整高度时保持 J2 一阶太阳同步条件</label>
+            <button id="orbit-apply-height" type="button">由高度更新轨道参数</button>
+            <p class="hint">高度定义为近、远地点参考高度的平均值 h=a−6378.137 km；不是随时间平均的 WGS84 椭球高。保留偏心率和轨道角；其他输入方式将转换为六根数。</p>
+            <p id="orbit-height-info" class="hint" aria-live="polite"></p>
             <button id="orbit-convert" type="button">检查初值与转换</button>
             <button id="orbit-preview" type="button">一圈二体预览</button>
             <pre id="orbit-initial-info" class="code small"></pre>
@@ -97,6 +102,7 @@
           </div>
           <div id="orbit-view-3d" class="orbit-view">
             <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">最近 100 个显示点</option><option value="satellite">仅卫星</option></select></label></div>
+            <p id="orbit-frame-note" class="hint" aria-live="polite"></p>
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
             <p class="hint">真实几何比例，无高度夸大。NASA/GSFC Blue Marble 静态合成底图（非实时） · Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
           </div>
@@ -875,6 +881,7 @@
 <script src="/static/orbit-earth.js"></script>
 <script src="/static/orbit-plots.js"></script>
 <script src="/static/orbit.js"></script>
+<script src="/static/result-controls.js"></script>
 <link rel="stylesheet" href="/static/orbit.css">
 </body>
 </html>

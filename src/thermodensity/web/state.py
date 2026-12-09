@@ -14,6 +14,7 @@ import numpy as np
 
 from thermodensity import APP_NAME, __version__
 from thermodensity.compute.comparison import (
+    Difference,
     compare_fields,
     compare_perturbations,
     deviation_summary,
@@ -579,6 +580,174 @@ class StudioState:
                 "max_series_curves": MAX_SERIES_CURVES,
             },
         }
+
+    def manage_results(self, payload: dict[str, Any], *, restore: bool = False) -> dict[str, Any]:
+        self.ensure_idle()
+        kind = str(payload.get("kind", "model"))
+        ids = payload.get("run_ids", [])
+        if payload.get("result_ids"):
+            self._download_selection(payload["result_ids"])
+            if kind != "model" or restore:
+                raise ApiError("结果组只用于密度结果删除")
+            entries = [self.library.get(str(key)) for key in payload["result_ids"]]
+            if any(entry is None for entry in entries):
+                raise ApiError("所选结果组不存在，请刷新")
+            ids = list(
+                dict.fromkeys(
+                    str(field.run_id) for entry in entries if entry for field in entry.fields
+                )
+            )
+        if not isinstance(ids, list) or not all(isinstance(key, str) for key in ids):
+            raise ApiError("请选择结果 ID")
+        result = (
+            self.workspace.results.restore(kind, ids)
+            if restore
+            else self.workspace.results.trash(kind, ids)
+        )
+        if kind == "model":
+            if restore:
+                deleted = {
+                    item["run_id"]
+                    for item in self.workspace.results.list_trash()
+                    if item["kind"] == "model"
+                }
+                self.library.restore_runs(set(ids), deleted)
+            else:
+                self.library.remove_runs(set(ids))
+            for attr in ("grid", "series", "section"):
+                retained = self.library.entries(attr)
+                current = getattr(self, attr)
+                if current is None or any(str(f.run_id) in ids for f in current.fields):
+                    setattr(self, attr, retained[0].outcome if retained else None)
+            if getattr(self, self.last_output, None) is None:
+                self.last_output = next(
+                    (k for k in RESULT_KINDS if getattr(self, k) is not None), self.last_output
+                )
+            self._globe_cache.clear()
+            self._map_fields = ()
+            self._map_request = None
+            self.perturbations.clear()
+        return result
+
+    @staticmethod
+    def _download_selection(selected: Any) -> None:
+        if (
+            not isinstance(selected, list)
+            or len(selected) > 24
+            or not all(isinstance(key, str) for key in selected)
+            or len(set(selected)) != len(selected)
+        ):
+            raise ApiError("结果组选择无效，最多 24 组")
+
+    def start_result_download(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from thermodensity.services.result_archive import ResultArchiveService
+
+        self.ensure_idle()
+        if payload.get("source") == "browse":
+            if self.browse_result is None or self.browse_result.records.empty:
+                raise ApiError("请先查询环境记录")
+            observations = self.browse_result.records
+            archive_service = ResultArchiveService(self.settings.data_root)
+            return self._start(
+                "result_download",
+                lambda _report, cancelled: archive_service.export_observations(
+                    observations, cancelled
+                ),
+            ).view()
+        selected = payload.get("result_ids", [])
+        self._download_selection(selected)
+        entries = [self.library.get(str(key)) for key in selected]
+        if any(entry is None for entry in entries):
+            raise ApiError("结果组不存在，请刷新")
+        if entries:
+            outcomes = [entry.outcome for entry in entries if entry]
+        else:
+            kind = str(payload.get("kind", self.last_output))
+            outcomes = [getattr(self, kind, None)] if kind in RESULT_KINDS else []
+        fields = tuple(field for outcome in outcomes if outcome for field in outcome.fields)
+        records = tuple(record for outcome in outcomes if outcome for record in outcome.records)
+        if not fields:
+            raise ApiError("没有可下载的结果")
+        service = ResultArchiveService(self.settings.data_root)
+
+        pair = payload.get("pair", [])
+        if (
+            not isinstance(pair, list)
+            or len(pair) not in (0, 2)
+            or not all(isinstance(r, str) for r in pair)
+        ):
+            raise ApiError("比较结果选择无效")
+        paired = [self._parse_result_ref(ref)[1] for ref in pair]
+        if any(field.run_id not in {f.run_id for f in fields} for field in paired):
+            raise ApiError("比较对象不在下载结果组内")
+        view = payload.get("view", {})
+        perturb_store = self.perturbation_store
+
+        def operation(_report: Any, cancelled: Event) -> dict[str, Any]:
+            extras: dict[str, Any] = {"view": view, "drivers": [], "perturbations": []}
+            deltas = {}
+            for outcome in outcomes:
+                if not outcome:
+                    continue
+                extras["drivers"].extend(asdict(t) for t in getattr(outcome, "drivers", ()))
+                if not isinstance(outcome, (SeriesOutcome, SectionOutcome)):
+                    continue
+                for field in outcome.fields:
+                    loaded = perturb_store.load(
+                        field,
+                        "section" if isinstance(outcome, SectionOutcome) else "series",
+                        axis=outcome.axis if isinstance(outcome, SectionOutcome) else None,
+                        fixed=outcome.fixed if isinstance(outcome, SectionOutcome) else None,
+                        resolution_deg=outcome.resolution_deg
+                        if isinstance(outcome, SectionOutcome)
+                        else None,
+                    )
+                    record = self.perturbations.get(self._perturbation_key(field))
+                    if record is None and loaded.record:
+                        record = self._record_from_stored(field, loaded.record)
+                    if loaded.problem:
+                        extras.setdefault("warnings", []).append(loaded.problem)
+                    if record:
+                        deltas[field.run_id] = record.delta
+                        extras["perturbations"].append(
+                            {
+                                "run_id": field.run_id,
+                                "delta_density_kg_m3": record.delta,
+                                "formula": "current density minus quiet reference density",
+                                "reference_run_id": record.reference_run_id,
+                                "reference_inputs": [asdict(v) for v in record.inputs],
+                                "stats": asdict(record.stats),
+                            }
+                        )
+            if paired:
+                a, b = paired
+                quantity = view.get("quantity", "density") if isinstance(view, dict) else "density"
+                comparison = {
+                    "a_run_id": a.run_id,
+                    "b_run_id": b.run_id,
+                    "quantity": quantity,
+                    "sampling": "same original UTC and coordinates; no interpolation",
+                }
+                try:
+                    require_aligned(a, b)
+                except ValueError as error:
+                    comparison.update(aligned=False, reason=str(error), differences=[])
+                else:
+                    if quantity == "perturbation":
+                        if a.run_id not in deltas or b.run_id not in deltas:
+                            comparison.update(
+                                aligned=True, reason="missing saved perturbation", differences=[]
+                            )
+                            differences: tuple[Difference, ...] = ()
+                        else:
+                            differences = compare_perturbations(deltas[a.run_id], deltas[b.run_id])
+                    else:
+                        differences = compare_fields(a, b)
+                    comparison.update(aligned=True, differences=[asdict(d) for d in differences])
+                extras["comparison"] = comparison
+            return service.export(fields, records, cancelled, extras=extras)
+
+        return self._start("result_download", operation).view()
 
     @staticmethod
     def _result_ref(entry: ResultEntry, field: DensityField) -> str:

@@ -306,6 +306,8 @@ class ModelRunRepository:
                            AS warnings
                 FROM model_runs
                 WHERE (? IS NULL OR model_id = ?) AND (? IS NULL OR task_id = ?::UUID)
+                  AND NOT EXISTS (SELECT 1 FROM result_trash t
+                                  WHERE t.kind='model' AND t.run_id=model_runs.run_id)
                 ORDER BY started_at_utc DESC, run_id DESC LIMIT ?
                 """,
                 [model, model, task, task, limit],

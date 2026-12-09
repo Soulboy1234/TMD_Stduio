@@ -69,6 +69,7 @@ class ResultLibrary:
             raise ValueError("结果库至少保留 5 组结果")
         self.retention = retention
         self._entries: dict[str, list[ResultEntry]] = {kind: [] for kind in RESULT_KINDS}
+        self._removed: list[ResultEntry] = []
 
     def add(self, kind: ResultKind, outcome: Any) -> ResultEntry:
         if kind not in RESULT_KINDS:
@@ -116,8 +117,32 @@ class ResultLibrary:
         return tuple(known[item] for item in result_ids)
 
     def clear(self) -> None:
+        self._removed.clear()
         for bucket in self._entries.values():
             bucket.clear()
+
+    def remove_runs(self, run_ids: set[str]) -> None:
+        for kind, entries in self._entries.items():
+            self._removed.extend(
+                entry
+                for entry in entries
+                if any(str(field.run_id) in run_ids for field in entry.fields)
+            )
+            self._entries[kind] = [
+                entry
+                for entry in entries
+                if not any(str(field.run_id) in run_ids for field in entry.fields)
+            ]
+        self._removed = self._removed[-self.retention * len(RESULT_KINDS) :]
+
+    def restore_runs(self, run_ids: set[str], still_deleted: set[str]) -> None:
+        for entry in tuple(self._removed):
+            ids = {str(field.run_id) for field in entry.fields}
+            if ids & run_ids and not ids & still_deleted:
+                bucket = self._entries[entry.kind]
+                bucket.insert(0, entry)
+                del bucket[self.retention :]
+                self._removed.remove(entry)
 
     def __len__(self) -> int:
         return sum(len(bucket) for bucket in self._entries.values())

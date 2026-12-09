@@ -31,7 +31,10 @@ class OrbitRunRepository:
             raise ValueError("orbit history: invalid pagination")
         with connect(self.database_path) as connection:
             rows = connection.execute(
-                "SELECT manifest FROM orbit_runs ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                "SELECT manifest FROM orbit_runs WHERE NOT EXISTS "
+                "(SELECT 1 FROM result_trash t WHERE t.kind='orbit' "
+                "AND t.run_id=orbit_runs.run_id) "
+                "ORDER BY created_at DESC LIMIT ? OFFSET ?",
                 [limit, offset],
             ).fetchall()
         return [json.loads(row[0]) for row in rows]

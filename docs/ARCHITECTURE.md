@@ -122,3 +122,20 @@ NRLMSIS 元数据在适配器实例内准备一次，避免每阶段扫描包的
 `static/orbit-plots.js` 只展示保存样本：地面视图复用离线底图，轨迹跨 ±180° 断开；多分析量按自身单位/尺度分面，共用真实 `elapsed_s` 横轴，点击定位最近的原始 UTC 样本。数据或勾选集合变化时重建图，播放时只移动游标，不重复创建背景图和曲线路径。
 
 `web/orbit.py` 只通过 Service 操作，长操作复用现有 Job/409/取消机制；工作区统一装配 OrbitService。轨迹引用独立于 grid/series/section 结果库。前端使用本地 Three.js 展示保存样本，导出使用独立 Cartopy 绘图。完整契约及当前限制见 [轨道动力学](ORBIT_DYNAMICS.md#文件比较与服务)。
+
+## 结果下载与可恢复删除
+
+`ResultArchiveService` 将捕获的原始场及计算证据打包，`StudioState` 经
+`result_download` Job 调度并传递取消令牌；下载不调用模型、不重新解析驱动。
+`ResultLifecycleService` 校验整批运行 ID 后事务性写入 schema v7 回收站标记，
+两个运行 Repository 在列表中排除这些记录。恢复只移除标记，轨道索引恢复不会
+重新显示仍在回收站的运行，原文件/哈希和关联始终保留。
+
+会话 `ResultLibrary` 的删除组另有有界保留（最多 3×各类型保留数），仅在组中
+全部运行都已恢复后重新入库；切换工作区同时清空活动与删除组。重启后回收站
+记录仍在，内存组不保证保留，可从持久历史打开受支持的结果。
+
+`static/result-controls.js` 在每个结果图旁挂载图片和完整数据下载入口，保留
+比较页的结果组及 A/B 选择。SVG 下载嵌入本地底图，WebGL 下载先同步渲染并合成
+可见刻度标签。轨道/密度页限制可用高度，左右列各自 overflow/overscroll，窄屏
+改为上下两个独立滚动区。科学格式见 [数据字典](DATA_DICTIONARY.md#面板数据下载包)。

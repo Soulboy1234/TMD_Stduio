@@ -78,6 +78,7 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 | `raw_files`、`download_job_files` | SHA-256、大小、相对路径、原始 URL、ETag、Last-Modified 和首次记录的下载时间。任务关联数据、HAPI info 及重试中已收到的响应 |
 | `download_jobs` | `job_id`。产品、区间、起止、状态、尝试次数、结果行数、错误，文件位置经 `download_job_files` 查询 |
 | `coverage_checks`、`dataset_coverage` | 检查 ID、产品和参数、检查时刻和区间。连续区间为 `available`、`missing` 或 `stale`，带有区间内观测最近成功见到时间 |
+| `result_trash` | schema v7；`kind` 为 model/orbit、原始 `run_id`、`deleted_at` UTC，联合主键；只控制列表可见性，恢复移除标记，保留原科学文件及关联 |
 | `model_runs`、`model_run_inputs` | 模型名称、版本、UTC、高度、网格分辨率、输入哈希、耗时、状态、输出路径、实际驱动及证据，详见 [模型运行追溯](#模型运行追溯) |
 | `app_settings` | 设置逻辑记录应可保存界面、数据更新、默认网格及路径。现有表预留 `key`、JSON `value` 及 `updated_at_utc`，界面实际偏好由用户级 `preferences.json` 管理，运行配置由环境和配置对象管理 |
 
@@ -174,3 +175,19 @@ DuckDB schema v4 扩展项目下载状态。用户取消保存 `cancelled`，进
 ## 轨道科学文件
 
 轨道文件、坐标、单位、缺失值、来源、哈希、状态和恢复规则集中定义在 [轨道动力学](ORBIT_DYNAMICS.md#文件比较与服务)。每个 UUID 运行对应不可变目录；trajectory.nc 按 sample/component 保存完整精度数据及 UTC、连续 TAI 秒。可选物理量与退化角缺失为 NaN，JSON 接口转 null，CSV 留空，禁止替零。DuckDB schema v6 的 orbit_runs 只承担检索，旧观测/模型表保留。轨道不复用全球网格同形校验。
+
+## 面板数据下载包
+
+`exports/results/<UUID>.zip` 由后台任务创建，经 `/api/results/download?id=<UUID>`
+下载；先写 partial，成功后原子更名。每个密度模型有 `result-N.csv`、`.npz`、`.json`：
+CSV 按原数组 C 顺序展开，NPZ 保留原维度；UTC 字符串、经纬度、km 高度、kg/m³
+密度及可用的 K 温度、m⁻³ 物种数密度均保留，数值缺测仍为 NaN。
+JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 值为 null。
+`derived-and-drivers.json` 保存完整实际驱动时序、已存扰动 Δρ、参考运行和常量，
+以及显式 A/B 对齐后的三种比较差值及公式、单位、屏蔽原因。不对齐时保存原因与
+两组原数组，不插值生成差值。JSON 数组同样保留原维度。
+
+环境浏览下载包保存 `observations.csv` 的本次查询全量记录、原 UTC、单位、
+质量及来源列，不受表格 1000 行或图形采样影响。轨道下载仍沿用
+[轨道科学文件契约](ORBIT_DYNAMICS.md#文件比较与服务)。图片 PNG 下载是当前
+显示图像的快照，数值分析应使用原始数据包。

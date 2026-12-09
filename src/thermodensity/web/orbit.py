@@ -43,6 +43,10 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
         return service.convert(payload)
     if path == "normalize":
         return service.normalize(payload)
+    if path == "initial-preset":
+        return service.initial_preset(payload)
+    if path == "mean-height":
+        return service.set_mean_height(payload)
     if path == "duration":
         return {
             "end": duration_end(
