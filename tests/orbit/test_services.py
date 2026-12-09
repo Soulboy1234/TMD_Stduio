@@ -115,6 +115,15 @@ def test_store_history_hash_and_offline_reopen(service, orbit_request):
         service.store.read("../escape")
 
 
+def test_large_step_and_sparse_output_are_explicit_warnings(service, orbit_request):
+    payload = orbit_request.model_dump(mode="json")
+    payload["integration"]["max_step_s"] = 600
+    payload["output_step_s"] = 3600
+    warnings = service.preflight(payload)["warnings"]
+    assert any("步长减半" in warning for warning in warnings)
+    assert any("混叠" in warning for warning in warnings)
+
+
 def test_generic_third_model_24h(service, orbit_request):
     class Third:
         def get_metadata(self):

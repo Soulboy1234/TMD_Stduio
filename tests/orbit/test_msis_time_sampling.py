@@ -4,6 +4,7 @@ import csv
 import json
 from datetime import timedelta
 from io import StringIO
+from pathlib import Path
 from threading import Event
 from zipfile import ZipFile
 
@@ -70,6 +71,60 @@ def config(start, end, *, storm=False):
             "model_options": [("geomagnetic_activity", "storm" if storm else "daily")],
         }
     )
+
+
+@pytest.mark.parametrize("scenario", ["hypothetical", "historical", "forecast"])
+def test_research_scenarios_use_explicit_manual_inputs(workspace, orbit_request, scenario):
+    workspace, calls = workspace
+    start, end = utc("2025-01-01T00:00:00Z"), utc("2025-01-02T00:00:00Z")
+    payload = config(start, end).model_dump(mode="json")
+    payload.update(scenario=scenario, source="offline scenario fixture; not real observations")
+    if scenario == "forecast":
+        payload["issued_at"] = (start - timedelta(hours=6)).isoformat()
+    env = workspace.simulation.models.prepare_orbit_evaluator(
+        EnvironmentConfig.model_validate(payload), (start, end)
+    )
+    result = env.sample(start, 0, 0, 400000)
+    trace = json.loads(result.drivers)
+    assert trace["F10.7"]["value"] == 100
+    assert ("predicted" in trace["F10.7"]["quality"]) == (scenario == "forecast")
+    assert len(calls) == 1
+    request = orbit_request.model_dump(mode="json")
+    request.update(environment=payload, end=(start + timedelta(seconds=120)).isoformat())
+    request["forces"]["drag"] = True
+    run = workspace.orbit.run(request, Event(), lambda _: None)
+    assert run["manifest"]["status"] == "completed"
+    saved = workspace.orbit.request_snapshot(run["run_id"])
+    assert saved["environment"]["scenario"] == scenario
+    points = workspace.orbit.results(run["run_id"])["columns"]
+    assert ("predicted" in json.loads(points["drivers_json"][-1])["F10.7"]["quality"]) == (
+        scenario == "forecast"
+    )
+
+
+def test_scenarios_reject_default_synthetic_inputs_and_invalid_forecast():
+    start, end = utc("2025-01-01T00:00:00Z"), utc("2025-01-02T00:00:00Z")
+    payload = config(start, end).model_dump(mode="json")
+    payload["scenario"] = "forecast"
+    with pytest.raises(ValueError, match="issued_at"):
+        EnvironmentConfig.model_validate(payload)
+    payload["issued_at"] = (start + timedelta(hours=1)).isoformat()
+    with pytest.raises(ValueError, match="exceeds"):
+        EnvironmentConfig.model_validate(payload)
+    for scenario in ("historical", "forecast"):
+        payload.update(scenario=scenario, issued_at=start.isoformat())
+        payload["drivers"][0][1][0]["source"] = "合成假设，可编辑"
+        with pytest.raises(ValueError, match="合成默认驱动"):
+            EnvironmentConfig.model_validate(payload)
+    request = json.loads(
+        (Path(__file__).parents[1] / "fixtures/orbit/synthetic_request.json").read_text()
+    )
+    request["environment"].update(payload)
+    request["environment"]["drivers"][0][1][0]["source"] = "offline fixture"
+    request["environment"]["valid_end"] = "2025-01-01T12:00:00Z"
+    request["forces"]["drag"] = True
+    with pytest.raises(ValueError, match="not covered"):
+        OrbitSimulationRequest.model_validate(request)
 
 
 @pytest.mark.parametrize("storm", [False, True])

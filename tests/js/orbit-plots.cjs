@@ -31,7 +31,7 @@ assert.ok(!rho.includes("NaN") && !rho.includes("Infinity"));
 assert.ok(plots.chartMarkup(data,plots.quantities.find(q=>q.key==="drag_work_j_kg")).includes("未计算"));
 const constant = plots.chartMarkup({...data,altitude_m:[4,4,4,4]},altitude);
 assert.ok(constant.includes("74.000,105.000") && !constant.includes("NaN"));
-assert.equal(plots.quantities.length,10);
+assert.equal(plots.quantities.length,13);
 assert.ok(plots.quantities.filter(q=>q.checked).length>1);
 
 class SVG {
@@ -57,4 +57,26 @@ assert.equal(picked,2);
 plots.createCharts(container,data,[],()=>{});
 assert.equal(container.charts.length,0);
 assert.ok(container.markup.includes("勾选"));
-console.log("6 checks passed: offline map/ticks/dateline; nearest UTC; independent axes/gaps; constants/missing; multiselect; shared cursor/click");
+const ae=plots.quantities.find(q=>q.context==="AE");
+const observed={parameter:"AE",source:"offline-fixture",product_id:"minute-ae",cadence_seconds:60,valid_count:3,original_count:4,points:[
+  {elapsed_s:0,value:1,break_before:true,quality:"valid"},
+  {elapsed_s:10,value:100,break_before:false,quality:"valid"},
+  {elapsed_s:70,value:null,break_before:true,quality:"missing"},
+  {elapsed_s:100,value:2,break_before:true,quality:"valid"},
+]};
+const observedMarkup=plots.chartMarkup(data,ae,observed);
+assert.ok(observedMarkup.includes("L144.200,36.000"),"environment uses its own UTC, not the orbit's sample indices");
+assert.ok(observedMarkup.includes("M776.000"),"missing observations break the curve");
+assert.ok(observedMarkup.includes("<circle"),"isolated observations are visible");
+assert.ok(plots.chartMarkup(data,ae).includes("暂无有效本地观测"));
+const environment=plots.createCharts(container,data,[ae.key],()=>{}, {series:[observed,{...observed,source:"second-source"}]});
+assert.equal(container.charts.length,2,"different products are never silently merged");
+assert.ok(container.markup.includes("offline-fixture/minute-ae")&&container.markup.includes("second-source/minute-ae"));
+environment.update(1);
+assert.ok(container.charts.every(svg=>svg.value.textContent==="此 UTC 无原始观测"),"no implicit hold or interpolation onto an orbit sample");
+environment.update(0);
+assert.ok(container.charts.every(svg=>svg.value.textContent.includes("1.0000")));
+const multiday={...data,elapsed_s:[0,86400,172800,432000],time_utc:["2024-05-08T00:00:00Z","2024-05-09T00:00:00Z","2024-05-10T00:00:00Z","2024-05-13T00:00:00Z"]};
+const dates=plots.chartMarkup(multiday,altitude);
+assert.ok(dates.includes("2024-05-08")&&dates.includes("2024-05-10")&&dates.includes("2024-05-13")&&dates.includes("UTC"));
+console.log("8 checks passed: offline map/ticks/dateline; nearest UTC; independent axes/gaps; constants/missing; multiselect; shared cursor/click; observations/products/provenance/no interpolation; multiday date ticks");

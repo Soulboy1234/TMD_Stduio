@@ -97,6 +97,12 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     assert same["result"]["maximum_density_difference_kg_m3"] == 0
     assert client.get(f"/api/orbit/sample?run_id={run_id}&at_s=601")[1]["time_error_s"] == -1
     assert client.get(f"/api/orbit/sample?run_id={run_id}&at_s=-1")[0] == 400
+    code, job = client.post("/api/orbit/context", {"run_id": run_id})
+    assert code == 202
+    context = wait_job(client, job["id"])
+    assert context["status"] == "completed", context
+    assert context["result"]["missing"] == ["AE", "SYM-H", "F10.7"]
+    assert context["result"]["end_utc"] == finished["result"]["manifest"]["actual_end"]
     code, job = client.post("/api/orbit/export", {"run_id": run_id})
     exported = wait_job(client, job["id"])
     assert exported["status"] == "completed", exported
@@ -113,6 +119,63 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
         } <= set(archive.namelist())
     assert client.get("/api/orbit/trajectory?run_id=../bad")[0] == 400
     assert client.get(f"/api/orbit/trajectory?run_id={run_id}&budget=1")[0] == 400
+
+
+def test_orbit_context_reads_isolated_observations_and_exports_full_data(console_factory):
+    from datetime import timedelta
+
+    from thermodensity.data.ingestion.archive import store_raw
+    from thermodensity.data.types import Observation, ProcessingLevel, Product, Quality, TimeWindow
+    from thermodensity.orbit.time_system import utc
+
+    console = console_factory()
+    workspace, client = console.state.workspace, console.client
+    start = utc("2025-01-01T00:00:00Z")
+    window = TimeWindow(start, start + timedelta(minutes=11))
+    product = Product("offline-fixture", "context", 60, ("AE", "SYM-H", "F10.7"), timedelta(days=1))
+    repository = workspace.data.repository
+    job_id = repository.start_job(product, window, start)
+    artifact = store_raw(
+        workspace.settings.data_root,
+        product,
+        "data",
+        "https://example.test/synthetic-context-fixture",
+        b"synthetic offline context; not actual observations",
+        {},
+        start,
+    )
+    rows = tuple(
+        Observation(
+            start + timedelta(minutes=i),
+            name,
+            value + i,
+            str(value + i),
+            unit,
+            "identity",
+            Quality.VALID,
+            ProcessingLevel.DEFINITIVE,
+            "fixture-v1",
+        )
+        for name, value, unit in (("AE", 200, "nT"), ("SYM-H", -100, "nT"), ("F10.7", 150, "sfu"))
+        for i in (0, 1, 10)
+    )
+    repository.complete_job(job_id, product, window, rows, (artifact,), window.end, 1)
+    _, job = client.post("/api/orbit/run", payload())
+    result = wait_job(client, job["id"])
+    run_id = result["result"]["run_id"]
+    for download in (False, True):
+        code, job = client.post("/api/orbit/context", {"run_id": run_id, "download": download})
+        assert code == 202
+        result = wait_job(client, job["id"])
+        assert result["status"] == "completed", result
+        context = result["result"]
+        assert context["download"] is download and context["missing"] == []
+        assert len(context["series"]) == 3
+        sym = next(s for s in context["series"] if s["parameter"] == "SYM-H")
+        assert [p["value"] for p in sym["points"]] == [-100, -99, -90]
+        assert sym["points"][-1]["break_before"]
+        assert sym["points"][-1]["file_sha256"] == artifact.sha256
+        assert sym["source_urls"] == ["https://example.test/synthetic-context-fixture"]
 
 
 def test_orbit_cancel_busy_and_workspace_isolation(console_factory):

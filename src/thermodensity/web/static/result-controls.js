@@ -11,7 +11,7 @@
   function button(text,fn){const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent=text;b.onclick=guarded(fn);return b;}
   function selectedPair(kind){const c=S.compare;return kind==="grid"?[c.a,c.b]:kind==="series"?[c.seriesA,c.seriesB]:[c.sectionA,c.sectionB];}
   async function dataDownload(target){
-    if(target.closest("#page-orbit")){await window.OrbitUI.downloadData();return;}
+    if(target.closest("#page-orbit")){await window.OrbitUI.downloadData(target.dataset.orbitChart);return;}
     if(target.id==="browse-image"){trackJob(await api("/api/results/export",{source:"browse"}));return;}
     const comparison=Boolean(target.closest("#page-comparison")),kind=comparison?S.compare.kind:S.results?.kind;
     if(!kind)throw new Error("尚无模拟结果");

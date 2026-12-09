@@ -133,6 +133,13 @@ class EnvironmentConfig(FrozenInput):
             raise ValueError("environment: forecast issued_at exceeds valid_start")
         if self.kind == "constant" and self.scenario != "hypothetical":
             raise ValueError("environment: constant density is a synthetic hypothetical scenario")
+        if self.scenario != "hypothetical" and any(
+            part.source == "合成假设，可编辑" for _, parts in self.drivers for part in parts
+        ):
+            raise ValueError(
+                "environment: 历史回算/导入预报不能使用界面生成的合成默认驱动；"
+                "请导入对应的 Manual 数据并记录真实来源，或选择假设情景"
+            )
         if len(dict(self.drivers)) != len(self.drivers) or len(dict(self.model_options)) != len(
             self.model_options
         ):

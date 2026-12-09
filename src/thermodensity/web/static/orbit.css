@@ -19,6 +19,8 @@
 .orbit-player { margin-top:12px; }
 #orbit-cursor { flex:1; min-width:100px; }
 #orbit-run-info { white-space:pre-line; }
+#orbit-driver-summary,#orbit-context-status { white-space:pre-line; overflow-wrap:anywhere; }
+#orbit-scenario-help p { margin:5px 0; }
 #orbit-sample,#orbit-table,#orbit-preflight,#orbit-comparison { white-space:pre-wrap; max-height:300px; overflow:auto; }
 #orbit-form input[type=checkbox] { width:auto; }
 #orbit-form .field-grid label input,#orbit-form .field-grid label select { width:100%; }

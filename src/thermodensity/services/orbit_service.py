@@ -15,6 +15,7 @@ import erfa
 import h5netcdf
 import numpy as np
 
+from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.orbit.atmosphere import ConstantEnvironment, PreparedEnvironment
 from thermodensity.orbit.comparison import compare_trajectories
@@ -27,7 +28,9 @@ from thermodensity.orbit.schemas import EopConfig, InitialState, OrbitSimulation
 from thermodensity.orbit.spacecraft import SpacecraftProvider
 from thermodensity.orbit.state import initial_gcrs
 from thermodensity.orbit.time_system import OrbitClock
+from thermodensity.services.data_service import DataService
 from thermodensity.services.model_service import ModelService, _git_commit
+from thermodensity.services.orbit_context import observation_context
 from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, sha256, write_json
 
 
@@ -216,6 +219,13 @@ class OrbitService:
             warnings.append("EOP 包含预报值")
         if request.environment.kind == "model":
             warnings.append("Manual 值须已按模型时标准备；当前未完成沿轨原生双模型 V06 验收")
+            warnings.append("研究情景不自动获取观测或预报；使用已导入的 Manual 值，不补缺或外推")
+        if request.integration.max_step_s > 60:
+            warnings.append(
+                "最大积分步长大于推荐起点 60 s；求解器会自适应缩步，请用步长减半核对收敛"
+            )
+        if request.output_step_s > converted["period_s"] / 30:
+            warnings.append("输出间隔每圈少于 30 点，轨迹连线和分析曲线可能混叠；低轨建议 30–60 s")
         if spacecraft.parameters_at(clock.epoch).cd_area_over_mass_m2_kg == 0:
             warnings.append("零气动响应 Cd A/m=0")
         if converted["perigee_reference_height_m"] < request.stop_altitude_km * 1000:
@@ -387,6 +397,20 @@ class OrbitService:
 
     def results(self, run_id: str, **query: Any) -> dict[str, Any]:
         return self.store.read(run_id, **query)
+
+    def context(self, run_id: str, cancelled: Event, *, download: bool = False) -> dict[str, Any]:
+        from thermodensity.orbit.time_system import utc
+
+        manifest = self.store.manifest(run_id)
+        data = DataService(ObservationRepository(self.models.history.database_path))
+        result = observation_context(
+            data,
+            utc(manifest["epoch"]),
+            utc(manifest["actual_end"]),
+            cancelled,
+            budget=None if download else 3000,
+        )
+        return {"run_id": run_id, "download": download, **result}
 
     def sample_at(self, run_id: str, seconds: float) -> dict[str, Any]:
         self.store.manifest(run_id)

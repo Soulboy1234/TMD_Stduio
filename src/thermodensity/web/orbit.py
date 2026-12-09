@@ -76,6 +76,13 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:
             return service.export(str(frozen["run_id"]), cancelled)
+    elif path == "context":
+
+        def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            report("读取结果时段内的本地 AE、SYM-H、F10.7 观测")
+            return service.context(
+                str(frozen["run_id"]), cancelled, download=frozen.get("download") is True
+            )
     elif path == "compare":
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:

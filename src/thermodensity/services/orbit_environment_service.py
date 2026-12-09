@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from thermodensity.core.exceptions import ModelError
-from thermodensity.core.schemas import SimulationRequest, SourceRecord
+from thermodensity.core.schemas import QualityPolicy, SimulationRequest, SourceRecord
 from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.orbit.atmosphere import (
@@ -31,6 +31,9 @@ class PreparedModelEnvironment:
     ) -> None:
         assert config.model is not None
         self.models, self.config = models, config
+        # SimulationRequest has a custom constructor; dataclasses.replace would
+        # pass time_utc/latitude_deg instead of its time/latitude arguments.
+        self.quality_policy = QualityPolicy(allow_predicted=config.scenario == "forecast")
         self.resolver = models.resolver
         self.adapter = models.registry.get(config.model)
         self.metadata = self.adapter.get_metadata()
@@ -119,6 +122,7 @@ class PreparedModelEnvironment:
             driver_mode="manual",
             synchronize=False,
             model_options=self.model_options,
+            quality_policy=self.quality_policy,
         )
         manual = {}
         driver_key: list[object] = []
@@ -132,13 +136,6 @@ class PreparedModelEnvironment:
                 spec.unit,
                 tags if spec.tag_count > 1 else tags[0],
                 self._sources[name],
-            )
-        # Forecast permission follows the explicit research-mode selection, never a fallback.
-        if self.config.scenario == "forecast":
-            from dataclasses import replace
-
-            request = replace(
-                request, quality_policy=replace(request.quality_policy, allow_predicted=True)
             )
         key = tuple(driver_key)
         if key == self._last_driver_key and self._last_drivers is not None:
