@@ -81,6 +81,65 @@ const fallback = geography.create(T, new T.Group(), emptyStage, null);
 assert.equal(emptyStage.children[0].children.length, 17);
 fallback.dispose();
 
+// Real texture and mesh classes, with only image I/O replaced by controllable callbacks.
+const pendingTextures = [];
+class TextureLoader {
+  load(url, onLoad, _, onError) {
+    assert.equal(url, "/static/earth-natural-color-2048.jpg");
+    const texture = new T.Texture();
+    pendingTextures.push({texture, onLoad, onError});
+    return texture;
+  }
+}
+let textureErrors = 0;
+const textured = geography.createSurface({...T, TextureLoader}, {
+  anisotropy: 4, onError: () => textureErrors++,
+});
+const surfacePositions = textured.mesh.geometry.getAttribute("position");
+const uv = textured.mesh.geometry.getAttribute("uv");
+function atUV(u, v) {
+  for (let i = 0; i < uv.count; i++) {
+    if (Math.abs(uv.getX(i) - u) < 1e-6 && Math.abs(uv.getY(i) - v) < 1e-6) {
+      return new T.Vector3().fromBufferAttribute(surfacePositions, i);
+    }
+  }
+  assert.fail(`Missing UV ${u}, ${v}`);
+}
+near(atUV(.5, .5).x, 1); near(atUV(.5, .5).y, 0);
+near(atUV(.75, .5).y, 1); near(atUV(.25, .5).y, -1);
+assert.ok(Math.abs(atUV(.5, 1).z - q) < 1e-7);
+assert.ok(atUV(0, .5).distanceTo(atUV(1, .5)) < 1e-7);
+const triangles = textured.mesh.geometry.index;
+for (let i = 0; i < triangles.count; i += 3) {
+  const a = new T.Vector3().fromBufferAttribute(surfacePositions, triangles.getX(i));
+  const b = new T.Vector3().fromBufferAttribute(surfacePositions, triangles.getX(i + 1));
+  const c = new T.Vector3().fromBufferAttribute(surfacePositions, triangles.getX(i + 2));
+  const normal = b.clone().sub(a).cross(c.clone().sub(a));
+  if (normal.length() > 1e-10) assert.ok(normal.dot(a) > 0, "surface faces outward");
+}
+const texture = pendingTextures[0].texture;
+pendingTextures[0].onLoad(texture);
+assert.equal(textured.mesh.material.map, texture);
+assert.equal(texture.colorSpace, T.SRGBColorSpace);
+assert.equal(texture.anisotropy, 4);
+assert.equal(texture.wrapS, T.RepeatWrapping);
+assert.equal(texture.wrapT, T.ClampToEdgeWrapping);
+let disposedTextures = 0;
+texture.addEventListener("dispose", () => disposedTextures++);
+textured.dispose();
+assert.equal(disposedTextures, 1);
+const failed = geography.createSurface({...T, TextureLoader}, {onError: () => textureErrors++});
+pendingTextures[1].onError(new Error("offline asset missing"));
+assert.equal(textureErrors, 1);
+assert.equal(failed.mesh.material.map, null);
+failed.dispose();
+const late = geography.createSurface({...T, TextureLoader}, {onError: () => textureErrors++});
+late.dispose();
+pendingTextures[2].onLoad(pendingTextures[2].texture);
+pendingTextures[2].onError(new Error("after disposal"));
+assert.equal(late.mesh.material.map, null);
+assert.equal(textureErrors, 1);
+
 (async () => {
   await Promise.all([geography.loadCoastlines(), geography.loadCoastlines()]);
   assert.equal(fetchCount, 1);
@@ -93,5 +152,5 @@ fallback.dispose();
   await assert.rejects(retryContext.window.OrbitEarth.loadCoastlines());
   await retryContext.window.OrbitEarth.loadCoastlines();
   assert.equal(attempts, 2);
-  console.log("7 checks passed: ITRS/WGS84 axes; offline asset; surface chords; front/back labels; inertial rotation; responsive/dispose/fallback; cached load/retry");
+  console.log("10 checks passed: ITRS/WGS84 axes; offline asset; surface chords; front/back labels; inertial rotation; responsive/dispose/fallback; cached load/retry; texture UV/winding; sRGB/filtering; texture failure/disposal/late callback");
 })().catch(error => { console.error(error); process.exitCode = 1; });

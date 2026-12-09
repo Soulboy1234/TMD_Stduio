@@ -98,7 +98,7 @@
           <div id="orbit-view-3d" class="orbit-view">
             <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">最近 100 个显示点</option><option value="satellite">仅卫星</option></select></label></div>
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
-            <p class="hint">真实几何比例，无高度夸大。Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
+            <p class="hint">真实几何比例，无高度夸大。NASA/GSFC Blue Marble 静态合成底图（非实时） · Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
           </div>
           <div id="orbit-view-ground" class="orbit-view" hidden><svg id="orbit-ground" viewBox="0 0 720 360" role="img" aria-label="地面轨迹"></svg><p class="hint">WGS84 经纬度 · Plate Carrée · 跨 ±180° 分段。导出包含 Cartopy 地图。</p></div>
           <div id="orbit-view-analysis" class="orbit-view" hidden><label>分析量 <select id="orbit-quantity"><option value="density_kg_m3">沿轨密度 (kg/m³，log10)</option><option value="altitude_m">椭球高 (m)</option><option value="semimajor_axis_m">半长轴 (m)</option><option value="drag_acceleration_m_s2">阻力加速度 (m/s²)</option><option value="drag_semimajor_change_m">仅阻力累计半长轴变化 (m)</option><option value="total_semimajor_change_m">总半长轴变化 (m)</option><option value="cumulative_drag_delta_v_m_s">累计阻力 Δv (m/s)</option><option value="drag_work_j_kg">累计阻力比功 (J/kg)</option><option value="relative_speed_m_s">相对速度 (m/s)</option><option value="period_s">瞬时周期 (s)</option></select></label><svg id="orbit-chart" viewBox="0 0 720 320" role="img" aria-label="联动轨道分析"></svg></div>

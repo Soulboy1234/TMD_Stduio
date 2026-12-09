@@ -136,12 +136,12 @@
     stage.replaceChildren(renderer.domElement); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
     const scene=new T.Scene(), camera=new T.PerspectiveCamera(40,1,.01,100); camera.up.set(0,0,1);
     const earth=new T.Group(); scene.add(earth);
-    const sphere=new T.Mesh(new T.SphereGeometry(1,48,32),new T.MeshBasicMaterial({color:0x173b61})); sphere.scale.z=6356752.314245/6378137;earth.add(sphere);
+    const surface=window.OrbitEarth.createSurface(T,{anisotropy:renderer.capabilities.getMaxAnisotropy(),onError:()=>showError(new Error("自然色底图未能加载，已保留海岸线与经纬网。"))});earth.add(surface.mesh);
     const geography=window.OrbitEarth.create(T,earth,stage,coastlines);
     const marker=new T.Mesh(new T.SphereGeometry(.018,12,8),new T.MeshBasicMaterial({color:0xffa04b}));scene.add(marker);
     const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x5ee3dd}));scene.add(line);
     const link=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffa04b}));scene.add(link);
-    const g={renderer,scene,camera,earth,geography,marker,line,link,yaw:.8,pitch:.5,distance:3.8,frame:0,observer:null,drag:null}; O.globe=g;
+    const g={renderer,scene,camera,earth,surface,geography,marker,line,link,yaw:.8,pitch:.5,distance:3.8,frame:0,observer:null,drag:null}; O.globe=g;
     const down=e=>{g.drag={x:e.clientX,y:e.clientY};renderer.domElement.setPointerCapture(e.pointerId);};
     const move=e=>{if(!g.drag)return;g.yaw-=(e.clientX-g.drag.x)*.008;g.pitch=Math.max(-1.4,Math.min(1.4,g.pitch+(e.clientY-g.drag.y)*.008));g.drag={x:e.clientX,y:e.clientY};};
     renderer.domElement.onpointerdown=down; renderer.domElement.onpointermove=move; renderer.domElement.onpointerup=()=>g.drag=null;
@@ -159,7 +159,7 @@
     const p=g.marker.position;g.link.geometry.dispose();g.link.geometry=new T.BufferGeometry().setFromPoints([p,p.clone().normalize()]);
     if(inertial) {const matrix=new T.Matrix4().makeBasis(new T.Vector3(...c.earth_x_gcrs[index]),new T.Vector3(...c.earth_y_gcrs[index]),new T.Vector3(...c.earth_z_gcrs[index]));g.earth.quaternion.setFromRotationMatrix(matrix);} else g.earth.quaternion.identity();
   }
-  function dispose() {pause();const g=O.globe;if(!g)return;cancelAnimationFrame(g.frame);g.observer.disconnect();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
+  function dispose() {pause();const g=O.globe;if(!g)return;cancelAnimationFrame(g.frame);g.observer.disconnect();g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
   function pause(){clearInterval(O.timer);O.timer=null;el("play").textContent="播放";}
   function download(name,content,type="application/json"){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function duration(){if(el("duration-unit").value!=="end"){const result=await api("/api/orbit/duration",{epoch:el("epoch").value,value:Number(el("duration").value),unit:el("duration-unit").value});el("end").value=result.end;}}

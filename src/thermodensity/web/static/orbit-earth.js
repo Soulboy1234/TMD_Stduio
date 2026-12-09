@@ -36,6 +36,54 @@
     return lon === 0 || Math.abs(lon) === 180 ? `${Math.abs(lon)}°` : `${Math.abs(lon)}°${lon > 0 ? "E" : "W"}`;
   }
 
+  function createSurface(T, options = {}) {
+    // Explicit geodetic UVs avoid the default y-up sphere UVs mirroring or
+    // rotating an ITRS texture. The JPEG has north at the top and 180°W at left.
+    const columns = 128, rows = 64, positions = [], normals = [], uvs = [], indices = [];
+    for (let row = 0; row <= rows; row++) {
+      const latitude = -90 + row / rows * 180;
+      for (let column = 0; column <= columns; column++) {
+        const longitude = -180 + column / columns * 360;
+        const p = point(T, longitude, latitude, 1);
+        positions.push(p.x, p.y, p.z);
+        normals.push(Math.cos(latitude * DEG) * Math.cos(longitude * DEG),
+          Math.cos(latitude * DEG) * Math.sin(longitude * DEG), Math.sin(latitude * DEG));
+        uvs.push(column / columns, row / rows);
+      }
+    }
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        const a = row * (columns + 1) + column, b = a + 1;
+        const c = a + columns + 1, d = c + 1;
+        if (row > 0) indices.push(a, b, c);
+        if (row < rows - 1) indices.push(b, d, c);
+      }
+    }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("normal", new T.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute("uv", new T.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    const material = new T.MeshBasicMaterial({color: 0x173b61});
+    const mesh = new T.Mesh(geometry, material);
+    mesh.name = "earth-natural-color";
+    let disposed = false;
+    const texture = new T.TextureLoader().load("/static/earth-natural-color-2048.jpg", loaded => {
+      if (disposed) { loaded.dispose(); return; }
+      loaded.colorSpace = T.SRGBColorSpace;
+      loaded.wrapS = T.RepeatWrapping;
+      loaded.wrapT = T.ClampToEdgeWrapping;
+      loaded.anisotropy = Math.max(1, Math.min(4, options.anisotropy || 1));
+      material.map = loaded;
+      material.color.set(0xffffff);
+      material.needsUpdate = true;
+    }, undefined, error => {
+      if (!disposed && options.onError) options.onError(error);
+    });
+    // The scene owns geometry/material disposal; the image/map needs explicit release.
+    return {mesh, dispose() { disposed = true; texture.dispose(); }};
+  }
+
   function create(T, earth, stage, coastlines) {
     const group = new T.Group();
     group.name = "orbit-geography";
@@ -128,5 +176,5 @@
     return {updateLabels, dispose() { overlay.remove(); }};
   }
 
-  window.OrbitEarth = {create, loadCoastlines, point, longitudeLabel};
+  window.OrbitEarth = {create, createSurface, loadCoastlines, point, longitudeLabel};
 })();

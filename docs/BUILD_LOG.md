@@ -2067,3 +2067,41 @@ ModelError，未改变产品异常或验收标准，最终完整回归通过。
 地球定向更新，浏览器 error 日志为空。恢复默认视口、关闭验证页并通过其独立
 端口停止服务；没有操作用户真实工作区或原有服务。现有 three.js r155 弃用提示
 仍保留，见发布权利中的既有记录。未推送或发布。
+
+## 2026-12-09 · 轨道地球离线自然色贴图
+
+- 从干净基线 `e14f443` 建立 `codex/orbit-earth-natural-color`。macOS、项目
+  Python 3.11.18，沿用现有依赖、应用版本和模型路径，不改用户数据或科学计算。
+- 按用户确认采用 2K 离线自然色底图。2026-12-09 核对 NASA Blue Marble 2002
+  官方来源/署名及 NASA 媒体使用指南后，下载 `land_ocean_ice_2048.jpg` 原始字节，
+  保存为 `web/static/earth-natural-color-2048.jpg`，未重采样、改色或生成合成地理。
+  尺寸 **2048×1024**，文件 **266,599 字节**（约 260.35 KiB），SHA-256 为
+  `d4dc80a6ef571939d0abe04a9bed3d3d1e6cd63e59514be1c5e43a6b069e6f1e`。
+  NASA/GSFC、Reto Stöckli、Robert Simmon 的来源与署名、观测期、使用依据、
+  URL、访问日期和哈希保存在 `earth-natural-color.source.json`，随图一起打包。
+  来源及条款定义集中在 [发布权利](RELEASE_RIGHTS.md#权利与分发要求)。
+- `OrbitEarth.createSurface()` 用显式地理经纬 UV 构建 WGS84 椭球，避免默认
+  y 轴向上球体产生贴图旋转/镜像；海岸线、经纬网及刻度沿用同一 ITRS 地球组，
+  GCRS 时间变化时共同转动。贴图采用 sRGB、mipmap 和最多 4× 各向异性过滤。
+  GPU 纹理开销按 RGBA8+mipmap 估算约 **10.67 MiB**，不是本次显存实测。
+- 图片异步载入，失败时明确告警并保留单色地球、海岸线和经纬度；场景退出释放
+  纹理，迟到的加载/失败回调不再写回。页面注明 NASA/GSFC 历史静态合成底图，
+  不将它作为当前模拟 UTC 的地表/天气或模型驱动。复核未决问题，没有新增阻塞；
+  原生模型、真实轨道精度和正式 v3 的原有缺口继续保留。
+
+| 本次验证 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest -q -m 'not native_model'` | **394 通过、0 失败、27 取消选择**，91.58 s |
+| `.venv/bin/python -m pytest -q tests/web/test_orbit.py tests/web/test_globe.py` | **12 通过、0 失败**，3.89 s |
+| `node tests/js/orbit-earth.cjs` | **10 组检查通过**，新增 UV/正面绕序、sRGB/过滤、纹理失败/释放/迟到回调；保留既有地理参照检查 |
+| `.venv/bin/ruff check .`、`.venv/bin/ruff format --check .` | 通过，210 个格式文件 |
+| `.venv/bin/mypy src/thermodensity scripts` | 133 个源文件通过 |
+| `node --check` orbit.js、orbit-earth.js | 均通过 |
+| `.venv/bin/python -m build --no-isolation --outdir <独立临时目录>` | sdist 与其构建的 wheel 成功；图片、来源 JSON 和绘制模块均随包，wheel 内容与工作区逐字节一致 |
+| `git diff --check`、相对链接核对 | 通过，日志追加前 5 份修改文档 60 个相对文件链接有效 |
+
+新增 HTTP 测试从回环服务获取 JPEG，核对 MIME、哈希、尺寸、来源记录和代表性
+太平洋/撒哈拉像素，不访问外部资源。浏览器在独立临时数据根、1280×720 视口
+运行合成一圈预览：欧亚非洲与美洲自然色、海岸线和刻度对齐；拖动、切换 GCRS
+到末时刻，以及切到地面轨迹后重新打开三维地球均正常，error 日志为空。
+验证页已关闭，独立服务已停止，未操作原有工作区/服务。未推送或发布。

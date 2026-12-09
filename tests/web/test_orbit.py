@@ -2,9 +2,13 @@
 
 import json
 import time
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+from urllib.request import urlopen
 
 from conftest import wait_job
+from PIL import Image
 
 
 def payload():
@@ -29,6 +33,33 @@ def test_orbit_offline_geography_assets(console_factory):
     assert len(data["geometry"]["coordinates"]) == 134
     status, _, script = console.client.get_raw("/static/orbit-earth.js")
     assert status == 200 and "OrbitEarth" in script
+
+
+def test_orbit_natural_color_texture_is_offline_and_traced(console_factory):
+    console = console_factory()
+    status, _, record = console.client.get_raw("/static/earth-natural-color.source.json")
+    assert status == 200
+    provenance = json.loads(record)
+    with urlopen(console.client.base + "/static/" + provenance["asset"], timeout=5) as response:
+        assert response.headers.get_content_type() == "image/jpeg"
+        data = response.read()
+    assert len(data) == provenance["bytes"] < 500_000
+    assert sha256(data).hexdigest() == provenance["sha256"]
+    with Image.open(BytesIO(data)) as image:
+        assert image.size == tuple(provenance["size"]) == (2048, 1024)
+
+        # Independent landmarks: Pacific is blue; Sahara is sandy, not ocean.
+        def pixel(longitude, latitude):
+            return image.getpixel(
+                (round((longitude + 180) / 360 * 2048), round((90 - latitude) / 180 * 1024))
+            )
+
+        red, green, blue = pixel(-140, 0)
+        assert blue > red * 2 and blue > green
+        red, green, blue = pixel(15, 25)
+        assert red > green > blue
+    assert provenance["modifications"].startswith("None")
+    assert provenance["source_url"].startswith("https://assets.science.nasa.gov/")
 
 
 def test_orbit_http_run_history_compare_and_export(console_factory):
