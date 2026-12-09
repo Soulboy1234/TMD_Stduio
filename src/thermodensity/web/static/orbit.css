@@ -12,6 +12,12 @@
 .orbit-quantity-options { border:1px solid var(--border,#dce4ec); border-radius:8px; margin:0 0 12px; padding:10px 12px; }
 .orbit-quantity-options legend { font-weight:600; font-size:13px; padding:0 4px; }
 #orbit-quantities { display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); gap:8px 14px; }
+.orbit-analysis-layout { display:grid; grid-template-columns:180px minmax(0,1fr); gap:14px; align-items:start; }
+.orbit-analysis-layout .orbit-quantity-options { position:sticky; top:0; padding:10px; }
+.orbit-analysis-layout #orbit-quantities { grid-template-columns:1fr; gap:12px; }
+.orbit-analysis-content { min-width:0; }
+.orbit-chart-legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; margin:0 0 8px; }
+.orbit-chart-legend span { border-left:3px solid; padding-left:5px; }
 #orbit-quantities label { display:flex; align-items:center; gap:7px; font-size:12px; margin:0; }
 #orbit-quantities input { width:auto; margin:0; }
 .orbit-charts { display:grid; gap:12px; }
@@ -45,6 +51,7 @@
   .orbit-layout { grid-template-columns:minmax(260px,320px) minmax(0,1fr); }
 }
 @media(max-width:700px) {
+  .orbit-analysis-layout { grid-template-columns:140px minmax(0,1fr); gap:6px; }
   .orbit-layout,#page-simulation > .split { grid-template-columns:1fr; grid-template-rows:minmax(120px,2fr) minmax(160px,3fr); gap:8px; }
   #orbit-globe { height:320px; }
 }

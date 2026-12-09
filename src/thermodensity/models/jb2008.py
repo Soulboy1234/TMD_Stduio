@@ -120,6 +120,9 @@ class Jb2008:
             driver_provider="SET snapshots / DuckDB SET observations / manual",
             orbit_supported=True,
             orbit_disabled_reason="",
+            orbit_driver_cadence_s=3600,
+            orbit_linear_drivers=("dTc",),
+            orbit_integer_drivers=("dTc",),
         )
 
     def validate_inputs(

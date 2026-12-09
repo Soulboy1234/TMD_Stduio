@@ -1,14 +1,20 @@
-"""Freeze model-facing Manual series once; reuse ModelService validation at each stage."""
+"""Freeze period drivers or uploaded series; validate pure model calls at every stage."""
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from threading import Event
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from thermodensity.core.exceptions import ModelError
-from thermodensity.core.schemas import QualityPolicy, SimulationRequest, SourceRecord
+from thermodensity.core.exceptions import ModelError, SimulationCancelled
+from thermodensity.core.schemas import (
+    DriverProvenance,
+    QualityPolicy,
+    SimulationRequest,
+    SourceRecord,
+)
 from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.orbit.atmosphere import (
@@ -16,7 +22,7 @@ from thermodensity.orbit.atmosphere import (
     ConstantEnvironment,
     PreparedEnvironment,
 )
-from thermodensity.orbit.schemas import EnvironmentConfig
+from thermodensity.orbit.schemas import DriverSnapshot, EnvironmentConfig, Parameter
 from thermodensity.orbit.spacecraft import ParameterSampler, sample
 from thermodensity.orbit.time_system import utc
 from thermodensity.services.model_service import PreparedModel
@@ -27,10 +33,16 @@ if TYPE_CHECKING:
 
 class PreparedModelEnvironment:
     def __init__(
-        self, models: "ModelService", config: EnvironmentConfig, window: tuple[datetime, datetime]
+        self,
+        models: "ModelService",
+        config: EnvironmentConfig,
+        window: tuple[datetime, datetime],
+        cancelled: Event | None = None,
     ) -> None:
+        self.models = models
+        config = EnvironmentConfig.model_validate(config.model_dump())
         assert config.model is not None
-        self.models, self.config = models, config
+        self.cancelled = cancelled or Event()
         # SimulationRequest has a custom constructor; dataclasses.replace would
         # pass time_utc/latitude_deg instead of its time/latitude arguments.
         self.quality_policy = QualityPolicy(allow_predicted=config.scenario == "forecast")
@@ -43,11 +55,19 @@ class PreparedModelEnvironment:
             raise ValueError(f"environment.model: {metadata.status}; {metadata.license_status}")
         if not metadata.orbit_supported:
             raise ValueError(f"environment.model: {metadata.orbit_disabled_reason}")
-        if config.driver_mode != "manual":
-            raise ValueError(
-                "environment.driver_mode: orbit requires frozen Manual inputs; "
-                "Automatic/Database snapshots are not implemented"
-            )
+        for option, selected in self.model_options.items():
+            if selected not in metadata.model_options.get(option, ()):
+                raise ValueError(f"environment.model_options: invalid {option}={selected}")
+        self.driver_interpolation = (
+            "linear" if self.model_options.get("geomagnetic_activity") == "storm_interp" else "step"
+        )
+        if config.driver_mode not in metadata.supported_driver_modes:
+            raise ValueError("environment.driver_mode: unsupported by selected model")
+        if self.driver_interpolation not in metadata.driver_interpolations:
+            raise ValueError("environment: unsupported driver interpolation")
+        if config.driver_mode != "manual" and not config.snapshot:
+            config = self._freeze(config, window)
+        self.config = config
         if metadata.valid_altitude_range is None:
             raise ValueError("environment.model: model must declare altitude domain")
         self.altitude_range_m = (
@@ -56,7 +76,12 @@ class PreparedModelEnvironment:
         )
         requirements = {r.name: r for r in (*metadata.required_drivers, *metadata.optional_drivers)}
         self._requirements = requirements
-        self.fields = dict(config.drivers)
+        self.fields = (
+            {s.name: s.components for s in config.snapshot}
+            if config.driver_mode != "manual"
+            else dict(config.drivers)
+        )
+        self._snapshot = {s.name: s for s in config.snapshot}
         if (
             not {r.name for r in metadata.required_drivers} <= self.fields.keys()
             or self.fields.keys() - requirements.keys()
@@ -81,6 +106,15 @@ class PreparedModelEnvironment:
                 sample(part, window[0])
                 sample(part, window[1])
                 self._breakpoints.update(utc(t) for t, _ in part.samples)
+                if config.driver_mode != "manual":
+                    expected = (
+                        "linear"
+                        if self.driver_interpolation == "linear"
+                        or name in metadata.orbit_linear_drivers
+                        else "step"
+                    )
+                    if part.interpolation != expected or part.mode != "series":
+                        raise ValueError("environment.snapshot: inconsistent driver sampling")
         self._sources = {
             name: SourceRecord(
                 "user",
@@ -103,12 +137,78 @@ class PreparedModelEnvironment:
             "warnings": metadata.orbit_warnings,
             "driver_sampling": "prepared model-facing values sampled on request UTC; "
             "no repeated lag or averaging",
+            "driver_mode": config.driver_mode,
             "native_validation": "existing point references only; "
             "along-track native V06 remains pending",
         }
         probe = min(timedelta(microseconds=123456), (window[1] - window[0]) / 2)
         for stamp in (window[0], window[0] + probe, window[1]):
             self._prepare(stamp, 0, 0, sum(self.altitude_range_m) / 2)
+
+    def _freeze(
+        self, config: EnvironmentConfig, window: tuple[datetime, datetime]
+    ) -> EnvironmentConfig:
+        """Resolve source data once, at every native boundary, outside the integrator."""
+        if self.cancelled.is_set():
+            raise SimulationCancelled("轨道环境驱动冻结已取消")
+        cadence = self.metadata.orbit_driver_cadence_s
+        if not cadence:
+            raise ValueError("environment.model: period driver sampling is not declared")
+        start = utc(window[0]).replace(hour=0, minute=0, second=0, microsecond=0)
+        step = timedelta(seconds=cadence)
+        start += ((utc(window[0]) - start) // step) * step
+        times = [start]
+        while times[-1] < window[1]:
+            times.append(times[-1] + step)
+        request = SimulationRequest(
+            model=self.metadata.model_id,
+            time=times,
+            latitude=0,
+            longitude=0,
+            altitude_km=sum(self.metadata.valid_altitude_range or (0, 0)) / 2,
+            driver_mode=config.driver_mode,
+            driver_interpolation=self.driver_interpolation,
+            model_options=self.model_options,
+            synchronize=False,
+            quality_policy=self.quality_policy,
+        )
+        resolved = self.models.resolve_drivers(request, self.metadata, None, resolver=self.resolver)
+        if self.cancelled.is_set():
+            raise SimulationCancelled("轨道环境驱动冻结已取消")
+        self.models.validate_resolved(self.adapter, request, resolved)
+        snapshots = []
+        for trace in resolved.provenance:
+            values = np.asarray(resolved.values[trace.parameter]).reshape(len(times), -1)
+            interpolation: Literal["step", "linear"] = (
+                "linear"
+                if self.driver_interpolation == "linear"
+                or trace.parameter in self.metadata.orbit_linear_drivers
+                else "step"
+            )
+            snapshots.append(
+                DriverSnapshot(
+                    name=trace.parameter,
+                    sources=trace.sources,
+                    method=trace.method,
+                    components=tuple(
+                        Parameter(
+                            mode="series",
+                            unit=trace.unit,
+                            source=f"frozen {resolved.provider_id}",
+                            interpolation=interpolation,
+                            samples=tuple(zip(times, values[:, column].tolist(), strict=True)),
+                        )
+                        for column in range(values.shape[1])
+                    ),
+                )
+            )
+        return config.model_copy(
+            update={
+                "snapshot": tuple(snapshots),
+                "snapshot_provider": resolved.provider_id,
+                "snapshot_status": resolved.provenance_status,
+            }
+        )
 
     def _prepare(
         self, stamp: datetime, latitude: float, longitude: float, altitude_m: float
@@ -119,7 +219,8 @@ class PreparedModelEnvironment:
             altitude_km=altitude_m / 1000,
             latitude=latitude,
             longitude=longitude,
-            driver_mode="manual",
+            driver_mode=self.config.driver_mode,
+            driver_interpolation=self.driver_interpolation,
             synchronize=False,
             model_options=self.model_options,
             quality_policy=self.quality_policy,
@@ -129,6 +230,8 @@ class PreparedModelEnvironment:
         for name in self.fields:
             spec = self._requirements[name]
             values = [sampler.at(stamp) for sampler in self._samplers[name]]
+            if self.config.driver_mode != "manual" and name in self.metadata.orbit_integer_drivers:
+                values = [float(int(value + 0.5)) for value in values]
             tags = spec.time_tags(request.time_utc.item())
             driver_key.append((name, tuple(values), tags))
             manual[name] = ManualValue(
@@ -146,9 +249,49 @@ class PreparedModelEnvironment:
                 raise ModelError("; ".join(geometry.errors))
             drivers = self._last_drivers
         else:
-            drivers = self.models.resolve_drivers(
-                request, self.metadata, manual, resolver=self.resolver
-            )
+            if self.config.driver_mode == "manual":
+                drivers = self.models.resolve_drivers(
+                    request, self.metadata, manual, resolver=self.resolver
+                )
+            else:
+                drivers = ResolvedDrivers(
+                    {name: np.asarray(value.values, dtype=float) for name, value in manual.items()},
+                    request.driver_mode,
+                    self.config.snapshot_provider or "frozen",
+                    tuple(
+                        DriverProvenance(
+                            name,
+                            self._requirements[name].unit,
+                            self._requirements[name].expected_tags(request),
+                            tuple(
+                                replace(
+                                    source,
+                                    interpolation_status="time_linear"
+                                    if self.driver_interpolation == "linear"
+                                    else "model_linear",
+                                    quality_flags=tuple(
+                                        sorted(
+                                            source.quality_conditions()
+                                            | {
+                                                "time_linear"
+                                                if self.driver_interpolation == "linear"
+                                                else "model_linear"
+                                            }
+                                        )
+                                    ),
+                                )
+                                if self.driver_interpolation == "linear"
+                                or name in self.metadata.orbit_linear_drivers
+                                else source
+                                for source in self._snapshot[name].sources
+                            ),
+                            self._snapshot[name].method,
+                        )
+                        for name in manual
+                    ),
+                    self.config.snapshot_status,
+                )
+                self.resolver._validate(request, self.metadata, drivers)
             self._last_driver_key, self._last_drivers = key, drivers
         report = self.models.validate_resolved(self.adapter, request, drivers)
         prepared = PreparedModel(self.adapter, drivers, report)
@@ -185,9 +328,12 @@ class PreparedModelEnvironment:
 
 
 def prepare_environment(
-    models: "ModelService", config: EnvironmentConfig, window: tuple[datetime, datetime]
+    models: "ModelService",
+    config: EnvironmentConfig,
+    window: tuple[datetime, datetime],
+    cancelled: Event | None = None,
 ) -> PreparedEnvironment:
     if config.kind == "constant":
         assert config.density_kg_m3 is not None
         return ConstantEnvironment(config.density_kg_m3, config.source)
-    return PreparedModelEnvironment(models, config, window)
+    return PreparedModelEnvironment(models, config, window, cancelled)

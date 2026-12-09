@@ -43,6 +43,9 @@
     el("name").value=d.name; el("epoch").value=d.initial_state.epoch; el("mode").value=d.initial_state.mode;
     el("parameterization").value=d.spacecraft.parameterization;
     el("model").value=d.environment.model||""; el("density").value=d.environment.density_kg_m3??4e-12;
+    el("density-mode").value=d.environment.kind;
+    el("driver-input").value=d.environment.kind==="constant"||d.environment.driver_mode!=="manual"?"period":"manual";
+    el("period-source").value=d.environment.driver_mode==="automatic"?"automatic":"database";
     el("scenario").value=d.environment.scenario; el("source").value=d.environment.source;
     el("end").value=d.end; el("duration-unit").value="end"; el("step").value=d.output_step_s;
     ["j2","drag","corotation"].forEach(key=>el(key).checked=d.forces[key]);
@@ -54,9 +57,14 @@
   function scenarioInfo() {
     const env=O.draft.environment, scenario=el("scenario").value, model=env.kind==="model";
     for(const option of el("scenario").options) option.disabled=!model&&option.value!=="hypothetical";
-    el("environment-window").hidden=!model||scenario==="hypothetical";
+    const period=model&&env.driver_mode!=="manual";
+    for(const option of el("scenario").options) option.disabled=period?option.value!=="historical":!model&&option.value!=="hypothetical";
+    el("model-controls").hidden=!model;
+    el("manual-controls").hidden=!model||period;
+    el("period-controls").hidden=!period;
+    el("environment-window").hidden=!model||period||scenario==="hypothetical";
     el("issued-label").hidden=scenario!=="forecast";
-    el("scenario-status").textContent=!model?"合成恒密度只支持假设情景。":scenario==="hypothetical"?"当前为假设实验；日期只确定模型时间与太阳几何，不会自动获取历史驱动。":scenario==="historical"?"请导入历史 Manual 驱动并核对来源、模型时标与覆盖；合成默认值会被拒绝。":"请导入预报 Manual 驱动并填写下方签发时间及有效期；不支持自动预报或有效期外外推。";
+    el("scenario-status").textContent=!model?"合成恒密度只支持假设情景。":period?`使用 ${env.driver_mode} 的对应时段环境变化；${env.snapshot?.length?"本配置已有冻结快照，切换输入来源可重新取数。":"预检和运行会检查真实模型驱动覆盖。"}`:scenario==="hypothetical"?"请上传自定义模型驱动序列，用于合成对照实验。":scenario==="historical"?"请上传历史驱动并核对来源、模型时标与覆盖。":"请上传预报驱动并填写签发时间及有效期；不支持自动预报或外推。";
     el("driver-summary").textContent=model?"当前驱动（完整值及来源见配置 JSON）：\n"+(env.drivers||[]).map(([name,parts])=>`${name}: ${parts.map(p=>p.mode==="series"?`${p.samples.length} 点时序 · ${p.interpolation}`:`${p.value} ${p.unit}`).join(" / ")} · ${[...new Set(parts.map(p=>p.source))].join("；")}`).join("\n"):"";
   }
   function heightDisplay(summary) {
@@ -83,21 +91,32 @@
     document.querySelectorAll("[data-orbit-spacecraft]").forEach(input=>d.spacecraft[input.dataset.orbitSpacecraft].value=Number(input.value));
     d.end=el("end").value; d.output_step_s=Number(el("step").value); d.stop_altitude_km=Number(el("stop").value);
     d.environment.source=el("source").value; d.environment.scenario=el("scenario").value;
-    if(d.environment.kind==="model"&&d.environment.scenario!=="hypothetical") {
+    if(d.environment.kind==="model"&&d.environment.driver_mode!=="manual") {
+      d.environment.valid_start=i.epoch;d.environment.valid_end=d.end;d.environment.issued_at=null;
+    } else if(d.environment.kind==="model"&&d.environment.scenario!=="hypothetical") {
       d.environment.valid_start=el("valid-start").value;d.environment.valid_end=el("valid-end").value;
       d.environment.issued_at=d.environment.scenario==="forecast"?(el("issued").value.trim()||null):null;
     } else d.environment.issued_at=null;
     if(d.environment.kind==="constant") d.environment.density_kg_m3=Number(el("density").value);
     if(d.environment.scenario==="hypothetical") { d.environment.valid_start=i.epoch; d.environment.valid_end=d.end; }
+    if(d.environment.kind==="model") {
+      const options=new Map(d.environment.model_options||[]);
+      document.querySelectorAll("[data-orbit-model-option]").forEach(input=>options.set(input.dataset.orbitModelOption,input.value));
+      const updated=[...options];
+      if(JSON.stringify(updated)!==JSON.stringify(d.environment.model_options||[])) {delete d.environment.snapshot;delete d.environment.snapshot_provider;}
+      d.environment.model_options=updated;
+    }
     ["j2","drag","corotation"].forEach(key=>d.forces[key]=el(key).checked);
     d.integration.max_step_s=Number(el("max-step").value); d.integration.rtol=Number(el("rtol").value);
     O.draft=d; return d;
   }
   function syncJSON() { el("config").value=JSON.stringify(O.draft,null,2); O.configDirty=false; }
   function modelInfo() {
-    const id=el("model").value, m=(O.options?.models||[]).find(x=>x.id===id);
-    el("density-label").hidden=Boolean(id);
-    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"冻结 Manual 驱动；沿轨原生验证仍待补齐"}\n${(m.warnings||[]).join("；")}`:"恒密度为合成假设，不代表真实热层观测或预报。";
+    const id=O.draft.environment.model, m=(O.options?.models||[]).find(x=>x.id===id);
+    el("density-label").hidden=O.draft.environment.kind!=="constant";
+    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"驱动在积分前冻结；沿轨原生验证仍待补齐"}\n${(m.warnings||[]).join("；")}`:"恒密度为合成假设，不代表真实热层观测或预报。";
+    const options=new Map(O.draft.environment.model_options||[]);
+    el("model-options").innerHTML=Object.entries(m?.model_options||{}).filter(([key])=>key!=="time_sampling").map(([key,values])=>`<label>${key==="geomagnetic_activity"?"地磁活动":escapeHtml(key)}<select data-orbit-model-option="${escapeHtml(key)}">${values.map(value=>`<option value="${escapeHtml(value)}" ${(options.get(key)||"storm")===value?"selected":""} ${value==="storm_interp"&&O.draft.environment.driver_mode==="manual"?"disabled":""}>${escapeHtml(({daily:"daily · 日 Ap",storm:"storm · 暴时 ap 历史（磁暴推荐）",storm_interp:"storm_interp · 暴时历史线性过渡"})[value]||value)}</option>`).join("")}</select></label>`).join("");
   }
   async function history() {
     const generation=O.generation;
@@ -222,7 +241,31 @@
     el("initial-fields").addEventListener("change",()=>{read();heightDisplay();});
     el("mode").addEventListener("change",attempt(async()=>{const target=el("mode").value;const response=await api("/api/orbit/convert",read());O.draft.initial_state=response.representations[target];fill();}));
     el("parameterization").addEventListener("change",()=>{const mode=el("parameterization").value;O.draft.spacecraft=mode==="mass_area_cd"?template().spacecraft:mode==="area_mass_ratio_cd"?{parameterization:mode,area_mass_ratio_m2_kg:constant("area_mass_ratio_m2_kg",.02),cd:constant("cd",2.2)}:{parameterization:mode,ballistic_coefficient_kg_m2:constant("ballistic_coefficient_kg_m2",500/22)};fields();syncJSON();dirty();});
-    el("model").addEventListener("change",()=>{read();const id=el("model").value;if(!id){O.draft.environment={...template().environment,valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end};}else{const m=O.options.models.find(x=>x.id===id);O.draft.environment={kind:"model",model:id,driver_mode:"manual",scenario:"hypothetical",source:"用户合成的模型时标输入，非观测",valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end,drivers:m.drivers.map(r=>[r.name,Array.from({length:r.width},()=>({mode:"constant",unit:r.unit,source:"合成假设，可编辑",value:(r.minimum+r.maximum)/2}))])};}fill();});
+    function selectEnvironment() {
+      read();
+      if(el("density-mode").value==="constant") {
+        O.draft.environment={...template().environment,valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end};
+      } else {
+        const id=el("model").value||O.options?.models.find(m=>m.enabled)?.id;
+        if(!id)throw new Error("当前没有可用的沿轨密度模型");
+        const mode=el("driver-input").value==="manual"?"manual":el("period-source").value;
+        O.draft.environment={kind:"model",model:id,driver_mode:mode,scenario:mode==="manual"?"hypothetical":"historical",source:mode==="manual"?"用户上传的模型时标输入":"对应时段的模型驱动与来源",valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end,drivers:[],model_options:id==="nrlmsis21"?[["geomagnetic_activity","storm"]]:[]};
+      }
+      fill();
+    }
+    ["density-mode","model","driver-input","period-source"].forEach(id=>el(id).addEventListener("change",attempt(selectEnvironment)));
+    el("environment-template").onclick=attempt(async()=>{
+      const d=read();const result=await api("/api/orbit/environment-template",{model:d.environment.model,model_options:d.environment.model_options,start:d.initial_state.epoch,end:d.end});
+      download(`environment-${d.environment.model}-template.csv`,result.content,"text/csv");
+    });
+    el("environment-csv").onchange=attempt(async e=>{
+      const file=e.target.files[0];if(!file)return;if(file.size>2*1024*1024)throw new Error("CSV 最大 2 MiB");
+      const d=read(),bytes=new Uint8Array(await file.arrayBuffer());let raw="";
+      for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      const result=await api("/api/orbit/environment-import",{model:d.environment.model,model_options:d.environment.model_options,content_base64:btoa(raw),source:`用户上传 ${file.name}；${d.environment.source}`,interpolation:el("driver-interpolation").value});
+      if(O.draft.environment.model!==d.environment.model||O.draft.environment.driver_mode!=="manual")throw new Error("上传期间模型或输入方式已改变，请重新上传");
+      O.draft.environment.drivers=result.drivers;scenarioInfo();syncJSON();dirty();
+    });
     el("convert").onclick=attempt(async()=>{const converted=await api("/api/orbit/convert",read());el("mean-height").value=converted.mean_reference_height_km.toFixed(6);el("initial-info").textContent=JSON.stringify({mean_reference_height_km:converted.mean_reference_height_km,period_s:converted.period_s,elements:converted.elements,geodetic:converted.geodetic},null,2);});
     el("preview").onclick=attempt(()=>submit("preview",read()));
     el("revolution").onchange=()=>{if(!O.data)return;const target=Number(el("revolution").value),times=O.data.columns.elapsed_s;let nearest=0;times.forEach((t,i)=>{if(Math.abs(t-target)<Math.abs(times[nearest]-target))nearest=i;});el("cursor").value=nearest;sample();};
@@ -252,7 +295,7 @@
     downloadData(quantity){if(window.OrbitPlots.quantities.find(q=>q.key===quantity)?.context){if(!O.run)throw new Error("请先打开已保存的轨道结果");return submit("context",{run_id:O.run,download:true});}if(O.run)return submit("export",{run_id:O.run});if(!O.data)throw new Error("没有轨道结果");download("synthetic-orbit-preview.json",JSON.stringify({kind:"synthetic_two_body_preview",assumptions:el("run-info").textContent,...O.data},null,2));},
     downloadComparison(){if(!O.comparison)throw new Error("请先运行比较");download("orbit-comparison.json",JSON.stringify(O.comparison,null,2));},
     workspace(data){if(O.root===data.data_root)return;dispose();el("template").value="circular";O.draft=template();O.autoName=O.draft.name;O.root=data.data_root;O.generation++;O.run=null;O.data=null;O.context=null;O.contextPending=false;el("context-status").textContent="";O.comparison=null;O.history=[];el("height-sso").checked=false;el("template").value="circular";O.options=null;O.groundView=null;O.analysisView=null;el("ground").replaceChildren();el("charts").replaceChildren();el("analysis-time").textContent="";el("run-info").textContent="工作区已切换，尚未选择轨道结果。";["sample","table","log","comparison"].forEach(id=>el(id).textContent="");},
-    async show(page){O.active=page==="orbit";if(!O.active){dispose();return;}try{if(!O.options){const generation=O.generation;const options=await api("/api/orbit/options");if(generation!==O.generation)return;O.options=options;el("model").innerHTML='<option value="">合成恒密度</option>'+options.models.map(m=>`<option value="${escapeHtml(m.id)}" ${m.enabled?"":"disabled"}>${escapeHtml(m.name)} · ${m.status}${m.enabled?"":" · "+escapeHtml(m.disabled_reason)}</option>`).join("");if(!O.draft)O.draft=template();fill();await history();}render();}catch(error){showError(error);}},
+    async show(page){O.active=page==="orbit";if(!O.active){dispose();return;}try{if(!O.options){const generation=O.generation;const options=await api("/api/orbit/options");if(generation!==O.generation)return;O.options=options;el("model").innerHTML='<option value="">请选择模型</option>'+options.models.map(m=>`<option value="${escapeHtml(m.id)}" ${m.enabled?"":"disabled"}>${escapeHtml(m.name)} · ${m.status}${m.enabled?"":" · "+escapeHtml(m.disabled_reason)}</option>`).join("");if(!O.draft)O.draft=template();fill();await history();}render();}catch(error){showError(error);}},
     async afterJob(job){if(job.kind==="orbit_context"){afterContext(job);return;}el("log").textContent=(job.log||[]).join("\n");if(job.status!=="completed"){if(job.result?.run_id){await history();await open(job.result.run_id);}showError(new Error(job.error||job.status));return;}if(job.kind==="orbit_preview"){dispose();O.run=null;O.context=null;O.analysisView=null;el("context-status").textContent="二体预览不读取环境观测。";O.data={columns:job.result.columns,manifest:{diagnostics:{}}};el("cursor").max=job.result.columns.elapsed_s.length-1;el("cursor").value=0;el("run-info").textContent=job.result.assumptions;render();return;}if(job.kind==="orbit_validate"){const current=JSON.stringify(read());el("preflight").textContent=O.checked===current?[`覆盖检查通过 · 结束 UTC ${job.result.end_utc}`,`预计 ${job.result.estimated_output_points} 个输出点 · 约 ${(job.result.estimated_bytes/1048576).toFixed(2)} MiB`,`环境覆盖 ${job.result.coverage.environment_start} → ${job.result.coverage.environment_end}`, ...job.result.warnings].join("\n"):"预检期间配置已改变，请重新检查覆盖。";return;}if(job.kind==="orbit_compare"){O.comparison=job.result;el("comparison").textContent=JSON.stringify(job.result,null,2);return;}if(job.kind==="orbit_export"){const a=document.createElement("a");a.href=job.result.download_url;a.download="orbit-export.zip";a.click();return;}if(job.result?.run_id){await history();await open(job.result.run_id);}}
   };
   bind(); O.draft=template();O.autoName=O.draft.name;fill();window.addEventListener("pagehide",dispose);

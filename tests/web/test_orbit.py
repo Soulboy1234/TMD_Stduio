@@ -206,3 +206,43 @@ def test_orbit_cancel_busy_and_workspace_isolation(console_factory):
     )
     assert client.get("/api/orbit/history")[1]["runs"] == []
     assert client.get(f"/api/orbit/results?run_id={run_id}")[0] == 400
+
+
+def test_environment_template_and_upload_use_model_metadata(console_factory):
+    import base64
+
+    console = console_factory()
+    client = console.client
+    model = console.state.workspace.simulation.models.registry.metadata()[0].model_id
+    code, result = client.post(
+        "/api/orbit/environment-template",
+        {
+            "model": model,
+            "start": "2025-01-01T00:00:00Z",
+            "end": "2025-01-02T00:00:00Z",
+        },
+    )
+    assert code == 200 and "flux (sfu)" in result["content"]
+    uploaded = result["content"].replace("REPLACE_WITH_VALUE", "100")
+    code, imported = client.post(
+        "/api/orbit/environment-import",
+        {
+            "model": model,
+            "content_base64": base64.b64encode(uploaded.encode()).decode(),
+            "source": "synthetic HTTP fixture; not observations",
+            "interpolation": "step",
+        },
+    )
+    assert code == 200, imported
+    field = dict(imported["drivers"])["flux"][0]
+    assert len(field["samples"]) == 2 and len(field["file_sha256"]) == 64
+    code, result = client.post(
+        "/api/orbit/environment-import",
+        {
+            "model": model,
+            "content_base64": base64.b64encode(b"time_utc,flux (wrong)\n").decode(),
+            "source": "synthetic",
+            "interpolation": "step",
+        },
+    )
+    assert code == 400 and "template" in result["error"]

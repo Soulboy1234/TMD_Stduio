@@ -115,6 +115,8 @@ DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交
 
 `orbit/` 为无网络、无数据库的状态/坐标、卫星参数、环境协议、力、DOP853、事件与比较内核。`ModelService.prepare_orbit_evaluator` 在运行前冻结适配器、解析器及 Manual 输入；`orbit_environment_service` 在阶段求值时复用原驱动和模型验证，不反复查库或创建模型运行记录。`OrbitService` 编排预检、任务、历史和导出，`OrbitStore` 分块写入科学文件，`OrbitRunRepository` 管理 schema v6 索引。
 
+沿轨环境在积分前通过既有 ModelService/DriverResolver 冻结对应时段输入，或接收上传的 Manual 序列；阶段计算只读内存快照，输出点保存实际驱动。`ModelMetadata.orbit_driver_cadence_s`、`orbit_linear_drivers` 和 `orbit_integer_drivers` 声明原生节点、线性及整数取样能力；保存并重建快照时保留原 Provider 与追溯完整性。契约见[轨道环境](ORBIT_DYNAMICS.md#卫星和环境)。
+
 `ModelMetadata.orbit_model_options` 声明沿轨默认模型选项，由环境服务与用户显式选项合并并冻结；`orbit_warnings` 进入页面、预检和运行清单。模型时间策略仍由适配器执行，不改变传播器的真实阶段 UTC。具体 MSIS 整秒近似见 [模型验证](MODEL_VALIDATION.md#nrlmsis-21-驱动)。
 
 NRLMSIS 元数据在适配器实例内准备一次，避免每阶段扫描包的发行元数据。环境服务只保留上一组驱动解析结果，以实际值和完整模型时间标签的精确元组作比较；完全相同时复用只读驱动及其既有质量证据。任一值或日/3 h 标签变化立即重新解析，线性值不舍入；每阶段仍构造真实时空请求，执行高度和模型专属校验并调用内核，不以整秒或位置桶缓存密度。来源随冻结配置预建，不跨运行共享。

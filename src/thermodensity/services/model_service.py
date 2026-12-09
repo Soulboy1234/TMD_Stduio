@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -141,12 +142,15 @@ class ModelService:
             self._logging_scope = None
 
     def prepare_orbit_evaluator(
-        self, config: "EnvironmentConfig", window: tuple[datetime, datetime]
+        self,
+        config: "EnvironmentConfig",
+        window: tuple[datetime, datetime],
+        cancelled: Event | None = None,
     ) -> "PreparedEnvironment":
         """Build a run-owned evaluator; stage calls do not query history or providers."""
         from thermodensity.services.orbit_environment_service import prepare_environment
 
-        return prepare_environment(self, config, window)
+        return prepare_environment(self, config, window, cancelled)
 
     def calculate(
         self,

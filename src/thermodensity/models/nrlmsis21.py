@@ -127,6 +127,7 @@ class Nrlmsis21:
             orbit_supported=True,
             orbit_disabled_reason="",
             orbit_model_options={"time_sampling": "previous_second"},
+            orbit_driver_cadence_s=10800,
             orbit_warnings=(
                 "MSIS 模型时间取当前 UTC 整秒（向下取整，时间差小于 1 秒）；"
                 "位置、高度与驱动仍按实际阶段取值",

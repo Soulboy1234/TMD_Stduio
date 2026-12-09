@@ -193,7 +193,7 @@ def test_fractional_driver_boundary_and_coverage(workspace):
     with pytest.raises(ValueError, match="coverage"):
         environment.sample(end + timedelta(microseconds=1), 0, 0, 400000)
     for mode in ("automatic", "database"):
-        with pytest.raises(ValueError, match="snapshots are not implemented"):
+        with pytest.raises(ValueError, match="cannot be mixed"):
             workspace.simulation.models.prepare_orbit_evaluator(
                 cfg.model_copy(update={"driver_mode": mode}), (start, end)
             )

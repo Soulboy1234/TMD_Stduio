@@ -16,6 +16,9 @@
     {key:"environment_sym_h", label:"SYM-H · 环境观测", unit:"nT", color:"#785ab0", context:"SYM-H"},
     {key:"environment_f107", label:"F10.7 · 环境观测", unit:"sfu", color:"#2b8a71", context:"F10.7"},
   ];
+  [ ["F10.7","sfu"], ["F10.7_81d","sfu"], ["Ap","index"], ["ap_history","index"],
+    ["S10.7","sfu"], ["S10.7_81d","sfu"], ["M10.7","sfu"], ["M10.7_81d","sfu"],
+    ["Y10.7","sfu"], ["Y10.7_81d","sfu"], ["dTc","K"] ].forEach(([driver,unit])=>quantities.push({key:`driver_${driver}`,label:`${driver} · 实际驱动`,unit,driver,color:"#237fae"}));
   const escape = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
   const finite = value => typeof value === "number" && Number.isFinite(value);
   const mapPoint = (lon, lat) => [50 + (lon + 180) * 2, 24 + (90 - lat) * 2];
@@ -86,62 +89,76 @@
     }).join("");
   }
 
+  const colors=["#237fae","#c06e30","#7962b1","#278a68","#ba4b79","#526d94"];
+  function driverLines(columns, q) {
+    const rows=(columns.drivers_json||[]).map(raw=>{try{return JSON.parse(raw)[q.driver];}catch(_){return null;}});
+    const width=rows.reduce((n,r)=>Math.max(n,r?Array.isArray(r.value)?r.value.length:1:0),0);
+    return Array.from({length:width},(_,component)=>({
+      source:"运行冻结输入",product_id:q.driver+(width>1?`[${component}]`:""),
+      points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,time_utc:columns.time_utc[index],value:rows[index]?(Array.isArray(rows[index].value)?rows[index].value[component]:rows[index].value):null,quality:rows[index]?.quality?.join(", ")})),
+    }));
+  }
+  function displayLines(columns,q,series) {
+    if(q.driver)return driverLines(columns,q);
+    if(q.context)return (Array.isArray(series)?series:series?[series]:[]).filter(Boolean);
+    return [{points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,value:columns[q.key]?.[index],time_utc:columns.time_utc[index]}))}];
+  }
+  function lineLabel(line,index) {return line.source?`${line.source}/${line.product_id}${line.cadence_seconds?` · ${line.cadence_seconds} s`:""}`:`曲线 ${index+1}`;}
   function chartMarkup(columns, quantity, series=null) {
-    const raw = quantity.context ? (series?.points||[]).map(p=>p.value) : columns[quantity.key] || columns.elapsed_s.map(() => null);
-    const values = raw.map(v => !finite(v) || (quantity.log && v <= 0) ? null : quantity.log ? Math.log10(v) : v);
-    const valid = values.filter(v => v !== null);
-    const heading = `${quantity.label} (${quantity.unit}${quantity.log ? "，log10" : ""})`;
-    let body = `<text x="74" y="20" font-size="13" fill="#273c54">${escape(heading)}</text>`;
-    if (!valid.length) return body + `<text x="74" y="110" fill="#67788c">${quantity.context?"此时段暂无有效本地观测；请读取/刷新或在数据源管理中同步":"该运行未计算此物理量"}</text>`;
-    const low = Math.min(...valid), high = Math.max(...valid);
-    const y = v => high === low ? 105 : 182 - (v - low) / (high - low) * 146;
-    const ticks = high === low ? [low] : [low, (low + high) / 2, high];
-    for (const value of ticks) body += `<path d="M74,${y(value)}H776" stroke="#dce4ec"/><text x="67" y="${y(value) + 4}" text-anchor="end" font-size="10">${value.toPrecision(4)}</text>`;
-    let path = "", connected = false;
-    values.forEach((value, i) => {
-      if (value === null) { connected = false; return; }
-      if(quantity.context&&series.points[i].break_before)connected=false;
-      const time=quantity.context?series.points[i].elapsed_s:columns.elapsed_s[i];
-      path += `${connected ? "L" : "M"}${timeX(columns.elapsed_s,time).toFixed(3)},${y(value).toFixed(3)} `;
-      connected = true;
+    const lines=displayLines(columns,quantity,series);
+    const transform=v=>!finite(v)||(quantity.log&&v<=0)?null:quantity.log?Math.log10(v):v;
+    const values=lines.flatMap(line=>line.points.map(p=>transform(p.value))).filter(v=>v!==null);
+    const heading=`${quantity.label} (${quantity.unit}${quantity.log?"，log10":""})`;
+    let body=`<text x="74" y="20" font-size="13" fill="#273c54">${escape(heading)}</text>`;
+    if(!values.length)return body+`<text x="74" y="110" fill="#67788c">${quantity.context?"此时段暂无有效本地观测；请读取/刷新或在数据源管理中同步":"该运行未计算此物理量"}</text>`;
+    const low=values.reduce((a,b)=>Math.min(a,b),Infinity),high=values.reduce((a,b)=>Math.max(a,b),-Infinity);
+    const y=v=>high===low?105:182-(v-low)/(high-low)*146;
+    for(const value of high===low?[low]:[low,(low+high)/2,high])body+=`<path d="M74,${y(value)}H776" stroke="#dce4ec"/><text x="67" y="${y(value)+4}" text-anchor="end" font-size="10">${value.toPrecision(4)}</text>`;
+    lines.forEach((line,lineIndex)=>{
+      const color=lines.length>1?colors[lineIndex%colors.length]:quantity.color;
+      let path="",connected=false;
+      line.points.forEach(point=>{
+        const value=transform(point.value);
+        if(value===null){connected=false;return;}
+        if(point.break_before)connected=false;
+        const x=timeX(columns.elapsed_s,point.elapsed_s),py=y(value);
+        path+=`${connected?"L":"M"}${x.toFixed(3)},${py.toFixed(3)} `;connected=true;
+        if(quantity.context)body+=`<circle cx="${x.toFixed(3)}" cy="${py.toFixed(3)}" r="1.7" fill="${color}"><title>${escape(`${lineLabel(line,lineIndex)} · ${point.time_utc||point.elapsed_s+" s"} · ${point.value} ${quantity.unit} · ${point.quality||""}`)}</title></circle>`;
+      });
+      body+=`<path d="${path}" fill="none" stroke="${color}" stroke-width="1.8" ${lineIndex>=colors.length?'stroke-dasharray="5 3"':""}/>`;
     });
-    body += `<path d="${path}" fill="none" stroke="${quantity.color}" stroke-width="1.8"/>`;
-    // Isolated daily F10.7 points remain visible without extending them in time.
-    if(quantity.context)values.forEach((value,i)=>{if(value!==null)body+=`<circle cx="${timeX(columns.elapsed_s,series.points[i].elapsed_s).toFixed(3)}" cy="${y(value).toFixed(3)}" r="1.7" fill="${quantity.color}"/>`;});
     body+=timeTicks(columns);
-    return body + '<path data-chart-cursor stroke="#e97928" stroke-dasharray="4 3"/><text data-cursor-value x="776" y="20" font-size="11" text-anchor="end" fill="#50627a"/>';
+    return body+'<path data-chart-cursor stroke="#e97928" stroke-dasharray="4 3"/><text data-cursor-value x="776" y="34" font-size="10" text-anchor="end" fill="#50627a"/>';
   }
 
   function createCharts(container, columns, selected, onSelect, context=null) {
-    const shown = quantities.filter(q => selected.includes(q.key));
-    const panels=shown.flatMap(q=>{
-      const lines=q.context?(context?.series||[]).filter(s=>s.parameter===q.context):[];
-      return (lines.length?lines:[null]).map(series=>({q,series,times:series?.points.map(p=>p.elapsed_s)}));
-    });
-    container.innerHTML = shown.length ? panels.map(({q,series}) => `${series?`<p class="hint">${escape(`${series.source}/${series.product_id} · ${series.cadence_seconds} s · 有效 ${series.valid_count}/${series.original_count} 点 · 质量/版本/文件哈希见完整数据`)}</p>`:""}<svg data-orbit-chart="${q.key}" viewBox="0 0 800 230" role="img" aria-label="${escape(q.label)}分析曲线${series?" · "+escape(series.source+"/"+series.product_id):""}">${chartMarkup(columns, q, series)}</svg>`).join("") : '<p class="hint">请勾选要展示的分析量，可同时选择多个。</p>';
-    const charts = Array.from(container.querySelectorAll("[data-orbit-chart]"));
-    charts.forEach(svg => svg.addEventListener("click", event => {
-      const bounds = svg.getBoundingClientRect();
-      const fraction = Math.max(0, Math.min(1, ((event.clientX - bounds.left) / bounds.width * 800 - 74) / 702));
-      const times = columns.elapsed_s;
-      onSelect(nearestIndex(times, times[0] + fraction * (times.at(-1) - times[0])));
+    const shown=quantities.filter(q=>selected.includes(q.key));
+    const panels=shown.map(q=>({q,series:q.context?(context?.series||[]).filter(s=>s.parameter===q.context):null}));
+    container.innerHTML=shown.length?panels.map(({q,series})=>{
+      const lines=displayLines(columns,q,series);
+      const legend=(q.context||q.driver)&&lines.length?`<div class="orbit-chart-legend">${lines.map((line,index)=>`<span style="border-color:${lines.length>1?colors[index%colors.length]:q.color}">${escape(lineLabel(line,index))}${line.original_count?` · 有效 ${line.valid_count}/${line.original_count}`:""}</span>`).join("")}</div>`:"";
+      return `<section>${legend}<svg data-orbit-chart="${q.key}" viewBox="0 0 800 230" role="img" aria-label="${escape(q.label)}分析曲线">${chartMarkup(columns,q,series)}</svg></section>`;
+    }).join(""):'<p class="hint">请勾选要展示的分析量，可同时选择多个。</p>';
+    const charts=Array.from(container.querySelectorAll("[data-orbit-chart]"));
+    charts.forEach(svg=>svg.addEventListener("click",event=>{
+      const bounds=svg.getBoundingClientRect(),fraction=Math.max(0,Math.min(1,((event.clientX-bounds.left)/bounds.width*800-74)/702));
+      const times=columns.elapsed_s;onSelect(nearestIndex(times,times[0]+fraction*(times.at(-1)-times[0])));
     }));
-    return {update(index) {
-      charts.forEach((svg,panelIndex) => {
-        const line = svg.querySelector("[data-chart-cursor]");
-        if (!line) return;
-        const x = chartX(columns.elapsed_s, index);
-        line.setAttribute("d", `M${x},30V185`);
-        const {q,series,times}=panels[panelIndex];
-        if(q.context){
-          // Exact original UTC only: never repeat a distant daily observation at
-          // every orbit point, and never silently interpolate across gaps.
-          const time=columns.elapsed_s[index],points=series.points;
-          const at=nearestIndex(times,time),point=points[at];
-          svg.querySelector("[data-cursor-value]").textContent=point&&Math.abs(point.elapsed_s-time)<1e-6&&finite(point.value)?`${point.value.toPrecision(5)} · ${point.quality}`:"此 UTC 无原始观测";
+    const prepared=panels.map(({q,series})=>displayLines(columns,q,series).map(line=>({...line,times:line.points.map(p=>p.elapsed_s)})));
+    return {update(index){
+      charts.forEach((svg,panelIndex)=>{
+        const cursor=svg.querySelector("[data-chart-cursor]");if(!cursor)return;
+        const x=chartX(columns.elapsed_s,index);cursor.setAttribute("d",`M${x},30V185`);
+        const q=panels[panelIndex].q;
+        if(q.context||q.driver){
+          const time=columns.elapsed_s[index];
+          const labels=prepared[panelIndex].map((line,lineIndex)=>{
+            const at=nearestIndex(line.times,time),point=line.points[at];
+            return point&&Math.abs(point.elapsed_s-time)<1e-6&&finite(point.value)?`${lineLabel(line,lineIndex)}: ${point.value.toPrecision(5)} · ${point.quality||""}`:null;
+          }).filter(Boolean);
+          svg.querySelector("[data-cursor-value]").textContent=labels.join("；")||(q.context?"此 UTC 无原始观测":"不可用");
         }else{
-          const raw = columns[q.key]?.[index];
-          svg.querySelector("[data-cursor-value]").textContent = finite(raw) ? raw.toPrecision(5) : "不可用";
+          const raw=columns[q.key]?.[index];svg.querySelector("[data-cursor-value]").textContent=finite(raw)?raw.toPrecision(5):"不可用";
         }
       });
     }};

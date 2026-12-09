@@ -1,0 +1,297 @@
+"""Synthetic source rows and kernels verify the real driver path, entirely offline."""
+
+import json
+from datetime import timedelta
+from threading import Event
+
+import numpy as np
+import pytest
+
+from thermodensity.core.config import AppSettings
+from thermodensity.core.exceptions import DriverError, SimulationCancelled
+from thermodensity.core.schemas import DensityField, DriverMode, SourceRecord
+from thermodensity.models.drivers.database import IndexedValues
+from thermodensity.models.drivers.jb2008 import Jb2008DatabaseProvider
+from thermodensity.models.drivers.nrlmsis_database import NrlmsisDatabaseProvider
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.jb2008 import Jb2008
+from thermodensity.models.nrlmsis21 import Nrlmsis21
+from thermodensity.orbit.schemas import EnvironmentConfig, OrbitSimulationRequest
+from thermodensity.orbit.time_system import utc
+from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.services.orbit_inputs import environment_template, import_environment_csv
+
+START = utc("2025-01-01T21:30:00Z")
+END = utc("2025-01-02T03:30:00Z")
+
+
+class SyntheticReader:
+    """No measured values: analytical rows make expected lag/history explicit."""
+
+    def __init__(self):
+        self.calls = []
+        self.fail = False
+        self.predicted = False
+
+    def read(self, product, parameter, times, unit, *, synchronize):
+        assert not synchronize
+        if self.fail:
+            raise DriverError("synthetic missing source sample")
+        tags = tuple(sorted(set(times)))
+        self.calls.append((parameter, tags))
+        values = {}
+        for tag in tags:
+            day = (tag - START.replace(hour=0, minute=0)).days
+            if parameter == "ap":
+                value = 4 if tag < utc("2025-01-02T00:00:00Z") else 200
+            elif parameter == "Ap":
+                value = 4 if day < 1 else 150
+            elif parameter == "dTc":
+                value = 100 + int((tag - START).total_seconds() / 3600) * 3
+            else:
+                value = 150 + day
+            values[tag] = value
+        source = SourceRecord(
+            "synthetic-fixture",
+            product.product_id,
+            source_version="test-only-v1",
+            file_hash="a" * 64,
+            source_time_tags=tags,
+            observation_revision_ids=tuple(range(len(tags))),
+            quality_flags=("valid",),
+            prediction_status="predicted" if self.predicted else "not_predicted",
+        )
+        return IndexedValues(values, (source,))
+
+
+@pytest.fixture
+def setup_models(tmp_path, monkeypatch):
+    workspace = DesktopWorkspace.open(AppSettings(data_root=tmp_path / "isolated"))
+    reader = SyntheticReader()
+    models = workspace.simulation.models
+    models.resolver = DriverResolver(
+        {
+            (model, mode): provider
+            for model, provider in (
+                ("nrlmsis21", NrlmsisDatabaseProvider(reader)),
+                ("jb2008", Jb2008DatabaseProvider(reader)),
+            )
+            for mode in (DriverMode.DATABASE, DriverMode.AUTOMATIC)
+        }
+    )
+
+    def msis(dates, lons, lats, alts, **kwargs):
+        result = np.ones((len(dates), 11))
+        # Deliberately synthetic response to the actual seven model input columns.
+        result[:, 0] = (1 + np.asarray(kwargs["aps"]).sum(axis=-1) / 100) * 1e-12
+        return result
+
+    def jb(self, request, drivers):
+        return DensityField(
+            request,
+            self.get_metadata().model_version,
+            np.asarray(1e-12 * (1 + drivers.values["dTc"] / 100)),
+        )
+
+    monkeypatch.setattr("thermodensity.models.nrlmsis21.pymsis.calculate", msis)
+    monkeypatch.setattr(Jb2008, "calculate", jb)
+    yield workspace, reader
+    workspace.close()
+
+
+def configuration(model="nrlmsis21", mode="database", activity="storm"):
+    return EnvironmentConfig(
+        kind="model",
+        scenario="historical",
+        source="synthetic test, not observations",
+        model=model,
+        driver_mode=mode,
+        valid_start=START,
+        valid_end=END,
+        model_options=(("geomagnetic_activity", activity),) if model == "nrlmsis21" else (),
+    )
+
+
+@pytest.mark.parametrize("mode", ["database", "automatic"])
+def test_period_storm_drivers_change_density_and_freeze_without_stage_reads(setup_models, mode):
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    env = models.prepare_orbit_evaluator(configuration(mode=mode), (START, END))
+    count = len(reader.calls)
+    reader.fail = True
+    before = env.sample(START, 0, 0, 400000)
+    boundary = utc("2025-01-02T00:00:00Z")
+    after = env.sample(boundary, 0, 0, 400000)
+    traces = json.loads(after.drivers)
+    assert after.density_kg_m3 > before.density_kg_m3 * 2
+    assert traces["Ap"]["value"] == 150
+    assert traces["ap_history"]["value"] == [200, 4, 4, 4, 4, 4]
+    assert traces["F10.7"]["value"] == 150  # previous day, not request day's 151
+    assert len(reader.calls) == count
+    assert boundary in env.breakpoints(START, END)
+    # JSON round-trip freezes provenance and all values, not just the first instant.
+    frozen = EnvironmentConfig.model_validate_json(env.config.model_dump_json())
+    assert frozen.snapshot[0].sources[0].file_hash == "a" * 64
+    replay = models.prepare_orbit_evaluator(frozen, (START, END))
+    assert replay.sample(boundary, 0, 0, 400000) == after
+    assert len(reader.calls) == count
+    with pytest.raises(ValueError, match="coverage"):
+        replay.sample(END + timedelta(seconds=1), 0, 0, 400000)
+
+
+def test_linear_storm_and_daily_are_distinct(setup_models):
+    workspace, _ = setup_models
+    models = workspace.simulation.models
+    linear = models.prepare_orbit_evaluator(configuration(activity="storm_interp"), (START, END))
+    _, prepared = linear._prepare(START + timedelta(hours=1), 0, 0, 400000)
+    assert prepared.drivers.values["ap_history"][0] == 102  # midpoint 4 -> 200
+    daily = models.prepare_orbit_evaluator(configuration(activity="daily"), (START, END))
+    assert "ap_history" not in json.loads(daily.sample(START, 0, 0, 400000).drivers)
+
+
+def test_jb2008_dtc_hourly_rounding_and_solar_lags(setup_models):
+    workspace, reader = setup_models
+    env = workspace.simulation.models.prepare_orbit_evaluator(configuration("jb2008"), (START, END))
+    reader.fail = True
+    first = json.loads(env.sample(START, 0, 0, 400000).drivers)
+    second = json.loads(env.sample(START + timedelta(hours=1), 0, 0, 400000).drivers)
+    assert first["dTc"]["value"] == 100
+    assert second["dTc"]["value"] == 102
+    assert first["F10.7"]["value"] == 149
+    assert first["M10.7"]["value"] == 148
+    assert first["Y10.7"]["value"] == 145
+    assert (
+        "model_linear"
+        in env._prepare(START, 0, 0, 400000)[1]
+        .drivers.provenance[-1]
+        .sources[0]
+        .interpolation_status
+    )
+
+
+def test_missing_predicted_and_cancelled_freeze_fail_closed(setup_models):
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    reader.fail = True
+    with pytest.raises(DriverError, match="missing"):
+        models.prepare_orbit_evaluator(configuration(), (START, END))
+    reader.fail = False
+    reader.predicted = True
+    with pytest.raises(DriverError, match="predicted"):
+        models.prepare_orbit_evaluator(configuration(), (START, END))
+    token = Event()
+    token.set()
+    with pytest.raises(SimulationCancelled):
+        models.prepare_orbit_evaluator(configuration(), (START, END), token)
+
+
+def test_run_persists_frozen_period_snapshot(setup_models, orbit_request):
+    workspace, reader = setup_models
+    env = configuration()
+    request = OrbitSimulationRequest.model_validate(
+        orbit_request.model_dump()
+        | {
+            "initial_state": orbit_request.initial_state.model_copy(update={"epoch": START}),
+            "end": START + timedelta(minutes=2),
+            "environment": env,
+            "forces": {"drag": True, "j2": False, "corotation": True},
+            "output_step_s": 30,
+        }
+    )
+    result = workspace.orbit.run(request.model_dump(mode="json"), Event(), lambda _: None)
+    assert result["manifest"]["status"] == "completed"
+    saved = workspace.orbit.request_snapshot(result["run_id"])
+    assert saved["environment"]["driver_mode"] == "database"
+    assert saved["environment"]["snapshot"]
+    reader.fail = True
+    workspace.orbit.preflight(saved)  # a frozen request never re-reads providers
+
+
+@pytest.mark.parametrize("model", [Nrlmsis21, Jb2008])
+def test_environment_csv_roundtrip_units_width_hash_and_rejection(model):
+    metadata = model().get_metadata()
+    template = environment_template(metadata, START.isoformat(), END.isoformat())
+    assert "time_utc" in template and "(sfu)" in template
+    with pytest.raises(ValueError, match="number"):
+        import_environment_csv(template.encode(), metadata, "step", "synthetic test")
+    filled = template.replace("REPLACE_WITH_VALUE", "100")
+    drivers = import_environment_csv(filled.encode(), metadata, "step", "synthetic test")
+    assert all(len(part["file_sha256"]) == 64 for _, parts in drivers for part in parts)
+    if model is Nrlmsis21:
+        assert len(dict(drivers)["ap_history"]) == 6
+    for broken in (
+        filled.replace("(sfu)", "(wrong)", 1),
+        filled.replace(END.isoformat(), START.isoformat()),
+        filled.replace(",100", ",nan", 1),
+        filled.replace(",100", ",999999", 1),
+        filled.replace(",100", ",", 1),
+    ):
+        with pytest.raises(ValueError):
+            import_environment_csv(broken.encode(), metadata, "step", "synthetic test")
+    with pytest.raises(ValueError, match="UTF-8"):
+        import_environment_csv(b"\xff", metadata, "step", "synthetic test")
+
+
+def test_freeze_preserves_partial_provenance_and_rejects_incomplete_vectors(setup_models):
+    from dataclasses import replace
+
+    from thermodensity.core.schemas import ProvenanceStatus
+
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    provider = models.resolver._providers[("nrlmsis21", DriverMode.DATABASE)]
+    original = provider.resolve
+
+    class PartialProvider:
+        def resolve(self, request, metadata):
+            return replace(original(request, metadata), provenance_status=ProvenanceStatus.PARTIAL)
+
+    models.resolver._providers[("nrlmsis21", DriverMode.DATABASE)] = PartialProvider()
+    env = models.prepare_orbit_evaluator(configuration(), (START, END))
+    assert env.config.snapshot_status == ProvenanceStatus.PARTIAL
+    assert (
+        env._prepare(START, 0, 0, 400000)[1].drivers.provenance_status == ProvenanceStatus.PARTIAL
+    )
+    template = environment_template(Nrlmsis21().get_metadata(), START.isoformat(), END.isoformat())
+    text = template.replace("REPLACE_WITH_VALUE", "100")
+    lines = [line.rsplit(",", 1)[0] for line in text.splitlines()]
+    with pytest.raises(ValueError, match="every vector component"):
+        import_environment_csv(
+            "\n".join(lines).encode(), Nrlmsis21().get_metadata(), "step", "synthetic"
+        )
+    with pytest.raises(ValueError, match="2 MiB"):
+        import_environment_csv(
+            b"x" * (2 * 1024 * 1024 + 1), Nrlmsis21().get_metadata(), "step", "synthetic"
+        )
+
+
+def test_daily_template_matches_manual_model_option(setup_models):
+    workspace, _ = setup_models
+    result = workspace.orbit.environment_input(
+        {
+            "model": "nrlmsis21",
+            "start": START.isoformat(),
+            "end": END.isoformat(),
+            "model_options": [["geomagnetic_activity", "daily"]],
+        }
+    )
+    assert "Ap (index)" in result["content"] and "ap_history" not in result["content"]
+    imported = workspace.orbit.environment_input(
+        {
+            "model": "nrlmsis21",
+            "model_options": [["geomagnetic_activity", "daily"]],
+            "source": "synthetic",
+            "interpolation": "step",
+        },
+        result["content"].replace("REPLACE_WITH_VALUE", "100").encode(),
+    )
+    config = configuration().model_dump() | {
+        "scenario": "hypothetical",
+        "driver_mode": "manual",
+        "drivers": imported["drivers"],
+        "model_options": [["geomagnetic_activity", "daily"]],
+    }
+    env = workspace.simulation.models.prepare_orbit_evaluator(
+        EnvironmentConfig.model_validate(config), (START, END)
+    )
+    assert "ap_history" not in json.loads(env.sample(START, 0, 0, 400000).drivers)

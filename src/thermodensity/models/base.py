@@ -84,6 +84,10 @@ class ModelMetadata:
     orbit_disabled_reason: str = "沿轨亚秒求值与冻结驱动能力尚未验证"
     orbit_model_options: Mapping[str, str] = field(default_factory=dict)
     orbit_warnings: tuple[str, ...] = ()
+    # Native UTC snapshot cadence and model-defined interpolation/rounding rules.
+    orbit_driver_cadence_s: int | None = None
+    orbit_linear_drivers: tuple[str, ...] = ()
+    orbit_integer_drivers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

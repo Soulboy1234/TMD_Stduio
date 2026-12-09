@@ -31,7 +31,7 @@ assert.ok(!rho.includes("NaN") && !rho.includes("Infinity"));
 assert.ok(plots.chartMarkup(data,plots.quantities.find(q=>q.key==="drag_work_j_kg")).includes("未计算"));
 const constant = plots.chartMarkup({...data,altitude_m:[4,4,4,4]},altitude);
 assert.ok(constant.includes("74.000,105.000") && !constant.includes("NaN"));
-assert.equal(plots.quantities.length,13);
+assert.equal(plots.quantities.length,24);
 assert.ok(plots.quantities.filter(q=>q.checked).length>1);
 
 class SVG {
@@ -70,7 +70,7 @@ assert.ok(observedMarkup.includes("M776.000"),"missing observations break the cu
 assert.ok(observedMarkup.includes("<circle"),"isolated observations are visible");
 assert.ok(plots.chartMarkup(data,ae).includes("暂无有效本地观测"));
 const environment=plots.createCharts(container,data,[ae.key],()=>{}, {series:[observed,{...observed,source:"second-source"}]});
-assert.equal(container.charts.length,2,"different products are never silently merged");
+assert.equal(container.charts.length,1,"same physical quantity shares one row, with distinct source curves");
 assert.ok(container.markup.includes("offline-fixture/minute-ae")&&container.markup.includes("second-source/minute-ae"));
 environment.update(1);
 assert.ok(container.charts.every(svg=>svg.value.textContent==="此 UTC 无原始观测"),"no implicit hold or interpolation onto an orbit sample");
@@ -79,4 +79,12 @@ assert.ok(container.charts.every(svg=>svg.value.textContent.includes("1.0000")))
 const multiday={...data,elapsed_s:[0,86400,172800,432000],time_utc:["2024-05-08T00:00:00Z","2024-05-09T00:00:00Z","2024-05-10T00:00:00Z","2024-05-13T00:00:00Z"]};
 const dates=plots.chartMarkup(multiday,altitude);
 assert.ok(dates.includes("2024-05-08")&&dates.includes("2024-05-10")&&dates.includes("2024-05-13")&&dates.includes("UTC"));
-console.log("8 checks passed: offline map/ticks/dateline; nearest UTC; independent axes/gaps; constants/missing; multiselect; shared cursor/click; observations/products/provenance/no interpolation; multiday date ticks");
+const driver=plots.quantities.find(q=>q.driver==="ap_history");
+const withDrivers={...data,drivers_json:data.elapsed_s.map((_,i)=>JSON.stringify({ap_history:{value:[i+1,i+10],quality:["synthetic"]}}))};
+const actual=plots.createCharts(container,withDrivers,[driver.key],()=>{});
+assert.equal(container.charts.length,1);
+assert.ok(container.markup.includes("ap_history[0]")&&container.markup.includes("ap_history[1]"));
+actual.update(1);
+assert.ok(container.charts[0].value.textContent.includes("2.0000")&&container.charts[0].value.textContent.includes("11.000"));
+assert.ok(observedMarkup.includes("<title>")&&observedMarkup.includes("minute-ae"));
+console.log("9 checks passed: offline map/ticks/dateline; nearest UTC; independent axes/gaps; constants/missing; multiselect; shared cursor/click; observations/products/provenance/no interpolation; multiday date ticks");

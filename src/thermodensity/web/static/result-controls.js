@@ -47,7 +47,8 @@
     } else {target.dispatchEvent(new Event("thermodensity-capture"));source=target;}
     const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
     if(!w||!h)throw new Error("尚无图片");
-    const canvas=document.createElement("canvas");canvas.width=Math.max(w,800);canvas.height=h+330;const ctx=canvas.getContext("2d");ctx.fillStyle="#f6f9fc";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(source,0,0,w,h);
+    const orbitLegend=target.closest("#orbit-charts section")?.querySelectorAll(".orbit-chart-legend span")||[];
+    const canvas=document.createElement("canvas");canvas.width=Math.max(w,800);canvas.height=h+330+orbitLegend.length*54;const ctx=canvas.getContext("2d");ctx.fillStyle="#f6f9fc";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(source,0,0,w,h);
     if(target.tagName==="CANVAS"){
       const stage=target.parentElement,rect=target.getBoundingClientRect(),scale=w/rect.width;
       for(const label of stage.querySelectorAll(".orbit-earth-label,.globe-label")){
@@ -65,6 +66,10 @@
     }
     ctx.font="13px system-ui";ctx.fillStyle="#263847";let y=h+24;
     y=wrapText(ctx,target.getAttribute("aria-label")||target.alt||"ThermoDensity Studio",12,y,canvas.width-24);
+    for(const item of orbitLegend){
+      ctx.fillStyle=getComputedStyle(item).borderLeftColor;ctx.fillRect(12,y-10,18,3);
+      ctx.fillStyle="#263847";y=wrapText(ctx,item.textContent,38,y,canvas.width-50)+6;
+    }
     const globePanel=target.closest(".globe-stage")?S.globe.panels[target.closest("#page-comparison")?"comparison":"simulation"]:null;
     const legend=globePanel?.downloadLegend;
     if(legend?.colors.length){

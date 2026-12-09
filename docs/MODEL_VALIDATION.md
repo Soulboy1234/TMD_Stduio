@@ -180,4 +180,4 @@ with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) 
 
 ## 沿轨模型能力
 
-沿轨能力由 ModelMetadata 的 orbit_supported/orbit_disabled_reason 声明，与 available/experimental 和许可状态分别管理。当前 JB2008 沿用 experimental 并开放冻结 Manual 接口；NRLMSIS 采用用户确认的当前整秒时间近似，开放冻结 Manual 沿轨接口，保持 experimental；DTM 等占位仍禁用。通用耦合以伪第三模型验证，不能替代两个原生模型的 V06。原生高频、整秒近似的原生耦合对照、驱动滞后及舍入证据尚待补齐，参见 [轨道验证](ORBIT_VALIDATION.md)。
+沿轨能力由 ModelMetadata 的 orbit_supported/orbit_disabled_reason 声明，与 available/experimental 和许可状态分别管理。当前 JB2008 与 NRLMSIS 沿用 experimental，开放 Manual 序列及对应时段 Automatic/Database 驱动冻结；NRLMSIS 保留用户确认的当前整秒时间近似。冻结节点/时标和来源重建见[轨道动力学](ORBIT_DYNAMICS.md#卫星和环境)，本轮新增证据均为合成源与合成内核，不替代原生沿轨 V06。DTM 等占位仍禁用。通用耦合以伪第三模型验证，不能替代两个原生模型的 V06。原生高频、整秒近似的原生耦合对照、驱动滞后及舍入证据尚待补齐，参见 [轨道验证](ORBIT_VALIDATION.md)。

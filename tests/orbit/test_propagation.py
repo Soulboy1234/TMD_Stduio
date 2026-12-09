@@ -219,3 +219,30 @@ def test_dense_interior_threshold_excursion(orbit_request):
     assert reason.startswith("lower_altitude")
     assert 0 <= expected - time < 1e-4
     assert dense(time)[0] - EARTH_RADIUS_M >= 120e3
+
+
+def test_corotation_relative_speed_matches_earth_rotation(orbit_request):
+    from datetime import timedelta
+
+    radius = EARTH_RADIUS_M + 400000
+    initial = orbit_request.initial_state.model_copy(update={"a_km": radius / 1000, "i_deg": 0})
+    base = modified(
+        orbit_request,
+        initial_state=initial.model_dump(mode="json"),
+        end=(initial.epoch + timedelta(seconds=1)).isoformat(),
+        output_step_s=1,
+        forces={"drag": True, "j2": False, "corotation": True},
+    )
+    _, rotating = run(base)
+    _, stationary = run(modified(base, forces={"drag": True, "j2": False, "corotation": False}))
+    speed = sqrt(MU / radius)
+    # Independent rigid Earth spin estimate; full ERFA adds small precession/nutation terms.
+    expected = speed - 7.292115e-5 * radius
+    assert rotating[0]["relative_speed_m_s"] == pytest.approx(expected, abs=0.1)
+    assert stationary[0]["relative_speed_m_s"] == pytest.approx(speed, abs=1e-7)
+    assert rotating[0]["drag_acceleration_m_s2"] / stationary[0][
+        "drag_acceleration_m_s2"
+    ] == pytest.approx(
+        (expected / speed) ** 2,
+        abs=3e-5,
+    )

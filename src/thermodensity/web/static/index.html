@@ -63,13 +63,25 @@
             <pre id="orbit-import-info" class="code small"></pre>
           </details>
           <details open><summary>密度模型与环境</summary>
-            <label>密度 <select id="orbit-model"><option value="">合成恒密度</option></select></label>
+            <label>密度模式 <select id="orbit-density-mode"><option value="constant">恒定密度</option><option value="model">模型模拟密度</option></select></label>
+            <div id="orbit-model-controls">
+            <label>密度模型 <select id="orbit-model"><option value="">请选择模型</option></select></label>
+            <label>空间环境输入 <select id="orbit-driver-input"><option value="period">使用对应时段的空间环境变化</option><option value="manual">给定空间环境输入序列</option></select></label>
+            <div id="orbit-period-controls"><label>环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
+            <p class="hint">运行前冻结整个时段内实际模型驱动及来源。Database 只读本地，缺测请到数据源管理同步；Automatic 可按模型规则获取缓存。AE、SYM-H 等对照观测不自动替代模型驱动。</p></div>
+            <div id="orbit-model-options" class="field-grid"></div>
+            <div id="orbit-manual-controls">
+              <label>序列取样 <select id="orbit-driver-interpolation"><option value="step">左保持阶梯</option><option value="linear">线性（合成输入建模选择）</option></select></label>
+              <button id="orbit-environment-template" type="button">下载当前模型 CSV 模板</button>
+              <label>上传空间环境序列 <input id="orbit-environment-csv" type="file" accept=".csv,text/csv"></label>
+              <p class="hint">UTF-8，最大 2 MiB；模板表头含单位，向量分量逐列给出。替换全部占位值，UTC 严格递增并覆盖模拟时段，不补缺或外推。输入须已按模型时标准备（含滞后、平均和完整 ap 历史）；JB2008 Manual dTc 只接受整数 K 的阶梯序列。</p>
+            </div></div>
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
             <label>研究情景 <select id="orbit-scenario" aria-describedby="orbit-scenario-help"><option value="hypothetical">假设情景</option><option value="historical">历史回算</option><option value="forecast">导入预报</option></select></label>
             <div id="orbit-scenario-help" class="hint">
               <p><strong>假设情景：</strong>用合成恒密度或自定义模型驱动做敏感性与对照实验，不代表观测或预报。</p>
-              <p><strong>历史回算：</strong>用已导入、按模型时标准备的历史 Manual 驱动重建指定时段；选择日期或情景不会自动读取历史观测。</p>
+              <p><strong>历史回算：</strong>使用对应时段的模型驱动，或上传已按模型时标准备的历史序列；预检会核对覆盖与模型规则。</p>
               <p><strong>导入预报：</strong>使用外部预报的 Manual 驱动，需填写签发 UTC 和有效期；签发时间不能晚于有效期起点，输入须覆盖整个模拟窗口。软件不自行生成预报。</p>
             </div>
             <p id="orbit-scenario-status" class="hint" aria-live="polite"></p>
@@ -80,7 +92,7 @@
               <label>环境有效期结束 UTC <input id="orbit-valid-end"></label>
             </div>
             <div id="orbit-driver-summary" class="hint"></div>
-            <p class="hint">模型路径只使用冻结 Manual 驱动。通过下方完整配置 JSON 导入各驱动的值/时序、单位及来源；不自动补缺或外推。界面生成的默认值是合成假设，不能直接用于历史回算或导入预报。</p>
+            <p class="hint">实际驱动逐输出点保存；完整序列、来源、质量与文件哈希随运行冻结，可导出核对。上传模板不包含可直接模拟的假定环境值。</p>
           </details>
           <details open><summary>时间与输出</summary>
             <div class="field-grid"><label>时长 <input id="orbit-duration" type="number" value="1" min="0.001" step="any"></label>
@@ -95,8 +107,8 @@
             <p class="hint">地球扁率的二阶带谐项，影响轨道平面进动和圈内振荡。总半长轴变化包含这些振荡；分析阻力衰减可选择“仅阻力累计半长轴变化”。</p>
             <label><input id="orbit-drag" type="checkbox" checked> 大气阻力</label>
             <p class="hint">根据沿轨密度、相对大气速度与 Cd·A/m 计算减速；关闭后不调用密度模型，也不计算沿轨密度。</p>
-            <label><input id="orbit-corotation" type="checkbox" checked> 共转大气 · 无风</label>
-            <p class="hint">开启时假设大气随地球自转、无风；关闭时假设大气在惯性系静止。两者改变阻力使用的相对速度，只在开启阻力时生效。</p>
+            <label><input id="orbit-corotation" type="checkbox" checked> 大气随地球自转（共转）</label>
+            <p class="hint">开启时 u = R·v + Ṙ·r，为卫星在地固 ITRS 系的速度；无风指地固系大气风速为零，惯性系大气速度并非零。关闭时假设大气在惯性系静止，u = R·v。当前未接入 HWM，也未模拟磁暴风场。阻力为 −ρ·Cd·A/m·|u|·u/2，转回 GCRS 后积分；只在开启阻力时生效。</p>
             <label>最大积分步长 (s) <input id="orbit-max-step" type="number" value="60" min="0.001" max="600" step="any" aria-describedby="orbit-step-help"></label>
             <p id="orbit-step-help" class="hint">建议以默认 60 秒起步。DOP853 会按误差自适应缩步，此值只是上限；600 秒是允许上限，不代表更快或更准确。低高度、快速变化或强阻力场景可从 10–30 秒起步，再将步长减半比较关键结果，确认收敛；不存在适合所有轨道的唯一最佳步长。</p>
             <label>相对容差 <input id="orbit-rtol" type="number" value="1e-10" min="1e-13" max="1e-5" step="any"></label>
@@ -127,12 +139,14 @@
           </div>
           <div id="orbit-view-ground" class="orbit-view" hidden><svg id="orbit-ground" viewBox="0 0 800 440" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée · 跨 ±180° 分段。导出包含 Cartopy 地图。</p></div>
           <div id="orbit-view-analysis" class="orbit-view" hidden>
-            <fieldset class="orbit-quantity-options"><legend>勾选分析量 · 可同时展示多个</legend><div id="orbit-quantities"></div></fieldset>
+            <div class="orbit-analysis-layout"><fieldset class="orbit-quantity-options"><legend>选择物理量</legend><div id="orbit-quantities"></div></fieldset>
+            <div class="orbit-analysis-content">
             <p id="orbit-analysis-time" class="hint"></p>
             <p class="hint">AE、SYM-H、F10.7 显示已保存结果对应时段内的本地环境观测，保留各产品的原始 UTC、分辨率及缺口。它们是对照量，不会作为新驱动反馈本次轨道；F10.7 观测也不等同于模型滞后/平均后的实际输入。</p>
             <button id="orbit-context-load" type="button">读取 / 刷新本地环境观测</button>
             <p id="orbit-context-status" class="hint" aria-live="polite"></p>
             <div id="orbit-charts" class="orbit-charts"></div>
+            </div></div>
           </div>
           <div id="orbit-view-compare" class="orbit-view" hidden>
             <p class="hint">候选 A − 参考 B；RTN 基由 B 的 GCRS 状态定义。仅使用重叠的相同 UTC 原始点，不外推。</p>

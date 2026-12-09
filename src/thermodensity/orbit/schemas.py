@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
+from thermodensity.core.schemas import ProvenanceStatus, SourceRecord
 from thermodensity.orbit.frames import EarthOrientation
 from thermodensity.orbit.time_system import OrbitClock, utc
 
@@ -105,6 +106,13 @@ class SpacecraftConfig(FrozenInput):
     ballistic_coefficient_kg_m2: Parameter | None = None
 
 
+class DriverSnapshot(FrozenInput):
+    name: str
+    components: tuple[Parameter, ...]
+    sources: tuple[SourceRecord, ...]
+    method: str | None = None
+
+
 class EnvironmentConfig(FrozenInput):
     kind: Literal["constant", "model"]
     scenario: Literal["hypothetical", "historical", "forecast"]
@@ -115,6 +123,9 @@ class EnvironmentConfig(FrozenInput):
     model_options: tuple[tuple[str, str], ...] = ()
     # Prepared MANUAL values, labelled at each DriverRequirement's model time tags.
     drivers: tuple[tuple[str, tuple[Parameter, ...]], ...] = ()
+    snapshot: tuple[DriverSnapshot, ...] = ()
+    snapshot_provider: str | None = None
+    snapshot_status: ProvenanceStatus = ProvenanceStatus.PARTIAL
     issued_at: datetime | None = None
     valid_start: datetime
     valid_end: datetime
@@ -127,6 +138,15 @@ class EnvironmentConfig(FrozenInput):
             raise ValueError("environment: constant density requires density and no model")
         if self.kind == "model" and (not self.model or self.density_kg_m3 is not None):
             raise ValueError("environment: model requires model ID and no constant density")
+        if self.driver_mode != "manual" and self.drivers:
+            raise ValueError("environment: period drivers cannot be mixed with manual inputs")
+        if self.snapshot and (
+            self.driver_mode == "manual"
+            or not self.snapshot_provider
+            or len({s.name for s in self.snapshot}) != len(self.snapshot)
+            or any(not s.sources for s in self.snapshot)
+        ):
+            raise ValueError("environment: invalid period driver snapshot")
         if self.scenario == "forecast" and self.issued_at is None:
             raise ValueError("environment: forecast requires issued_at")
         if self.issued_at is not None and utc(self.issued_at) > utc(self.valid_start):

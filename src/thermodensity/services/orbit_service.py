@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256 as content_hash
 from importlib.metadata import version
@@ -24,7 +24,12 @@ from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
 from thermodensity.orbit.presets import PRESETS, height_elements, preset
 from thermodensity.orbit.propagation import OrbitPropagator
-from thermodensity.orbit.schemas import EopConfig, InitialState, OrbitSimulationRequest
+from thermodensity.orbit.schemas import (
+    EnvironmentConfig,
+    EopConfig,
+    InitialState,
+    OrbitSimulationRequest,
+)
 from thermodensity.orbit.spacecraft import SpacecraftProvider
 from thermodensity.orbit.state import initial_gcrs
 from thermodensity.orbit.time_system import OrbitClock
@@ -85,11 +90,37 @@ class OrbitService:
             ],
             "driver_modes": [
                 {"id": "manual", "enabled": True},
-                {"id": "database", "enabled": False, "reason": "沿轨冻结原始驱动快照尚未实现"},
-                {"id": "automatic", "enabled": False, "reason": "沿轨冻结原生驱动快照尚未实现"},
+                {"id": "database", "enabled": True},
+                {"id": "automatic", "enabled": True},
             ],
             "warnings": self.recovery_warnings,
             "schema_version": 1,
+        }
+
+    def environment_input(
+        self, payload: dict[str, Any], content: bytes | None = None
+    ) -> dict[str, Any]:
+        from thermodensity.services.orbit_inputs import environment_template, import_environment_csv
+
+        metadata = self.models.registry.get(str(payload["model"])).get_metadata()
+        if (
+            metadata.model_id == "nrlmsis21"
+            and dict(payload.get("model_options", ())).get("geomagnetic_activity") == "daily"
+        ):
+            metadata = replace(metadata, optional_drivers=())
+        if content is None:
+            return {
+                "content": environment_template(
+                    metadata, str(payload["start"]), str(payload["end"])
+                )
+            }
+        return {
+            "drivers": import_environment_csv(
+                content,
+                metadata,
+                str(payload.get("interpolation", "step")),
+                str(payload["source"]),
+            )
         }
 
     def convert(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -186,7 +217,7 @@ class OrbitService:
         return {"initial_state": initial, "summary": summary}
 
     def prepare(
-        self, request: OrbitSimulationRequest
+        self, request: OrbitSimulationRequest, cancelled: Event | None = None
     ) -> tuple[dict[str, Any], PreparedEnvironment]:
         clock = OrbitClock(request.initial_state.epoch)
         duration = clock.validate_window(request.end)
@@ -195,7 +226,9 @@ class OrbitService:
         eop.at(request.end + timedelta(seconds=0.5))
         spacecraft = SpacecraftProvider(request.spacecraft, clock.epoch, request.end)
         environment = (
-            self.models.prepare_orbit_evaluator(request.environment, (clock.epoch, request.end))
+            self.models.prepare_orbit_evaluator(
+                request.environment, (clock.epoch, request.end), cancelled
+            )
             if request.forces.drag
             else ConstantEnvironment(0, "drag disabled")
         )
@@ -217,9 +250,14 @@ class OrbitService:
             warnings.append("显式简化 EOP：UT1−UTC、极移取零；未验证实际位置误差")
         if eop.predicted:
             warnings.append("EOP 包含预报值")
-        if request.environment.kind == "model":
-            warnings.append("Manual 值须已按模型时标准备；当前未完成沿轨原生双模型 V06 验收")
-            warnings.append("研究情景不自动获取观测或预报；使用已导入的 Manual 值，不补缺或外推")
+        if request.environment.kind == "model" and request.forces.drag:
+            warnings.append("当前未完成沿轨原生双模型 V06 验收")
+            warnings.append(
+                "Manual 值须已按模型时标准备，不补缺或外推"
+                if request.environment.driver_mode == "manual"
+                else f"{request.environment.driver_mode} 对应时段驱动已冻结；缺测拒绝，无静默补值"
+            )
+        warnings.append("风场未接入 HWM；共转开启时为地球自转大气、地固系风速为零")
         if request.integration.max_step_s > 60:
             warnings.append(
                 "最大积分步长大于推荐起点 60 s；求解器会自适应缩步，请用步长减半核对收敛"
@@ -269,9 +307,9 @@ class OrbitService:
             "warnings": warnings,
         }, environment
 
-    def preflight(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def preflight(self, payload: dict[str, Any], cancelled: Event | None = None) -> dict[str, Any]:
         request = OrbitSimulationRequest.model_validate(payload)
-        return self.prepare(request)[0]
+        return self.prepare(request, cancelled)[0]
 
     def preview(self, payload: dict[str, Any], cancelled: Event) -> dict[str, Any]:
         request = OrbitSimulationRequest.model_validate(payload)
@@ -305,7 +343,15 @@ class OrbitService:
     ) -> dict[str, Any]:
         request = OrbitSimulationRequest.model_validate(payload)
         report("轨道预检与冻结输入")
-        preflight, environment = self.prepare(request)
+        preflight, environment = self.prepare(request, cancelled)
+        if request.forces.drag and request.environment.kind == "model":
+            request = request.model_copy(
+                update={
+                    "environment": EnvironmentConfig.model_validate(
+                        environment.provenance["environment_snapshot"]
+                    )
+                }
+            )
         run_id = str(uuid4())
         root = self.store.root
         root.mkdir(parents=True, exist_ok=True)

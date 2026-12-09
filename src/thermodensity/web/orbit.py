@@ -60,6 +60,13 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
             else str(payload["content"])
         )
         return {"fields": import_spacecraft_csv(content, str(payload.get("interpolation", "step")))}
+    if path in {"environment-template", "environment-import"}:
+        environment_content = (
+            base64.b64decode(payload["content_base64"], validate=True)
+            if path == "environment-import"
+            else None
+        )
+        return service.environment_input(payload, environment_content)
     frozen = copy.deepcopy(payload)
     if path in {"validate", "run", "preview"}:
         model = frozen.get("environment", {}).get("model")
@@ -68,7 +75,7 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:
             if path == "validate":
-                return service.preflight(frozen)
+                return service.preflight(frozen, cancelled)
             if path == "preview":
                 return service.preview(frozen, cancelled)
             return service.run(frozen, cancelled, report)
