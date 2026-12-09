@@ -78,19 +78,20 @@
             </div></div>
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
-            <label>研究情景 <select id="orbit-scenario" aria-describedby="orbit-scenario-help"><option value="hypothetical">假设情景</option><option value="historical">历史回算</option><option value="forecast">导入预报</option></select></label>
-            <div id="orbit-scenario-help" class="hint">
-              <p><strong>假设情景：</strong>用合成恒密度或自定义模型驱动做敏感性与对照实验，不代表观测或预报。</p>
-              <p><strong>历史回算：</strong>使用对应时段的模型驱动，或上传已按模型时标准备的历史序列；预检会核对覆盖与模型规则。</p>
-              <p><strong>导入预报：</strong>使用外部预报的 Manual 驱动，需填写签发 UTC 和有效期；签发时间不能晚于有效期起点，输入须覆盖整个模拟窗口。软件不自行生成预报。</p>
-            </div>
             <p id="orbit-scenario-status" class="hint" aria-live="polite"></p>
-            <label>来源与版本 <input id="orbit-source" value="合成恒密度示例，非观测"></label>
+            <details id="orbit-input-notes" hidden><summary>输入文件说明（可选）</summary>
+            <label>上传数据用途 <select id="orbit-scenario" aria-describedby="orbit-scenario-help"><option value="hypothetical">自定义 / 合成输入</option><option value="historical">历史数据</option><option value="forecast">外部预报数据</option></select></label>
+            <div id="orbit-scenario-help" class="hint">
+              <p>用于标注已上传数据的用途，不会获取或替换输入序列，相同驱动值使用相同模型计算。选择外部预报时会启用预报数据校验，须填写签发 UTC 和有效期；软件不自行生成预报。</p>
+            </div>
+            <label>来源备注（可选，仅用于记录）<input id="orbit-source" value="合成恒密度示例，非观测"></label>
+            <p class="hint">可记录文件提供方或版本说明，不参与密度计算，也不会切换数据版本。上传文件的名称和 SHA-256 自动保存；对应时段环境的实际来源与版本由数据读取结果记录。</p>
             <div id="orbit-environment-window">
               <label id="orbit-issued-label">预报签发 UTC <input id="orbit-issued" placeholder="例如 2024-05-08T00:00:00Z"></label>
               <label>环境有效期起始 UTC <input id="orbit-valid-start"></label>
               <label>环境有效期结束 UTC <input id="orbit-valid-end"></label>
             </div>
+            </details>
             <div id="orbit-driver-summary" class="hint"></div>
             <p class="hint">实际驱动逐输出点保存；完整序列、来源、质量与文件哈希随运行冻结，可导出核对。上传模板不包含可直接模拟的假定环境值。</p>
           </details>

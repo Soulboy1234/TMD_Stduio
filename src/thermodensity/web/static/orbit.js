@@ -56,12 +56,12 @@
   }
   function scenarioInfo() {
     const env=O.draft.environment, scenario=el("scenario").value, model=env.kind==="model";
-    for(const option of el("scenario").options) option.disabled=!model&&option.value!=="hypothetical";
     const period=model&&env.driver_mode!=="manual";
     for(const option of el("scenario").options) option.disabled=period?option.value!=="historical":!model&&option.value!=="hypothetical";
     el("model-controls").hidden=!model;
     el("manual-controls").hidden=!model||period;
     el("period-controls").hidden=!period;
+    el("input-notes").hidden=!model||period;
     el("environment-window").hidden=!model||period||scenario==="hypothetical";
     el("issued-label").hidden=scenario!=="forecast";
     el("scenario-status").textContent=!model?"合成恒密度只支持假设情景。":period?`使用 ${env.driver_mode} 的对应时段环境变化；${env.snapshot?.length?"本配置已有冻结快照，切换输入来源可重新取数。":"预检和运行会检查真实模型驱动覆盖。"}`:scenario==="hypothetical"?"请上传自定义模型驱动序列，用于合成对照实验。":scenario==="historical"?"请上传历史驱动并核对来源、模型时标与覆盖。":"请上传预报驱动并填写签发时间及有效期；不支持自动预报或外推。";
@@ -90,7 +90,10 @@
     if(i.mode==="geographic") i.velocity_kind=el("velocity-kind").value;
     document.querySelectorAll("[data-orbit-spacecraft]").forEach(input=>d.spacecraft[input.dataset.orbitSpacecraft].value=Number(input.value));
     d.end=el("end").value; d.output_step_s=Number(el("step").value); d.stop_altitude_km=Number(el("stop").value);
-    d.environment.source=el("source").value; d.environment.scenario=el("scenario").value;
+    if(d.environment.kind==="model"&&d.environment.driver_mode==="manual") {
+      d.environment.source=el("source").value.trim()||d.environment.source;
+      d.environment.scenario=el("scenario").value;
+    }
     if(d.environment.kind==="model"&&d.environment.driver_mode!=="manual") {
       d.environment.valid_start=i.epoch;d.environment.valid_end=d.end;d.environment.issued_at=null;
     } else if(d.environment.kind==="model"&&d.environment.scenario!=="hypothetical") {
