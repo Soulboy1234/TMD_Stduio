@@ -220,10 +220,15 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 | start_s、end_s、elapsed_s、duration_s | 相对历元 SI 秒；elapsed_s 为圈中点 |
 | start_utc、end_utc、time_utc | 起止和中点 UTC |
 | mean_altitude_m | 时间平均 WGS84 椭球高，m |
-| mean_altitude_change_m | 相对首个有效完整圈均高的变化，m；部分圈为 null |
+| mean_altitude_drop_m | 上一相邻完整圈均高减去当前圈均高，m；下降为正、上升为负；首圈/缺测/断档为 null |
+| previous_orbit | 该下降值所用的上一相邻完整圈号；无有效对照为 null |
 | mean_density_kg_m3 | 时间平均质量密度，kg/m³；未计算或缺测为 null |
 | max_sample_gap_s、undersampled | 涉及的最大原始样本间隔及稀疏标识 |
-| reference_orbit、source_count、source_sha256 | 基准圈、完整有效样本数、原轨迹文件哈希 |
+| source_count、source_sha256 | 完整有效样本数、原轨迹文件哈希 |
 
 完整标志和圈界来自原运行 diagnostics，不用显示抽稀点重新检测圈界。JSON 中的
 units、method、height_definition、warnings 明确单位、数值方法及精度限制。
+
+逐圈统计 schema_version=2 使用 mean_altitude_drop_m；原版本相对首圈的
+mean_altitude_change_m 与 reference_orbit 不再输出。旧下载文件保留原口径，刷新分析
+可由同一原始轨迹重新生成新口径，不改写轨迹制品。height_drop_definition 保存符号及缺测规则。

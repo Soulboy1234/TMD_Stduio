@@ -10,7 +10,7 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.orbit.ground_track import ground_track
 from thermodensity.services.desktop_workspace import DesktopWorkspace
-from thermodensity.services.orbit_analysis import time_mean
+from thermodensity.services.orbit_analysis import altitude_drops, time_mean
 
 
 def test_time_mean_is_duration_weighted_and_evaluates_partial_edges():
@@ -90,7 +90,15 @@ def test_saved_run_averages_use_full_samples_keep_hashes_and_export(orbit_reques
         assert not rows[0]["complete"] and not rows[-1]["complete"]
         full = [r for r in rows if r["complete"]]
         assert len(full) == 2
-        assert full[0]["mean_altitude_change_m"] == 0
+        assert averages["schema_version"] == 2
+        assert full[0]["mean_altitude_drop_m"] is None
+        assert full[0]["previous_orbit"] is None
+        assert (
+            full[1]["mean_altitude_drop_m"]
+            == full[0]["mean_altitude_m"] - full[1]["mean_altitude_m"]
+        )
+        assert full[1]["previous_orbit"] == full[0]["orbit"]
+        assert "mean_altitude_change_m" not in full[1]
         assert all(row["mean_density_kg_m3"] == pytest.approx(4e-12, abs=1e-24) for row in rows)
         assert full[0]["mean_altitude_m"] > 400000  # WGS84 ellipsoid, not a-R
         token = Event()
@@ -118,6 +126,48 @@ def test_no_drag_preserves_missing_mean_density(orbit_request, tmp_path):
         data = workspace.orbit.averages(result["run_id"], Event())
         assert data["complete_count"] == 0
         assert all(row["mean_density_kg_m3"] is None for row in data["rows"])
-        assert data["reference_orbit"] is None
+        assert all(row["mean_altitude_drop_m"] is None for row in data["rows"])
     finally:
         workspace.close()
+
+
+def test_altitude_drops_are_individual_not_cumulative_and_keep_signed_rises():
+    rows = [
+        dict(
+            orbit=i + 1, complete=True, start_s=i * 100, end_s=(i + 1) * 100, mean_altitude_m=height
+        )
+        for i, height in enumerate([400000, 399990, 399975, 399980, 399980])
+    ]
+    result = altitude_drops(rows)
+    assert [r["mean_altitude_drop_m"] for r in result] == [None, 10, 15, -5, 0]
+    assert [r["previous_orbit"] for r in result] == [None, 1, 2, 3, 4]
+    assert "mean_altitude_drop_m" not in rows[0]
+
+
+@pytest.mark.parametrize("gap", ["missing", "partial", "number", "time"])
+def test_altitude_drops_do_not_bridge_missing_partial_or_skipped_revolutions(gap):
+    rows = [
+        dict(
+            orbit=i + 1,
+            complete=True,
+            start_s=i * 100,
+            end_s=(i + 1) * 100,
+            mean_altitude_m=400000 - i * 10,
+        )
+        for i in range(4)
+    ]
+    if gap == "missing":
+        rows[1]["mean_altitude_m"] = None
+    elif gap == "partial":
+        rows[1]["complete"] = False
+    elif gap == "number":
+        for row in rows[2:]:
+            row["orbit"] += 1
+    else:
+        for row in rows[2:]:
+            row["start_s"] += 10
+            row["end_s"] += 10
+    result = altitude_drops(rows)
+    assert result[2]["mean_altitude_drop_m"] is None
+    assert result[2]["previous_orbit"] is None
+    assert result[3]["mean_altitude_drop_m"] == 10

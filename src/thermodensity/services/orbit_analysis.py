@@ -33,6 +33,34 @@ def time_mean(times: Any, values: Any, start: float, end: float) -> float | None
     return float(np.sum(np.diff(axis) * (curve[:-1] + curve[1:]) / 2) / (end - start))
 
 
+def altitude_drops(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Previous adjacent complete revolution's mean minus this one's; never accumulate."""
+    result = []
+    previous: dict[str, Any] | None = None
+    for row in rows:
+        height = row["mean_altitude_m"]
+        valid = row["complete"] and height is not None and np.isfinite(height)
+        previous_orbit = None
+        drop = None
+        if (
+            valid
+            and previous is not None
+            and row["orbit"] == previous["orbit"] + 1
+            and abs(row["start_s"] - previous["end_s"]) <= 1e-6
+        ):
+            previous_orbit = previous["orbit"]
+            drop = previous["mean_altitude_m"] - height
+        result.append(
+            {
+                **row,
+                "previous_orbit": previous_orbit,
+                "mean_altitude_drop_m": drop,
+            }
+        )
+        previous = row if valid else None
+    return result
+
+
 def orbit_averages(store: OrbitStore, run_id: str, cancelled: Event) -> dict[str, Any]:
     def check() -> None:
         if cancelled.is_set():
@@ -57,7 +85,6 @@ def orbit_averages(store: OrbitStore, run_id: str, cancelled: Event) -> dict[str
     times = arrays["elapsed_s"]
     clock = OrbitClock(utc(manifest["epoch"]))
     rows = []
-    reference = None
     undersampled = 0
     previous = -1.0
     for number, orbit in enumerate(manifest.get("diagnostics", {}).get("orbit_statistics", []), 1):
@@ -78,8 +105,6 @@ def orbit_averages(store: OrbitStore, run_id: str, cancelled: Event) -> dict[str
         max_gap = float(np.max(np.diff(axis)))
         sparse = max_gap > (end - start) / 30
         undersampled += int(complete and sparse)
-        if complete and reference is None and mean_height is not None:
-            reference = (number, mean_height)
         rows.append(
             {
                 "orbit": number,
@@ -93,26 +118,25 @@ def orbit_averages(store: OrbitStore, run_id: str, cancelled: Event) -> dict[str
                 "end_utc": clock.at(end).isoformat(),
                 "mean_altitude_m": mean_height,
                 "mean_density_kg_m3": mean_density,
-                "mean_altitude_change_m": mean_height - reference[1]
-                if complete and reference is not None and mean_height is not None
-                else None,
                 "max_sample_gap_s": max_gap,
                 "undersampled": sparse,
             }
         )
     return {
+        "schema_version": 2,
         "run_id": run_id,
-        "rows": rows,
+        "rows": altitude_drops(rows),
         "source_count": count,
         "complete_count": sum(row["complete"] for row in rows),
-        "reference_orbit": reference[0] if reference else None,
         "orbit_definition": manifest.get("diagnostics", {}).get("orbit_definition"),
         "method": "完整保存样本按时间梯形积分 / 圈时长；仅在已记录圈界处线性求值，"
         "不补缺、不外推；趋势只显示完整圈，横轴为圈中点 UTC",
-        "height_definition": "WGS84 椭球高度；高度变化相对于首个有效完整圈均高",
+        "height_definition": "时间平均 WGS84 椭球高度",
+        "height_drop_definition": "每圈下降值 = 上一相邻完整圈均高 − 当前完整圈均高；"
+        "下降为正，上升为负；首圈、部分圈或缺测/断档后的首圈为 null，不跨圈补差",
         "units": {
             "mean_altitude_m": "m",
-            "mean_altitude_change_m": "m",
+            "mean_altitude_drop_m": "m",
             "mean_density_kg_m3": "kg m-3",
         },
         "source_sha256": manifest["sha256"]["trajectory.nc"],

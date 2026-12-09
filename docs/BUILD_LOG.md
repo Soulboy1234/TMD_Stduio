@@ -2408,3 +2408,28 @@ orbit_averages.json，包含单位、完整标志、基准圈、源轨迹 SHA-25
 复核 OPEN_ISSUES：本轮仅新增保存结果分析及显示修复，真实原生 V06/V07、完整
 EOP 及完整 v3 门槛仍未关闭。未修改用户数据库/原始结果，测试均用临时数据根、
 合成环境/内核；验证后关闭测试浏览器页和服务器。应用版本与模型状态保持原值。
+
+## 2026-12-09 · 逐圈均高下降值改为相邻圈差
+
+分支 `codex/orbit-per-revolution-drop`，基线 `091fb07`，开始时工作区干净；
+macOS、仓库 Python 3.11.18。用户澄清要每圈下降量，替换上一阶段相对首圈的累计变化。
+
+文件计划与验收：`services/orbit_analysis.py` 计算上一相邻完整圈均高减当前圈均高，
+前端改名“逐圈平均高度下降值”；JSON/ZIP 与页面使用同一结果。下降为正，上升为负，
+高度不变为零；首圈、部分圈、均高缺测、圈号跳跃和时间断档后的首圈都留空，禁止跨圈
+补差。增加手算序列及断档回归，再核对既有分析/导出和前端曲线。
+
+实现新增 `altitude_drops`，不修改均高/均密度、圈界或轨迹。统计 JSON 使用
+schema_version=2，字段明确改为 mean_altitude_drop_m，逐条记录 previous_orbit；
+移除 mean_altitude_change_m 和 reference_orbit，避免新旧口径在同名字段下混用。
+既有下载文件不改写；同一旧轨迹刷新逐圈平均即可得到新口径，无需重新传播。
+同步更新动力学契约、字段字典、需求、用户指南及 CHANGELOG。复核 OPEN_ISSUES，
+本轮不新增模型或原生验证结论，已有科学/许可未决项保持原状态。
+
+验证：`pytest -q tests/orbit/test_analysis.py tests/web/test_orbit.py` **17 通过、0 失败**。
+手算均高序列 400000、399990、399975、399980、399980 m 对应下降值
+null、10、15、−5、0 m；额外四类断档分别验证不跨圈补差，随后有效相邻圈恢复比较。
+`node tests/js/orbit-plots.cjs` **12 组通过**，含首个完整圈无伪造零下降值及新名称/字段。
+pre-commit（Ruff lint / format、mypy）、JS 语法及 `git diff --check` 通过；
+sdist/wheel 在临时目录构建成功。仅用合成 fixture 和隔离根，原制品哈希保全测试通过。
+本次未重跑全量或原生模型套件，未改变传播器、模型调用和地面路径逻辑。

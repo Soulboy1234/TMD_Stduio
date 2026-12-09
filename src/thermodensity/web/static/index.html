@@ -148,7 +148,7 @@
             <p id="orbit-context-status" class="hint" aria-live="polite"></p>
             <button id="orbit-averages-load" type="button">读取 / 刷新逐圈平均</button>
             <p id="orbit-averages-status" class="hint" aria-live="polite"></p>
-            <p class="hint">逐圈均值按完整保存样本做时间加权积分，横轴为圈中点；首尾不完整圈不进入趋势。平均高度为 WGS84 椭球高，平均高度变化相对于首个有效完整圈。旧结果也可直接分析，输出间隔较大时均值精度受限。</p>
+            <p class="hint">逐圈均值按完整保存样本做时间加权积分，横轴为圈中点；首尾不完整圈不进入趋势。平均高度为 WGS84 椭球高，每圈下降值为上一相邻完整圈均高减去当前圈均高；下降为正、上升为负，首圈不显示下降值。旧结果也可直接分析，输出间隔较大时均值精度受限。</p>
             <div id="orbit-charts" class="orbit-charts"></div>
             </div></div>
           </div>

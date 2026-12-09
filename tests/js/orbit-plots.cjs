@@ -103,3 +103,10 @@ assert.ok(!container.markup.includes("999999"),"partial revolutions are excluded
 means.update(0);assert.ok(container.charts[0].value.textContent.includes("无可用完整圈"));
 means.update(2);assert.ok(container.charts[0].value.textContent.includes("399900"));
 console.log("2 checks passed: polar projection split; complete-revolution means, isolated markers and interval cursor");
+
+const drops=plots.createCharts(container,data,["mean_altitude_drop_m"],()=>{},null,{rows:meanData.rows.map((r,i)=>({...r,mean_altitude_drop_m:i===2?100:null}))});
+assert.ok(container.markup.includes("逐圈平均高度下降值"));
+assert.equal((container.markup.match(/<circle/g)||[]).length,1,"first full orbit has no fabricated zero drop");
+drops.update(2);assert.ok(container.charts[0].value.textContent.includes("100.000"));
+assert.ok(!plots.quantities.some(q=>q.key==="mean_altitude_change_m"));
+console.log("1 check passed: individual altitude drop, new label/key, missing first comparison");

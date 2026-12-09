@@ -181,7 +181,7 @@
     if(job.status!=="completed"){el("averages-status").textContent=job.error||"逐圈平均计算已取消，可重试。";return;}
     if(job.result.run_id!==O.run)return;
     O.averages=job.result;O.analysisView=null;
-    el("averages-status").textContent=[`完整圈 ${job.result.complete_count} 个；首尾不完整圈不进入趋势。`,job.result.method,job.result.height_definition,...job.result.warnings].join("\n");
+    el("averages-status").textContent=[`完整圈 ${job.result.complete_count} 个；首尾不完整圈不进入趋势。`,job.result.method,job.result.height_definition,job.result.height_drop_definition,...job.result.warnings].join("\n");
     if(job.result.download)download("orbit-averages.json",JSON.stringify(job.result,null,2));
     if(O.view==="analysis")chart();
   }
