@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-09",
+  "baseline_revision": "d54027e",
+  "kind": "offline synthetic native kernel; Python wrapper only",
+  "before": {
+    "kind": "synthetic kernel; Python wrapper only, not native model performance",
+    "python": "3.11.18",
+    "platform": "Darwin",
+    "samples": 2000,
+    "repeats": 3,
+    "seconds": [
+      0.5851150410016999,
+      0.5775721249956405,
+      0.5743449160072487
+    ],
+    "median_seconds": 0.5775721249956405
+  },
+  "after": {
+    "kind": "synthetic kernel; Python wrapper only, not native model performance",
+    "python": "3.11.18",
+    "platform": "Darwin",
+    "samples": 2000,
+    "repeats": 3,
+    "seconds": [
+      0.14518658300221432,
+      0.14322108299529646,
+      0.14499437500489876
+    ],
+    "median_seconds": 0.14499437500489876
+  },
+  "wrapper_speedup": 3.9834105631761694,
+  "profile_before": {
+    "samples": 2000,
+    "instrumented_seconds": 1.377,
+    "get_metadata_cumulative_seconds": 0.724,
+    "version_cumulative_seconds": 0.716
+  },
+  "limits": "Constant frozen drivers within one 3 h bin. Not a native MSIS or full propagation benchmark. No tolerance or physical approximation changes."
+}

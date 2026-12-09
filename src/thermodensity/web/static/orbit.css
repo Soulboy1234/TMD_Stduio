@@ -9,6 +9,13 @@
 .orbit-earth-labels { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
 .orbit-earth-label { position:absolute; left:0; top:0; color:#e9f3fc; background:rgba(5,17,30,.78); border:1px solid rgba(148,190,218,.24); border-radius:4px; padding:2px 4px; font:11px/1.2 system-ui,sans-serif; white-space:nowrap; }
 .orbit-view svg { width:100%; background:#f1f5f8; border-radius:8px; }
+.orbit-quantity-options { border:1px solid var(--border,#dce4ec); border-radius:8px; margin:0 0 12px; padding:10px 12px; }
+.orbit-quantity-options legend { font-weight:600; font-size:13px; padding:0 4px; }
+#orbit-quantities { display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); gap:8px 14px; }
+#orbit-quantities label { display:flex; align-items:center; gap:7px; font-size:12px; margin:0; }
+#orbit-quantities input { width:auto; margin:0; }
+.orbit-charts { display:grid; gap:12px; }
+.orbit-charts svg { display:block; cursor:crosshair; }
 .orbit-player { margin-top:12px; }
 #orbit-cursor { flex:1; min-width:100px; }
 #orbit-run-info { white-space:pre-line; }

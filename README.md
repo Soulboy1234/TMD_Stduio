@@ -80,6 +80,8 @@ uv run --locked pytest -q
 uv run --locked pytest -q -m "not native_model"  # 不调用待核查的具体模型实现
 uv run --locked pytest -q tests/web  # 只跑浏览器控制台与启动器
 node tests/js/orbit-earth.cjs  # 轨道地球坐标、海岸线与标签的离线几何检查
+node tests/js/orbit-plots.cjs  # 地面底图、跨日界线分段与多分析量 UTC 联动
+uv run --locked python scripts/acceptance/benchmark_msis_wrapper.py  # 合成内核的包装层基准，不测原生性能
 uv run --locked pytest --cov=thermodensity --cov-report=term-missing
 uv run --locked pytest -q tests/model_regression
 uv run --locked ruff check .

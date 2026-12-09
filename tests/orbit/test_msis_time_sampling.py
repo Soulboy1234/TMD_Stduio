@@ -149,6 +149,7 @@ def test_fractional_driver_boundary_and_coverage(workspace):
     [
         ("missing", ValueError, "missing required"),
         ("range", ValueError, "outside model range"),
+        ("width", ValueError, "component"),
         ("strict", ModelError, "whole-second"),
     ],
 )
@@ -162,6 +163,8 @@ def test_approximation_keeps_input_validation(workspace, invalid, error_type, ma
         del drivers["Ap"]
     elif invalid == "range":
         drivers["Ap"] = (drivers["Ap"][0].model_copy(update={"value": 401}),)
+    elif invalid == "width":
+        drivers["Ap"] = ()
     else:
         cfg = cfg.model_copy(
             update={
@@ -215,3 +218,66 @@ def test_propagation_saves_time_policy_and_can_reopen(workspace, orbit_request):
         assert json.loads(row["drivers_json"])["_model_evaluation"]["effective_time_utc"] == [
             "2024-12-31T23:59:59+00:00"
         ]
+
+
+def test_exact_driver_reuse_keeps_bins_geometry_and_metadata_frozen(workspace, monkeypatch):
+    workspace, calls = workspace
+    start, end = utc("2024-12-31T23:59:59.75Z"), utc("2025-01-01T03:00:02Z")
+    models = workspace.simulation.models
+    environment = models.prepare_orbit_evaluator(config(start, end, storm=True), (start, end))
+    original = models.resolve_drivers
+    resolved = []
+
+    def resolve(*args, **kwargs):
+        resolved.append(1)
+        return original(*args, **kwargs)
+
+    def metadata_forbidden(*args):
+        raise AssertionError("package metadata must not be reread per stage")
+
+    monkeypatch.setattr(models, "resolve_drivers", resolve)
+    monkeypatch.setattr("thermodensity.models.nrlmsis21.version", metadata_forbidden)
+    stamp = utc("2025-01-01T00:00:00.2Z")
+    first = environment.sample(stamp, 20, 30, 400000)
+    second = environment.sample(stamp + timedelta(seconds=10), -20, -30, 450000)
+    assert len(resolved) == 1
+    assert first.density_kg_m3 != second.density_kg_m3
+    with pytest.raises(ModelError, match="0–1000"):
+        environment.sample(stamp, 0, 0, 1001000)
+    environment.sample(utc("2025-01-01T03:00:00Z"), 0, 0, 400000)
+    assert len(resolved) == 2
+    environment.sample(start, 0, 0, 400000)
+    assert len(resolved) == 3  # UTC year/day changes also invalidate the driver tags.
+    assert len(calls) == 4
+
+
+def test_driver_reuse_does_not_round_linear_values(workspace, monkeypatch):
+    workspace, _ = workspace
+    start, end = utc("2025-01-01T00:00:00Z"), utc("2025-01-01T00:00:10Z")
+    cfg = config(start, end)
+    drivers = dict(cfg.drivers)
+    drivers["F10.7"] = (
+        drivers["F10.7"][0].model_copy(
+            update={
+                "mode": "series",
+                "value": None,
+                "interpolation": "linear",
+                "samples": ((start, 100), (end, 100.000001)),
+            }
+        ),
+    )
+    cfg = cfg.model_copy(update={"drivers": tuple(drivers.items())})
+    models = workspace.simulation.models
+    environment = models.prepare_orbit_evaluator(cfg, (start, end))
+    original = models.resolve_drivers
+    resolved = []
+
+    def resolve(*args, **kwargs):
+        result = original(*args, **kwargs)
+        resolved.append(float(result.values["F10.7"]))
+        return result
+
+    monkeypatch.setattr(models, "resolve_drivers", resolve)
+    for seconds in (1, 1.000001, 1.000002):
+        environment.sample(start + timedelta(seconds=seconds), 0, 0, 400000)
+    assert len(resolved) == 3 and resolved[0] < resolved[1] < resolved[2]

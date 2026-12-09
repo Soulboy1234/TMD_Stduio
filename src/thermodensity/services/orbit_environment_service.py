@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from thermodensity.core.exceptions import ModelError
 from thermodensity.core.schemas import SimulationRequest, SourceRecord
-from thermodensity.models.base import ModelStatus
+from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.orbit.atmosphere import (
     AtmosphereSample,
@@ -51,6 +52,7 @@ class PreparedModelEnvironment:
             metadata.valid_altitude_range[1] * 1000,
         )
         requirements = {r.name: r for r in (*metadata.required_drivers, *metadata.optional_drivers)}
+        self._requirements = requirements
         self.fields = dict(config.drivers)
         if (
             not {r.name for r in metadata.required_drivers} <= self.fields.keys()
@@ -60,6 +62,8 @@ class PreparedModelEnvironment:
         self._samplers = {
             key: tuple(ParameterSampler(p) for p in parts) for key, parts in self.fields.items()
         }
+        self._last_driver_key: tuple[object, ...] | None = None
+        self._last_drivers: ResolvedDrivers | None = None
         self._breakpoints: set[datetime] = set()
         for name, parts in self.fields.items():
             spec = requirements[name]
@@ -74,6 +78,16 @@ class PreparedModelEnvironment:
                 sample(part, window[0])
                 sample(part, window[1])
                 self._breakpoints.update(utc(t) for t, _ in part.samples)
+        self._sources = {
+            name: SourceRecord(
+                "user",
+                config.scenario,
+                source_version=config.source,
+                file_hash=parts[0].file_sha256,
+                prediction_status="predicted" if config.scenario == "forecast" else "not_predicted",
+            )
+            for name, parts in self.fields.items()
+        }
         # Days always affect tags and solar geometry; fine Manual breakpoints are added above.
         day = utc(window[0]).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         while day < window[1]:
@@ -106,27 +120,18 @@ class PreparedModelEnvironment:
             synchronize=False,
             model_options=self.model_options,
         )
-        specs = {
-            r.name: r for r in (*self.metadata.required_drivers, *self.metadata.optional_drivers)
-        }
         manual = {}
-        for name, parts in self.fields.items():
-            spec = specs[name]
+        driver_key: list[object] = []
+        for name in self.fields:
+            spec = self._requirements[name]
             values = [sampler.at(stamp) for sampler in self._samplers[name]]
-            source = SourceRecord(
-                "user",
-                self.config.scenario,
-                source_version=self.config.source,
-                file_hash=parts[0].file_sha256,
-                prediction_status="predicted"
-                if self.config.scenario == "forecast"
-                else "not_predicted",
-            )
+            tags = spec.time_tags(request.time_utc.item())
+            driver_key.append((name, tuple(values), tags))
             manual[name] = ManualValue(
                 values[0] if spec.width == 1 else values,
                 spec.unit,
-                spec.expected_tags(request),
-                source,
+                tags if spec.tag_count > 1 else tags[0],
+                self._sources[name],
             )
         # Forecast permission follows the explicit research-mode selection, never a fallback.
         if self.config.scenario == "forecast":
@@ -135,9 +140,19 @@ class PreparedModelEnvironment:
             request = replace(
                 request, quality_policy=replace(request.quality_policy, allow_predicted=True)
             )
-        drivers = self.models.resolve_drivers(
-            request, self.metadata, manual, resolver=self.resolver
-        )
+        key = tuple(driver_key)
+        if key == self._last_driver_key and self._last_drivers is not None:
+            # Only exact frozen values + model time tags are reusable, never density.
+            # Geometry and model-specific rules must still pass for this new stage.
+            geometry = validate_altitude(request, self.metadata)
+            if not geometry.allowed:
+                raise ModelError("; ".join(geometry.errors))
+            drivers = self._last_drivers
+        else:
+            drivers = self.models.resolve_drivers(
+                request, self.metadata, manual, resolver=self.resolver
+            )
+            self._last_driver_key, self._last_drivers = key, drivers
         report = self.models.validate_resolved(self.adapter, request, drivers)
         prepared = PreparedModel(self.adapter, drivers, report)
         return request, prepared

@@ -3,7 +3,7 @@
 (() => {
   const el = (id) => document.getElementById(`orbit-${id}`);
   const O = { root:null, draft:null, run:null, data:null, history:[], view:"3d", generation:0,
-    sequence:0, globe:null, timer:null, active:false, dirty:true, checked:null, configDirty:false };
+    sequence:0, globe:null, timer:null, active:false, dirty:true, checked:null, configDirty:false, groundView:null, analysisView:null };
   const initialFields = {
     elements:[["a_km","半长轴 (km)"],["e","偏心率"],["i_deg","倾角 (°)"],["raan_deg","升交点赤经 (°)"],["argp_deg","近地点幅角 (°)"],["nu_deg","真近点角 (°)"]],
     cartesian:[["position_km","位置 x,y,z (km)"],["velocity_km_s","速度 x,y,z (km/s)"]],
@@ -102,7 +102,6 @@
   function render() {
     if(!O.data) return;
     if(O.view==="3d"&&O.active) globe().catch(showError);
-    if(O.view==="ground") ground(); if(O.view==="analysis") chart();
     sample();
   }
   function sample() {
@@ -112,20 +111,19 @@
     if(O.globe) updateGlobe(); if(O.view==="ground") ground(); if(O.view==="analysis") chart();
   }
   function ground() {
-    const c=O.data.columns, index=Number(el("cursor").value); let path="";
-    c.longitude_deg.forEach((lon,i)=>{ const x=(lon+180)*2,y=(90-c.latitude_deg[i])*2;
-      path+=`${i===0||Math.abs(lon-c.longitude_deg[i-1])>180?"M":"L"}${x.toFixed(3)},${y.toFixed(3)} `; });
-    const grid=Array.from({length:13},(_,i)=>`<path d="M${i*60},0V360" stroke="#ccd5df"/>`).join("")+Array.from({length:7},(_,i)=>`<path d="M0,${i*60}H720" stroke="#ccd5df"/>`).join("");
-    el("ground").innerHTML=grid+`<path d="${path}" fill="none" stroke="#2582c5" stroke-width="1"/><circle cx="${(c.longitude_deg[index]+180)*2}" cy="${(90-c.latitude_deg[index])*2}" r="4" fill="#ea7124"/>`;
+    const c=O.data.columns;
+    if(O.groundView?.columns!==c) {
+      O.groundView={columns:c,controller:window.OrbitPlots.createGround(el("ground"),c,()=>showError(new Error("地面轨迹底图未能加载，已保留经纬网与轨迹。")))};
+    }
+    O.groundView.controller.update(Number(el("cursor").value));
   }
   function chart() {
-    const c=O.data.columns, key=el("quantity").value, raw=c[key], log=key==="density_kg_m3";
-    const values=raw.map(v=>v===null||!Number.isFinite(v)||(log&&v<=0)?null:log?Math.log10(v):v);
-    const valid=values.filter(v=>v!==null); if(!valid.length) {el("chart").innerHTML='<text x="30" y="50">该运行未计算此物理量</text>';return;}
-    const low=Math.min(...valid), high=Math.max(...valid), range=high-low||1;
-    let path="", previous=false; values.forEach((v,i)=>{if(v===null){previous=false;return;} path+=`${previous?"L":"M"}${50+i/Math.max(1,values.length-1)*650},${270-(v-low)/range*230} `;previous=true;});
-    const cursor=50+Number(el("cursor").value)/Math.max(1,values.length-1)*650;
-    el("chart").innerHTML=`<text x="50" y="22">${escapeHtml(log?"log10 density (kg/m³)":el("quantity").selectedOptions[0].textContent)}</text><text x="4" y="45">${high.toPrecision(4)}</text><text x="4" y="278">${low.toPrecision(4)}</text><path d="${path}" fill="none" stroke="#2582c5"/><path d="M${cursor},30V280" stroke="#ea7124"/><text x="50" y="310">${escapeHtml(c.time_utc[0])} → ${escapeHtml(c.time_utc.at(-1))}</text>`;
+    const c=O.data.columns, selected=Array.from(el("quantities").querySelectorAll("input:checked"),input=>input.value), key=selected.join(",");
+    if(O.analysisView?.columns!==c||O.analysisView?.key!==key) {
+      O.analysisView={columns:c,key,controller:window.OrbitPlots.createCharts(el("charts"),c,selected,index=>{el("cursor").value=index;sample();})};
+      el("analysis-time").textContent=`共同 UTC 时间轴：${c.time_utc[0]} → ${c.time_utc.at(-1)}；各分析量使用独立纵轴，点击任一曲线联动游标。`;
+    }
+    O.analysisView.controller.update(Number(el("cursor").value));
   }
   async function globe() {
     if(O.globe) { updateGlobe(); return; }
@@ -191,13 +189,13 @@
     el("page").onclick=attempt(async()=>{if(!O.run)throw new Error("请先打开轨道结果");const result=await api(`/api/orbit/sample?run_id=${O.run}&offset=${Number(el("offset").value)}&limit=100`);el("table").textContent=JSON.stringify(result.columns,null,2);});
     document.querySelectorAll("[data-orbit-view]").forEach(button=>button.onclick=()=>{O.view=button.dataset.orbitView;document.querySelectorAll(".orbit-view").forEach(view=>view.hidden=view.id!==`orbit-view-${O.view}`);if(O.view!=="3d")dispose();render();});
     ["frame","range"].forEach(id=>el(id).onchange=()=>{if(O.globe)updateGlobe();});
-    el("quantity").onchange=()=>{if(O.data)chart();};el("cursor").oninput=sample;
-    el("chart").onclick=e=>{if(!O.data)return;const bounds=el("chart").getBoundingClientRect();const fraction=Math.max(0,Math.min(1,((e.clientX-bounds.left)/bounds.width*720-50)/650));el("cursor").value=Math.round(fraction*Number(el("cursor").max));sample();};
+    el("quantities").innerHTML=window.OrbitPlots.quantities.map(q=>`<label><input type="checkbox" value="${q.key}" ${q.checked?"checked":""}>${escapeHtml(q.label)} (${escapeHtml(q.unit)})</label>`).join("");
+    el("quantities").onchange=()=>{if(O.data)chart();};el("cursor").oninput=sample;
     el("play").onclick=()=>{if(O.timer){pause();return;}if(!O.data)return;el("play").textContent="暂停";const began=performance.now(),start=O.data.columns.elapsed_s[Number(el("cursor").value)];O.timer=setInterval(()=>{const times=O.data.columns.elapsed_s,target=start+(performance.now()-began)/1000*Number(el("speed").value);let low=0,high=times.length-1;while(low<high){const mid=Math.ceil((low+high)/2);if(times[mid]<=target)low=mid;else high=mid-1;}el("cursor").value=low;sample();if(target>=times.at(-1))pause();},100);};
     ["duration","duration-unit","epoch"].forEach(id=>el(id).addEventListener("change",attempt(duration)));
   }
   window.OrbitUI={
-    workspace(data){if(O.root===data.data_root)return;dispose();O.draft=template();O.root=data.data_root;O.generation++;O.run=null;O.data=null;O.history=[];O.options=null;el("run-info").textContent="工作区已切换，尚未选择轨道结果。";["sample","table","log","comparison"].forEach(id=>el(id).textContent="");},
+    workspace(data){if(O.root===data.data_root)return;dispose();O.draft=template();O.root=data.data_root;O.generation++;O.run=null;O.data=null;O.history=[];O.options=null;O.groundView=null;O.analysisView=null;el("ground").replaceChildren();el("charts").replaceChildren();el("analysis-time").textContent="";el("run-info").textContent="工作区已切换，尚未选择轨道结果。";["sample","table","log","comparison"].forEach(id=>el(id).textContent="");},
     async show(page){O.active=page==="orbit";if(!O.active){dispose();return;}try{if(!O.options){const generation=O.generation;const options=await api("/api/orbit/options");if(generation!==O.generation)return;O.options=options;el("model").innerHTML='<option value="">合成恒密度</option>'+options.models.map(m=>`<option value="${escapeHtml(m.id)}" ${m.enabled?"":"disabled"}>${escapeHtml(m.name)} · ${m.status}${m.enabled?"":" · "+escapeHtml(m.disabled_reason)}</option>`).join("");if(!O.draft)O.draft=template();fill();await history();}render();}catch(error){showError(error);}},
     async afterJob(job){el("log").textContent=(job.log||[]).join("\n");if(job.status!=="completed"){if(job.result?.run_id){await history();await open(job.result.run_id);}showError(new Error(job.error||job.status));return;}if(job.kind==="orbit_preview"){dispose();O.run=null;O.data={columns:job.result.columns,manifest:{diagnostics:{}}};el("cursor").max=job.result.columns.elapsed_s.length-1;el("cursor").value=0;el("run-info").textContent=job.result.assumptions;render();return;}if(job.kind==="orbit_validate"){const current=JSON.stringify(read());el("preflight").textContent=O.checked===current?[`覆盖检查通过 · 结束 UTC ${job.result.end_utc}`,`预计 ${job.result.estimated_output_points} 个输出点 · 约 ${(job.result.estimated_bytes/1048576).toFixed(2)} MiB`,`环境覆盖 ${job.result.coverage.environment_start} → ${job.result.coverage.environment_end}`, ...job.result.warnings].join("\n"):"预检期间配置已改变，请重新检查覆盖。";return;}if(job.kind==="orbit_compare"){el("comparison").textContent=JSON.stringify(job.result,null,2);return;}if(job.kind==="orbit_export"){const a=document.createElement("a");a.href=job.result.download_url;a.download="orbit-export.zip";a.click();return;}if(job.result?.run_id){await history();await open(job.result.run_id);}}
   };

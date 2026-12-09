@@ -1,6 +1,7 @@
 """NRLMSIS 2.1 from the pinned pymsis API. All output variables are already SI."""
 
 from datetime import datetime, timedelta
+from functools import cached_property
 from importlib.metadata import version
 from typing import cast
 
@@ -97,6 +98,10 @@ def numpy_dates(times: TimeArray) -> np.ndarray[tuple[int], np.dtype[np.datetime
 
 class Nrlmsis21:
     def get_metadata(self) -> ModelMetadata:
+        return self._metadata
+
+    @cached_property
+    def _metadata(self) -> ModelMetadata:
         return ModelMetadata(
             "nrlmsis21",
             "NRLMSIS 2.1",
