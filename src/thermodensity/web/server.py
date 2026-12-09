@@ -183,6 +183,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "export",
                     "preview",
                     "context",
+                    "averages",
                 }
                 self._send_json(response, HTTPStatus.ACCEPTED if accepted else HTTPStatus.OK)
         elif method == "GET" and path == "/api/bootstrap":

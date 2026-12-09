@@ -31,7 +31,7 @@ assert.ok(!rho.includes("NaN") && !rho.includes("Infinity"));
 assert.ok(plots.chartMarkup(data,plots.quantities.find(q=>q.key==="drag_work_j_kg")).includes("未计算"));
 const constant = plots.chartMarkup({...data,altitude_m:[4,4,4,4]},altitude);
 assert.ok(constant.includes("74.000,105.000") && !constant.includes("NaN"));
-assert.equal(plots.quantities.length,24);
+assert.equal(plots.quantities.length,27);
 assert.ok(plots.quantities.filter(q=>q.checked).length>1);
 
 class SVG {
@@ -88,3 +88,18 @@ actual.update(1);
 assert.ok(container.charts[0].value.textContent.includes("2.0000")&&container.charts[0].value.textContent.includes("11.000"));
 assert.ok(observedMarkup.includes("<title>")&&observedMarkup.includes("minute-ae"));
 console.log("9 checks passed: offline map/ticks/dateline; nearest UTC; independent axes/gaps; constants/missing; multiselect; shared cursor/click; observations/products/provenance/no interpolation; multiday date ticks");
+
+const polar=plots.groundMarkup({longitude_deg:[0,5,170,175],latitude_deg:[70,88,87,70]});
+assert.ok(polar.includes("L420.000,28.000 M750.000,30.000"),"a polar jump below 180 degrees must break");
+const meanData={rows:[
+  {orbit:1,complete:false,start_s:0,end_s:10,elapsed_s:5,mean_altitude_m:999999},
+  {orbit:2,complete:true,start_s:10,end_s:50,elapsed_s:30,mean_altitude_m:400000},
+  {orbit:3,complete:true,start_s:50,end_s:100,elapsed_s:75,mean_altitude_m:399900},
+]};
+const means=plots.createCharts(container,data,["mean_altitude_m"],()=>{},null,meanData);
+assert.equal(container.charts.length,1);
+assert.ok(container.markup.includes("逐圈平均高度")&&container.markup.includes("第 2 圈"));
+assert.ok(!container.markup.includes("999999"),"partial revolutions are excluded from the trend");
+means.update(0);assert.ok(container.charts[0].value.textContent.includes("无可用完整圈"));
+means.update(2);assert.ok(container.charts[0].value.textContent.includes("399900"));
+console.log("2 checks passed: polar projection split; complete-revolution means, isolated markers and interval cursor");

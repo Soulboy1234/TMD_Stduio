@@ -12,6 +12,7 @@ import h5netcdf
 import numpy as np
 
 from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.services.orbit_analysis import orbit_averages
 from thermodensity.services.orbit_store import TEXT_KEYS, VECTOR_KEYS, OrbitStore, unit
 from thermodensity.visualization.orbit import draw_orbit
 
@@ -76,9 +77,13 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
                     ),
                 )
             preview = store.read(run_id, budget=5000)
+            averages = orbit_averages(store, run_id, cancelled)
+            archive.writestr(
+                "orbit_averages.json", json.dumps(averages, ensure_ascii=False, allow_nan=False)
+            )
             image = destination / f".{export_id}.png"
             try:
-                draw_orbit(preview["columns"], image)
+                draw_orbit(preview["columns"], image, preview["ground_track"])
                 archive.write(image, "orbit.png")
             finally:
                 image.unlink(missing_ok=True)

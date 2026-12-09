@@ -1,0 +1,123 @@
+"""Analytic time means and projection geometry; no atmospheric model or user data."""
+
+from datetime import timedelta
+from threading import Event
+
+import numpy as np
+import pytest
+
+from thermodensity.core.config import AppSettings
+from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.orbit.ground_track import ground_track
+from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.services.orbit_analysis import time_mean
+
+
+def test_time_mean_is_duration_weighted_and_evaluates_partial_edges():
+    times = np.array([0.0, 1.0, 10.0])
+    values = np.array([0.0, 10.0, 0.0])
+    assert time_mean(times, values, 0, 10) == pytest.approx(5)
+    # Analytical piecewise linear integral from 0.5 to 5: 34.861111... / 4.5.
+    expected = (3.75 + (10 + 50 / 9) * 4 / 2) / 4.5
+    assert time_mean(times, values, 0.5, 5) == pytest.approx(expected)
+    assert time_mean(times, [400000] * 3, 0, 10) == 400000
+    assert time_mean(times, [4e-12] * 3, 0, 10) == pytest.approx(4e-12, abs=1e-25)
+    assert time_mean(times, [0, np.nan, 0], 0, 10) is None
+    with pytest.raises(ValueError, match="covered"):
+        time_mean(times, values, -1, 10)
+    with pytest.raises(ValueError, match="increasing"):
+        time_mean([0, 0], [1, 2], 0, 1)
+    with pytest.raises(ValueError, match="increasing"):
+        time_mean([0, float("nan")], [1, 2], 0, 1)
+
+
+def test_ground_track_polar_chord_less_than_180_is_broken():
+    track = ground_track([0, 5, 170, 175], [70, 88, 87, 70])
+    assert track["breaks"]["polar_projection"] == 1
+    assert np.isnan(track["longitude_deg"][2])
+    assert track["longitude_deg"].tolist()[:2] == [0, 5]
+    assert track["longitude_deg"].tolist()[3:] == [170, 175]
+
+
+def test_ground_track_dateline_missing_and_sparse_are_separate_segments():
+    track = ground_track(
+        [170, 179, -179, -170, np.nan, 10, 20],
+        [1, 2, 3, 4, 5, 6, 7],
+        [0, 1, 2, 3, 4, 5, 100],
+        max_gap_s=10,
+    )
+    assert track["breaks"]["dateline"] == 1
+    assert track["breaks"]["sparse"] == 1
+    assert np.isnan(track["longitude_deg"]).sum() == 3
+    assert np.isfinite(track["longitude_deg"][-1])
+    assert not len(ground_track([], [])["longitude_deg"])
+
+
+def test_ground_geometry_preserves_turn_instead_of_extrema_shortcut():
+    times = np.linspace(0, np.pi, 101)
+    lon, lat = 50 * times, 79 * np.sin(times)
+    track = ground_track(lon, lat)
+    kept = np.column_stack((track["longitude_deg"], track["latitude_deg"]))
+    assert len(kept) < len(lon)
+    assert np.max(kept[:, 1]) == 79
+    # Independent distance of every source node to the closest retained chord.
+    source = np.column_stack((lon, lat))
+    errors = np.full(len(source), np.inf)
+    for left, right in zip(kept[:-1], kept[1:], strict=True):
+        direction = right - left
+        f = np.clip((source - left) @ direction / np.dot(direction, direction), 0, 1)
+        errors = np.minimum(
+            errors, np.linalg.norm(source - (left + f[:, None] * direction), axis=1)
+        )
+    assert np.max(errors) <= 0.1 + 1e-10
+
+
+def test_saved_run_averages_use_full_samples_keep_hashes_and_export(orbit_request, tmp_path):
+    workspace = DesktopWorkspace.open(AppSettings(data_root=tmp_path / "isolated"))
+    try:
+        start = orbit_request.initial_state.epoch
+        payload = orbit_request.model_dump(mode="json")
+        payload.update(end=(start + timedelta(hours=5)).isoformat(), output_step_s=60)
+        payload["initial_state"]["nu_deg"] = 45  # first and last intervals are partial
+        payload["forces"]["drag"] = True
+        result = workspace.orbit.run(payload, Event(), lambda _: None)
+        run_id = result["run_id"]
+        before = workspace.orbit.store.manifest(run_id)["sha256"]
+        thin = workspace.orbit.results(run_id, budget=2)
+        averages = workspace.orbit.averages(run_id, Event())
+        assert averages["source_count"] > len(thin["columns"]["elapsed_s"])
+        rows = averages["rows"]
+        assert not rows[0]["complete"] and not rows[-1]["complete"]
+        full = [r for r in rows if r["complete"]]
+        assert len(full) == 2
+        assert full[0]["mean_altitude_change_m"] == 0
+        assert all(row["mean_density_kg_m3"] == pytest.approx(4e-12, abs=1e-24) for row in rows)
+        assert full[0]["mean_altitude_m"] > 400000  # WGS84 ellipsoid, not a-R
+        token = Event()
+        token.set()
+        with pytest.raises(SimulationCancelled):
+            workspace.orbit.averages(run_id, token)
+        assert workspace.orbit.store.manifest(run_id)["sha256"] == before
+        exported = workspace.orbit.export(run_id, Event())
+        import json
+        from zipfile import ZipFile
+
+        with ZipFile(workspace.orbit.download(run_id, exported["export_id"])) as archive:
+            assert json.loads(archive.read("orbit_averages.json")) == averages
+    finally:
+        workspace.close()
+
+
+def test_no_drag_preserves_missing_mean_density(orbit_request, tmp_path):
+    workspace = DesktopWorkspace.open(AppSettings(data_root=tmp_path / "isolated"))
+    try:
+        payload = orbit_request.model_copy(
+            update={"end": orbit_request.initial_state.epoch + timedelta(minutes=10)}
+        )
+        result = workspace.orbit.run(payload.model_dump(mode="json"), Event(), lambda _: None)
+        data = workspace.orbit.averages(result["run_id"], Event())
+        assert data["complete_count"] == 0
+        assert all(row["mean_density_kg_m3"] is None for row in data["rows"])
+        assert data["reference_orbit"] is None
+    finally:
+        workspace.close()

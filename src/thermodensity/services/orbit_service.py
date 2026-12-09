@@ -444,6 +444,11 @@ class OrbitService:
     def results(self, run_id: str, **query: Any) -> dict[str, Any]:
         return self.store.read(run_id, **query)
 
+    def averages(self, run_id: str, cancelled: Event) -> dict[str, Any]:
+        from thermodensity.services.orbit_analysis import orbit_averages
+
+        return orbit_averages(self.store, run_id, cancelled)
+
     def context(self, run_id: str, cancelled: Event, *, download: bool = False) -> dict[str, Any]:
         from thermodensity.orbit.time_system import utc
 

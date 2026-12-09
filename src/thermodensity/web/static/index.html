@@ -138,7 +138,7 @@
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
             <p class="hint">真实几何比例，无高度夸大。NASA/GSFC Blue Marble 静态合成底图（非实时） · Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
           </div>
-          <div id="orbit-view-ground" class="orbit-view" hidden><svg id="orbit-ground" viewBox="0 0 800 440" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée · 跨 ±180° 分段。导出包含 Cartopy 地图。</p></div>
+          <div id="orbit-view-ground" class="orbit-view" hidden><svg id="orbit-ground" viewBox="0 0 800 440" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。导出使用同一规则。</p></div>
           <div id="orbit-view-analysis" class="orbit-view" hidden>
             <div class="orbit-analysis-layout"><fieldset class="orbit-quantity-options"><legend>选择物理量</legend><div id="orbit-quantities"></div></fieldset>
             <div class="orbit-analysis-content">
@@ -146,6 +146,9 @@
             <p class="hint">AE、SYM-H、F10.7 显示已保存结果对应时段内的本地环境观测，保留各产品的原始 UTC、分辨率及缺口。它们是对照量，不会作为新驱动反馈本次轨道；F10.7 观测也不等同于模型滞后/平均后的实际输入。</p>
             <button id="orbit-context-load" type="button">读取 / 刷新本地环境观测</button>
             <p id="orbit-context-status" class="hint" aria-live="polite"></p>
+            <button id="orbit-averages-load" type="button">读取 / 刷新逐圈平均</button>
+            <p id="orbit-averages-status" class="hint" aria-live="polite"></p>
+            <p class="hint">逐圈均值按完整保存样本做时间加权积分，横轴为圈中点；首尾不完整圈不进入趋势。平均高度为 WGS84 椭球高，平均高度变化相对于首个有效完整圈。旧结果也可直接分析，输出间隔较大时均值精度受限。</p>
             <div id="orbit-charts" class="orbit-charts"></div>
             </div></div>
           </div>

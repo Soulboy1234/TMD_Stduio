@@ -207,3 +207,23 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 序列。模板含 REPLACE_WITH_VALUE 占位符，未填写时不能用于模拟，也不代表观测。
 用户选择阶梯或线性后，原字节 SHA-256 与来源标签保存在每个分量的 Parameter 中，
 完整配置随运行冻结；这是用户提供的输入，软件不替用户核实其观测真实性。
+
+
+## 轨道逐圈统计
+
+页面下载与 ZIP 中的 orbit_averages.json 使用同一只读分析结果；方法定义见
+[逐圈时间平均](ORBIT_DYNAMICS.md#逐圈时间平均)。主要字段如下。
+
+| 字段 | 含义 / 单位 |
+| --- | --- |
+| orbit、complete | 原圈序号及是否完整；首尾部分圈仍保留 |
+| start_s、end_s、elapsed_s、duration_s | 相对历元 SI 秒；elapsed_s 为圈中点 |
+| start_utc、end_utc、time_utc | 起止和中点 UTC |
+| mean_altitude_m | 时间平均 WGS84 椭球高，m |
+| mean_altitude_change_m | 相对首个有效完整圈均高的变化，m；部分圈为 null |
+| mean_density_kg_m3 | 时间平均质量密度，kg/m³；未计算或缺测为 null |
+| max_sample_gap_s、undersampled | 涉及的最大原始样本间隔及稀疏标识 |
+| reference_orbit、source_count、source_sha256 | 基准圈、完整有效样本数、原轨迹文件哈希 |
+
+完整标志和圈界来自原运行 diagnostics，不用显示抽稀点重新检测圈界。JSON 中的
+units、method、height_definition、warnings 明确单位、数值方法及精度限制。

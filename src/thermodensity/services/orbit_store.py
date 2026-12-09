@@ -11,6 +11,7 @@ import h5py
 import numpy as np
 
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
+from thermodensity.orbit.ground_track import ground_track
 from thermodensity.orbit.propagation import Point
 
 TEXT_KEYS = {"time_utc", "drivers_json", "undefined_reason"}
@@ -196,6 +197,15 @@ class OrbitStore:
                 (times >= (start_s if start_s is not None else -np.inf))
                 & (times <= (end_s if end_s is not None else np.inf))
             )
+            ground = None
+            if budget is not None:
+                period_s = manifest.get("diagnostics", {}).get("initial_period_s")
+                ground = ground_track(
+                    np.asarray(data.variables["longitude_deg"][:count])[eligible],
+                    np.asarray(data.variables["latitude_deg"][:count])[eligible],
+                    times[eligible],
+                    max_gap_s=float(period_s) / 30 if period_s else None,
+                )
             selected = eligible[offset : offset + limit] if budget is None else eligible
             if budget is not None and len(selected) > budget:
                 # Reserve true endpoints and forcing discontinuities before per-bin extrema.
@@ -249,6 +259,7 @@ class OrbitStore:
             "total": count,
             "offset": offset,
             "columns": columns,
+            "ground_track": ground,
             "display_sampling": "显示抽稀：保留端点、输入边界及分箱极值；原始样本，不插值"
             if budget
             else "raw scientific samples",

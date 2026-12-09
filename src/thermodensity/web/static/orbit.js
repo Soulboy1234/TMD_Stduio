@@ -3,7 +3,7 @@
 (() => {
   const el = (id) => document.getElementById(`orbit-${id}`);
   const O = { root:null, draft:null, run:null, data:null, history:[], view:"3d", generation:0,
-    sequence:0, globe:null, timer:null, active:false, dirty:true, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false };
+    sequence:0, globe:null, timer:null, active:false, dirty:true, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false, averages:null, averagesPending:false };
   const initialFields = {
     elements:[["a_km","半长轴 (km)"],["e","偏心率"],["i_deg","倾角 (°)"],["raan_deg","升交点赤经 (°)"],["argp_deg","近地点幅角 (°)"],["nu_deg","真近点角 (°)"]],
     cartesian:[["position_km","位置 x,y,z (km)"],["velocity_km_s","速度 x,y,z (km/s)"]],
@@ -136,11 +136,12 @@
     const generation=O.generation, sequence=++O.sequence;
     const data=await api(`/api/orbit/trajectory?run_id=${encodeURIComponent(runId)}&budget=3000`);
     if(generation!==O.generation||sequence!==O.sequence) return;
-    pause(); O.run=runId; O.data=data; O.context=null;O.analysisView=null;el("context-status").textContent="尚未读取本地环境观测；勾选环境分析量后读取，或点击刷新。"; el("cursor").max=Math.max(0,data.columns.elapsed_s.length-1); el("cursor").value=0;
+    pause(); O.run=runId; O.data=data; O.context=null;O.averages=null;O.averagesPending=false;el("averages-status").textContent="";O.analysisView=null;el("context-status").textContent="尚未读取本地环境观测；勾选环境分析量后读取，或点击刷新。"; el("cursor").max=Math.max(0,data.columns.elapsed_s.length-1); el("cursor").value=0;
     const m=data.manifest;
     el("revolution").innerHTML='<option value="0">起点</option>'+(m.diagnostics.orbit_statistics||[]).map((r,i)=>`<option value="${r.end_s}">${i+1}${r.complete?"":" · 不完整圈"}</option>`).join("");
     el("run-info").textContent=`已保存结果：${m.name} · ${m.status}${m.partial?" · 部分结果":""}\n${m.scenario} · ${m.model} · ${m.epoch} → ${m.actual_end}\n${m.termination_reason}\n${m.warnings.join("；")}\n${data.display_sampling} · ${data.total} 个原始点`;
     el("log").textContent=JSON.stringify(m.diagnostics,null,2); render();
+    if([...el("quantities").querySelectorAll("input:checked")].some(i=>window.OrbitPlots.quantities.find(q=>q.key===i.value)?.average))await loadAverages();
   }
   function render() {
     if(!O.data) return;
@@ -156,20 +157,37 @@
   function ground() {
     const c=O.data.columns;
     if(O.groundView?.columns!==c) {
-      O.groundView={columns:c,controller:window.OrbitPlots.createGround(el("ground"),c,()=>showError(new Error("地面轨迹底图未能加载，已保留经纬网与轨迹。")))};
+      O.groundView={columns:c,controller:window.OrbitPlots.createGround(el("ground"),c,()=>showError(new Error("地面轨迹底图未能加载，已保留经纬网与轨迹。")),O.data.ground_track)};
     }
     O.groundView.controller.update(Number(el("cursor").value));
   }
   function chart() {
     const c=O.data.columns, selected=Array.from(el("quantities").querySelectorAll("input:checked"),input=>input.value), key=selected.join(",");
     if(O.analysisView?.columns!==c||O.analysisView?.key!==key) {
-      O.analysisView={columns:c,key,controller:window.OrbitPlots.createCharts(el("charts"),c,selected,index=>{el("cursor").value=index;sample();},O.context)};
+      O.analysisView={columns:c,key,controller:window.OrbitPlots.createCharts(el("charts"),c,selected,index=>{el("cursor").value=index;sample();},O.context,O.averages)};
       el("analysis-time").textContent=`共同 UTC 时间轴：${c.time_utc[0]} → ${c.time_utc.at(-1)}；各分析量使用独立纵轴，点击任一曲线联动游标。`;
     }
     O.analysisView.controller.update(Number(el("cursor").value));
   }
+  async function loadAverages(force=false, save=false) {
+    if(O.averagesPending||(!force&&O.averages))return;
+    if(!O.run){el("averages-status").textContent="逐圈平均需要已保存的轨道结果。";return;}
+    if(S.job?.status==="running"){el("averages-status").textContent="请等待当前任务结束后点击读取逐圈平均。";return;}
+    O.averagesPending=true;el("averages-status").textContent="正在读取完整保存样本，按圈界计算时间平均…";
+    try{await submit("averages",{run_id:O.run,download:save});}catch(error){O.averagesPending=false;el("averages-status").textContent="逐圈平均读取失败，可点击重试。";throw error;}
+  }
+  function afterAverages(job) {
+    O.averagesPending=false;
+    if(job.status!=="completed"){el("averages-status").textContent=job.error||"逐圈平均计算已取消，可重试。";return;}
+    if(job.result.run_id!==O.run)return;
+    O.averages=job.result;O.analysisView=null;
+    el("averages-status").textContent=[`完整圈 ${job.result.complete_count} 个；首尾不完整圈不进入趋势。`,job.result.method,job.result.height_definition,...job.result.warnings].join("\n");
+    if(job.result.download)download("orbit-averages.json",JSON.stringify(job.result,null,2));
+    if(O.view==="analysis")chart();
+  }
   async function loadContext(force=false) {
     if(O.contextPending||(!force&&O.context))return;
+    if(O.averagesPending){el("context-status").textContent="请等待逐圈平均任务结束后点击读取环境观测。";return;}
     if(!O.run){el("context-status").textContent="环境对照需要已保存的模拟结果；二体预览不读取观测。";return;}
     O.contextPending=true;el("context-status").textContent="正在读取结果时段内的本地观测，不联网下载…";
     try{await submit("context",{run_id:O.run});}catch(error){O.contextPending=false;el("context-status").textContent="读取失败，可点击刷新重试。";throw error;}
@@ -239,6 +257,7 @@
     el("config").addEventListener("input",()=>{O.configDirty=true;dirty();});
     el("scenario").addEventListener("change",scenarioInfo);
     el("context-load").onclick=attempt(()=>loadContext(true));
+    el("averages-load").onclick=attempt(()=>loadAverages(true));
     el("template").addEventListener("change",attempt(async()=>{const d=read(),r=await api("/api/orbit/initial-preset",{template:el("template").value,epoch:d.initial_state.epoch});O.draft.initial_state=r.initial_state;if(O.draft.name===O.autoName){O.draft.name=`合成 · ${el("template").selectedOptions[0].textContent}`;O.autoName=O.draft.name;}el("height-sso").checked=el("template").value==="sso";fill();heightDisplay(r.summary);}));
     el("apply-height").onclick=attempt(async()=>{const height=el("mean-height").value;if(!height.trim())throw new Error("请输入平均参考高度");const r=await api("/api/orbit/mean-height",{request:read(),height_km:Number(height),sun_synchronous:el("height-sso").checked});O.draft.initial_state=r.initial_state;if(O.draft.name===O.autoName){O.draft.name=O.draft.name.replace(/[0-9.]+ km/,`${Number(height)} km`);O.autoName=O.draft.name;}fill();heightDisplay(r.summary);});
     el("initial-fields").addEventListener("change",()=>{read();heightDisplay();});
@@ -288,18 +307,18 @@
     document.querySelectorAll("[data-orbit-view]").forEach(button=>button.onclick=()=>{O.view=button.dataset.orbitView;document.querySelectorAll(".orbit-view").forEach(view=>view.hidden=view.id!==`orbit-view-${O.view}`);if(O.view!=="3d")dispose();render();});
     ["frame","range"].forEach(id=>el(id).onchange=()=>{frameNote();if(O.globe)updateGlobe();});frameNote();
     el("quantities").innerHTML=window.OrbitPlots.quantities.map(q=>`<label><input type="checkbox" value="${q.key}" ${q.checked?"checked":""}>${escapeHtml(q.label)} (${escapeHtml(q.unit)})</label>`).join("");
-    el("quantities").onchange=attempt(async()=>{if(O.data){chart();if([...el("quantities").querySelectorAll("input:checked")].some(input=>window.OrbitPlots.quantities.find(q=>q.key===input.value)?.context))await loadContext();}});el("cursor").oninput=sample;
+    el("quantities").onchange=attempt(async event=>{if(O.data){chart();const q=window.OrbitPlots.quantities.find(q=>q.key===event.target.value);if(event.target.checked&&q?.average)await loadAverages();else if(event.target.checked&&q?.context)await loadContext();}});el("cursor").oninput=sample;
     el("play").onclick=()=>{if(O.timer){pause();return;}if(!O.data)return;el("play").textContent="暂停";const began=performance.now(),start=O.data.columns.elapsed_s[Number(el("cursor").value)];O.timer=setInterval(()=>{const times=O.data.columns.elapsed_s,target=start+(performance.now()-began)/1000*Number(el("speed").value);let low=0,high=times.length-1;while(low<high){const mid=Math.ceil((low+high)/2);if(times[mid]<=target)low=mid;else high=mid-1;}el("cursor").value=low;sample();if(target>=times.at(-1))pause();},100);};
     ["duration","duration-unit","epoch"].forEach(id=>el(id).addEventListener("change",attempt(duration)));
   }
   window.OrbitUI={
     async resultList(){await history();return O.history;},
-    async resultsChanged(ids){await history();if(ids.includes(O.run)){dispose();O.run=null;O.data=null;O.context=null;O.contextPending=false;el("context-status").textContent="";O.comparison=null;O.groundView=null;O.analysisView=null;["ground","charts","sample","table","comparison","log"].forEach(id=>el(id).replaceChildren());el("cursor").max=0;el("cursor").value=0;el("revolution").innerHTML='<option value="0">起点</option>';el("run-info").textContent="结果已移入回收站；可打开其他历史结果。";}},
-    downloadData(quantity){if(window.OrbitPlots.quantities.find(q=>q.key===quantity)?.context){if(!O.run)throw new Error("请先打开已保存的轨道结果");return submit("context",{run_id:O.run,download:true});}if(O.run)return submit("export",{run_id:O.run});if(!O.data)throw new Error("没有轨道结果");download("synthetic-orbit-preview.json",JSON.stringify({kind:"synthetic_two_body_preview",assumptions:el("run-info").textContent,...O.data},null,2));},
+    async resultsChanged(ids){await history();if(ids.includes(O.run)){dispose();O.run=null;O.data=null;O.context=null;O.averages=null;O.averagesPending=false;el("averages-status").textContent="";O.contextPending=false;el("context-status").textContent="";O.comparison=null;O.groundView=null;O.analysisView=null;["ground","charts","sample","table","comparison","log"].forEach(id=>el(id).replaceChildren());el("cursor").max=0;el("cursor").value=0;el("revolution").innerHTML='<option value="0">起点</option>';el("run-info").textContent="结果已移入回收站；可打开其他历史结果。";}},
+    downloadData(quantity){if(window.OrbitPlots.quantities.find(q=>q.key===quantity)?.average){if(O.averages)return download("orbit-averages.json",JSON.stringify(O.averages,null,2));return loadAverages(true,true);}if(window.OrbitPlots.quantities.find(q=>q.key===quantity)?.context){if(!O.run)throw new Error("请先打开已保存的轨道结果");return submit("context",{run_id:O.run,download:true});}if(O.run)return submit("export",{run_id:O.run});if(!O.data)throw new Error("没有轨道结果");download("synthetic-orbit-preview.json",JSON.stringify({kind:"synthetic_two_body_preview",assumptions:el("run-info").textContent,...O.data},null,2));},
     downloadComparison(){if(!O.comparison)throw new Error("请先运行比较");download("orbit-comparison.json",JSON.stringify(O.comparison,null,2));},
-    workspace(data){if(O.root===data.data_root)return;dispose();el("template").value="circular";O.draft=template();O.autoName=O.draft.name;O.root=data.data_root;O.generation++;O.run=null;O.data=null;O.context=null;O.contextPending=false;el("context-status").textContent="";O.comparison=null;O.history=[];el("height-sso").checked=false;el("template").value="circular";O.options=null;O.groundView=null;O.analysisView=null;el("ground").replaceChildren();el("charts").replaceChildren();el("analysis-time").textContent="";el("run-info").textContent="工作区已切换，尚未选择轨道结果。";["sample","table","log","comparison"].forEach(id=>el(id).textContent="");},
+    workspace(data){if(O.root===data.data_root)return;dispose();el("template").value="circular";O.draft=template();O.autoName=O.draft.name;O.root=data.data_root;O.generation++;O.run=null;O.data=null;O.context=null;O.averages=null;O.averagesPending=false;el("averages-status").textContent="";O.contextPending=false;el("context-status").textContent="";O.comparison=null;O.history=[];el("height-sso").checked=false;el("template").value="circular";O.options=null;O.groundView=null;O.analysisView=null;el("ground").replaceChildren();el("charts").replaceChildren();el("analysis-time").textContent="";el("run-info").textContent="工作区已切换，尚未选择轨道结果。";["sample","table","log","comparison"].forEach(id=>el(id).textContent="");},
     async show(page){O.active=page==="orbit";if(!O.active){dispose();return;}try{if(!O.options){const generation=O.generation;const options=await api("/api/orbit/options");if(generation!==O.generation)return;O.options=options;el("model").innerHTML='<option value="">请选择模型</option>'+options.models.map(m=>`<option value="${escapeHtml(m.id)}" ${m.enabled?"":"disabled"}>${escapeHtml(m.name)} · ${m.status}${m.enabled?"":" · "+escapeHtml(m.disabled_reason)}</option>`).join("");if(!O.draft)O.draft=template();fill();await history();}render();}catch(error){showError(error);}},
-    async afterJob(job){if(job.kind==="orbit_context"){afterContext(job);return;}el("log").textContent=(job.log||[]).join("\n");if(job.status!=="completed"){if(job.result?.run_id){await history();await open(job.result.run_id);}showError(new Error(job.error||job.status));return;}if(job.kind==="orbit_preview"){dispose();O.run=null;O.context=null;O.analysisView=null;el("context-status").textContent="二体预览不读取环境观测。";O.data={columns:job.result.columns,manifest:{diagnostics:{}}};el("cursor").max=job.result.columns.elapsed_s.length-1;el("cursor").value=0;el("run-info").textContent=job.result.assumptions;render();return;}if(job.kind==="orbit_validate"){const current=JSON.stringify(read());el("preflight").textContent=O.checked===current?[`覆盖检查通过 · 结束 UTC ${job.result.end_utc}`,`预计 ${job.result.estimated_output_points} 个输出点 · 约 ${(job.result.estimated_bytes/1048576).toFixed(2)} MiB`,`环境覆盖 ${job.result.coverage.environment_start} → ${job.result.coverage.environment_end}`, ...job.result.warnings].join("\n"):"预检期间配置已改变，请重新检查覆盖。";return;}if(job.kind==="orbit_compare"){O.comparison=job.result;el("comparison").textContent=JSON.stringify(job.result,null,2);return;}if(job.kind==="orbit_export"){const a=document.createElement("a");a.href=job.result.download_url;a.download="orbit-export.zip";a.click();return;}if(job.result?.run_id){await history();await open(job.result.run_id);}}
+    async afterJob(job){if(job.kind==="orbit_averages"){afterAverages(job);return;}if(job.kind==="orbit_context"){afterContext(job);return;}el("log").textContent=(job.log||[]).join("\n");if(job.status!=="completed"){if(job.result?.run_id){await history();await open(job.result.run_id);}showError(new Error(job.error||job.status));return;}if(job.kind==="orbit_preview"){dispose();O.run=null;O.context=null;O.averages=null;O.averagesPending=false;el("averages-status").textContent="";O.analysisView=null;el("context-status").textContent="二体预览不读取环境观测。";O.data={columns:job.result.columns,manifest:{diagnostics:{}}};el("cursor").max=job.result.columns.elapsed_s.length-1;el("cursor").value=0;el("run-info").textContent=job.result.assumptions;render();return;}if(job.kind==="orbit_validate"){const current=JSON.stringify(read());el("preflight").textContent=O.checked===current?[`覆盖检查通过 · 结束 UTC ${job.result.end_utc}`,`预计 ${job.result.estimated_output_points} 个输出点 · 约 ${(job.result.estimated_bytes/1048576).toFixed(2)} MiB`,`环境覆盖 ${job.result.coverage.environment_start} → ${job.result.coverage.environment_end}`, ...job.result.warnings].join("\n"):"预检期间配置已改变，请重新检查覆盖。";return;}if(job.kind==="orbit_compare"){O.comparison=job.result;el("comparison").textContent=JSON.stringify(job.result,null,2);return;}if(job.kind==="orbit_export"){const a=document.createElement("a");a.href=job.result.download_url;a.download="orbit-export.zip";a.click();return;}if(job.result?.run_id){await history();await open(job.result.run_id);}}
   };
   bind(); O.draft=template();O.autoName=O.draft.name;fill();window.addEventListener("pagehide",dispose);
 })();

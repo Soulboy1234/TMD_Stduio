@@ -103,6 +103,13 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     assert context["status"] == "completed", context
     assert context["result"]["missing"] == ["AE", "SYM-H", "F10.7"]
     assert context["result"]["end_utc"] == finished["result"]["manifest"]["actual_end"]
+    code, job = client.post("/api/orbit/averages", {"run_id": run_id})
+    assert code == 202
+    averages = wait_job(client, job["id"])
+    assert averages["status"] == "completed", averages
+    assert averages["result"]["complete_count"] == 0
+    assert averages["result"]["source_count"] == 3
+    assert averages["result"]["rows"][0]["mean_density_kg_m3"] == 4e-12
     code, job = client.post("/api/orbit/export", {"run_id": run_id})
     exported = wait_job(client, job["id"])
     assert exported["status"] == "completed", exported
@@ -116,6 +123,7 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
             "trajectory.csv.metadata.json",
             "request.json",
             "orbit.png",
+            "orbit_averages.json",
         } <= set(archive.namelist())
     assert client.get("/api/orbit/trajectory?run_id=../bad")[0] == 400
     assert client.get(f"/api/orbit/trajectory?run_id={run_id}&budget=1")[0] == 400

@@ -7,18 +7,18 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
+from thermodensity.orbit.ground_track import ground_track
 from thermodensity.visualization.density_map import _coastline, _plot_lock
 
 
 def split_dateline(
     longitudes: Any, latitudes: Any
 ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
-    lon, lat = np.asarray(longitudes), np.asarray(latitudes)
-    split = np.flatnonzero(np.abs(np.diff(lon)) > 180) + 1
-    return np.insert(lon, split, np.nan), np.insert(lat, split, np.nan)
+    track = ground_track(longitudes, latitudes)
+    return track["longitude_deg"], track["latitude_deg"]
 
 
-def draw_orbit(columns: dict[str, Any], path: Any) -> None:
+def draw_orbit(columns: dict[str, Any], path: Any, track: dict[str, Any] | None = None) -> None:
     with _plot_lock:
         figure = Figure(figsize=(11, 8), constrained_layout=True)
         FigureCanvasAgg(figure)
@@ -30,7 +30,11 @@ def draw_orbit(columns: dict[str, Any], path: Any) -> None:
             axes.add_geometries(
                 coastlines, ccrs.PlateCarree(), facecolor="none", edgecolor=".5", linewidth=0.5
             )
-        lon, lat = split_dateline(columns["longitude_deg"], columns["latitude_deg"])
+        lon, lat = (
+            (track["longitude_deg"], track["latitude_deg"])
+            if track is not None
+            else split_dateline(columns["longitude_deg"], columns["latitude_deg"])
+        )
         axes.plot(lon, lat, transform=ccrs.PlateCarree(), linewidth=0.7)
         axes.set_title("Ground track · WGS84 / ITRS" + (" · offline graticule" if warnings else ""))
         analysis = figure.add_subplot(212)
