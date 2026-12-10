@@ -30,6 +30,8 @@ def safe_endpoint(
     def height(time: float) -> float:
         return geodetic(rotation(clock.at(time), eop) @ dense(time)[:3])[2]
 
+    crossings: list[tuple[float, str]] = []
+    endpoint_radii = [float(np.linalg.norm(dense(time)[:3])) for time in (start, end)]
     for sign, boundary in ((1.0, lower), (-1.0, upper)):
         radius = minimize_scalar(
             lambda t, direction=sign: direction * float(np.linalg.norm(dense(t)[:3])),
@@ -37,7 +39,7 @@ def safe_endpoint(
             method="bounded",
             options={"xatol": 1e-4},
         )
-        r = sign * float(radius.fun)
+        r = sign * min(float(radius.fun), *(sign * r for r in endpoint_radii))
         # Distance to the WGS84 ellipsoid is bounded by its circumscribed/inscribed spheres.
         if sign > 0 and r - EARTH_RADIUS_M >= lower:
             continue
@@ -63,7 +65,12 @@ def safe_endpoint(
                 left = middle
             else:
                 right = middle
-        return left, (
-            "lower_altitude" if sign > 0 else "model_upper_altitude"
-        ) + "; dense first crossing bracket <0.0001 s"
-    return end, None
+        crossings.append(
+            (
+                left,
+                ("lower_altitude" if sign > 0 else "model_upper_altitude")
+                + "; dense first crossing bracket <0.0001 s",
+            )
+        )
+    # Boundary type must not take priority over chronology.
+    return min(crossings, key=lambda crossing: crossing[0]) if crossings else (end, None)

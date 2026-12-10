@@ -111,6 +111,23 @@ def test_analytic_axis_aligned_elliptic_state():
     )
 
 
+@pytest.mark.parametrize("inclination", [1e-7, 1e-6, 180 - 1e-7, 180 - 1e-6])
+def test_near_equatorial_inclination_keeps_state_precision(inclination):
+    state = elements_to_state(7e6, 0.01, inclination, 23, 47, 101)
+    elements = state_to_elements(state)
+    assert elements.inclination_deg == pytest.approx(inclination, abs=1e-12)
+    recovered = elements_to_state(
+        elements.semimajor_axis_m,
+        elements.eccentricity,
+        elements.inclination_deg,
+        elements.raan_deg,
+        elements.argument_periapsis_deg,
+        elements.true_anomaly_deg,
+    )
+    np.testing.assert_allclose(recovered[:3], state[:3], rtol=0, atol=1e-7)
+    np.testing.assert_allclose(recovered[3:], state[3:], rtol=0, atol=1e-10)
+
+
 def test_enu_and_rotating_velocity():
     inertial = geographic_state(0, 0, 400e3, 7700, 90, 0, "inertial_enu", EPOCH, EOP)
     relative = geographic_state(0, 0, 400e3, 7700, 90, 0, "earth_relative", EPOCH, EOP)
@@ -134,6 +151,16 @@ def test_time_and_eop_fail_closed():
     assert duration_end(utc("2024-01-31T10:00:00Z"), 1.0, "months") == utc("2024-02-29T10:00:00Z")
     with pytest.raises(ValueError, match="EOP|eop"):
         EarthOrientation("iers", "missing")
+
+
+@pytest.mark.parametrize("step", [1e-7, 2.6e-6])
+def test_output_interval_requires_representable_utc_samples(orbit_request, step):
+    from thermodensity.orbit.schemas import OrbitSimulationRequest
+
+    payload = orbit_request.model_dump(mode="json")
+    payload.update(end=EPOCH + timedelta(microseconds=3), output_step_s=step)
+    with pytest.raises(ValueError, match="output_step_s"):
+        OrbitSimulationRequest.model_validate(payload)
 
 
 @pytest.mark.parametrize("state", [[0] * 6, [7e6, 0, 0, 100, 0, 0], [7e6, 0, 0, 0, 20000, 0]])

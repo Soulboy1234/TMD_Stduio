@@ -1,5 +1,76 @@
 # 开发日志
 
+## 2026-12-10 · 3.1.0 物理计算审查与缺陷修复
+
+分支 `codex/physics-audit-3.1.0`，基线 `08be1be`。开始时工作区干净；macOS、
+Python 3.11.18，所在卷约 1 TiB 可用。源码、Git、测试和构建均以 app/ 为根；
+未读取或改写用户数据库、缓存、原始观测、旧科学制品或 appVersion。
+
+文件计划：核查 models/ 与 drivers/ 的单位/时标/质量，orbit/ 的状态转换、受力、
+时间系统和传播边界，以及 orbit_analysis.py 的逐圈均值/下降定义；针对复现的问题
+先写回归，再修改 elements.py、events.py、propagation.py、schemas.py。验收为
+既有离线物理参考保持原容差、新缺陷用例由失败转通过、全量非原生及质量检查通过，
+包/锁文件/三个 CLI 的版本与 3.1.0 一致，并生成可核验的 sdist/wheel。
+
+### 科学逻辑核对
+
+- 中心引力、ITRS 计算再转回 GCRS 的 J2、共转/非共转相对速度、
+  `aD=−ρ(Cd A/m)|u|u/2` 的方向与 SI 单位未发现主公式错配。
+- 比功使用惯性速度 `vI·aD`，半长轴阻力贡献为其乘 `2a²/μ`。
+  新增共转开/关两例验证能量变化、总半长轴变化与求解器累计量一致；容差分别
+  为 1e-4 J/kg、1e-4 m。既有 Kepler、J2 长期进动、Orekit 独立软件参考通过。
+- 现有 UTC/TAI、闰秒窗口拒绝、ERFA/Astropy 位置/速度、WGS84 高度、
+  NRLMSIS 前一日通量/中心均值/20 档 ap、JB2008 太阳时滞与 dTc 取样的
+  离线参考和合成路径继续通过。日 Ap 与 3 h ap 分开，AE/SYM-H 只作观测对照。
+- 逐圈均值按完整保存样本时间积分，下降量为相邻完整圈均高差；缺测/部分圈不补差。
+  这是采样近似，驱动跳变及稀疏输出的影响已有告警；本次没有改动旧结果或统计口径。
+
+### 缺陷与修复
+
+1. 原倾角 `acos(hz/|h|)` 在近赤道丢失有效数字：1e-6° 被算为
+   1.478779333e-6°，初值往返约差 0.031 m；更小倾角会归零。改用
+   `atan2(|h_xy|,hz)`，顺行/逆行四例的往返位置绝对误差门槛为 1e-7 m。
+2. 稠密输出同时触及上下界时按代码顺序先返回下界，即便先穿过上界。
+   现在分别定位并按时间选择首个事件；球面快速界限同时包含两端点。
+   合成三次多项式先出上界再出下界，独立多项式根与定位的差小于 0.1 ms。
+3. 最终端点未采用输入左极限，且浮点阶段转 datetime 时可能提前舍入到端点，
+   使端点参数阶跃进入前段积分。合成终点面积阶跃原会在 59.999999 s 以
+   Required step size 报错。修复覆盖所有区间右端及舍入情况；结束前保持纯二体，
+   三个阻力累计量严格为零，保存的终点参数/瞬时加速度仍为右值。
+4. 输出间隔仅检查正值，允许小于微秒或不能用整数微秒表示的间隔，可能保存重复
+   UTC 标签。现在拒绝 1e-7 s、2.6e-6 s 等输入，保留合法 1/2 微秒的唯一时间轴。
+
+先运行新增用例，八项缺陷回归按预期失败；四项功/状态及合法时间轴验证通过。
+修复后的状态/传播专项共 40 项通过。新增十二项均为解析或合成数值用例，
+没有将模拟数据标为观测；未移除测试、跳过失败或放宽既有验收标准。
+
+### 本次实测
+
+| 命令/检查 | 结果 |
+| --- | --- |
+| 基线 `.venv/bin/python -m pytest -q -m 'not native_model'` | 438 通过、0 失败、27 取消选择，93.71 s |
+| 修复后同命令 | **450 通过、0 失败、27 取消选择，96.12 s** |
+| `.venv/bin/python -m pytest -q tests/orbit/test_state.py tests/orbit/test_propagation.py` | 40 通过、0 失败 |
+| `.venv/bin/ruff check .` / `ruff format --check .` / `mypy src/thermodensity scripts` | 全通过；221 个 Python 文件格式、140 个源/脚本文件类型检查 |
+| `PATH` 加入当前 `.venv/bin` 后执行 `pre-commit run --all-files` | Ruff lint、format、mypy 三个钩子通过 |
+| `.venv/bin/uv lock --check --offline` | 通过，75 包，依赖版本未变 |
+| `node tests/js/orbit-earth.cjs` / `node tests/js/orbit-plots.cjs` | 10 / 12 组通过；保留 Three.js 上游弃用提示 |
+| `python -m build --no-isolation --outdir <临时目录>` | sdist 与从 sdist 构建的 wheel 成功，METADATA 为 3.1.0、MIT |
+| `thermodensity --version` / `thermodensity-data --version` / `thermodensity-grid --version` | 均为 3.1.0；全套 HTTP 测试同时核对 bootstrap 版本 |
+| 修改 Markdown 的相对链接/标题锚点与 `git diff --check` | 通过 |
+
+### 版本与交付范围
+
+按用户要求将本地开发基线记为 3.1.0，同步 pyproject.toml、uv.lock、README、
+安全策略和 CHANGELOG；运行时从安装元数据读取。锁文件只有项目版本变化，
+锁定的 75 包及模型版本不变。同步后恢复本机原有的 uv/pip/editables 工具版本。
+构建位于临时目录，sdist 与 wheel 版本、MIT 元数据均已核对。
+
+复核 OPEN_ISSUES：本次不关闭原生 V06/V07、真实 EOP/轨道精度、Windows、
+长期原生性能和第三方发布权利；27 项 native_model 未在本轮执行，不能计为通过。
+因此仅记录 3.1.0 本地基线，不创建正式标签或推送。下一阶段应按轨道验证矩阵
+补齐获许可的原生沿轨和真实源证据。
+
 ## 2026-11-20 · Phase 0 项目初始化
 
 - 环境检查确认 macOS 27.0 arm64、Python 3.11.18、Apple Git 2.54.0，项目所在卷约有 1.2 TiB 可用空间。验收期间在独立临时工具环境使用 uv 0.13.9。

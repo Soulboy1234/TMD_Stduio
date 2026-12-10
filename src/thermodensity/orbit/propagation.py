@@ -91,12 +91,20 @@ class OrbitPropagator:
         crossings = 0
         t = 0.0
         segment_end = end
+        segment_stamp = clock.at(segment_end)
 
         def context(time: float, state: FloatArray, *, left_limit: bool = False) -> Point:
             nonlocal calls
             stamp = clock.at(time)
             # Take the left limit only for forcing fields; geometry uses the true epoch.
-            input_stamp = stamp - timedelta(microseconds=1) if left_limit else stamp
+            # datetime rounds stage times to microseconds. A stage just before
+            # the endpoint can therefore already carry its label; it still
+            # belongs to the left-hand continuous segment, including the final one.
+            input_stamp = (
+                stamp - timedelta(microseconds=1)
+                if left_limit and stamp == segment_stamp
+                else stamp
+            )
             r, rd = rotation_state(stamp, eop)
             fixed_position = r @ state[:3]
             fixed_velocity = r @ state[3:6] + rd @ state[:3]
@@ -151,7 +159,7 @@ class OrbitPropagator:
         def rhs(time: float, state: FloatArray) -> FloatArray:
             if cancel_event.is_set():
                 raise Cancelled()
-            c = context(time, state, left_limit=time == segment_end and segment_end < end)
+            c = context(time, state, left_limit=True)
             ad = c["drag_m_s2"]
             energy = float(state[3:6] @ state[3:6] / 2 - MU / np.linalg.norm(state[:3]))
             a = -MU / (2 * energy)
@@ -230,6 +238,7 @@ class OrbitPropagator:
             output(0.0, y)
             cursor = 1
             for segment_end in breaks:
+                segment_stamp = clock.at(segment_end)
                 step = request.integration.max_step_s
                 solver: Any = None
                 while t < segment_end - 1e-9:

@@ -191,7 +191,7 @@ class OrbitSimulationRequest(FrozenInput):
     forces: Forces = Forces()
     integration: Integration = Integration()
     end: datetime
-    output_step_s: Annotated[FiniteFloat, Field(gt=0)] = 60
+    output_step_s: Annotated[FiniteFloat, Field(ge=1e-6, multiple_of=1e-6)] = 60
     stop_altitude_km: Annotated[FiniteFloat, Field(ge=0)] = 120
 
     @model_validator(mode="after")

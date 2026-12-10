@@ -1,7 +1,7 @@
 """Osculating elements; right-handed active rotations of column vectors."""
 
 from dataclasses import dataclass
-from math import acos, atan2, cos, degrees, pi, sin, sqrt
+from math import atan2, cos, degrees, pi, sin, sqrt
 
 import numpy as np
 
@@ -64,7 +64,8 @@ def state_to_elements(state: FloatArray) -> Elements:
         raise ValueError("state: only bound elliptic orbits are supported")
     a = -MU / (2 * energy)
     normal = h / hn
-    inc = acos(float(np.clip(normal[2], -1, 1)))
+    # acos(hz/|h|) loses the transverse component near 0° and 180°.
+    inc = atan2(float(np.linalg.norm(normal[:2])), float(normal[2]))
     node = np.cross([0, 0, 1], normal)
     nn = float(np.linalg.norm(node))
 

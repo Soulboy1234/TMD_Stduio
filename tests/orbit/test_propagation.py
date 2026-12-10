@@ -246,3 +246,106 @@ def test_corotation_relative_speed_matches_earth_rotation(orbit_request):
         (expected / speed) ** 2,
         abs=3e-5,
     )
+
+
+def test_terminal_parameter_jump_has_no_impulse(orbit_request):
+    # A step changes only at the final instant, so its integral over the run is zero.
+    # The large synthetic endpoint value exposes contamination by an endpoint RHS call.
+    from datetime import timedelta
+
+    start = orbit_request.initial_state.epoch
+    end = start + timedelta(seconds=60)
+    base = modified(
+        orbit_request,
+        end=end,
+        output_step_s=10,
+        forces={"drag": True, "j2": False, "corotation": False},
+    )
+    spacecraft = base.spacecraft.model_dump(mode="json")
+    spacecraft["area_m2"] = {
+        "mode": "series",
+        "unit": "m2",
+        "source": "synthetic terminal step, not a physical spacecraft",
+        "interpolation": "step",
+        "samples": [[start.isoformat(), 0], [end.isoformat(), 1e16]],
+    }
+    result, points = run(modified(base, spacecraft=spacecraft))
+    reference_result, reference = run(
+        modified(base, forces={"drag": False, "j2": False, "corotation": False})
+    )
+    assert result.status == reference_result.status == "completed", result
+    assert points[-1]["time_utc"] == end.isoformat()
+    assert points[-1]["area_m2"] == 1e16  # saved endpoint retains the right-hand value
+    assert points[-1]["drag_acceleration_m_s2"] > 0
+    for point, expected in zip(points, reference, strict=True):
+        np.testing.assert_allclose(
+            point["position_gcrs_m"], expected["position_gcrs_m"], rtol=0, atol=1e-7
+        )
+        assert point["drag_work_j_kg"] == 0
+        assert point["cumulative_drag_delta_v_m_s"] == 0
+        assert point["drag_semimajor_change_m"] == 0
+
+
+def test_dense_event_selects_first_of_upper_and_lower_crossings(orbit_request):
+    from unittest.mock import patch
+
+    from thermodensity.orbit.events import safe_endpoint
+    from thermodensity.orbit.time_system import OrbitClock
+
+    def dense(t):
+        # Synthetic cubic dense curve with safe endpoints: upper exit precedes lower exit.
+        height = 200e3 + 3e6 * t * (0.5 - t) * (1 - t)
+        return np.array([EARTH_RADIUS_M + height, 0, 0, 0, 0, 0])
+
+    roots = np.roots([3e6, -4.5e6, 1.5e6, -60e3])
+    expected = min(root.real for root in roots if abs(root.imag) < 1e-12 and 0 < root < 1)
+    with patch("thermodensity.orbit.events.rotation", return_value=np.eye(3)):
+        time, reason = safe_endpoint(
+            dense,
+            0,
+            1,
+            100e3,
+            260e3,
+            OrbitClock(orbit_request.initial_state.epoch),
+            orbit_request.eop.provider(),
+        )
+    assert reason.startswith("model_upper_altitude")
+    assert 0 <= expected - time < 1e-4
+    assert 100e3 <= dense(time)[0] - EARTH_RADIUS_M <= 260e3
+
+
+@pytest.mark.parametrize("corotation", [False, True])
+def test_integrated_drag_work_and_semimajor_change_match_state(orbit_request, corotation):
+    from datetime import timedelta
+
+    request = modified(
+        orbit_request,
+        end=orbit_request.initial_state.epoch + timedelta(hours=2),
+        output_step_s=120,
+        forces={"drag": True, "j2": False, "corotation": corotation},
+    )
+    result, points = run(request)
+    assert result.status == "completed"
+    initial = points[0]
+    for point in points:
+        # With no J2, d(v²/2-mu/r)/dt = v·a_drag and da/dt = 2a²/mu * v·a_drag.
+        assert point["specific_energy_j_kg"] - initial["specific_energy_j_kg"] == pytest.approx(
+            point["drag_work_j_kg"], abs=1e-4
+        )
+        assert point["total_semimajor_change_m"] == pytest.approx(
+            point["drag_semimajor_change_m"], abs=1e-4
+        )
+    assert points[-1]["drag_work_j_kg"] < 0
+    assert points[-1]["cumulative_drag_delta_v_m_s"] > 0
+
+
+@pytest.mark.parametrize("step", [1e-6, 2e-6])
+def test_microsecond_output_has_unique_utc_labels(orbit_request, step):
+    from datetime import timedelta
+
+    end = orbit_request.initial_state.epoch + timedelta(microseconds=3)
+    result, points = run(modified(orbit_request, end=end, output_step_s=step))
+    assert result.status == "completed"
+    labels = [point["time_utc"] for point in points]
+    assert len(labels) == len(set(labels))
+    assert labels[-1] == end.isoformat()
