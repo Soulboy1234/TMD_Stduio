@@ -22,6 +22,7 @@ from thermodensity.orbit.comparison import compare_trajectories
 from thermodensity.orbit.constants import EARTH_RADIUS_M, J2, MU
 from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
+from thermodensity.orbit.naming import storage_name
 from thermodensity.orbit.presets import PRESETS, height_elements, preset
 from thermodensity.orbit.propagation import OrbitPropagator
 from thermodensity.orbit.schemas import (
@@ -60,6 +61,7 @@ class OrbitService:
 
     def options(self) -> dict[str, Any]:
         return {
+            "next_name": self.store.repository.next_name(),
             "templates": [{"id": key, "label": value} for key, value in PRESETS.items()],
             "models": [
                 {
@@ -341,6 +343,8 @@ class OrbitService:
     def run(
         self, payload: dict[str, Any], cancelled: Event, report: Callable[[object], None]
     ) -> dict[str, Any]:
+        if not payload.get("name") or not str(payload["name"]).strip():
+            payload = {**payload, "name": self.store.repository.next_name()}
         request = OrbitSimulationRequest.model_validate(payload)
         report("轨道预检与冻结输入")
         preflight, environment = self.prepare(request, cancelled)
@@ -369,6 +373,13 @@ class OrbitService:
         finally:
             writer.close()
         write_json(staging / "diagnostics.json", result.diagnostics)
+        model_name = "未计算密度"
+        if request.forces.drag:
+            model_name = (
+                self.models.registry.get(request.environment.model).get_metadata().model_name
+                if request.environment.model
+                else "恒定密度"
+            )
         manifest = {
             "schema_version": 1,
             "run_id": run_id,
@@ -383,6 +394,7 @@ class OrbitService:
             "sample_count": writer.count,
             "scenario": request.environment.scenario,
             "model": request.environment.model or "synthetic constant",
+            "model_name": model_name,
             "warnings": preflight["warnings"],
             "diagnostics": result.diagnostics,
             "constants": {"mu_m3_s2": MU, "earth_radius_m": EARTH_RADIUS_M, "j2": J2},
@@ -402,8 +414,9 @@ class OrbitService:
             ],
             "sha256": {path.name: sha256(path) for path in staging.iterdir() if path.is_file()},
         }
+        manifest["storage_name"] = storage_name(manifest)
         write_json(staging / "manifest.json", manifest)
-        staging.rename(self.store.directory(run_id))
+        staging.rename(root / f"{manifest['storage_name']}__{run_id}")
         self.store.repository.record(manifest)
         report(f"轨道 {result.status} · {writer.count} 点 · {result.termination_reason}")
         return {"run_id": run_id, "manifest": manifest}
@@ -416,16 +429,17 @@ class OrbitService:
             raise ValueError(
                 "frozen rerun: software version differs; copy request as a new scenario instead"
             )
-        payload = json.loads((self.store.directory(run_id) / "request.json").read_text("utf-8"))
+        payload = self.request_snapshot(run_id)
         payload["parent_run_id"] = run_id
         payload["name"] += " · 冻结重跑"
         return dict(payload)
 
     def history(self, limit: int = 100, offset: int = 0) -> dict[str, Any]:
         return {
+            "next_name": self.store.repository.next_name(),
             "runs": [
                 {
-                    key: row[key]
+                    key: row.get(key)
                     for key in (
                         "run_id",
                         "name",
@@ -434,6 +448,8 @@ class OrbitService:
                         "epoch",
                         "model",
                         "partial",
+                        "storage_name",
+                        "model_name",
                     )
                 }
                 for row in self.store.repository.list_runs(limit, offset)
@@ -488,8 +504,15 @@ class OrbitService:
         return request.model_dump(mode="json")
 
     def request_snapshot(self, run_id: str) -> dict[str, Any]:
-        self.store.manifest(run_id)
-        return dict(json.loads((self.store.directory(run_id) / "request.json").read_text("utf-8")))
+        manifest = self.store.manifest(run_id)
+        payload = dict(
+            json.loads((self.store.directory(run_id) / "request.json").read_text("utf-8"))
+        )
+        payload["name"] = manifest["name"]
+        return payload
+
+    def rename(self, run_id: str, name: str) -> dict[str, Any]:
+        return {"run_id": run_id, "manifest": self.store.rename(run_id, name)}
 
     def export(self, run_id: str, cancelled: Event) -> dict[str, Any]:
         from thermodensity.export.orbit_export import export_orbit
@@ -503,7 +526,9 @@ class OrbitService:
         if str(UUID(export_id)) != export_id:
             raise ValueError("orbit export: invalid ID")
         root = (self.data_root / "exports" / "orbits").resolve()
-        path = root / run_id / f"{export_id}.zip"
+        directory = root / run_id
+        candidates = list(directory.glob(f"*__{export_id}.zip"))
+        path = candidates[0] if len(candidates) == 1 else directory / f"{export_id}.zip"
         if not path.is_file() or path.resolve().parent.parent != root or path.is_symlink():
             raise ValueError("orbit export: unavailable file")
         return path

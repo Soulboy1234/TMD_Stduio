@@ -24,7 +24,10 @@
 .orbit-charts svg { display:block; cursor:crosshair; }
 .orbit-player { margin-top:12px; }
 #orbit-cursor { flex:1; min-width:100px; }
-#orbit-run-info { white-space:pre-line; }
+#orbit-run-info { white-space:pre-line; overflow-wrap:anywhere; }
+#orbit-view-data > .toolbar { flex-wrap:wrap; }
+#orbit-view-data > .toolbar label { min-width:0; flex:1 1 230px; }
+#orbit-history { min-width:0; max-width:100%; width:100%; }
 #orbit-driver-summary,#orbit-context-status { white-space:pre-line; overflow-wrap:anywhere; }
 #orbit-averages-status { white-space:pre-line; overflow-wrap:anywhere; }
 #orbit-scenario-help p { margin:5px 0; }

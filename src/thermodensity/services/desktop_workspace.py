@@ -32,6 +32,7 @@ class DesktopWorkspace:
     def open(cls, settings: AppSettings) -> "DesktopWorkspace":
         prepare_directories(settings)
         initialize_database(settings.database_path)
+        results = ResultLifecycleService(settings.database_path)
         simulation = SimulationService(ModelService.from_settings(settings), settings.data_root)
         return cls(
             settings,
@@ -42,7 +43,7 @@ class DesktopWorkspace:
             GridExportService(simulation.history),
             DesktopDataService(settings),
             OrbitService(simulation.models, settings.data_root),
-            ResultLifecycleService(settings.database_path),
+            results,
         )
 
     def close(self) -> None:

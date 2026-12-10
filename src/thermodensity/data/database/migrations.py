@@ -239,3 +239,14 @@ MIGRATIONS += (
 )
 
 assert {field.name for field in OMNI_PHYSICAL_FIELDS} <= OMNI_COLUMNS.keys()
+
+MIGRATIONS += (
+    """
+    CREATE TABLE result_purges (
+        kind VARCHAR NOT NULL CHECK(kind IN ('model','orbit')),
+        run_id UUID NOT NULL,
+        purged_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY(kind, run_id)
+    );
+    """,
+)

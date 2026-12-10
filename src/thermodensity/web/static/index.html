@@ -32,7 +32,6 @@
     <section id="page-orbit" class="page">
       <div class="toolbar">
         <h2>轨道模拟</h2>
-        <input id="orbit-name" aria-label="方案名称" value="合成 · 400 km 近圆轨道">
         <button id="orbit-copy" type="button">复制方案</button>
         <button id="orbit-export" type="button">导出</button>
       </div>
@@ -41,6 +40,7 @@
         <form id="orbit-form" class="panel form" autocomplete="off">
           <details open><summary>初始轨道</summary>
             <label>合成模板 <select id="orbit-template"><option value="circular">400 km 低倾角近圆轨道</option><option value="polar">400 km 近极轨轨道</option><option value="sso">400 km 太阳同步轨道</option></select></label>
+            <label>模拟名称 <input id="orbit-name" aria-label="模拟名称" maxlength="200" value="Run1" required></label>
             <label>初始 UTC <input id="orbit-epoch" value="2025-01-01T00:00:00Z"></label>
             <label>输入方式 <select id="orbit-mode"><option value="elements">GCRS 密切六根数</option><option value="cartesian">笛卡尔位置与速度</option><option value="geographic">WGS84 位置与飞行方向</option></select></label>
             <div id="orbit-initial-fields" class="field-grid"></div>
@@ -161,6 +161,8 @@
           </div>
           <div id="orbit-view-data" class="orbit-view" hidden>
             <div class="toolbar"><label>历史运行 <select id="orbit-history"></select></label><button id="orbit-history-refresh" type="button">刷新</button><button id="orbit-open" type="button">打开历史</button><button id="orbit-frozen-rerun" type="button">冻结输入重跑</button></div>
+            <div class="toolbar"><label>所选模拟名称 <input id="orbit-saved-name" maxlength="200" aria-label="所选历史模拟名称"></label><button id="orbit-rename" type="button">保存名称</button></div>
+            <p class="hint">改名同步更新历史列表、结果目录及后续下载名称；原始科学数据保持不变。</p>
             <label>原始点页起始索引 <input id="orbit-offset" type="number" value="0" min="0" step="100"></label><button id="orbit-page" type="button">读取 100 点</button>
             <pre id="orbit-table" class="code small"></pre>
           </div>

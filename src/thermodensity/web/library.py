@@ -144,6 +144,14 @@ class ResultLibrary:
                 del bucket[self.retention :]
                 self._removed.remove(entry)
 
+    def forget_runs(self, run_ids: set[str]) -> None:
+        self.remove_runs(run_ids)
+        self._removed = [
+            entry
+            for entry in self._removed
+            if not any(str(field.run_id) in run_ids for field in entry.fields)
+        ]
+
     def __len__(self) -> int:
         return sum(len(bucket) for bucket in self._entries.values())
 

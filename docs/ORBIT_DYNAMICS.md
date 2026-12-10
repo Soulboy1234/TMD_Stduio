@@ -168,12 +168,24 @@ trajectory.nc 的完整有效保存样本与 diagnostics 的圈界，不使用�
 
 ## 文件、比较与服务
 
-`orbits/<UUID>/` 保存 request.json、trajectory.nc、environment_snapshot.json、
+新结果目录为 `orbits/<storage_name>__<UUID>/`，旧 `orbits/<UUID>/` 继续兼容。
+`storage_name` 组合模拟名、实际开始/结束 UTC、密度模型和完成状态；时间取 UTC，
+完成标签区分已完成、取消、停止和失败，未启用阻力时标为未计算密度。
+文件名中的非法字符替换、名称分段按 UTF-8 字节限长，UUID 避免截短或重名冲突。
+可编辑名保留完整 1–200 字符，拒绝空白和控制字符；默认名为工作区既有运行数加一的
+Run 序号，包括回收站及彻底删除的历史，删除后不复用序号。
+
+目录内保存 request.json、trajectory.nc、environment_snapshot.json、
 eop_snapshot.json、spacecraft_snapshot.json、diagnostics.json 和 manifest.json。
 轨迹按 128 点写入 NetCDF；`valid_count` 只在完整块刷盘后增加。
 三分量按 component 维度保存；数值使用 float64，UTC 标签另存，单位和参考系显式。
 NaN 表示可选量不可用或角退化，不能当作零。清单记录常数、依赖、闰秒表、EOP、
 代码修订和源码内容哈希，以及各科学文件 SHA-256。
+
+历史改名通过 `POST /api/orbit/rename` 修改展示元数据 display.json、目录名和索引，
+原 request.json、manifest.json 和全部科学文件字节不变。读取结果/复制方案时叠加
+当前展示名；导出包 manifest.json 表示当前名称，request.json 仍为原创建输入。
+新导出 ZIP 文件名也包含 storage_name；既有 ZIP 不追写，UUID 下载引用继续有效。
 
 先完成暂存目录与清单，再原子发布，最后通过 Repository 写 DuckDB schema v6 索引。
 启动可从校验后的已发布清单补索引，坏哈希和未提交 partial 明确告警；当前不自动

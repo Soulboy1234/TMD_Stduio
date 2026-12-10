@@ -12,7 +12,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from uuid import UUID
 
 import numpy as np
@@ -163,7 +163,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 file = state.workspace.orbit.download(query["run_id"], query["export_id"])
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", 'attachment; filename="orbit-export.zip"')
+                self.send_header(
+                    "Content-Disposition", "attachment; filename*=UTF-8''" + quote(file.name)
+                )
                 self.send_header("Content-Length", str(file.stat().st_size))
                 self.end_headers()
                 with file.open("rb") as stream:
@@ -202,6 +204,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.manage_results(payload))
         elif method == "POST" and path == "/api/results/restore":
             self._send_json(state.manage_results(payload, restore=True))
+        elif method == "POST" and path == "/api/results/purge":
+            self._send_json(state.start_result_purge(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/results/export":
             self._send_json(state.start_result_download(payload), HTTPStatus.ACCEPTED)
         elif method == "GET" and path == "/api/results/download":

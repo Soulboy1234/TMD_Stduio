@@ -1,15 +1,30 @@
-"""Reversible result deletion. Scientific files and historical inputs are retained."""
+"""Recoverable result trash and explicit, confirmed permanent result cleanup."""
 
 from pathlib import Path
+from threading import Event
 from typing import Any
 from uuid import UUID
 
 from thermodensity.data.database.schema import connect, transaction
+from thermodensity.services.result_purge import ResultPurger
 
 
 class ResultLifecycleService:
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path
+        ResultPurger(database_path).recover()
+
+    def purge(self, kind: str, run_ids: list[str], cancelled: Event) -> dict[str, Any]:
+        if (
+            kind not in {"model", "orbit"}
+            or not 1 <= len(run_ids) <= 100
+            or len(set(run_ids)) != len(run_ids)
+        ):
+            raise ValueError("彻底删除选择无效")
+        for run_id in run_ids:
+            if str(UUID(run_id)) != run_id:
+                raise ValueError("结果 ID 无效")
+        return ResultPurger(self.database_path).purge(kind, run_ids, cancelled)
 
     def trash(self, kind: str, run_ids: list[str]) -> dict[str, Any]:
         if (
@@ -25,7 +40,9 @@ class ResultLifecycleService:
         with transaction(self.database_path) as connection:
             for run_id in run_ids:
                 if not connection.execute(
-                    f"SELECT 1 FROM {table} WHERE run_id=?", [run_id]
+                    f"SELECT 1 FROM {table} WHERE run_id=? AND NOT EXISTS "
+                    "(SELECT 1 FROM result_purges WHERE kind=? AND run_id=?)",
+                    [run_id, kind, run_id],
                 ).fetchone():
                     raise ValueError(f"结果不存在：{run_id}")
             for run_id in run_ids:
@@ -42,6 +59,10 @@ class ResultLifecycleService:
         with transaction(self.database_path) as connection:
             for run_id in run_ids:
                 UUID(run_id)
+                if connection.execute(
+                    "SELECT 1 FROM result_purges WHERE kind=? AND run_id=?", [kind, run_id]
+                ).fetchone():
+                    raise ValueError("结果已彻底删除，无法恢复")
                 connection.execute(
                     "DELETE FROM result_trash WHERE kind=? AND run_id=?", [kind, run_id]
                 )
@@ -51,7 +72,9 @@ class ResultLifecycleService:
         with connect(self.database_path) as connection:
             rows = connection.execute("""
                 SELECT t.kind, t.run_id::VARCHAR, t.deleted_at,
-                    CASE WHEN t.kind='orbit' THEN o.name ELSE m.model_name END
+                    CASE WHEN t.kind='orbit'
+                         THEN coalesce(json_extract_string(o.manifest, '$.storage_name'), o.name)
+                         ELSE m.model_name END
                 FROM result_trash t LEFT JOIN orbit_runs o ON t.kind='orbit' AND t.run_id=o.run_id
                 LEFT JOIN model_runs m ON t.kind='model' AND t.run_id=m.run_id
                 ORDER BY t.deleted_at DESC

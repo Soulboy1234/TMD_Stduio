@@ -24,14 +24,17 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
     destination = root / run_id
     destination.mkdir(parents=True, exist_ok=True)
     temporary = destination / f".{export_id}.partial.zip"
-    final = destination / f"{export_id}.zip"
+    final = destination / f"{manifest['storage_name']}__{export_id}.zip"
     # Sidecars carry units, reference frames, assumptions and unavailable field meanings.
     try:
         with ZipFile(temporary, "x", compression=ZIP_DEFLATED) as archive:
-            for name in (*manifest["sha256"], "manifest.json"):
+            for name in manifest["sha256"]:
                 if cancelled.is_set():
                     raise SimulationCancelled("orbit export cancelled")
                 archive.write(directory / name, name)
+            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+            if (directory / "display.json").is_file():
+                archive.write(directory / "display.json", "display.json")
             with h5netcdf.File(directory / "trajectory.nc", "r") as data:
                 count = int(data.attrs["valid_count"])
                 keys = list(data.variables)
@@ -96,5 +99,6 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
     return {
         "run_id": run_id,
         "export_id": export_id,
+        "download_name": final.name,
         "download_url": f"/api/orbit/download?run_id={run_id}&export_id={export_id}",
     }

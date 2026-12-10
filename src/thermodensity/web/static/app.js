@@ -586,6 +586,7 @@ async function afterJob(job) {
   }
   if (job.status === "cancelled") return;
   const kind = job.kind;
+  if (kind === "result_purge") { await window.ResultControls.afterPurge(job); return; }
   if (kind === "result_download") { window.ResultControls.downloadURL(job.result.download_url,"simulation-results.zip"); return; }
   if (["grid", "series", "section", "open", "rerun"].includes(kind)) {
     await refreshResults(["series", "section"].includes(kind) ? kind : "grid");

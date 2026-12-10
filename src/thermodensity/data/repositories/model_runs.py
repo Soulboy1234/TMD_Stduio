@@ -308,6 +308,8 @@ class ModelRunRepository:
                 WHERE (? IS NULL OR model_id = ?) AND (? IS NULL OR task_id = ?::UUID)
                   AND NOT EXISTS (SELECT 1 FROM result_trash t
                                   WHERE t.kind='model' AND t.run_id=model_runs.run_id)
+                  AND NOT EXISTS (SELECT 1 FROM result_purges p
+                                  WHERE p.kind='model' AND p.run_id=model_runs.run_id)
                 ORDER BY started_at_utc DESC, run_id DESC LIMIT ?
                 """,
                 [model, model, task, task, limit],
@@ -317,7 +319,12 @@ class ModelRunRepository:
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         with connect(self.database_path) as connection:
-            query = connection.execute("SELECT * FROM model_runs WHERE run_id = ?", [run_id])
+            query = connection.execute(
+                "SELECT * FROM model_runs WHERE run_id = ? AND NOT EXISTS "
+                "(SELECT 1 FROM result_purges p WHERE p.kind='model' "
+                "AND p.run_id=model_runs.run_id)",
+                [run_id],
+            )
             row = query.fetchone()
             if row is None:
                 return None

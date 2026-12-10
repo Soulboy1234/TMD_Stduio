@@ -13,6 +13,11 @@ class OrbitRunRepository:
 
     def record(self, manifest: dict[str, Any]) -> None:
         with transaction(self.database_path) as connection:
+            if connection.execute(
+                "SELECT 1 FROM result_purges WHERE kind='orbit' AND run_id=?",
+                [manifest["run_id"]],
+            ).fetchone():
+                return
             connection.execute(
                 "INSERT INTO orbit_runs VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 [
@@ -24,6 +29,31 @@ class OrbitRunRepository:
                     manifest["actual_end"],
                     json.dumps(manifest, default=str),
                 ],
+            )
+
+    def next_name(self) -> str:
+        with connect(self.database_path) as connection:
+            row = connection.execute(
+                "SELECT (SELECT count(*) FROM orbit_runs) + "
+                "(SELECT count(*) FROM result_purges WHERE kind='orbit')"
+            ).fetchone()
+        assert row is not None
+        return f"Run{int(row[0]) + 1}"
+
+    def is_purged(self, run_id: str) -> bool:
+        with connect(self.database_path) as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM result_purges WHERE kind='orbit' AND run_id=?", [run_id]
+                ).fetchone()
+                is not None
+            )
+
+    def update_display(self, manifest: dict[str, Any]) -> None:
+        with transaction(self.database_path) as connection:
+            connection.execute(
+                "UPDATE orbit_runs SET name=?, manifest=? WHERE run_id=?",
+                [manifest["name"], json.dumps(manifest, default=str), manifest["run_id"]],
             )
 
     def list_runs(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:

@@ -10,8 +10,11 @@ import h5netcdf
 import h5py
 import numpy as np
 
+from thermodensity.core.files import atomic_output
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.orbit.ground_track import ground_track
+from thermodensity.orbit.naming import simulation_name, storage_name
 from thermodensity.orbit.propagation import Point
 
 TEXT_KEYS = {"time_utc", "drivers_json", "undefined_reason"}
@@ -118,7 +121,15 @@ class OrbitStore:
     def directory(self, run_id: str) -> Path:
         if str(UUID(run_id)) != run_id:
             raise ValueError("orbit: invalid run ID")
-        path = self.root / run_id
+        if self.repository.is_purged(run_id):
+            raise ValueError("轨道结果已彻底删除，无法打开或恢复")
+        matches = list(self.root.glob(f"*__{run_id}")) if self.root.exists() else []
+        legacy = self.root / run_id
+        if legacy.exists():
+            matches.append(legacy)
+        if len(matches) > 1:
+            raise ValueError("orbit: duplicate result ID directories")
+        path = matches[0] if matches else legacy
         if path.resolve().parent != self.root.resolve() or path.is_symlink():
             raise ValueError("orbit: invalid result path")
         return path
@@ -156,7 +167,43 @@ class OrbitStore:
                     or sha256(directory / name) != digest
                 ):
                     raise ValueError(f"orbit: SHA-256 verification failed for {name}")
+        presentation = directory / "display.json"
+        if presentation.is_symlink():
+            raise ValueError("orbit: invalid presentation path")
+        if presentation.exists():
+            display = json.loads(presentation.read_text("utf-8"))
+            manifest["name"] = simulation_name(display["name"])
+        manifest["storage_name"] = storage_name(manifest)
         return dict(manifest)
+
+    def rename(self, run_id: str, name: str) -> dict[str, Any]:
+        name = simulation_name(name)
+        with workspace_lock(database_root(self.repository.database_path)):
+            manifest = self.manifest(run_id, verify=False)
+            old = self.directory(run_id)
+            display = old / "display.json"
+            previous = display.read_bytes() if display.exists() else None
+            manifest.update(name=name)
+            manifest["storage_name"] = storage_name(manifest)
+            target = self.root / f"{manifest['storage_name']}__{run_id}"
+            try:
+                with atomic_output(display) as temporary:
+                    temporary.write_text(json.dumps({"name": name}, ensure_ascii=False), "utf-8")
+                if old != target:
+                    if target.exists():
+                        raise ValueError("orbit: result directory already exists")
+                    old.rename(target)
+                self.repository.update_display(manifest)
+            except BaseException:
+                if target != old and target.exists() and not old.exists():
+                    target.rename(old)
+                if previous is None:
+                    display.unlink(missing_ok=True)
+                else:
+                    with atomic_output(display) as temporary:
+                        temporary.write_bytes(previous)
+                raise
+        return manifest
 
     def recover(self) -> list[str]:
         warnings = []
@@ -166,7 +213,10 @@ class OrbitStore:
                     warnings.append(f"uncommitted partial orbit retained: {path.name}")
                     continue
                 try:
-                    self.repository.record(self.manifest(path.name))
+                    run_id = str(UUID(path.name.rsplit("__", 1)[-1]))
+                    manifest = self.manifest(run_id)
+                    self.repository.record(manifest)
+                    self.repository.update_display(manifest)
                 except (OSError, ValueError) as error:
                     warnings.append(f"orbit {path.name}: {error}")
         return warnings

@@ -39,6 +39,9 @@ def get(state: "StudioState", path: str, query: dict[str, str]) -> dict[str, Any
 
 def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, Any]:
     service = state.workspace.orbit
+    if path == "rename":
+        state.ensure_idle()
+        return service.rename(str(payload["run_id"]), payload["name"])
     if path == "convert":
         return service.convert(payload)
     if path == "normalize":

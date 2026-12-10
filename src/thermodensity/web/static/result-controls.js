@@ -108,25 +108,41 @@
   function manager(host,mode,title){
     const details=document.createElement("details");details.className="result-manager";
     const summary=document.createElement("summary");summary.textContent=title;details.append(summary);
-    const note=document.createElement("p");note.className="hint";note.textContent=mode==="trash"?"恢复保留的历史记录；同一会话内仍保留的结果组可重新绘制。":"勾选后移入回收站，可恢复；原始文件保留，不清理磁盘。";details.append(note);
+    const note=document.createElement("p");note.className="hint";note.textContent=mode==="trash"?"可恢复所选结果，或彻底删除以清理当前工作区文件。彻底删除不可恢复；共享文件保留至最后引用删除。":"勾选后移入回收站，可恢复；原始文件保留，不清理磁盘。";details.append(note);
     const rows=document.createElement("div");rows.className="result-manager-rows";details.append(rows);
     const tools=document.createElement("div");tools.className="toolbar";details.append(tools);
     const m={details,rows,mode};managers.push(m);
     tools.append(button("刷新列表",()=>refreshManager(m)),button(mode==="trash"?"恢复所选":"删除所选 · 可恢复",()=>mutate(m)));
+    if(mode==="trash"){const remove=button("彻底删除所选 · 不可恢复",()=>purge(m));remove.classList.add("danger");tools.append(remove);}
     details.addEventListener("toggle",()=>{if(details.open)guarded(()=>refreshManager(m))();});host.prepend(details);return m;
   }
   async function refreshManager(m){
     const root=S.bootstrap?.data_root;
     let items=[];
     if(m.mode==="trash")items=(await api("/api/results/trash")).results;
-    else if(m.mode==="orbit")items=(await api("/api/orbit/history")).runs.map(r=>({...r,kind:"orbit",label:`${r.name} · ${r.actual_end} · ${r.status}`}));
+    else if(m.mode==="orbit")items=(await api("/api/orbit/history")).runs.map(r=>({...r,kind:"orbit",label:r.storage_name||`${r.name} · ${r.epoch} → ${r.actual_end} · ${r.model} · ${r.status}`}));
     else if(m.mode==="history")items=(await api("/api/history")).runs.map(r=>({...r,kind:"model",label:`${r.model_name} · ${r.time_utc} · ${r.altitude_km} km · ${r.run_id}`}));
     else {const libraries=await Promise.all(["grid","series","section"].map(k=>api(`/api/library?kind=${k}`)));items=libraries.flatMap(l=>l.results.map(r=>({...r,kind:"model",result_id:r.id,label:`${l.kind} · ${r.label} · ${r.id}`})));}
     if(root!==S.bootstrap?.data_root)return;
     const selected=new Set([...m.rows.querySelectorAll("input:checked")].map(b=>b.value));
     m.rows.replaceChildren();
-    for(const item of items||[]){const label=document.createElement("label");label.className="result-check";const check=document.createElement("input");check.type="checkbox";check.value=item.result_id||item.run_id;check.dataset.kind=item.kind;check.dataset.group=Boolean(item.result_id);check.checked=selected.has(check.value);label.append(check,document.createTextNode(item.label+ (m.mode==="trash"?` · ${item.run_id}`:"")));m.rows.append(label);}
+    for(const item of items||[]){const label=document.createElement("label");label.className="result-check";const check=document.createElement("input");check.type="checkbox";check.value=item.result_id||item.run_id;check.dataset.kind=item.kind;check.dataset.group=Boolean(item.result_id);check.checked=selected.has(check.value);label.append(check,document.createTextNode(item.label+ (m.mode==="trash"?` · ${item.kind==="orbit"?"轨道":"密度"} · ${item.run_id}`:"")));m.rows.append(label);}
     if(!items?.length)m.rows.textContent="暂无结果";
+  }
+  async function purge(m){
+    const selected=[...m.rows.querySelectorAll("input:checked")];
+    if(!selected.length)throw new Error("请先勾选回收站结果");
+    if(selected.length>100)throw new Error("每次最多选择 100 条记录");
+    const kinds=new Set(selected.map(b=>b.dataset.kind));
+    if(kinds.size!==1)throw new Error("请分开选择轨道结果或密度结果，再彻底删除");
+    if(!window.confirm(`将彻底删除所选 ${selected.length} 条记录及其当前工作区结果文件，此操作不可恢复。共享文件保留至最后引用删除。是否继续？`))return;
+    trackJob(await api("/api/results/purge",{kind:selected[0].dataset.kind,run_ids:selected.map(b=>b.value),confirm:"permanently_delete"}));
+  }
+  async function afterPurge(job){
+    if(job.result?.kind==="orbit")await window.OrbitUI.resultsChanged(job.result.run_ids||[]);
+    await refreshResults();if(S.page==="comparison")await loadComparison();if(S.page==="settings")await loadHistory();
+    await refresh();toast("所选结果已彻底删除；无法恢复");
+    for(const warning of job.result?.warnings||[])toast(warning,true);
   }
   async function mutate(m){
     const selected=[...m.rows.querySelectorAll("input:checked")];if(!selected.length)throw new Error("请先勾选结果");
@@ -145,9 +161,9 @@
   const sim=$("page-simulation").querySelector(".split").lastElementChild;
   manager(sim,"model","选择 / 删除模拟结果组");manager($("page-comparison").firstElementChild,"model","选择 / 删除模拟结果组");
   manager($("orbit-view-data"),"orbit","选择 / 删除轨道历史");manager($("settings-pane-history").firstElementChild,"history","选择 / 删除运行记录");
-  manager($("page-settings"),"trash","结果回收站 · 恢复所选");manager($("orbit-view-data"),"trash","结果回收站 · 恢复所选");
+  manager($("page-settings"),"trash","结果回收站 · 恢复 / 彻底删除");manager($("orbit-view-data"),"trash","结果回收站 · 恢复 / 彻底删除");
   $("orbit-view-data").prepend(button("下载完整轨道数据",()=>window.OrbitUI.downloadData()));
   $("orbit-view-compare").append(button("下载比较数据 JSON",()=>window.OrbitUI.downloadComparison()));
-  window.ResultControls={refresh,downloadURL};
+  window.ResultControls={refresh,downloadURL,afterPurge};
   let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;mountImages();});}).observe(document.querySelector("main"),{childList:true,subtree:true,attributes:true,attributeFilter:["hidden","src"]});mountImages();
 })();

@@ -3,10 +3,11 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 
 from thermodensity.core.schemas import ProvenanceStatus, SourceRecord
 from thermodensity.orbit.frames import EarthOrientation
+from thermodensity.orbit.naming import simulation_name
 from thermodensity.orbit.time_system import OrbitClock, utc
 
 
@@ -193,6 +194,11 @@ class OrbitSimulationRequest(FrozenInput):
     end: datetime
     output_step_s: Annotated[FiniteFloat, Field(ge=1e-6, multiple_of=1e-6)] = 60
     stop_altitude_km: Annotated[FiniteFloat, Field(ge=0)] = 120
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        return simulation_name(value)
 
     @model_validator(mode="after")
     def check_window(self) -> "OrbitSimulationRequest":

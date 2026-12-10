@@ -1,5 +1,6 @@
 """Console workflow state: one workspace, one background job, rendered results."""
 
+import copy
 import json
 import logging
 from collections.abc import Mapping, Sequence
@@ -581,13 +582,21 @@ class StudioState:
             },
         }
 
-    def manage_results(self, payload: dict[str, Any], *, restore: bool = False) -> dict[str, Any]:
-        self.ensure_idle()
+    def manage_results(
+        self,
+        payload: dict[str, Any],
+        *,
+        restore: bool = False,
+        purge: bool = False,
+        cancelled: Event | None = None,
+    ) -> dict[str, Any]:
+        if not purge:
+            self.ensure_idle()
         kind = str(payload.get("kind", "model"))
         ids = payload.get("run_ids", [])
         if payload.get("result_ids"):
             self._download_selection(payload["result_ids"])
-            if kind != "model" or restore:
+            if kind != "model" or restore or purge:
                 raise ApiError("结果组只用于密度结果删除")
             entries = [self.library.get(str(key)) for key in payload["result_ids"]]
             if any(entry is None for entry in entries):
@@ -599,13 +608,21 @@ class StudioState:
             )
         if not isinstance(ids, list) or not all(isinstance(key, str) for key in ids):
             raise ApiError("请选择结果 ID")
+        if purge and payload.get("confirm") != "permanently_delete":
+            raise ApiError("彻底删除不可恢复，必须确认后操作")
         result = (
-            self.workspace.results.restore(kind, ids)
-            if restore
-            else self.workspace.results.trash(kind, ids)
+            self.workspace.results.purge(kind, ids, cancelled or Event())
+            if purge
+            else (
+                self.workspace.results.restore(kind, ids)
+                if restore
+                else self.workspace.results.trash(kind, ids)
+            )
         )
         if kind == "model":
-            if restore:
+            if purge:
+                self.library.forget_runs(set(ids))
+            elif restore:
                 deleted = {
                     item["run_id"]
                     for item in self.workspace.results.list_trash()
@@ -628,6 +645,18 @@ class StudioState:
             self._map_request = None
             self.perturbations.clear()
         return result
+
+    def start_result_purge(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.ensure_idle()
+        if payload.get("confirm") != "permanently_delete":
+            raise ApiError("彻底删除不可恢复，必须确认后操作")
+        frozen = copy.deepcopy(payload)
+
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            report("核对回收站选择及共享文件引用，准备彻底删除")
+            return self.manage_results(frozen, purge=True, cancelled=cancelled)
+
+        return self._start("result_purge", operation).view()
 
     @staticmethod
     def _download_selection(selected: Any) -> None:
