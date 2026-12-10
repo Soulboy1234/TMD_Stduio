@@ -79,7 +79,8 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 | `download_jobs` | `job_id`。产品、区间、起止、状态、尝试次数、结果行数、错误，文件位置经 `download_job_files` 查询 |
 | `coverage_checks`、`dataset_coverage` | 检查 ID、产品和参数、检查时刻和区间。连续区间为 `available`、`missing` 或 `stale`，带有区间内观测最近成功见到时间 |
 | `result_trash` | schema v7；`kind` 为 model/orbit、原始 `run_id`、`deleted_at` UTC，联合主键；只控制列表可见性，恢复移除标记，保留原科学文件及关联 |
-| `result_purges` | schema v8；`kind`、`run_id`、`purged_at` UTC，联合主键；彻底删除的最小墓碑，禁止恢复；轨道默认序号计入已删除历史 |
+| `orbit_run_creations` | schema v9；`run_id` UUID 主键、`created_at` UTC；最小创建台账，按本地日统计默认名序号，改名/恢复不重复计数，彻底删除仍保留 |
+| `result_purges` | schema v8；`kind`、`run_id`、`purged_at` UTC，联合主键；彻底删除的最小墓碑，禁止恢复；不用于推断运行的原创建日期 |
 | `model_runs`、`model_run_inputs` | 模型名称、版本、UTC、高度、网格分辨率、输入哈希、耗时、状态、输出路径、实际驱动及证据，详见 [模型运行追溯](#模型运行追溯) |
 | `app_settings` | 设置逻辑记录应可保存界面、数据更新、默认网格及路径。现有表预留 `key`、JSON `value` 及 `updated_at_utc`，界面实际偏好由用户级 `preferences.json` 管理，运行配置由环境和配置对象管理 |
 
@@ -217,7 +218,7 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 
 ## 轨道逐圈统计
 
-页面下载与 ZIP 中的 orbit_averages.json 使用同一只读分析结果；方法定义见
+页面下载与 ZIP 中的 orbit_averages.json 使用同一分析结果；方法定义见
 [逐圈时间平均](ORBIT_DYNAMICS.md#逐圈时间平均)。主要字段如下。
 
 | 字段 | 含义 / 单位 |
@@ -238,3 +239,9 @@ units、method、height_definition、warnings 明确单位、数值方法及精�
 逐圈统计 schema_version=2 使用 mean_altitude_drop_m；原版本相对首圈的
 mean_altitude_change_m 与 reference_orbit 不再输出。旧下载文件保留原口径，刷新分析
 可由同一原始轨迹重新生成新口径，不改写轨迹制品。height_drop_definition 保存符号及缺测规则。
+
+
+派生缓存 `orbit_averages.cache.json` 首次读取时原子写入运行目录，包含 cache_version、
+sources（原 manifest 科学文件 SHA-256 集）、result_sha256 和 result（上述 schema v2）。
+缓存为可重建数据，不修改原科学文件及其哈希；来源/版本/内容失配时由完整轨迹重建。
+缓存随运行改名、回收和恢复，彻底删除时一起移除；ZIP 只导出统计结果，不导出缓存封装。

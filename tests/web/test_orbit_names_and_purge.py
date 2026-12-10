@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
@@ -46,16 +47,22 @@ def purge(client, kind, ids):
     )
 
 
+def default_name(number):
+    return f"Run{datetime.now().astimezone():%Y%m%d}{number:03d}"
+
+
 def test_default_counter_and_rename_preserve_science_and_support_legacy(console_factory):
     console = console_factory()
     client = console.client
     service = console.state.workspace.orbit
-    assert client.get("/api/orbit/options")[1]["next_name"] == "Run1"
+    assert client.get("/api/orbit/options")[1]["next_name"] == default_name(1)
     result = completed(client, "/api/orbit/run", orbit_payload())
     run_id, original = result["run_id"], result["manifest"]
-    assert original["name"] == "Run1"
+    assert original["name"] == default_name(1)
     directory = service.store.directory(run_id)
-    assert directory.name.startswith("Run1_20250101T000000Z_20250101T000100Z_恒定密度_已完成__")
+    assert directory.name.startswith(
+        f"{default_name(1)}_20250101T000000Z_20250101T000100Z_恒定密度_已完成__"
+    )
     hashes = {p.name: sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
     # Simulate an existing UUID-only directory, retaining every byte.
     legacy = directory.with_name(run_id)
@@ -65,10 +72,10 @@ def test_default_counter_and_rename_preserve_science_and_support_legacy(console_
     assert directory.name.startswith("试验_A_")
     assert {name: sha256((directory / name).read_bytes()).hexdigest() for name in hashes} == hashes
     assert client.get(f"/api/orbit/request?run_id={run_id}")[1]["name"] == "试验 / A"
-    assert json.loads((directory / "request.json").read_text())["name"] == "Run1"
+    assert json.loads((directory / "request.json").read_text())["name"] == default_name(1)
     rebuilt = OrbitService(service.models, service.data_root)
     assert rebuilt.history()["runs"][0]["name"] == "试验 / A"
-    assert rebuilt.history()["next_name"] == "Run2"
+    assert rebuilt.history()["next_name"] == default_name(2)
     assert client.post("/api/orbit/rename", {"run_id": run_id, "name": "  "})[0] == 400
     assert client.post("/api/orbit/rename", {"run_id": run_id, "name": "bad\nname"})[0] == 400
     exported = completed(client, "/api/orbit/export", {"run_id": run_id})
@@ -77,10 +84,10 @@ def test_default_counter_and_rename_preserve_science_and_support_legacy(console_
     assert file.name.startswith("试验_A_")
     with ZipFile(file) as archive:
         assert json.loads(archive.read("manifest.json"))["name"] == "试验 / A"
-        assert json.loads(archive.read("request.json"))["name"] == "Run1"
+        assert json.loads(archive.read("request.json"))["name"] == default_name(1)
     second = completed(client, "/api/orbit/run", orbit_payload("自定义模拟"))
     assert second["manifest"]["name"] == "自定义模拟"
-    assert client.get("/api/orbit/history")[1]["next_name"] == "Run3"
+    assert client.get("/api/orbit/history")[1]["next_name"] == default_name(3)
 
 
 def test_confirmed_orbit_purge_removes_files_exports_and_cannot_recover(console_factory):
@@ -115,7 +122,7 @@ def test_confirmed_orbit_purge_removes_files_exports_and_cannot_recover(console_
     shutil.copytree(backup, directory)  # stale copied bytes must not bypass the purge tombstone
     assert service.store.recover()
     assert service.history()["runs"] == []
-    assert service.history()["next_name"] == "Run2"  # no reuse after permanent deletion
+    assert service.history()["next_name"] == default_name(2)  # no reuse after permanent deletion
     assert client.post("/api/results/restore", {"kind": "orbit", "run_ids": [run_id]})[0] == 400
     assert client.get(f"/api/orbit/trajectory?run_id={run_id}")[0] == 400
 
@@ -275,9 +282,49 @@ def test_schema_seven_upgrade_keeps_old_results_and_trash(console_factory):
     database = console.state.settings.database_path
     with transaction(database) as connection:
         connection.execute("DROP TABLE result_purges")
-        connection.execute("DELETE FROM schema_migrations WHERE version=8")
+        connection.execute("DROP TABLE orbit_run_creations")
+        connection.execute("DELETE FROM schema_migrations WHERE version>=8")
     initialize_database(database)
     initialize_database(database)
     assert lifecycle.list_trash()[0]["run_id"] == run_id
-    assert console.state.workspace.orbit.history()["next_name"] == "Run2"
+    assert console.state.workspace.orbit.history()["next_name"] == default_name(2)
     assert sha256((directory / "trajectory.nc").read_bytes()).hexdigest() == before
+
+
+def test_daily_name_uses_creation_date_counts_custom_names_and_survives_purge(
+    console_factory, monkeypatch
+):
+    from thermodensity.data.database.schema import transaction
+    from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
+
+    console = console_factory()
+    service = console.state.workspace.orbit
+    now = datetime.now().astimezone()
+    first = completed(console.client, "/api/orbit/run", orbit_payload("自定义组"))["run_id"]
+    assert service.history()["next_name"] == default_name(2)
+    service.store.repository.record(service.store.manifest(first))  # recovery is idempotent
+    assert service.history()["next_name"] == default_name(2)
+    tomorrow = now + timedelta(days=1)
+    monkeypatch.setattr(OrbitRunRepository, "local_now", staticmethod(lambda: tomorrow))
+    assert service.history()["next_name"] == f"Run{tomorrow:%Y%m%d}001"
+    # A run created yesterday but purged today must not inflate today's sequence.
+    with transaction(service.store.repository.database_path) as connection:
+        connection.execute(
+            "UPDATE orbit_run_creations SET created_at=? WHERE run_id=?", [now, first]
+        )
+    console.state.workspace.results.trash("orbit", [first])
+    purge(console.client, "orbit", [first])
+    assert service.history()["next_name"] == f"Run{tomorrow:%Y%m%d}001"
+    monkeypatch.setattr(OrbitRunRepository, "local_now", staticmethod(lambda: now))
+    assert service.history()["next_name"] == default_name(2)
+
+
+def test_daily_counter_pads_three_digits_and_does_not_truncate_overflow(console_factory):
+    from thermodensity.data.database.schema import transaction
+
+    service = console_factory().state.workspace.orbit
+    with transaction(service.store.repository.database_path) as connection:
+        connection.execute(
+            "INSERT INTO orbit_run_creations SELECT uuid(), current_timestamp FROM range(999)"
+        )
+    assert service.history()["next_name"] == default_name(1000)

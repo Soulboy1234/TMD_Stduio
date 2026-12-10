@@ -1,5 +1,7 @@
-"""Read-only, time-weighted revolution analysis of complete stored samples."""
+"""Time-weighted revolution analysis with a disposable, source-bound derived cache."""
 
+import json
+from hashlib import sha256
 from threading import Event
 from typing import Any
 
@@ -7,6 +9,8 @@ import h5netcdf
 import numpy as np
 
 from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.core.files import atomic_output
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.orbit.time_system import OrbitClock, utc
 from thermodensity.services.orbit_store import OrbitStore
 
@@ -61,13 +65,57 @@ def altitude_drops(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def orbit_averages(store: OrbitStore, run_id: str, cancelled: Event) -> dict[str, Any]:
+def _encoded(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False).encode("utf-8")
+
+
+def orbit_averages(
+    store: OrbitStore, run_id: str, cancelled: Event, *, recompute: bool = False
+) -> dict[str, Any]:
+    # Serialize cache publication with rename/purge; scientific files remain immutable.
+    with workspace_lock(database_root(store.repository.database_path)):
+        if cancelled.is_set():
+            raise SimulationCancelled("逐圈平均计算已取消")
+        manifest = store.manifest(run_id)
+        cache = store.directory(run_id) / "orbit_averages.cache.json"
+        if cache.is_symlink():
+            raise ValueError("orbit: invalid averages cache path")
+        if not recompute and cache.exists():
+            try:
+                saved = json.loads(cache.read_text("utf-8"))
+                result = saved["result"]
+                if (
+                    saved["cache_version"] == 1
+                    and saved["sources"] == manifest["sha256"]
+                    and saved["result_sha256"] == sha256(_encoded(result)).hexdigest()
+                    and result["schema_version"] == 2
+                    and result["run_id"] == run_id
+                ):
+                    return dict(result)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass  # Derived cache only: invalid/old bytes are rebuilt from verified sources.
+        result = _calculate_averages(store, run_id, cancelled, manifest)
+        if cancelled.is_set():
+            raise SimulationCancelled("逐圈平均计算已取消")
+        saved = {
+            "cache_version": 1,
+            "sources": manifest["sha256"],
+            "result_sha256": sha256(_encoded(result)).hexdigest(),
+            "result": result,
+        }
+        with atomic_output(cache) as temporary:
+            temporary.write_bytes(_encoded(saved) + b"\n")
+        return result
+
+
+def _calculate_averages(
+    store: OrbitStore, run_id: str, cancelled: Event, manifest: dict[str, Any]
+) -> dict[str, Any]:
     def check() -> None:
         if cancelled.is_set():
             raise SimulationCancelled("逐圈平均计算已取消")
 
     check()
-    manifest = store.manifest(run_id)
     columns: dict[str, list[np.ndarray[Any, Any]]] = {
         name: [] for name in ("elapsed_s", "altitude_m", "density_kg_m3")
     }

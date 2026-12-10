@@ -113,7 +113,7 @@ DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交
 
 ## 轨道模拟分层
 
-`orbit/` 为无网络、无数据库的状态/坐标、卫星参数、环境协议、力、DOP853、事件与比较内核。`ModelService.prepare_orbit_evaluator` 在运行前冻结适配器、解析器及 Manual 输入；`orbit_environment_service` 在阶段求值时复用原驱动和模型验证，不反复查库或创建模型运行记录。`OrbitService` 编排预检、任务、历史和导出，`OrbitStore` 分块写入科学文件，`OrbitRunRepository` 管理 schema v6 索引。
+`orbit/` 为无网络、无数据库的状态/坐标、卫星参数、环境协议、力、DOP853、事件与比较内核。`ModelService.prepare_orbit_evaluator` 在运行前冻结适配器、解析器及 Manual 输入；`orbit_environment_service` 在阶段求值时复用原驱动和模型验证，不反复查库或创建模型运行记录。`OrbitService` 编排预检、任务、历史和导出，`OrbitStore` 分块写入科学文件，`OrbitRunRepository` 管理 schema v6 索引和 schema v9 最小创建台账。
 
 沿轨环境在积分前通过既有 ModelService/DriverResolver 冻结对应时段输入，或接收上传的 Manual 序列；阶段计算只读内存快照，输出点保存实际驱动。`ModelMetadata.orbit_driver_cadence_s`、`orbit_linear_drivers` 和 `orbit_integer_drivers` 声明原生节点、线性及整数取样能力；保存并重建快照时保留原 Provider 与追溯完整性。契约见[轨道环境](ORBIT_DYNAMICS.md#卫星和环境)。
 
@@ -133,7 +133,9 @@ NRLMSIS 元数据在适配器实例内准备一次，避免每阶段扫描包的
 环境对照由 `OrbitService.context` 固定已保存运行的实际时窗，再经
 `services/orbit_context.py` → `DataService` → Repository 只读查询本地 AE、SYM-H、F10.7。
 `POST /api/orbit/context` 复用后台 Job/409/取消；显示抽稀和完整 JSON 下载均不在请求
-线程查询大量数据。前端每个来源/产品用自身 UTC 节点、缺口标记绘制，共用轨道
+线程查询大量数据。逐圈统计在 Job 中读取或重算，并原子保存来源绑定的独立缓存；
+全局任务结束后恢复排队的均值读取，按任务 ID、记录 ID 与工作区代次拒绝旧回调。
+前端每个来源/产品用自身 UTC 节点、缺口标记绘制，共用轨道
 时间轴；查询结果与运行驱动快照分别保留。科学语义见
 [环境观测对照](ORBIT_DYNAMICS.md#环境观测对照)。
 

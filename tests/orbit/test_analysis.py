@@ -171,3 +171,60 @@ def test_altitude_drops_do_not_bridge_missing_partial_or_skipped_revolutions(gap
     assert result[2]["mean_altitude_drop_m"] is None
     assert result[2]["previous_orbit"] is None
     assert result[3]["mean_altitude_drop_m"] == 10
+
+
+def test_averages_cache_reopen_rebuild_and_force_keep_scientific_files(
+    orbit_request, tmp_path, monkeypatch
+):
+    import json
+
+    import thermodensity.services.orbit_analysis as analysis
+    from thermodensity.services.orbit_service import OrbitService
+
+    workspace = DesktopWorkspace.open(AppSettings(data_root=tmp_path / "isolated"))
+    try:
+        result = workspace.orbit.run(orbit_request.model_dump(mode="json"), Event(), lambda _: None)
+        run_id = result["run_id"]
+        directory = workspace.orbit.store.directory(run_id)
+        original = {p.name: p.read_bytes() for p in directory.iterdir()}
+        expected = workspace.orbit.averages(run_id, Event())
+        cache = directory / "orbit_averages.cache.json"
+        assert cache.is_file()
+        calculate = analysis._calculate_averages
+        calls = []
+
+        def counted(*args):
+            calls.append(True)
+            return calculate(*args)
+
+        monkeypatch.setattr(analysis, "_calculate_averages", counted)
+        reopened = OrbitService(workspace.orbit.models, workspace.orbit.data_root)
+        assert reopened.averages(run_id, Event()) == expected
+        assert not calls
+        # A valid JSON file with the wrong source binding is never reused.
+        saved = json.loads(cache.read_text())
+        saved["sources"]["trajectory.nc"] = "0" * 64
+        cache.write_text(json.dumps(saved))
+        assert reopened.averages(run_id, Event()) == expected
+        assert len(calls) == 1
+        # Truncated cache and modified result both rebuild from immutable originals.
+        cache.write_text('{"result":')
+        assert reopened.averages(run_id, Event()) == expected
+        saved = json.loads(cache.read_text())
+        saved["result"]["rows"][0]["mean_altitude_m"] = -1
+        cache.write_text(json.dumps(saved))
+        assert reopened.averages(run_id, Event()) == expected
+        assert len(calls) == 3
+        assert reopened.averages(run_id, Event(), recompute=True) == expected
+        assert len(calls) == 4
+        cache.unlink()  # legacy result, no derived file
+        assert reopened.averages(run_id, Event()) == expected
+        assert len(calls) == 5
+        assert {name: (directory / name).read_bytes() for name in original} == original
+        # A corrupt scientific input still fails integrity checks even with a cache.
+        with (directory / "diagnostics.json").open("a") as stream:
+            stream.write(" ")
+        with pytest.raises(ValueError, match="SHA-256"):
+            reopened.averages(run_id, Event())
+    finally:
+        workspace.close()

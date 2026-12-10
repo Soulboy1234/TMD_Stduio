@@ -98,7 +98,9 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:
             report("按完整保存样本计算逐圈时间平均高度与密度")
             return {
-                **service.averages(str(frozen["run_id"]), cancelled),
+                **service.averages(
+                    str(frozen["run_id"]), cancelled, recompute=frozen.get("recompute") is True
+                ),
                 "download": frozen.get("download") is True,
             }
     elif path == "compare":

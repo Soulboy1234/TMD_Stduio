@@ -555,6 +555,7 @@ async function pollJob(id) {
     renderJob(data.job);
     if (data.job.status === "running") { schedulePoll(id); return; }
     await afterJob(data.job);
+    await window.OrbitUI?.resumeAnalysis();
   } catch (error) {
     toast(error.message, true);
     updateBusy();

@@ -1,6 +1,7 @@
 """Small orbit run index; scientific arrays live in immutable per-run files."""
 
 import json
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,10 @@ class OrbitRunRepository:
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path
 
+    @staticmethod
+    def local_now() -> datetime:
+        return datetime.now().astimezone()
+
     def record(self, manifest: dict[str, Any]) -> None:
         with transaction(self.database_path) as connection:
             if connection.execute(
@@ -18,6 +23,10 @@ class OrbitRunRepository:
                 [manifest["run_id"]],
             ).fetchone():
                 return
+            connection.execute(
+                "INSERT INTO orbit_run_creations VALUES (?, ?) ON CONFLICT DO NOTHING",
+                [manifest["run_id"], manifest["created_at"]],
+            )
             connection.execute(
                 "INSERT INTO orbit_runs VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 [
@@ -31,14 +40,18 @@ class OrbitRunRepository:
                 ],
             )
 
-    def next_name(self) -> str:
+    def next_name(self, now: datetime | None = None) -> str:
+        day = (now or self.local_now()).date()
+        # Resolve each local midnight separately, including daylight-saving transitions.
+        start = datetime.combine(day, time.min).astimezone(UTC)
+        end = datetime.combine(day + timedelta(days=1), time.min).astimezone(UTC)
         with connect(self.database_path) as connection:
             row = connection.execute(
-                "SELECT (SELECT count(*) FROM orbit_runs) + "
-                "(SELECT count(*) FROM result_purges WHERE kind='orbit')"
+                "SELECT count(*) FROM orbit_run_creations WHERE created_at >= ? AND created_at < ?",
+                [start, end],
             ).fetchone()
         assert row is not None
-        return f"Run{int(row[0]) + 1}"
+        return f"Run{day:%Y%m%d}{int(row[0]) + 1:03d}"
 
     def is_purged(self, run_id: str) -> bool:
         with connect(self.database_path) as connection:

@@ -134,13 +134,14 @@
           </div>
           <div id="orbit-view-3d" class="orbit-view">
             <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="三维轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
-            <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">最近 100 个显示点</option><option value="satellite">仅卫星</option></select></label></div>
+            <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">近 100 个显示点</option><option value="satellite">仅卫星</option></select></label></div>
+            <p class="hint">近100点随游标向前保留；起点不足100点时向后补齐，结果少于100点时显示全部。</p>
             <p id="orbit-frame-note" class="hint" aria-live="polite"></p>
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
             <p class="hint">真实几何比例，无高度夸大。NASA/GSFC Blue Marble 静态合成底图（非实时） · Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
           </div>
           <div id="orbit-view-ground" class="orbit-view" hidden>
-            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div><svg id="orbit-ground" viewBox="0 0 800 440" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。导出使用同一规则。</p></div>
+            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div><div class="toolbar"><label>显示窗口 <select id="orbit-ground-range"><option value="all">全部显示点</option><option value="recent">近 100 个显示点</option></select></label></div><svg id="orbit-ground" viewBox="0 0 800 440" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。近100点使用游标附近的显示样本，以点标出位置，稀疏处保留断线；起点不足100点时向后补齐。导出使用全部路径。</p></div>
           <div id="orbit-view-analysis" class="orbit-view" hidden>
             <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="轨道分析模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
             <div class="orbit-analysis-layout"><fieldset class="orbit-quantity-options"><legend>选择物理量</legend><div id="orbit-quantities"></div></fieldset>
@@ -149,7 +150,7 @@
             <p class="hint">AE、SYM-H、F10.7 显示已保存结果对应时段内的本地环境观测，保留各产品的原始 UTC、分辨率及缺口。它们是对照量，不会作为新驱动反馈本次轨道；F10.7 观测也不等同于模型滞后/平均后的实际输入。</p>
             <button id="orbit-context-load" type="button">读取 / 刷新本地环境观测</button>
             <p id="orbit-context-status" class="hint" aria-live="polite"></p>
-            <button id="orbit-averages-load" type="button">读取 / 刷新逐圈平均</button>
+            <button id="orbit-averages-load" type="button">读取 / 重算逐圈平均</button>
             <p id="orbit-averages-status" class="hint" aria-live="polite"></p>
             <p class="hint">逐圈均值按完整保存样本做时间加权积分，横轴为圈中点；首尾不完整圈不进入趋势。平均高度为 WGS84 椭球高，每圈下降值为上一相邻完整圈均高减去当前圈均高；下降为正、上升为负，首圈不显示下降值。旧结果也可直接分析，输出间隔较大时均值精度受限。</p>
             <div id="orbit-charts" class="orbit-charts"></div>

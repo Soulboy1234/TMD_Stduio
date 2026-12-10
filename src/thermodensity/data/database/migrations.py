@@ -250,3 +250,14 @@ MIGRATIONS += (
     );
     """,
 )
+
+
+MIGRATIONS += (
+    """
+    CREATE TABLE orbit_run_creations (
+        run_id UUID PRIMARY KEY,
+        created_at TIMESTAMPTZ NOT NULL
+    );
+    INSERT INTO orbit_run_creations SELECT run_id, created_at FROM orbit_runs;
+    """,
+)

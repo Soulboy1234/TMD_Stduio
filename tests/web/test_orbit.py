@@ -288,3 +288,30 @@ def test_environment_template_and_upload_use_model_metadata(console_factory):
         },
     )
     assert code == 400 and "template" in result["error"]
+
+
+def test_average_http_recompute_option_reaches_service(console_factory, monkeypatch):
+    console = console_factory()
+    code, job = console.client.post("/api/orbit/run", payload())
+    assert code == 202
+    run_id = wait_job(console.client, job["id"])["result"]["run_id"]
+    service = console.state.workspace.orbit
+    original = service.averages
+    flags = []
+
+    def averages(run_id, cancelled, *, recompute=False):
+        flags.append(recompute)
+        return original(run_id, cancelled, recompute=recompute)
+
+    monkeypatch.setattr(service, "averages", averages)
+    results = []
+    for recompute in (False, True):
+        code, job = console.client.post(
+            "/api/orbit/averages", {"run_id": run_id, "recompute": recompute}
+        )
+        assert code == 202
+        completed = wait_job(console.client, job["id"])
+        assert completed["status"] == "completed", completed
+        results.append(completed["result"])
+    assert flags == [False, True]
+    assert results[0] == results[1]

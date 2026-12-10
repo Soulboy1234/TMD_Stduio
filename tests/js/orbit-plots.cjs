@@ -129,3 +129,30 @@ assert.ok(overlaid.includes("#237fae") && overlaid.includes("#c06e30"));
 assert.equal((overlaid.match(/<circle/g)||[]).length,8);
 assert.ok(!overlaid.includes("NaN"));
 console.log("2 checks passed: satellite longitude/latitude and wrap-safe shared cursor; comparison overlays and sample markers");
+
+
+// The first frame and short results must show a line rather than a single invisible vertex.
+assert.equal(JSON.stringify(plots.displayWindow(300,0,"recent")),"[0,100]");
+assert.equal(JSON.stringify(plots.displayWindow(300,98,"recent")),"[0,100]");
+assert.equal(JSON.stringify(plots.displayWindow(300,100,"recent")),"[1,101]");
+assert.equal(JSON.stringify(plots.displayWindow(300,299,"recent")),"[200,300]");
+assert.equal(JSON.stringify(plots.displayWindow(20,0,"recent")),"[0,20]");
+assert.equal(JSON.stringify(plots.displayWindow(300,0,"all")),"[0,300]");
+assert.equal(JSON.stringify(plots.displayWindow(300,0,"satellite")),"[0,0]");
+const longTrack={longitude_deg:Array.from({length:300},(_,i)=>i-150),latitude_deg:Array(300).fill(0),elapsed_s:Array.from({length:300},(_,i)=>i)};
+const paths=[{setAttribute(_,value){this.path=value;}},{setAttribute(_,value){this.path=value;}}];
+const sampleDots={innerHTML:""};
+const marker={style:{},setAttribute(name,value){this[name]=value;}};
+let builds=0;
+const groundSvg={set innerHTML(markup){this.markup=markup;builds++;},querySelector(selector){return selector==="image"?{addEventListener(){}}:selector==="[data-ground-samples]"?sampleDots:marker;},querySelectorAll(){return paths;}};
+const ground=plots.createGround(groundSvg,longTrack,null);
+ground.update(0,"recent");assert.equal((paths[0].path.match(/[ML]/g)||[]).length,100);
+assert.ok(paths[0].path.includes("M110.000,204.000 L112.000,204.000"));
+assert.equal((sampleDots.innerHTML.match(/<circle/g)||[]).length,100,"sparse disconnected samples remain visible as dots");
+ground.update(299,"recent");assert.ok(paths[0].path.startsWith("M510.000"));
+assert.equal(marker.cx,708);
+ground.update(299,"all");assert.equal((paths[0].path.match(/[ML]/g)||[]).length,300);
+assert.equal(sampleDots.innerHTML,"");
+assert.equal(paths[0].path,paths[1].path);assert.equal(builds,1,"switching windows never rebuilds the map image");
+assert.ok(plots.groundPath(data,0,4,10).includes("M52.000,200.000"),"recent windows preserve sparse/dateline breaks");
+console.log("2 check groups passed: 100-point windows at start/middle/end, short/all/satellite; map paths and marker with cached background");

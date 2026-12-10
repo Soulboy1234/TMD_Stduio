@@ -12,7 +12,7 @@ class Element {
   }
   addEventListener(type,listener){(this.listeners[type]??=[]).push(listener);}
   async fire(type){for(const listener of this.listeners[type]||[])await listener({target:this});}
-  querySelectorAll(){return [];}
+  querySelectorAll(){return this.checkedInputs||[];}
   replaceChildren(){this.markup="";this.options=[];this.value="";this.textContent="";}
   insertAdjacentHTML(){}
 }
@@ -22,7 +22,7 @@ const pickers=Array.from({length:3},()=>new Element());
 const views=["3d","ground","analysis","compare","data"].map(key=>el(`orbit-view-${key}`));
 const tabs=views.map(view=>({dataset:{orbitView:view.id.replace("orbit-view-","")}}));
 let runs=Array.from({length:501},(_,i)=>({run_id:`run-${i}`,name:`Synthetic ${i}`}));
-let calls=[],pending=new Map(),displayed=[];
+let calls=[],pending=new Map(),displayed=[],jobNumber=0,submissions=[];
 function trajectory(id){return {columns:{elapsed_s:[0,60],time_utc:["2025-01-01T00:00:00Z","2025-01-01T00:01:00Z"],altitude_m:[400000,399999]},manifest:{name:id,diagnostics:{},warnings:[]}};}
 const api=async(url,payload)=>{
   calls.push(url);
@@ -36,6 +36,10 @@ const api=async(url,payload)=>{
     return trajectory(id);
   }
   if(url==="/api/orbit/options")return {models:[],next_name:"Run502"};
+  if(url==="/api/orbit/averages"){
+    const job={id:`averages-${++jobNumber}`,kind:"orbit_averages",status:"running"};
+    submissions.push({job,payload});return job;
+  }
   if(url==="/api/orbit/compare")return {kind:"orbit_compare",status:"running"};
   throw new Error(`Unexpected API ${url}`);
 };
@@ -43,7 +47,7 @@ const errors=[];
 const context={
   window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){}};}} ,OrbitComparison:{render:(_,result)=>{displayed.push(result);}}},
   document:{getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
-  clearInterval,api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(){},S:{},
+  clearInterval,api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
 };
 vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static/orbit.js"),"utf8"),context);
 (async()=>{
@@ -73,11 +77,44 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   await el("orbit-compare").onclick();
   await ui.afterJob({kind:"orbit_compare",status:"failed",error:"No exact common UTC"});
   assert.equal(el("orbit-comparison").textContent,"No exact common UTC");
+  // Busy jobs queue automatic mean loading; switching records must not lose the new request.
+  context.window.OrbitPlots.quantities=[{key:"mean_altitude_m",average:true}];
+  el("orbit-quantities").checkedInputs=[{value:"mean_altitude_m"}];
+  context.S.job={id:"busy",status:"running"};
+  pickers[0].value="run-0";await pickers[0].onchange();
+  assert.equal(submissions.length,0);
+  assert.ok(el("orbit-averages-status").textContent.includes("自动"));
+  context.S.job={status:"completed"};await ui.resumeAnalysis();
+  assert.equal(submissions.length,1);
+  assert.equal(submissions[0].payload.recompute,false);
+  pickers[1].value="run-1";await pickers[1].onchange();
+  const means=id=>({run_id:id,complete_count:2,rows:[],warnings:[],method:"synthetic means"});
+  const oldMeans={...submissions[0].job,status:"completed",result:means("run-0")};
+  context.S.job=oldMeans;await ui.afterJob(oldMeans);await ui.resumeAnalysis();
+  assert.equal(submissions.length,2,"old completion resumes analysis for the newly selected record");
+  assert.equal(submissions[1].payload.run_id,"run-1");
+  // Repeated stale notifications cannot clear the newer pending job or its status.
+  const status=el("orbit-averages-status").textContent;
+  await ui.afterJob({...oldMeans,status:"failed",error:"old failure"});
+  assert.equal(el("orbit-averages-status").textContent,status);
+  const current={...submissions[1].job,status:"completed",result:means("run-1")};
+  context.S.job=current;await ui.afterJob(current);
+  assert.ok(el("orbit-averages-status").textContent.includes("完整圈 2"));
+  await el("orbit-averages-load").onclick();
+  assert.equal(submissions.at(-1).payload.recompute,true);
+  const stale=submissions.at(-1).job;
+  ui.workspace({data_root:"isolated-workspace"});
+  await ui.afterJob({...stale,status:"completed",result:means("run-1")});
+  assert.equal(el("orbit-averages-status").textContent,"");
+  context.S.job=null;
+  el("orbit-quantities").checkedInputs=[];
+  await ui.show("orbit");
+  tabs[2].onclick();pickers[0].value="run-1";await pickers[0].onchange();
   runs=[];await ui.resultsChanged(["run-1"]);
   assert.ok(pickers.every(p=>p.disabled&&p.value===""));
   assert.ok(el("orbit-run-info").textContent.includes("回收站"));
   ui.workspace({data_root:"another-isolated-root"});
   assert.ok(pickers.every(p=>p.disabled&&p.options.length===0));
   assert.ok(errors.includes("No exact common UTC"));
-  console.log("5 checks passed: paginated record selectors; synchronized page selection; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
+  console.log("6 check groups passed: queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
 })().catch(error=>{console.error(error);process.exitCode=1;});

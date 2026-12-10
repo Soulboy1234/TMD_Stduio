@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import asdict, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 from hashlib import sha256 as content_hash
 from importlib.metadata import version
 from pathlib import Path
@@ -343,8 +343,9 @@ class OrbitService:
     def run(
         self, payload: dict[str, Any], cancelled: Event, report: Callable[[object], None]
     ) -> dict[str, Any]:
+        created_at = self.store.repository.local_now()
         if not payload.get("name") or not str(payload["name"]).strip():
-            payload = {**payload, "name": self.store.repository.next_name()}
+            payload = {**payload, "name": self.store.repository.next_name(created_at)}
         request = OrbitSimulationRequest.model_validate(payload)
         report("轨道预检与冻结输入")
         preflight, environment = self.prepare(request, cancelled)
@@ -388,7 +389,7 @@ class OrbitService:
             "status": result.status,
             "partial": result.status != "completed",
             "termination_reason": result.termination_reason,
-            "created_at": datetime.now(UTC).isoformat(),
+            "created_at": created_at.astimezone(UTC).isoformat(),
             "epoch": request.initial_state.epoch.isoformat(),
             "actual_end": result.actual_end.isoformat(),
             "sample_count": writer.count,
@@ -460,10 +461,10 @@ class OrbitService:
     def results(self, run_id: str, **query: Any) -> dict[str, Any]:
         return self.store.read(run_id, **query)
 
-    def averages(self, run_id: str, cancelled: Event) -> dict[str, Any]:
+    def averages(self, run_id: str, cancelled: Event, *, recompute: bool = False) -> dict[str, Any]:
         from thermodensity.services.orbit_analysis import orbit_averages
 
-        return orbit_averages(self.store, run_id, cancelled)
+        return orbit_averages(self.store, run_id, cancelled, recompute=recompute)
 
     def context(self, run_id: str, cancelled: Event, *, download: bool = False) -> dict[str, Any]:
         from thermodensity.orbit.time_system import utc

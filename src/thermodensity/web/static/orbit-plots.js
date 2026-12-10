@@ -30,8 +30,28 @@
   const longitudeLabel = lon => Math.abs(lon) === 180 || lon === 0 ? `${Math.abs(lon)}°` : `${Math.abs(lon)}°${lon > 0 ? "E" : "W"}`;
   const latitudeLabel = lat => lat === 0 ? "0°" : `${Math.abs(lat)}°${lat > 0 ? "N" : "S"}`;
 
+  // A trailing window, filled forward at the beginning so the first frame has a path.
+  function displayWindow(count, index, range) {
+    if(range!=="recent")return [0,range==="satellite"?0:count];
+    const stop=Math.min(count,Math.max(100,index+1));
+    return [Math.max(0,stop-100),stop];
+  }
+  function groundPath(columns, start=0, stop=columns.longitude_deg.length, maxGap=Infinity) {
+    let path="",previous=null;
+    for(let i=start;i<stop;i++) {
+      const lon=columns.longitude_deg[i],lat=columns.latitude_deg[i],time=columns.elapsed_s?.[i];
+      if(!finite(lon)||!finite(lat)){previous=null;continue;}
+      const [x,y]=mapPoint(lon,lat);
+      const split=previous===null||Math.abs(lon-previous.lon)>180||
+        (Math.abs(lon-previous.lon)>30&&Math.max(Math.abs(lat),Math.abs(previous.lat))>=80)||
+        (finite(time)&&finite(previous.time)&&(time<=previous.time||time-previous.time>maxGap+1e-6));
+      path+=`${split?"M":"L"}${x.toFixed(3)},${y.toFixed(3)} `;
+      previous={lon,lat,time};
+    }
+    return path;
+  }
   function groundMarkup(columns) {
-    let grid = "", ticks = "", path = "", previous = null;
+    let grid = "", ticks = "";
     for (let lon = -180; lon <= 180; lon += 30) {
       const [x] = mapPoint(lon, 0);
       grid += `<path d="M${x},24V384"/>`;
@@ -42,24 +62,19 @@
       grid += `<path d="M50,${y}H770"/>`;
       ticks += `<text x="43" y="${y + 4}" text-anchor="end">${latitudeLabel(lat)}</text>`;
     }
-    columns.longitude_deg.forEach((lon, i) => {
-      const lat = columns.latitude_deg[i];
-      if (!finite(lon) || !finite(lat)) { previous = null; return; }
-      const [x,y] = mapPoint(lon, lat);
-      path += `${previous === null || Math.abs(lon - previous.lon) > 180 || (Math.abs(lon - previous.lon) > 30 && Math.max(Math.abs(lat),Math.abs(previous.lat)) >= 80) ? "M" : "L"}${x.toFixed(3)},${y.toFixed(3)} `;
-      previous = {lon,lat};
-    });
+    const path=groundPath(columns);
     return `<rect x="50" y="24" width="720" height="360" fill="#173b61"/>
       <image href="/static/earth-natural-color-2048.jpg" x="50" y="24" width="720" height="360" preserveAspectRatio="none"/>
       <g fill="none" stroke="white" stroke-opacity=".3" stroke-width=".6">${grid}</g>
       <path d="M410,24V384M50,204H770" fill="none" stroke="white" stroke-opacity=".6" stroke-width=".8"/>
       <g fill="#42516a" font-size="11">${ticks}<text x="410" y="429" text-anchor="middle">经度 · WGS84 / Plate Carrée</text></g>
-      <path d="${path}" fill="none" stroke="#092637" stroke-width="3.5"/>
-      <path d="${path}" fill="none" stroke="#66edee" stroke-width="1.8"/>
+      <path data-ground-path d="${path}" fill="none" stroke="#092637" stroke-width="3.5"/>
+      <path data-ground-path d="${path}" fill="none" stroke="#66edee" stroke-width="1.8"/>
+      <g data-ground-samples fill="#66edee"/>
       <circle data-map-cursor r="4.5" fill="#ff8e35" stroke="white" stroke-width="1.5"/>`;
   }
 
-  function createGround(svg, columns, onError, track=null) {
+  function createGround(svg, columns, onError, track=null, maxGap=Infinity) {
     svg.innerHTML = groundMarkup(track||columns);
     const image = svg.querySelector("image");
     image.addEventListener("error", () => {
@@ -67,7 +82,19 @@
       if (onError) onError();
     }, {once:true});
     const cursor = svg.querySelector("[data-map-cursor]");
-    return {update(index) {
+    const paths=svg.querySelectorAll("[data-ground-path]"),fullPath=groundPath(track||columns),samples=svg.querySelector("[data-ground-samples]");
+    let windowKey=null;
+    return {update(index,range="all") {
+      const [start,stop]=displayWindow(columns.longitude_deg.length,index,range),key=`${range}:${start}:${stop}`;
+      if(key!==windowKey){
+        const path=range==="all"?fullPath:groundPath(columns,start,stop,maxGap);
+        paths.forEach(node=>node.setAttribute("d",path));
+        samples.innerHTML=range==="recent"?columns.longitude_deg.slice(start,stop).map((lon,j)=>{
+          const lat=columns.latitude_deg[start+j];if(!finite(lon)||!finite(lat))return "";
+          const [x,y]=mapPoint(lon,lat);return `<circle cx="${x}" cy="${y}" r="1.6"/>`;
+        }).join(""):"";
+        windowKey=key;
+      }
       const lon = columns.longitude_deg[index], lat = columns.latitude_deg[index];
       cursor.style.visibility = finite(lon) && finite(lat) ? "visible" : "hidden";
       if (finite(lon) && finite(lat)) {
@@ -172,5 +199,5 @@
       });
     }};
   }
-  window.OrbitPlots = {quantities, groundMarkup, createGround, chartMarkup, createCharts, nearestIndex, chartX};
+  window.OrbitPlots = {quantities, displayWindow, groundPath, groundMarkup, createGround, chartMarkup, createCharts, nearestIndex, chartX};
 })();
