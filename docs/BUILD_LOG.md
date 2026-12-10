@@ -1,5 +1,20 @@
 # 开发日志
 
+## 2026-12-10 · 3.1.0 先合并本地 main 再同步 GitHub
+
+用户明确授权合并，并要求先完成本地再同步远端。开始时工作区干净，
+本地 main 与 origin/main 均为 `8ca03b5`，修复分支为 `be69158`，领先 17 个提交。
+先 `git fetch origin` 确认远端未变化，再在本地执行 `git switch main` 与
+`git merge --ff-only codex/physics-audit-3.1.0`，无冲突快进到 `be69158`。
+main 设置跟踪 origin/main；随后同步 GitHub，保留全部原始提交，不强制推送。
+
+GitHub 连接器权限调整后，已成功读取并更新用户创建的 PR #1，补齐功能、验证
+和未决说明，原 403 已解除。PR：<https://github.com/Soulboy1234/TMD_Stduio/pull/1>。
+本次将 SECURITY 的“待合入 main”改为当前 main 基线并补记流程，源代码和依赖
+与已测修复分支一致。科学测试沿用同日 `15842ac` 的 **450 通过、0 失败、27 取消选择**，
+本次不重跑科学计算；交付核对文档差异、质量钩子、3.1.0 版本与远端 main 提交一致性。
+既有原生沿轨和发布验收缺口保持原状，未创建正式标签或 Release，未修改用户数据。
+
 ## 2026-12-10 · 3.1.0 GitHub 分支同步
 
 用户明确授权更新 GitHub。推送前工作区干净，远端 main 为 `8ca03b5`，
