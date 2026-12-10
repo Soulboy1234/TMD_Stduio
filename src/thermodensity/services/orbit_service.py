@@ -18,7 +18,6 @@ import numpy as np
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.orbit.atmosphere import ConstantEnvironment, PreparedEnvironment
-from thermodensity.orbit.comparison import compare_trajectories
 from thermodensity.orbit.constants import EARTH_RADIUS_M, J2, MU
 from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
@@ -36,6 +35,7 @@ from thermodensity.orbit.state import initial_gcrs
 from thermodensity.orbit.time_system import OrbitClock
 from thermodensity.services.data_service import DataService
 from thermodensity.services.model_service import ModelService, _git_commit
+from thermodensity.services.orbit_comparison import evolution_comparison
 from thermodensity.services.orbit_context import observation_context
 from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, sha256, write_json
 
@@ -539,60 +539,19 @@ class OrbitService:
         a_id, b_id = str(payload["a"]), str(payload["b"])
         if payload.get("mode") == "same_trajectory":
             return self.compare_density(a_id, b_id, cancelled, report)
-        a_manifest, b_manifest = self.store.manifest(a_id), self.store.manifest(b_id)
-        keys = [
-            "time_utc",
-            "elapsed_s",
-            "position_gcrs_m",
-            "velocity_gcrs_m_s",
-            "density_kg_m3",
-            "semimajor_axis_m",
-        ]
-        data = []
-        for run_id in (a_id, b_id):
-            if cancelled.is_set():
-                from thermodensity.core.exceptions import SimulationCancelled
-
-                raise SimulationCancelled("orbit comparison cancelled")
-            with h5netcdf.File(self.store.directory(run_id) / "trajectory.nc", "r") as file:
-                count = int(file.attrs["valid_count"])
-                columns = {key: np.asarray(file.variables[key][:count]) for key in keys}
-                columns["time_utc"] = np.asarray(
-                    [
-                        value.decode() if isinstance(value, bytes) else value
-                        for value in columns["time_utc"]
-                    ]
-                )
-                data.append(columns)
-        difference = compare_trajectories(*data)
-        count = len(difference["elapsed_s"])
-        indices = np.unique(np.linspace(0, count - 1, min(count, 2000), dtype=int))
-        maximum = float(np.max(difference["rtn_and_distance_m"][:, 3]))
-        a_config, b_config = self.request_snapshot(a_id), self.request_snapshot(b_id)
-        controls = [
-            key
-            for key in (
-                "initial_state",
-                "spacecraft",
-                "forces",
-                "integration",
-                "eop",
-                "environment",
-            )
-            if a_config[key] != b_config[key]
-        ]
-        report(f"比较完成 · {count} 个共同 UTC · 最大距离 {maximum:g} m")
-        return {
-            "a": a_id,
-            "b": b_id,
-            "direction": "A − B; RTN defined by B GCRS state",
-            "shared_samples": count,
-            "maximum_distance_m": maximum,
-            "different_controls": controls,
-            "partial_inputs": [a_manifest["partial"], b_manifest["partial"]],
-            "columns": {key: values[indices] for key, values in difference.items()},
-            "warning": "独立耦合传播的位置分离会改变密度取样位置；模型差异不是相对真实轨道的误差",
-        }
+        if payload.get("mode", "evolution") not in {"evolution", "coupled"}:
+            raise ValueError("unknown orbit comparison mode")
+        result = evolution_comparison(
+            self.store,
+            a_id,
+            b_id,
+            self.request_snapshot(a_id),
+            self.request_snapshot(b_id),
+            cancelled,
+            payload.get("reference"),
+        )
+        report(f"轨道演化比较完成 · {result['shared_samples']} 个共同 UTC")
+        return result
 
     def compare_density(
         self, a_id: str, b_id: str, cancelled: Event, report: Callable[[object], None]

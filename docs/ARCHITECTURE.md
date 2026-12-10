@@ -123,6 +123,13 @@ NRLMSIS 元数据在适配器实例内准备一次，避免每阶段扫描包的
 
 `static/orbit-plots.js` 只展示保存样本：地面视图复用离线底图，轨迹跨 ±180° 断开；多分析量按自身单位/尺度分面，共用真实 `elapsed_s` 横轴，点击定位最近的原始 UTC 样本。数据或勾选集合变化时重建图，播放时只移动游标，不重复创建背景图和曲线路径。
 
+`services/orbit_comparison.py` 在比较 Job 中只读完整保存样本，校验可选参考 CSV、
+规范化 UTC、计算共同点差值/统计、核对控制条件并携带来源哈希。显示抽稀在统计后
+执行，保留端点/极值及隐藏缺测、经度跨界的断线信息。`static/orbit-comparison.js`
+复用绘图组件展示曲线、统计、来源与联动游标；不在页面计算科学差值。
+三个单轨视图共享当前记录，历史列表按页读取，代次与请求序号防止旧响应覆盖新选择；
+比较选择变化会使旧结果失效。科学口径见[比较契约](ORBIT_DYNAMICS.md#轨道演化比较与参考评估)。
+
 环境对照由 `OrbitService.context` 固定已保存运行的实际时窗，再经
 `services/orbit_context.py` → `DataService` → Repository 只读查询本地 AE、SYM-H、F10.7。
 `POST /api/orbit/context` 复用后台 Job/409/取消；显示抽稀和完整 JSON 下载均不在请求

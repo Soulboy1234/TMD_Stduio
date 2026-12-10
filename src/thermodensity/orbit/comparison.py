@@ -42,3 +42,8 @@ def compare_trajectories(
         "semimajor_difference_m": a["semimajor_axis_m"][ia] - b["semimajor_axis_m"][ib],
         "elapsed_s": a["elapsed_s"][ia],
     }
+
+
+def longitude_difference(a: FloatArray, b: FloatArray) -> FloatArray:
+    """Signed shortest A-minus-B angle; +180 degrees maps to -180 degrees."""
+    return (a - b + 180) % 360 - 180

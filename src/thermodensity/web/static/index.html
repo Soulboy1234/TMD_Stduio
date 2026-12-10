@@ -130,16 +130,19 @@
         <div class="orbit-results panel">
           <p id="orbit-run-info" class="hint">尚无轨道结果。配置草稿与已保存结果分别显示。</p>
           <div class="toolbar" role="tablist" aria-label="轨道结果视图">
-            <button type="button" data-orbit-view="3d">三维轨迹</button><button type="button" data-orbit-view="ground">地面轨迹</button><button type="button" data-orbit-view="analysis">轨道分析</button><button type="button" data-orbit-view="compare">方案比较</button><button type="button" data-orbit-view="data">数据与历史</button>
+            <button type="button" data-orbit-view="3d">三维轨迹</button><button type="button" data-orbit-view="ground">地面轨迹</button><button type="button" data-orbit-view="analysis">轨道分析</button><button type="button" data-orbit-view="compare">轨道演化比较</button><button type="button" data-orbit-view="data">数据与历史</button>
           </div>
           <div id="orbit-view-3d" class="orbit-view">
+            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="三维轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
             <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">最近 100 个显示点</option><option value="satellite">仅卫星</option></select></label></div>
             <p id="orbit-frame-note" class="hint" aria-live="polite"></p>
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
             <p class="hint">真实几何比例，无高度夸大。NASA/GSFC Blue Marble 静态合成底图（非实时） · Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
           </div>
-          <div id="orbit-view-ground" class="orbit-view" hidden><svg id="orbit-ground" viewBox="0 0 800 440" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。导出使用同一规则。</p></div>
+          <div id="orbit-view-ground" class="orbit-view" hidden>
+            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div><svg id="orbit-ground" viewBox="0 0 800 440" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。导出使用同一规则。</p></div>
           <div id="orbit-view-analysis" class="orbit-view" hidden>
+            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="轨道分析模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
             <div class="orbit-analysis-layout"><fieldset class="orbit-quantity-options"><legend>选择物理量</legend><div id="orbit-quantities"></div></fieldset>
             <div class="orbit-analysis-content">
             <p id="orbit-analysis-time" class="hint"></p>
@@ -153,11 +156,23 @@
             </div></div>
           </div>
           <div id="orbit-view-compare" class="orbit-view" hidden>
-            <p class="hint">候选 A − 参考 B；RTN 基由 B 的 GCRS 状态定义。仅使用重叠的相同 UTC 原始点，不外推。</p>
-            <label>候选 A <select id="orbit-compare-a"></select></label><label>参考 B <select id="orbit-compare-b"></select></label>
-            <label>对照实验 <select id="orbit-compare-mode"><option value="coupled">独立耦合传播 · RTN 与密度差</option><option value="same_trajectory">同轨迹密度 · 在 B 轨迹取样</option></select></label>
-            <button id="orbit-compare" type="button">比较独立传播结果</button><button id="orbit-no-drag" type="button">运行无阻力参考</button>
-            <pre id="orbit-comparison" class="code small"></pre>
+            <h3>密度背景下的轨道演化</h3>
+            <p class="hint">选择同一卫星在不同密度背景下的模拟结果，查看高度、经纬度及空间分离随时间的变化。比较前核对初始状态、卫星参数、力模型及数值设置；控制条件不一致时，差异不能单独归因于密度模型。</p>
+            <div class="orbit-comparison-inputs">
+              <label>模拟 A <select id="orbit-compare-a"></select></label>
+              <label>模拟 B · 差值基准 <select id="orbit-compare-b"></select></label>
+            </div>
+            <label>比较目标 <select id="orbit-compare-mode"><option value="evolution">轨道演化 · 不同密度背景的影响</option><option value="reference">参考轨道评估 · 同时评估 A、B</option></select></label>
+            <div id="orbit-reference-inputs" hidden>
+              <p class="hint">上传参考轨道 CSV，仅使用 A、B 和参考轨道精确共同的 UTC 原始点，不插值、不外推。单条模拟评估可将 A、B 选为同一记录。参考坐标必须是 WGS84 大地经纬度（°）和椭球高（m），不能使用海拔或其他坐标系。</p>
+              <label>参考数据用途 <select id="orbit-reference-kind"><option value="observed">实测轨道 · 用户提供</option><option value="numerical">数值参考 · 非观测</option><option value="synthetic">合成验证样本 · 非观测</option></select></label>
+              <label>来源、版本与精度说明 <textarea id="orbit-reference-source" rows="2" maxlength="2000" placeholder="卫星标识、数据机构、轨道产品版本、精度及处理说明"></textarea></label>
+              <label>参考轨道 CSV · UTF-8，最大 2 MiB <input id="orbit-reference-file" type="file" accept=".csv,text/csv"></label>
+              <p class="hint">列顺序：time_utc,longitude_deg,latitude_deg,altitude_m。UTC 必须包含时区、严格递增。来源及观测属性由用户声明，软件未独立核验。文件仅用于本次比较，下载结果保留来源与 SHA-256。</p>
+              <button id="orbit-reference-template" type="button">下载格式模板</button>
+            </div>
+            <div class="toolbar"><button id="orbit-compare" type="button">比较轨道演化</button><button id="orbit-no-drag" type="button">运行当前结果的无阻力参考</button></div>
+            <div id="orbit-comparison" aria-live="polite"><p class="hint">请选择两条模拟记录后开始比较。</p></div>
           </div>
           <div id="orbit-view-data" class="orbit-view" hidden>
             <div class="toolbar"><label>历史运行 <select id="orbit-history"></select></label><button id="orbit-history-refresh" type="button">刷新</button><button id="orbit-open" type="button">打开历史</button><button id="orbit-frozen-rerun" type="button">冻结输入重跑</button></div>
@@ -923,6 +938,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/orbit-earth.js"></script>
 <script src="/static/orbit-plots.js"></script>
+<script src="/static/orbit-comparison.js"></script>
 <script src="/static/orbit.js"></script>
 <script src="/static/result-controls.js"></script>
 <link rel="stylesheet" href="/static/orbit.css">

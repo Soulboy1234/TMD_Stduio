@@ -7,6 +7,8 @@
     {key:"mean_density_kg_m3",label:"逐圈平均密度",unit:"kg/m³",color:"#237fae",log:true,average:true},
     {key:"density_kg_m3", label:"沿轨密度", unit:"kg/m³", log:true, color:"#237fae", checked:true},
     {key:"altitude_m", label:"椭球高", unit:"m", color:"#24866d", checked:true},
+    {key:"longitude_deg", label:"卫星经度 · 东经为正", unit:"°", color:"#b66c28", wrap:true},
+    {key:"latitude_deg", label:"卫星纬度 · 北纬为正", unit:"°", color:"#7162ae"},
     {key:"semimajor_axis_m", label:"半长轴", unit:"m", color:"#7162ae"},
     {key:"drag_acceleration_m_s2", label:"阻力加速度", unit:"m/s²", color:"#b66c28", checked:true},
     {key:"drag_semimajor_change_m", label:"仅阻力累计半长轴变化", unit:"m", color:"#b04f72"},
@@ -103,7 +105,7 @@
   }
   function displayLines(columns,q,series) {
     if(q.driver)return driverLines(columns,q);
-    if(q.average)return series||[];
+    if(q.average||q.comparison)return series||[];
     if(q.context)return (Array.isArray(series)?series:series?[series]:[]).filter(Boolean);
     return [{points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,value:columns[q.key]?.[index],time_utc:columns.time_utc[index]}))}];
   }
@@ -120,14 +122,14 @@
     for(const value of high===low?[low]:[low,(low+high)/2,high])body+=`<path d="M74,${y(value)}H776" stroke="#dce4ec"/><text x="67" y="${y(value)+4}" text-anchor="end" font-size="10">${value.toPrecision(4)}</text>`;
     lines.forEach((line,lineIndex)=>{
       const color=lines.length>1?colors[lineIndex%colors.length]:quantity.color;
-      let path="",connected=false;
+      let path="",connected=false,previous=null;
       line.points.forEach(point=>{
         const value=transform(point.value);
-        if(value===null){connected=false;return;}
-        if(point.break_before)connected=false;
+        if(value===null){connected=false;previous=null;return;}
+        if(point.break_before||(quantity.wrap&&previous!==null&&Math.abs(point.value-previous)>180))connected=false;
         const x=timeX(columns.elapsed_s,point.elapsed_s),py=y(value);
-        path+=`${connected?"L":"M"}${x.toFixed(3)},${py.toFixed(3)} `;connected=true;
-        if(quantity.context||quantity.average)body+=`<circle cx="${x.toFixed(3)}" cy="${py.toFixed(3)}" r="1.7" fill="${color}"><title>${escape(`${lineLabel(line,lineIndex)} · ${point.time_utc||point.elapsed_s+" s"} · ${point.value} ${quantity.unit} · ${point.interval||point.quality||""}`)}</title></circle>`;
+        path+=`${connected?"L":"M"}${x.toFixed(3)},${py.toFixed(3)} `;connected=true;previous=point.value;
+        if(quantity.context||quantity.average||quantity.comparison)body+=`<circle cx="${x.toFixed(3)}" cy="${py.toFixed(3)}" r="1.7" fill="${color}"><title>${escape(`${lineLabel(line,lineIndex)} · ${point.time_utc||point.elapsed_s+" s"} · ${point.value} ${quantity.unit} · ${point.interval||point.quality||""}`)}</title></circle>`;
       });
       body+=`<path d="${path}" fill="none" stroke="${color}" stroke-width="1.8" ${lineIndex>=colors.length?'stroke-dasharray="5 3"':""}/>`;
     });

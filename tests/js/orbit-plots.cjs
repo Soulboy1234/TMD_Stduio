@@ -31,7 +31,7 @@ assert.ok(!rho.includes("NaN") && !rho.includes("Infinity"));
 assert.ok(plots.chartMarkup(data,plots.quantities.find(q=>q.key==="drag_work_j_kg")).includes("未计算"));
 const constant = plots.chartMarkup({...data,altitude_m:[4,4,4,4]},altitude);
 assert.ok(constant.includes("74.000,105.000") && !constant.includes("NaN"));
-assert.equal(plots.quantities.length,27);
+assert.equal(plots.quantities.length,29);
 assert.ok(plots.quantities.filter(q=>q.checked).length>1);
 
 class SVG {
@@ -110,3 +110,22 @@ assert.equal((container.markup.match(/<circle/g)||[]).length,1,"first full orbit
 drops.update(2);assert.ok(container.charts[0].value.textContent.includes("100.000"));
 assert.ok(!plots.quantities.some(q=>q.key==="mean_altitude_change_m"));
 console.log("1 check passed: individual altitude drop, new label/key, missing first comparison");
+
+const longitude=plots.quantities.find(q=>q.key==="longitude_deg");
+const latitude=plots.quantities.find(q=>q.key==="latitude_deg");
+assert.ok(longitude.wrap && latitude.unit==="°");
+const geographic=plots.createCharts(container,data,[longitude.key,latitude.key],()=>{});
+assert.equal(container.charts.length,2);
+geographic.update(2);
+assert.ok(container.charts[0].value.textContent.includes("-179"));
+assert.ok(container.markup.includes("卫星经度") && container.markup.includes("卫星纬度"));
+const lonMarkup=plots.chartMarkup(data,longitude);
+assert.ok(lonMarkup.includes(" M768.980"),"longitude wraps are broken instead of drawing a 358 degree diagonal");
+const overlaid=plots.chartMarkup(data,{...altitude,comparison:true},[
+  {source:"A",product_id:"m",points:data.elapsed_s.map((elapsed_s,i)=>({elapsed_s,value:data.altitude_m[i]}))},
+  {source:"B",product_id:"m",points:data.elapsed_s.map(elapsed_s=>({elapsed_s,value:400010}))},
+]);
+assert.ok(overlaid.includes("#237fae") && overlaid.includes("#c06e30"));
+assert.equal((overlaid.match(/<circle/g)||[]).length,8);
+assert.ok(!overlaid.includes("NaN"));
+console.log("2 checks passed: satellite longitude/latitude and wrap-safe shared cursor; comparison overlays and sample markers");

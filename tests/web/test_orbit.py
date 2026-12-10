@@ -26,6 +26,9 @@ def test_orbit_offline_geography_assets(console_factory):
     assert status == 200
     assert page.index("/static/orbit-earth.js") < page.index("/static/orbit.js")
     assert page.index("/static/orbit-plots.js") < page.index("/static/orbit.js")
+    assert page.index("/static/orbit-comparison.js") < page.index("/static/orbit.js")
+    assert page.count("<select data-orbit-run") == 3
+    assert "轨道演化比较" in page and 'id="orbit-reference-source"' in page
     status, content_type, asset = console.client.get_raw("/static/orbit-coastlines.geojson")
     assert status == 200 and "json" in content_type
     data = json.loads(asset)
@@ -36,6 +39,8 @@ def test_orbit_offline_geography_assets(console_factory):
     assert status == 200 and "OrbitEarth" in script
     status, _, script = console.client.get_raw("/static/orbit-plots.js")
     assert status == 200 and "createCharts" in script and "groundMarkup" in script
+    status, _, script = console.client.get_raw("/static/orbit-comparison.js")
+    assert status == 200 and "OrbitComparison" in script
 
 
 def test_orbit_natural_color_texture_is_offline_and_traced(console_factory):
@@ -90,6 +95,35 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     compared = wait_job(client, job["id"])
     assert compared["result"]["maximum_distance_m"] == 0
     assert compared["result"]["columns"]["time_utc"][0].startswith("2025-")
+    assert compared["result"]["metrics"]["difference_altitude_m"]["maximum_absolute"] == 0
+    assert compared["result"]["columns"]["a_longitude_deg"]
+    import base64
+
+    source = result["columns"]
+    stamp = source["time_utc"][0]
+    content = "time_utc,longitude_deg,latitude_deg,altitude_m\n" + (
+        f"{stamp},{source['longitude_deg'][0]},{source['latitude_deg'][0]},"
+        f"{source['altitude_m'][0]}\n"
+    )
+    code, job = client.post(
+        "/api/orbit/compare",
+        {
+            "a": run_id,
+            "b": run_id,
+            "mode": "evolution",
+            "reference": {
+                "content_base64": base64.b64encode(content.encode()).decode(),
+                "source": "synthetic HTTP reference, not observations",
+                "kind": "synthetic",
+            },
+        },
+    )
+    assert code == 202
+    evaluated = wait_job(client, job["id"])
+    assert evaluated["status"] == "completed", evaluated
+    assert evaluated["result"]["reference"]["kind"] == "synthetic"
+    assert evaluated["result"]["metrics"]["a_reference_distance_m"]["rmse"] == 0
+    assert evaluated["result"]["shared_samples"] == 1
     code, job = client.post(
         "/api/orbit/compare", {"a": run_id, "b": run_id, "mode": "same_trajectory"}
     )
