@@ -1,5 +1,19 @@
 # 开发日志
 
+## 2026-12-10 · 3.1.0 GitHub 分支同步
+
+用户明确授权更新 GitHub。推送前工作区干净，远端 main 为 `8ca03b5`，
+本地修复分支 `codex/physics-audit-3.1.0` 为 `15842ac`，包含其后 16 个提交。
+`git fetch origin` 和 `git diff --check origin/main..HEAD` 通过；
+`git push -u origin codex/physics-audit-3.1.0` 成功，网页比较确认 16 个提交、94 个文件。
+保留完整历史，未强制推送、改写 main、创建标签或发布 Release。
+
+按贡献流程尝试建立合入 main 的 Pull Request，GitHub 连接器返回 403
+Resource not accessible by integration；网页端未登录，未能创建 PR。
+代码已在 GitHub 修复分支，main 仍为 2.1.0。对比入口：
+<https://github.com/Soulboy1234/TMD_Stduio/compare/main...codex/physics-audit-3.1.0>。
+本次只同步提交并补记日志，沿用下节 450 项通过的实测，不重复计算或改动用户数据。
+
 ## 2026-12-10 · 3.1.0 物理计算审查与缺陷修复
 
 分支 `codex/physics-audit-3.1.0`，基线 `08be1be`。开始时工作区干净；macOS、
