@@ -1,5 +1,39 @@
 # 开发日志
 
+## 2026-12-10 · 固定 3.1.1 并整合 main
+
+用户授权固定版本、合并 main 并同步 GitHub。开始时工作区干净，分支
+`fix/orbit-display-and-saved-averages` 为 `4809038`；本地 main 与 origin/main
+均为 `6ee898d`，当前分支比 main 多三个开发提交。建立 `release/3.1.1`
+统一纳入模拟命名/回收站、轨道演化比较和显示/逐圈缓存修复。
+
+文件计划为 pyproject.toml、uv.lock、README、SECURITY、CHANGELOG 与验收文档。
+验收要求：元数据、锁文件、安装后运行时和三个 CLI 均为 3.1.1；完整非原生
+离线回归、前端检查、质量钩子和临时目录构建通过；审查差异后快进合并 main，
+正常推送 origin/main 并核对远端提交。所有源码、Git 和验证操作均在 app/。
+
+复核 OPEN_ISSUES：本轮仅固定和整合现有开发基线，既有原生模型、真实轨道、
+完整 EOP、目标平台与第三方权利事项无变化。保留 experimental 与既有发布
+门槛，不创建正式标签；不修改用户配置、数据库、缓存和科学结果。
+
+### 本次验证
+
+| 检查 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest -q -m "not native_model"` | 476 通过、0 失败、27 取消选择，107.63 s；不计为原生模型验证 |
+| `pre-commit run --all-files` | Ruff lint、Ruff format、mypy 全部通过 |
+| 四份 Node 离线脚本 | orbit-earth、orbit-plots、orbit-comparison、orbit-ui 全部通过；保留 Three.js 既有弃用提示 |
+| 五份前端脚本 `node --check` | app、orbit、orbit-earth、orbit-plots、orbit-comparison 全部通过 |
+| `uv lock --check` / `uv sync --locked --offline` | 75 包锁定一致；只修改项目锁定版本，依赖解析未变 |
+| 运行时与三个 CLI `--version` | 全部为 3.1.1 |
+| `python -m build --no-isolation --outdir <临时目录>` | sdist 和从 sdist 构建的 wheel 成功，两个包元数据均为 3.1.1 |
+| `git diff --check` | 通过 |
+
+环境说明：锁定同步移除了原先额外安装在项目虚拟环境内的 uv，首次质量钩子因此
+无法启动；在系统临时目录用缓存 wheel 安装 uv 0.13.13 并补入工具 PATH 后，
+三项钩子重跑全部通过。未修改质量规则或业务代码。本轮未重复浏览器人工验收，
+相关界面证据沿用下方三个开发增量的历史记录。
+
 ## 2026-12-10 · 轨道显示窗口、逐圈统计缓存与按日命名
 
 分支 `fix/orbit-display-and-saved-averages`，基线 `e158286`；开始时工作区干净。
