@@ -2354,7 +2354,7 @@ function renderCoverage(data) {
         cell.className = `cell level-${entry.level}`;
         cell.title = `${stamp} ${COVERAGE_WEEKDAYS[row]} · ` +
           `${Number(entry.samples).toLocaleString("zh-CN")}/` +
-          `${Number(entry.expected).toLocaleString("zh-CN")} 个采样点（${ratio}%）· ` +
+          `${Number(entry.expected).toLocaleString("zh-CN")} 个已存时间标签（${ratio}%；含缺测填充值）· ` +
           `${entry.products} 个产品`;
       } else {
         cell.className = "cell level-0";
@@ -2387,7 +2387,8 @@ function renderCoverage(data) {
     `${scope} · 已覆盖 ${covered}/${products.length} 个产品 · ` +
     `${days.length.toLocaleString("zh-CN")} 天有记录 · ` +
     `${Number(data.total_samples || 0).toLocaleString("zh-CN")} 个采样点 · ` +
-    `${data.first_day} → ${data.last_day} · 每格一天（UTC），颜色越深当日覆盖越完整${partial}`;
+    `${data.first_day} → ${data.last_day} · 每格一天（UTC），颜色越深当日已存时间标签越多${partial}。` +
+    "包含源缺测填充值；不代表各参数均有效，也不代表某一分辨率的模型驱动完整。";
   $("sync-coverage-body").hidden = false;
   $("sync-coverage-empty").hidden = true;
   $("sync-coverage-message").textContent = `${scope} · 更新于 ${shortUtc(data.generated_at)}`;

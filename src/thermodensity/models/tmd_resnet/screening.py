@@ -92,9 +92,12 @@ def screen_history(
             count = int(counts[b] - counts[a])
             if not count:
                 label = "current minute" if index == 0 else f"history window {index}"
+                reasons = Counter(excluded[t] for t in ordered[a:b])
+                detail = ", ".join(f"{reason}={n}" for reason, n in sorted(reasons.items()))
                 raise ValueError(
                     f"{name} {label} has no valid 1min samples UTC "
-                    f"[{start.isoformat()}, {stop.isoformat()})"
+                    f"[{start.isoformat()}, {stop.isoformat()}); excluded: {detail}; "
+                    f"model UTC={time.isoformat()} (OMNI delay=8min)"
                 )
             means.append(float((sums[b] - sums[a]) / count))
             point_counts.append(count)

@@ -1,5 +1,23 @@
 # 开发日志
 
+## 2026-12-11 · TMD当前分钟缺测与覆盖图诊断
+
+分支 `fix/tmd-missing-minute-diagnostics`，基线 `1bba50b`，保留原有文档移动。
+文件计划/验收：只读核对用户失败分钟和官方1min原文，澄清覆盖图计数口径，
+错误补足剔除原因/延迟对应UTC，离线回归并提交；不改变科学窗口或补缺规则。
+
+只读查询用户归档HAPI和原始CSV，2024-05-09 12:04 UTC的IMF三分量、SW N/V/T
+均为各自fill token；当日实时OMNIWeb `omni_min`同分钟也全为填充值。附近5min有值
+不能替代此1min输入。数据覆盖图原本统计已存时间标签，包含fill，且合并已有多分辨率产品，
+原“覆盖完整”图例容易误读，已改为存储密度并明示质量/分辨率限制。
+缺测报错增加逐原因计数与模型UTC/8分钟延迟。源记录未写入、删除或替换，
+[只读实测证据](evidence/tmd_current_fill_2026-12-11.json)与自动化离线测试分离。
+
+`.venv/bin/pytest -q tests/unit/test_tmd_minute_screening.py tests/integration/test_tmd_screened_database.py tests/web/test_console.py tests/web/test_model_driver_defaults.py`：
+60通过、0失败，21.63 s。新增源fill原因及延迟UTC错误回归通过；
+`node --check`、Ruff lint/format、mypy/pre-commit全通过。本次未重跑全量/构建，
+最近全量578通过为上一阶段历史结果。模型仍experimental；当前缺测不能构造合法输入。
+
 ## 2026-12-11 · TMD IMF/太阳风逐分钟异常筛选
 
 分支 `fix/tmd-minute-screening`，基线 `6c081c4`，原有文档移动保留。

@@ -104,3 +104,21 @@ def test_wrong_cadence_and_absent_minute_are_not_interpolated():
     values[T + timedelta(seconds=30)] = 2
     with pytest.raises(ValueError, match="native 1 minute"):
         screen_history(values, (T,), "sw_n", BOUNDS["sw_n"], ())
+
+
+def test_current_fill_error_identifies_source_quality_and_delayed_model_time():
+    values = minutes("bx")
+    end = T - 8 * M
+    values[end] = np.nan
+    source = SourceRecord(
+        "omni",
+        "OMNI_HRO_1MIN",
+        quality_flags=("fill_value",),
+        source_time_tags=(end,),
+    )
+    with pytest.raises(ValueError) as error:
+        screen_history(values, (T,), "bx", BOUNDS["bx"], (source,))
+    message = str(error.value)
+    assert f"[{end.isoformat()}, {(end + M).isoformat()})" in message
+    assert "excluded: fill_value=1" in message
+    assert f"model UTC={T.isoformat()} (OMNI delay=8min)" in message

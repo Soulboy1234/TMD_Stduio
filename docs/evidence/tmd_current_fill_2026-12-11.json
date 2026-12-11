@@ -1,0 +1,27 @@
+{
+  "access_date": "2026-12-11",
+  "purpose": "Read-only diagnosis of a user-reported missing current minute; not a model validation benchmark. No database writes or missing-value replacement.",
+  "source_url": "https://omniweb.gsfc.nasa.gov/cgi/nx1.cgi?activity=retrieve&res=min&spacecraft=omni_min&start_date=2024050912&end_date=2024050912&vars=14&vars=17&vars=18&vars=21&vars=25&vars=26",
+  "product": "OMNI_HRO_1MIN / omni_min",
+  "utc": "2024-05-09T12:04:00+00:00",
+  "archived_hapi_row": "2024-05-09T12:04:00.000Z,9999.99,9999.99,9999.99,9999.99,9999.99,99999.9,99999.9,99999.9,99999.9,999.99,9999999.0,99.99,137,4",
+  "live_omniweb_columns": [
+    "BX (GSE/GSM) nT",
+    "BY GSM nT",
+    "BZ GSM nT",
+    "speed km/s",
+    "proton density cm^-3",
+    "proton temperature K"
+  ],
+  "live_omniweb_row": "2024 130 12  4 9999.99 9999.99 9999.99 99999.9 999.99 9999999.",
+  "database_raw_values": {
+    "bx_gsm": "9999.99",
+    "by_gsm": "9999.99",
+    "bz_gsm": "9999.99",
+    "sw_speed": "99999.9",
+    "proton_density": "999.99",
+    "proton_temperature": "9999999.0"
+  },
+  "database_quality": "fill_value for all six parameters",
+  "conclusion": "The current 1-minute sample has no valid IMF/solar-wind values. Calendar counts stored time labels, including fill values. Nearby 5-minute observations do not supply the missing native 1-minute value."
+}
