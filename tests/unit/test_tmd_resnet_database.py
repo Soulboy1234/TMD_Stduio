@@ -49,7 +49,17 @@ class Reader:
     def session(self):
         return nullcontext(self)
 
-    def read(self, product, parameter, times, unit, *, synchronize, retain_invalid=False):
+    def read(
+        self,
+        product,
+        parameter,
+        times,
+        unit,
+        *,
+        synchronize,
+        retain_invalid=False,
+        allow_missing=False,
+    ):
         tags = sorted(set(times))
         self.calls.append((product, parameter, tags, synchronize))
         values = {t: value(parameter, t) for t in tags}

@@ -39,6 +39,16 @@ OMNIWeb文本的发布精度原样保留，不宣称不同接口的二进制结�
 不表示OMNI 1分钟六组驱动在每一分钟都有效。参数级缺测应通过指定产品/参数的覆盖检查
 和原始质量标记核对；模型仍按实际所需分辨率、UTC与质量判断输入能否使用。
 
+## TMD当前分钟补缺审计
+
+驱动method JSON新增`current_interpolations`和`interpolation_endpoint_sources`，分别保存
+目标/模型UTC、两端UTC/值/线性权重/结果/跨度/质量，以及两端原来源/哈希/修订。
+原始缺测仍在excluded明细；派生来源使用`studio/tmd-omni-1min-current-linear`、
+`derived,interpolated`与`interpolation_status=filled`，不会写回观测表。
+有效计数表示原始有效分钟，补后的当前位仍为0，剔除计数为1；摘要新增
+`current_interpolated_count`（按目标分钟去重）。具体窗口、上限和质量授权规则见
+[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
+
 ## 密度标准差
 
 `DensityField.density_std_kg_m3` 为可选字段，与密度同形状、单位 kg/m³，必须有限且非负。

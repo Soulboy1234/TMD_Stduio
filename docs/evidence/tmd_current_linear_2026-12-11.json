@@ -1,0 +1,579 @@
+{
+  "date": "2026-12-11",
+  "purpose": "Real archived user OMNI inputs via a read-only DuckDB connection and real project-local weights; results written only to an isolated temporary data root. Current gap filling is a modelling approximation, not observation validation.",
+  "model_utc": "2024-05-09T12:12:00Z",
+  "current_omni_utc": "2024-05-09T12:04:00+00:00",
+  "mean_kg_m3": 8.249157651265461e-12,
+  "std_kg_m3": 1.1444706227363322e-13,
+  "manual_mean_std_bitwise_equal": true,
+  "provenance_status": "partial",
+  "parameters": {
+    "bx": {
+      "current": -3.196666666666667,
+      "fills": [
+        {
+          "bracket_seconds": 180.0,
+          "left_utc": "2024-05-09T12:02:00+00:00",
+          "left_value": -3.11,
+          "left_weight": 0.33333333333333337,
+          "method": "linear in physical units; current only",
+          "model_time_utc": "2024-05-09T12:12:00+00:00",
+          "quality_flag": "interpolated",
+          "right_utc": "2024-05-09T12:05:00+00:00",
+          "right_value": -3.24,
+          "right_weight": 0.6666666666666666,
+          "target_utc": "2024-05-09T12:04:00+00:00",
+          "value": -3.196666666666667
+        }
+      ],
+      "valid_counts": [
+        [
+          0,
+          162,
+          170,
+          179,
+          179,
+          1165,
+          1109
+        ]
+      ],
+      "endpoint_sources": [
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            152313
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "derived",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:02:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        },
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            176554
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "derived",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:05:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        }
+      ]
+    },
+    "by": {
+      "current": 0.4,
+      "fills": [
+        {
+          "bracket_seconds": 180.0,
+          "left_utc": "2024-05-09T12:02:00+00:00",
+          "left_value": 0.44,
+          "left_weight": 0.33333333333333337,
+          "method": "linear in physical units; current only",
+          "model_time_utc": "2024-05-09T12:12:00+00:00",
+          "quality_flag": "interpolated",
+          "right_utc": "2024-05-09T12:05:00+00:00",
+          "right_value": 0.38,
+          "right_weight": 0.6666666666666666,
+          "target_utc": "2024-05-09T12:04:00+00:00",
+          "value": 0.4
+        }
+      ],
+      "valid_counts": [
+        [
+          0,
+          162,
+          170,
+          179,
+          179,
+          1165,
+          1109
+        ]
+      ],
+      "endpoint_sources": [
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            138140
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:02:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        },
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            198913
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:05:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        }
+      ]
+    },
+    "bz": {
+      "current": -1.5066666666666668,
+      "fills": [
+        {
+          "bracket_seconds": 180.0,
+          "left_utc": "2024-05-09T12:02:00+00:00",
+          "left_value": -1.52,
+          "left_weight": 0.33333333333333337,
+          "method": "linear in physical units; current only",
+          "model_time_utc": "2024-05-09T12:12:00+00:00",
+          "quality_flag": "interpolated",
+          "right_utc": "2024-05-09T12:05:00+00:00",
+          "right_value": -1.5,
+          "right_weight": 0.6666666666666666,
+          "target_utc": "2024-05-09T12:04:00+00:00",
+          "value": -1.5066666666666668
+        }
+      ],
+      "valid_counts": [
+        [
+          0,
+          162,
+          170,
+          179,
+          179,
+          1165,
+          1109
+        ]
+      ],
+      "endpoint_sources": [
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            194905
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:02:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        },
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            200940
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:05:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        }
+      ]
+    },
+    "sw_n": {
+      "current": 3.336,
+      "fills": [
+        {
+          "bracket_seconds": 300.0,
+          "left_utc": "2024-05-09T12:02:00+00:00",
+          "left_value": 3.18,
+          "left_weight": 0.6,
+          "method": "linear in physical units; current only",
+          "model_time_utc": "2024-05-09T12:12:00+00:00",
+          "quality_flag": "interpolated",
+          "right_utc": "2024-05-09T12:07:00+00:00",
+          "right_value": 3.57,
+          "right_weight": 0.4,
+          "target_utc": "2024-05-09T12:04:00+00:00",
+          "value": 3.336
+        }
+      ],
+      "valid_counts": [
+        [
+          0,
+          91,
+          121,
+          121,
+          143,
+          905,
+          814
+        ]
+      ],
+      "endpoint_sources": [
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            152314
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:02:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        },
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            170493
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:07:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        }
+      ]
+    },
+    "sw_t": {
+      "current": 58783.6,
+      "fills": [
+        {
+          "bracket_seconds": 300.0,
+          "left_utc": "2024-05-09T12:02:00+00:00",
+          "left_value": 60796.0,
+          "left_weight": 0.6,
+          "method": "linear in physical units; current only",
+          "model_time_utc": "2024-05-09T12:12:00+00:00",
+          "quality_flag": "interpolated",
+          "right_utc": "2024-05-09T12:07:00+00:00",
+          "right_value": 55765.0,
+          "right_weight": 0.4,
+          "target_utc": "2024-05-09T12:04:00+00:00",
+          "value": 58783.6
+        }
+      ],
+      "valid_counts": [
+        [
+          0,
+          91,
+          121,
+          121,
+          143,
+          905,
+          814
+        ]
+      ],
+      "endpoint_sources": [
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            154255
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:02:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        },
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            144245
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:07:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        }
+      ]
+    },
+    "sw_v": {
+      "current": 425.88,
+      "fills": [
+        {
+          "bracket_seconds": 300.0,
+          "left_utc": "2024-05-09T12:02:00+00:00",
+          "left_value": 428.0,
+          "left_weight": 0.6,
+          "method": "linear in physical units; current only",
+          "model_time_utc": "2024-05-09T12:12:00+00:00",
+          "quality_flag": "interpolated",
+          "right_utc": "2024-05-09T12:07:00+00:00",
+          "right_value": 422.7,
+          "right_weight": 0.4,
+          "target_utc": "2024-05-09T12:04:00+00:00",
+          "value": 425.88
+        }
+      ],
+      "valid_counts": [
+        [
+          0,
+          91,
+          121,
+          121,
+          143,
+          905,
+          814
+        ]
+      ],
+      "endpoint_sources": [
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            188827
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:02:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        },
+        {
+          "affected_time_windows": [],
+          "data_source": "omni",
+          "file_hash": "ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987",
+          "interpolation_status": "none",
+          "last_success_at_utc": "2026-12-03T01:18:54.137446+00:00",
+          "observation_revision_ids": [
+            188831
+          ],
+          "prediction_status": "unknown",
+          "product_id": "OMNI_HRO_1MIN",
+          "quality_flags": [
+            "valid",
+            "unknown"
+          ],
+          "refresh_error": null,
+          "refresh_status": "fresh",
+          "source_file": "raw/omni/OMNI_HRO_1MIN/ed272b89cf210c534645f6b13559d2515aa4412522e829adb74a978e37101987.raw",
+          "source_time_tags": [
+            "2024-05-09T12:07:00+00:00"
+          ],
+          "source_url": "https://cdaweb.gsfc.nasa.gov/hapi/data?id=OMNI_HRO_1MIN&parameters=BX_GSE%2CBY_GSE%2CBZ_GSE%2CBY_GSM%2CBZ_GSM%2Cflow_speed%2CVx%2CVy%2CVz%2Cproton_density%2CT%2CPressure%2CAE_INDEX%2CSYM_H&time.min=2024-05-07T00%3A00%3A00Z&time.max=2024-05-10T00%3A00%3A00Z&format=csv",
+          "source_version": null
+        }
+      ]
+    }
+  },
+  "weights_sha256": "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d",
+  "continuous_group": {
+    "time_utc": [
+      "2024-05-09T12:10:00Z",
+      "2024-05-09T12:11:00Z",
+      "2024-05-09T12:12:00Z",
+      "2024-05-09T12:13:00Z",
+      "2024-05-09T12:14:00Z",
+      "2024-05-09T12:15:00Z"
+    ],
+    "shape": [
+      6
+    ],
+    "density_kg_m3": [
+      8.235897620519001e-12,
+      8.254042847951253e-12,
+      8.3016495068868e-12,
+      8.341314125061034e-12,
+      8.334802913665772e-12,
+      8.291368993123373e-12
+    ],
+    "density_std_kg_m3": [
+      1.1490752835071989e-13,
+      1.782307051894801e-13,
+      1.310452370020465e-13,
+      1.2994249727259683e-13,
+      1.2161048146748562e-13,
+      1.1706599901217953e-13
+    ],
+    "all_finite": true,
+    "screening": {
+      "bx": {
+        "algorithm": "omni_1min_valid_mean_current_linear_v2",
+        "current_interpolated_count": 3,
+        "excluded_by_reason": {
+          "fill_value": 458
+        },
+        "minimum_valid_fraction": 0.7701388888888889,
+        "unique_excluded_count": 458
+      },
+      "by": {
+        "algorithm": "omni_1min_valid_mean_current_linear_v2",
+        "current_interpolated_count": 3,
+        "excluded_by_reason": {
+          "fill_value": 458
+        },
+        "minimum_valid_fraction": 0.7701388888888889,
+        "unique_excluded_count": 458
+      },
+      "bz": {
+        "algorithm": "omni_1min_valid_mean_current_linear_v2",
+        "current_interpolated_count": 3,
+        "excluded_by_reason": {
+          "fill_value": 458
+        },
+        "minimum_valid_fraction": 0.7701388888888889,
+        "unique_excluded_count": 458
+      },
+      "sw_n": {
+        "algorithm": "omni_1min_valid_mean_current_linear_v2",
+        "current_interpolated_count": 4,
+        "excluded_by_reason": {
+          "fill_value": 1228
+        },
+        "minimum_valid_fraction": 0.5,
+        "unique_excluded_count": 1228
+      },
+      "sw_t": {
+        "algorithm": "omni_1min_valid_mean_current_linear_v2",
+        "current_interpolated_count": 4,
+        "excluded_by_reason": {
+          "fill_value": 1228
+        },
+        "minimum_valid_fraction": 0.5,
+        "unique_excluded_count": 1228
+      },
+      "sw_v": {
+        "algorithm": "omni_1min_valid_mean_current_linear_v2",
+        "current_interpolated_count": 4,
+        "excluded_by_reason": {
+          "fill_value": 1228
+        },
+        "minimum_valid_fraction": 0.5,
+        "unique_excluded_count": 1228
+      }
+    }
+  }
+}

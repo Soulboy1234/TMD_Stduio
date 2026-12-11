@@ -24,6 +24,7 @@ from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.database import DatabaseDriverReader, sync_policy
 from thermodensity.models.drivers.nrlmsis_database import sources_for
 from thermodensity.models.drivers.timed import resolve_timed
+from thermodensity.models.drivers.tmd_current import current_fill_sources, with_current_neighbors
 from thermodensity.models.tmd_resnet.features import (
     history_means,
     history_windows,
@@ -123,9 +124,27 @@ class TmdResNetDatabaseProvider:
                 minute_tags[delayed],
                 requirement.unit,
                 synchronize=request.synchronize,
-                **({"retain_invalid": True} if name in SCREENED_NAMES else {}),
+                **(
+                    {"retain_invalid": True, "allow_missing": True}
+                    if name in SCREENED_NAMES
+                    else {}
+                ),
             )
             if name in SCREENED_NAMES:
+                linear = request.model_options.get("current_gap", "linear") == "linear"
+                bounds = (requirement.minimum, requirement.maximum)
+                if linear:
+                    indexed = with_current_neighbors(
+                        reader,
+                        indexed,
+                        product,
+                        parameter,
+                        requirement.unit,
+                        times,
+                        name,
+                        bounds,
+                        synchronize=request.synchronize,
+                    )
                 try:
                     history = screen_history(
                         indexed.values,
@@ -133,14 +152,26 @@ class TmdResNetDatabaseProvider:
                         name,
                         (requirement.minimum, requirement.maximum),
                         indexed.sources,
+                        current_linear=linear,
                     )
                 except ValueError as error:
                     raise DriverError(f"TMD {parameter}: {error}") from error
                 data[name] = dict(history.values)
-                sources[name] = sources_for(indexed.sources, set(history.used))
+                sources[name] = current_fill_sources(history, indexed.sources)
                 stats = history.statistics
                 stats["excluded_source_records"] = [
                     asdict(source) for source in sources_for(indexed.sources, set(history.excluded))
+                ]
+                stats["interpolation_endpoint_sources"] = [
+                    asdict(source)
+                    for source in sources_for(
+                        indexed.sources,
+                        {
+                            p[key]
+                            for p in stats["current_interpolations"]
+                            for key in ("left_utc", "right_utc")
+                        },
+                    )
                 ]
                 if name == "bx":
                     stats["coordinate_conversion"] = "BX_GSE is GSM Bx via GSE/GSM shared X axis"

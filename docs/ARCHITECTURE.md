@@ -35,6 +35,8 @@ DataService 的查询默认返回当前修订，也可请求全部修订。Panda
 单个缺口按既定策略重试耗尽后，本轮停止后续缺口网络请求，复查数据库并保留已有观测。
 DriverReader对未访问窗口仍做本地覆盖检查，需刷新但未刷新的数据继续标stale，
 不因提前终止绕过质量策略；下一次显式运行可以重新尝试连接。
+TMD当前缺测补缺由`drivers/tmd_current.py`查找同1min产品的双侧有效端点，纯`screening.py`只补当前值并保留独立历史均值；派生源与端点来源分别进入运行历史，不写回观测表。Resolver的默认插值限制仅对已授权的TMD当前派生源豁免，原始端点质量仍校验。
+
 TMD通过 `DatabaseDriverReader.session()` 在一次完整驱动准备中共享同步客户端/Provider。
 通用read默认仍要求完整有效值；仅TMD的六组IMF/太阳风读取使用`retain_invalid=True`，
 保留异常分钟及来源供模型筛选，并区分缺少时间标签和已存档坏样本。仅补下载缺标签或需刷新

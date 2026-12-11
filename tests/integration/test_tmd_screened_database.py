@@ -9,6 +9,7 @@ import pytest
 from test_tmd_resnet_database_service import MINUTE, STAMP, point, seed, service
 
 from thermodensity.core.exceptions import DriverError
+from thermodensity.core.schemas import QualityPolicy
 from thermodensity.data.ingestion.archive import store_raw
 from thermodensity.data.providers.omni import OmniProvider
 from thermodensity.data.types import Observation, ProcessingLevel, Quality, TimeWindow
@@ -100,7 +101,7 @@ def test_archived_anomaly_is_not_repeatedly_downloaded(tmp_path, monkeypatch):
         models.close()
 
 
-def test_current_invalid_sample_and_legacy_strict_reader_still_fail(tmp_path):
+def test_error_option_and_legacy_strict_reader_still_fail(tmp_path):
     repo = seed(tmp_path)
     tag = add_bad_minute(tmp_path, repo, stamp=STAMP - 8 * MINUTE)
     product = OmniProvider().products[1]
@@ -110,6 +111,80 @@ def test_current_invalid_sample_and_legacy_strict_reader_still_fail(tmp_path):
     models = service(tmp_path)
     try:
         with pytest.raises(DriverError, match="current minute.*no valid"):
+            models.calculate(**point(model_options={"current_gap": "error"}))
+    finally:
+        models.close()
+
+
+@pytest.mark.parametrize("absent", [False, True])
+@pytest.mark.parametrize("online", [False, True])
+def test_current_gap_uses_local_bracket_and_preserves_audit(tmp_path, monkeypatch, absent, online):
+    end = STAMP - 8 * MINUTE
+    repo = seed(tmp_path, missing=("proton_density", end) if absent else None)
+    if not absent:
+        add_bad_minute(tmp_path, repo, stamp=end)
+    add_bad_minute(tmp_path, repo, stamp=end - MINUTE)
+    add_bad_minute(tmp_path, repo, stamp=end - 2 * MINUTE, value=4, quality=Quality.VALID)
+    add_bad_minute(tmp_path, repo, stamp=end + MINUTE, value=10, quality=Quality.VALID)
+    real_client = httpx.Client
+    calls = []
+
+    def no_network(request):
+        calls.append(request)
+        if absent and online:
+            # An absent current label is first offered to normal synchronization.
+            # A failed fetch still permits filling from valid local endpoints.
+            return httpx.Response(400, text="synthetic unavailable current minute")
+        pytest.fail("local bracket should not trigger an upstream request")
+
+    monkeypatch.setattr(
+        "thermodensity.models.drivers.tmd_resnet.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(no_network), **kwargs),
+    )
+    models = service(tmp_path)
+    try:
+        field = models.calculate(**(point() | {"synchronize": online}))
+        row = models.history.get(field.run_id)
+        trace = next(v for v in row["inputs"] if v["parameter"] == "sw_n")
+        values = trace["actual_driver_values"]
+        assert values[0] == pytest.approx(8)
+        assert values[1] == pytest.approx(7.24 + (4 - 7.24) / 179)
+        stats = json.loads(trace["method"])
+        fill = stats["current_interpolations"][0]
+        assert fill["left_utc"] == (end - 2 * MINUTE).isoformat()
+        assert fill["right_utc"] == (end + MINUTE).isoformat()
+        assert fill["right_weight"] == pytest.approx(2 / 3)
+        assert stats["valid_counts"][0][:2] == [0, 179]
+        assert stats["interpolation_endpoint_sources"][0]["observation_revision_ids"]
+        assert stats["interpolation_endpoint_sources"][0]["file_hash"]
+        derived = next(s for s in trace["source_records"] if s["data_source"] == "studio")
+        assert derived["quality_flags"] == ["derived", "interpolated"]
+        assert derived["interpolation_status"] == "filled"
+        assert derived["source_time_tags"] == [end.isoformat()]
+        assert derived["prediction_status"] == "not_predicted"
+        assert (
+            row["calculation_metadata"]["minute_screening"]["sw_n"]["current_interpolated_count"]
+            == 1
+        )
+        assert any("线性补缺" in w for w in row["calculation_metadata"]["warnings"])
+        assert field.provenance_status.value == "partial"
+        assert bool(calls) == (absent and online)
+        raw = repo.query(TimeWindow(end, end + MINUTE), parameters=("proton_density",))
+        assert raw.empty if absent else raw.iloc[0].quality_flag == "fill_value"
+    finally:
+        models.close()
+
+
+def test_current_fill_does_not_bypass_source_endpoint_quality_policy(tmp_path):
+    repo = seed(tmp_path)
+    end = STAMP - 8 * MINUTE
+    add_bad_minute(tmp_path, repo, stamp=end)
+    add_bad_minute(tmp_path, repo, stamp=end + MINUTE, value=10, quality=Quality.INTERPOLATED)
+    models = service(tmp_path)
+    try:
+        with pytest.raises(DriverError, match="source marks as interpolated"):
             models.calculate(**point())
+        field = models.calculate(**point(quality_policy=QualityPolicy(allow_interpolated=True)))
+        assert field.density_kg_m3 > 0
     finally:
         models.close()

@@ -144,7 +144,8 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
         "database": (
             "默认读取 Studio OMNI 1分钟资料，需此前57小时加8分钟；"
             "太阳量取OMNI的1 AU调整F10.7及居中81日均值，须有未来40日观测。"
-            "历史IMF/太阳风先筛异常再求均值；当前或整窗无有效值时报错。"
+            "历史IMF/太阳风先筛异常再求均值；当前缺测默认用双侧有效1分钟OMNI线性补缺，"
+            "每侧最多搜索3小时并记录来源/质量。缺少双侧端点或历史整窗无效时报错。"
             "自动补齐遵循全局开关。"
         ),
         "manual": "显式导入两项太阳量和八组7分量窗口值；标准差为MC Dropout离散度。",
@@ -177,6 +178,16 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
     },
 }
 MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
+    "tmd_resnet": {
+        "current_gap": {
+            "default": "linear",
+            "default_text": "IMF/太阳风当前分钟缺测时线性补缺；历史均值仍筛异常。",
+            "values": {
+                "linear": "每侧3小时内寻找最近有效1分钟OMNI端点，保存补缺来源和质量；不外推。",
+                "error": "当前分钟缺测即报错，不补缺。",
+            },
+        },
+    },
     "nrlmsis21": {
         "time_sampling": {
             "default": "strict",
@@ -215,7 +226,7 @@ MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
                 ),
             },
         },
-    }
+    },
 }
 SYNC_MODES = {
     "full": SyncMode.MANUAL,

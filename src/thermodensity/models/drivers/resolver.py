@@ -9,6 +9,7 @@ from thermodensity.core.schemas import DriverMode, SimulationRequest
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.base import DriverProvider
 from thermodensity.models.drivers.manual import ManualDriverProvider, ManualValue
+from thermodensity.models.tmd_resnet.screening import CURRENT_FILL_PRODUCT, SCREENED_NAMES
 
 
 class DriverResolver:
@@ -112,7 +113,17 @@ class DriverResolver:
                     raise DriverError(
                         f"Data quality policy rejected {name} from {source.product_id}"
                     )
-                if not policy.allow_interpolated and "interpolated" in flags:
+                current_fill = (
+                    metadata.model_id == "tmd_resnet"
+                    and name in SCREENED_NAMES
+                    and request.driver_mode == DriverMode.DATABASE
+                    and request.model_options.get("current_gap", "linear") == "linear"
+                    and source.data_source == "studio"
+                    and source.product_id == CURRENT_FILL_PRODUCT
+                    and source.source_version == "current_linear_v1"
+                    and source.interpolation_status == "filled"
+                )
+                if not policy.allow_interpolated and "interpolated" in flags and not current_fill:
                     raise DriverError(
                         f"Data quality policy rejected {name} from {source.product_id}. "
                         "The driver includes values the source marks as interpolated. "

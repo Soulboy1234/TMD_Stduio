@@ -5,7 +5,7 @@
 
 - `adapter.py`：Database/Manual 接口、元数据和密度均值/标准差。
 - `features.py`：复用作者 `tool.py` 的 67 列编码，去掉不使用的日均列。
-- `screening.py`：OMNI原生1分钟样本筛选、有效分母均值、逐窗计数和审计摘要。
+- `screening.py`：OMNI原生1分钟样本筛选、有效分母均值、当前缺测双侧线性补缺、逐窗计数和审计摘要。
 - `runtime.py`：直接加载原完整模型（不编译优化器），原生 MC Dropout 和冻结成员掩码。
 - `reference/*.py.txt`：原始 `model.py`、`tool.py`、`dataIO.py` 的副本，仅规范行尾空白（源指纹另存）。`.txt` 用于防止
   被误导入；基准只提取原始预测函数，避免依赖 Notebook 显示组件。

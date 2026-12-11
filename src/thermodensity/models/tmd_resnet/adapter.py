@@ -79,6 +79,7 @@ class TmdResNet:
             model_options={
                 "mc_samples": ("10", "30", "60"),
                 "mc_seed": ("0", "1", "42", "2026"),
+                "current_gap": ("linear", "error"),
             },
             orbit_disabled_reason="单点批量基准可用；完整轨道传播与多种子收敛尚未验收",
         )
@@ -103,6 +104,12 @@ class TmdResNet:
         if request.driver_mode == DriverMode.DATABASE:
             warnings += ("太阳驱动使用 OMNI 1 AU 调整 F10.7；原训练太阳文本来源仍待独立核验",)
         for parameter, stats in screening_summaries(drivers).items():
+            if stats["current_interpolated_count"]:
+                warnings += (
+                    f"{parameter}：{stats['current_interpolated_count']}个当前分钟已用双侧有效"
+                    "1分钟OMNI线性补缺（每侧搜索≤180分钟）；端点、权重、来源与质量已记录；"
+                    "历史均值仍只用原始有效分钟，补缺误差不包含在Dropout标准差中",
+                )
             if stats["unique_excluded_count"]:
                 warnings += (
                     f"{parameter}：已从1分钟样本剔除{stats['unique_excluded_count']}个异常点；"

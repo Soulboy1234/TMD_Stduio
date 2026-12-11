@@ -76,6 +76,7 @@ class DatabaseDriverReader:
         *,
         synchronize: bool,
         retain_invalid: bool = False,
+        allow_missing: bool = False,
     ) -> IndexedValues:
         checkpoint()
         report_operation(f"检查驱动 · {product.source}/{product.product_id} · {parameter}")
@@ -189,7 +190,7 @@ class DatabaseDriverReader:
                         pd.Timestamp(row.last_seen_at_utc).to_pydatetime(),
                     )
                 )
-        if missing := sorted(expected - values.keys()):
+        if (missing := sorted(expected - values.keys())) and not allow_missing:
             gaps = merge_windows(TimeWindow(time, time + product.step) for time in missing)
             hints = ", ".join(f"[{gap.start.isoformat()}, {gap.end.isoformat()})" for gap in gaps)
             detail = f" ({failures[0]})" if failures else ""
