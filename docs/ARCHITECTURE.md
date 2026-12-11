@@ -36,6 +36,10 @@ DataService 的查询默认返回当前修订，也可请求全部修订。Panda
 DriverReader对未访问窗口仍做本地覆盖检查，需刷新但未刷新的数据继续标stale，
 不因提前终止绕过质量策略；下一次显式运行可以重新尝试连接。
 TMD通过 `DatabaseDriverReader.session()` 在一次完整驱动准备中共享同步客户端/Provider。
+通用read默认仍要求完整有效值；仅TMD的六组IMF/太阳风读取使用`retain_invalid=True`，
+保留异常分钟及来源供模型筛选，并区分缺少时间标签和已存档坏样本。仅补下载缺标签或需刷新
+的stale窗口，完整质量/覆盖报表不改成“有效”。筛选后的有效来源进入Resolver，剔除来源与
+逐窗口统计进入method JSON；实际输出记录算法摘要和筛选警告。
 
 ## 统一模型接口与注册表
 

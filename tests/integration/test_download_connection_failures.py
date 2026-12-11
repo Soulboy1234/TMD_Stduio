@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 
 from thermodensity.data.ingestion.archive import store_raw
 from thermodensity.data.providers.gfz import GfzProvider
@@ -74,7 +75,8 @@ def test_connect_failure_retries_one_gap_then_stops_and_later_call_can_recover(t
         assert len(repo.query(window, revisions=True)) == 5
 
 
-def test_reader_stops_later_disjoint_windows_and_marks_unvisited_stale(tmp_path):
+@pytest.mark.parametrize("retain_invalid", [False, True])
+def test_reader_stops_later_disjoint_windows_and_marks_unvisited_stale(tmp_path, retain_invalid):
     from contextlib import contextmanager
 
     provider = GfzProvider()
@@ -111,7 +113,9 @@ def test_reader_stops_later_disjoint_windows_and_marks_unvisited_stale(tmp_path)
             )
 
     reader = DatabaseDriverReader(DataService(repo), sync)
-    result = reader.read(product, "Ap", tags, "index", synchronize=True)
+    result = reader.read(
+        product, "Ap", tags, "index", synchronize=True, retain_invalid=retain_invalid
+    )
     assert len(calls) == 2
     assert result.values == dict.fromkeys(tags, 7)
     assert all("stale" in source.quality_flags for source in result.sources)

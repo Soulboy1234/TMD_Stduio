@@ -31,6 +31,8 @@ uv run --locked --extra tmd-resnet thermodensity
 ```
 
 默认 `uv run` 可能同步移除未选择的可选依赖；使用该模型时保留 `--extra tmd-resnet`。
+IMF和太阳风历史均值只用OMNI原生1分钟数据，先剔除填充值、坏质量和非法物理值，
+再用有效样本求均值；有效/剔除数量随运行保存，当前值或整窗无有效样本时明确报错。
 [手工 JSON](docs/examples/tmd_resnet_manual.json) 为作者 Notebook 常量构造的合成情景，
 可在密度模拟 Manual 模式导入，对应 UTC 2008-08-08 12:00、400 km。
 本轮统计与导出包含标准差，页面密度图默认显示均值。完整说明见

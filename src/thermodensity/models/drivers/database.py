@@ -75,16 +75,48 @@ class DatabaseDriverReader:
         unit: str,
         *,
         synchronize: bool,
+        retain_invalid: bool = False,
     ) -> IndexedValues:
         checkpoint()
         report_operation(f"检查驱动 · {product.source}/{product.product_id} · {parameter}")
         expected = set(times)
         windows = merge_windows(TimeWindow(time, time + product.step) for time in expected)
+        present: set[datetime] = set()
+        if retain_invalid and synchronize:
+            # Archived bad values are observations to screen, not transport gaps.
+            # A genuinely absent timestamp must still be downloaded or reported.
+            for window in windows:
+                checkpoint()
+                frame = self.data.query_dataframe(
+                    window,
+                    source=product.source,
+                    product_id=product.product_id,
+                    parameters=(parameter,),
+                    cadence_seconds=product.cadence_seconds,
+                )
+                for row in cast("Iterable[Any]", frame.itertuples(index=False)):
+                    stamp = pd.Timestamp(row.time_utc).to_pydatetime()
+                    if stamp in expected and row.unit == unit:
+                        present.add(stamp)
         failures: list[str] = []
         refresh_issues: dict[datetime, tuple[str, str]] = {}
         if synchronize and self.synchronize is not None:
             with self.synchronize() as sync:
-                for index, window in enumerate(windows):
+                sync_windows = windows
+                if retain_invalid:
+                    stale = [
+                        span.window
+                        for window in windows
+                        for span in sync.check_coverage(product, window, (parameter,)).spans
+                        if span.state == CoverageState.STALE
+                    ]
+                    sync_windows = merge_windows(
+                        [
+                            *(TimeWindow(t, t + product.step) for t in expected - present),
+                            *stale,
+                        ]
+                    )
+                for index, window in enumerate(sync_windows):
                     report = sync.synchronize(
                         product, window, parameters=(parameter,), mode=SyncMode.ONLINE
                     )
@@ -108,7 +140,7 @@ class DatabaseDriverReader:
                     if any(job.endpoint_unavailable for job in report.jobs):
                         # No further network attempts. Still classify all unvisited
                         # spans so allowed stale data remain explicitly marked stale.
-                        for pending in windows[index + 1 :]:
+                        for pending in sync_windows[index + 1 :]:
                             remaining = sync.check_coverage(product, pending, (parameter,))
                             for pending_span in remaining.spans:
                                 if pending_span.state == CoverageState.AVAILABLE:
@@ -138,9 +170,11 @@ class DatabaseDriverReader:
             )
             for row in cast("Iterable[Any]", frame.itertuples(index=False)):
                 time = pd.Timestamp(row.time_utc).to_pydatetime()
-                if time not in expected or pd.isna(row.value) or row.unit != unit:
+                if time not in expected or row.unit != unit:
                     continue
-                values[time] = float(row.value)
+                if pd.isna(row.value) and not retain_invalid:
+                    continue
+                values[time] = float("nan") if pd.isna(row.value) else float(row.value)
                 key = (
                     str(row.source_url),
                     str(row.raw_path),

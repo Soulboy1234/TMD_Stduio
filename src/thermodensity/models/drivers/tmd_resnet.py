@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -11,6 +12,7 @@ import numpy as np
 from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DriverError
 from thermodensity.core.operation import checkpoint
+from thermodensity.core.result import encode_json
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
 from thermodensity.data.coverage import merge_windows
 from thermodensity.data.providers.omni import OmniProvider
@@ -28,6 +30,7 @@ from thermodensity.models.tmd_resnet.features import (
     minute_window_tags,
     solar_tags,
 )
+from thermodensity.models.tmd_resnet.screening import SCREENED_NAMES, screen_history
 
 PARAMETERS = {
     "symh": "SYM-H",
@@ -39,6 +42,7 @@ PARAMETERS = {
     "sw_v": "sw_speed",
     "sw_t": "proton_temperature",
 }
+
 DAY = timedelta(days=1)
 
 
@@ -108,6 +112,7 @@ class TmdResNetDatabaseProvider:
             delayed: required_minutes(times, delayed=delayed) for delayed in (False, True)
         }
         requirements = {r.name: r for r in metadata.required_drivers}
+        screened_any = False
         for name, parameter in PARAMETERS.items():
             checkpoint()
             delayed = name not in {"symh", "ae"}
@@ -118,7 +123,30 @@ class TmdResNetDatabaseProvider:
                 minute_tags[delayed],
                 requirement.unit,
                 synchronize=request.synchronize,
+                **({"retain_invalid": True} if name in SCREENED_NAMES else {}),
             )
+            if name in SCREENED_NAMES:
+                try:
+                    history = screen_history(
+                        indexed.values,
+                        times,
+                        name,
+                        (requirement.minimum, requirement.maximum),
+                        indexed.sources,
+                    )
+                except ValueError as error:
+                    raise DriverError(f"TMD {parameter}: {error}") from error
+                data[name] = dict(history.values)
+                sources[name] = sources_for(indexed.sources, set(history.used))
+                stats = history.statistics
+                stats["excluded_source_records"] = [
+                    asdict(source) for source in sources_for(indexed.sources, set(history.excluded))
+                ]
+                if name == "bx":
+                    stats["coordinate_conversion"] = "BX_GSE is GSM Bx via GSE/GSM shared X axis"
+                methods[name] = encode_json(stats)
+                screened_any |= bool(history.excluded)
+                continue
             for stamp, value in indexed.values.items():
                 low = 0 if name == "ae" else requirement.minimum
                 if not np.isfinite(value) or not low <= value <= requirement.maximum:
@@ -145,5 +173,5 @@ class TmdResNetDatabaseProvider:
             data,
             sources,
             methods,
-            ProvenanceStatus.COMPLETE,
+            ProvenanceStatus.PARTIAL if screened_any else ProvenanceStatus.COMPLETE,
         )

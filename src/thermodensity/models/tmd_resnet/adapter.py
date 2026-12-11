@@ -21,6 +21,7 @@ from thermodensity.models.tmd_resnet.features import (
     solar_tags,
 )
 from thermodensity.models.tmd_resnet.runtime import WEIGHT_SHA256, Runtime, summarize
+from thermodensity.models.tmd_resnet.screening import screening_summaries
 
 VERSION = "SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50"
 REQUIREMENTS = (
@@ -101,6 +102,12 @@ class TmdResNet:
         )
         if request.driver_mode == DriverMode.DATABASE:
             warnings += ("太阳驱动使用 OMNI 1 AU 调整 F10.7；原训练太阳文本来源仍待独立核验",)
+        for parameter, stats in screening_summaries(drivers).items():
+            if stats["unique_excluded_count"]:
+                warnings += (
+                    f"{parameter}：已从1分钟样本剔除{stats['unique_excluded_count']}个异常点；"
+                    f"历史均值仅使用有效值，最低有效比例{stats['minimum_valid_fraction']:.1%}",
+                )
         return ValidationReport(tuple(errors), warnings)
 
     def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
@@ -134,5 +141,6 @@ class TmdResNet:
                 "feature_algorithm": "author_noDaily_67_v1",
                 "chunk_size": request.chunk_size,
                 "cache_reuse": False,
+                "minute_screening": screening_summaries(drivers),
             },
         )

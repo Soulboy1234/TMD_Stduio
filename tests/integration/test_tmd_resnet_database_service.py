@@ -127,7 +127,13 @@ def test_default_service_builds_database_inputs_and_persists_provenance(tmp_path
                 atol=1e-12,
             )
             assert inputs[name]["source_records"][0]["observation_revision_ids"]
-            assert "sample_counts=[1,180,180,180,180,1260,1440]" in inputs[name]["method"]
+            if name in {"bx", "by", "bz", "sw_n", "sw_v", "sw_t"}:
+                import json
+
+                stats = json.loads(inputs[name]["method"])
+                assert stats["valid_counts"] == [[1, 180, 180, 180, 180, 1260, 1440]]
+            else:
+                assert "sample_counts=[1,180,180,180,180,1260,1440]" in inputs[name]["method"]
         assert inputs["symh"]["driver_time_tags"][0].startswith("2025-01-01T00:00:00")
         assert inputs["bx"]["driver_time_tags"][0].startswith("2024-12-31T23:52:00")
     finally:

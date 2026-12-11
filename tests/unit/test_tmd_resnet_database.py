@@ -49,7 +49,7 @@ class Reader:
     def session(self):
         return nullcontext(self)
 
-    def read(self, product, parameter, times, unit, *, synchronize):
+    def read(self, product, parameter, times, unit, *, synchronize, retain_invalid=False):
         tags = sorted(set(times))
         self.calls.append((product, parameter, tags, synchronize))
         values = {t: value(parameter, t) for t in tags}
@@ -167,8 +167,6 @@ def test_spatial_broadcast_reuses_unique_utc_reads():
     [
         ("F10.7", 999.9),
         ("F10.7", np.nan),
-        ("proton_density", -1),
-        ("proton_temperature", 0),
         ("SYM-H", np.inf),
     ],
 )

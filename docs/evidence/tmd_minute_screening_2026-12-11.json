@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-11",
+  "purpose": "Real supplied weights; isolated synthetic one-minute observations with one archived invalid density sample. Not observations or scientific model validation.",
+  "utc": "2025-01-01T00:00:00+00:00",
+  "weights_sha256": "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d",
+  "runtime": "tensorflow=2.20.0;tf-keras=2.20.1",
+  "screening": {
+    "bx": {
+      "algorithm": "omni_1min_valid_mean_v1",
+      "unique_excluded_count": 0,
+      "excluded_by_reason": {},
+      "minimum_valid_fraction": 1.0
+    },
+    "by": {
+      "algorithm": "omni_1min_valid_mean_v1",
+      "unique_excluded_count": 0,
+      "excluded_by_reason": {},
+      "minimum_valid_fraction": 1.0
+    },
+    "bz": {
+      "algorithm": "omni_1min_valid_mean_v1",
+      "unique_excluded_count": 0,
+      "excluded_by_reason": {},
+      "minimum_valid_fraction": 1.0
+    },
+    "sw_n": {
+      "algorithm": "omni_1min_valid_mean_v1",
+      "unique_excluded_count": 1,
+      "excluded_by_reason": {
+        "fill_value": 1
+      },
+      "minimum_valid_fraction": 0.9944444444444445
+    },
+    "sw_v": {
+      "algorithm": "omni_1min_valid_mean_v1",
+      "unique_excluded_count": 0,
+      "excluded_by_reason": {},
+      "minimum_valid_fraction": 1.0
+    },
+    "sw_t": {
+      "algorithm": "omni_1min_valid_mean_v1",
+      "unique_excluded_count": 0,
+      "excluded_by_reason": {},
+      "minimum_valid_fraction": 1.0
+    }
+  },
+  "provenance_status": "partial",
+  "sw_n_valid_counts": [
+    [
+      1,
+      179,
+      180,
+      180,
+      180,
+      1260,
+      1440
+    ]
+  ],
+  "sw_n_excluded_counts": [
+    [
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "sw_n_window_values": [
+    7.240000000001601,
+    7.240000000001601,
+    7.240000000001601,
+    7.240000000001601,
+    7.240000000001601,
+    7.240000000000414,
+    7.239999999999827
+  ],
+  "mean_kg_m3": 1.6466484824816386e-12,
+  "std_kg_m3": 8.615624349213708e-14,
+  "manual_mean_std_bitwise_equal": true
+}
