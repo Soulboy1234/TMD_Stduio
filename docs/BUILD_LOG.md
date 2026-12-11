@@ -2907,3 +2907,42 @@ null、10、15、−5、0 m；额外四类断档分别验证不跨圈补差，�
 pre-commit（Ruff lint / format、mypy）、JS 语法及 `git diff --check` 通过；
 sdist/wheel 在临时目录构建成功。仅用合成 fixture 和隔离根，原制品哈希保全测试通过。
 本次未重跑全量或原生模型套件，未改变传播器、模型调用和地面路径逻辑。
+
+## 2026-12-11 · 全部地图与三维轨迹的缩放和平移
+
+分支 `feat/view-zoom-pan`，基线 `8177658`，开始时工作区干净；macOS，
+Python 3.11.18，磁盘可用约 1.1 TiB。仅在当前 `app/` 源码开发，未读取或合并历史归档。
+
+文件计划与验收：增加共享 `web/static/view-gestures.js`，接入密度模拟/比较的
+Plate Carrée、Robinson、独立及并列球面，以及单轨、模拟间比较、参考评估的地面和
+三维轨迹；补充离线手势测试与页面资源检查，同步需求、使用指南和变更日志。
+验收包含滚轮、触控板/触屏双指缩放、拖拽平移、原有旋转、复位、手势取消、缩放后
+取样坐标与资源释放；轨道 UTC 游标/显示窗口变化保留手动视野。
+
+实现统一管理多指捕获、缩放边界、右键/中键/Shift 平移、Safari GestureEvent 与
+Chromium ctrl+wheel、双击复位。二维图围绕指针/手势中心缩放并限制全球视野范围；
+三维平移仅改变相机投影，不平移地球或轨道科学坐标。比较快照保留缩放和平移。
+密度平面图增加「全球视图」按钮，既有球面/比较复位同步清空缩放和平移。
+拖动/捏合抑制点击取样，普通点击仍保留；浏览器实测发现并修复图片外层捕获导致
+点击目标改变的问题，最终直接在原图片元素捕获指针。地面卫星游标随手势缩放保持
+可读大小，未修改计算、原始样本、缺测分段、统计或完整数据导出。
+
+本次验证（均用离线合成 fixture、临时工作区）：
+
+| 检查 | 结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest -q tests/web/test_globe.py tests/web/test_console.py tests/web/test_orbit.py` | 55 通过、0 失败 |
+| `.venv/bin/python -m pytest -q -m "not native_model"` | 482 通过、0 失败，27 项原生模型测试取消选择；不计为模型验证 |
+| `node tests/js/view-gestures.cjs` | 12 组通过，含指针锚点/边界、双指中心、双指转单指、取消、拖拽与点击、Safari 事件、图片采样坐标、释放和相机平移 |
+| 既有 `orbit-earth` / `orbit-plots` / `orbit-comparison` / `orbit-comparison-3d` / `orbit-ui` JS 脚本 | 全部通过；增加游标大小、相机手势、坐标不变及隐藏/恢复状态回归，Three.js 既有弃用提示保留 |
+| Ruff lint / format、mypy | 通过；228 个 Python 文件格式、144 个源/脚本文件类型检查 |
+| JS 语法、`git diff --check` | 通过 |
+| `.venv/bin/python -m build --no-isolation --outdir <临时目录>` | sdist / wheel 成功 |
+| Chrome 无头浏览器、1440×1050 / 430×930、真实鼠标事件与 CDP 双指触屏事件 | 9 组通过：密度图片/Robinson/并列球面、多模型比较平面/球面、单轨三维/地面、模拟间三维/地面、单参考评估三维/地面、窄屏与页面缩放抑制；无页面异常或失败 HTTP 响应 |
+
+浏览器另核对放大后经纬度取样、拖拽不发采样请求、独立球面不串动、UTC 更新不重置
+地面视野及复位；截图目视检查球面、三维近景和窄屏画布。Safari 仅有离线事件回归，
+没有物理触控板或 Safari 实机验收。本机 PATH 无 `uv`，使用现有 `.venv/bin` 直接运行
+本地 pre-commit 配置中列出的同等 Ruff/mypy 检查；未运行 `uv lock --check`，依赖和
+锁文件均未修改。复核 OPEN_ISSUES，既有原生模型、真实轨道、平台与分发未决项不变，
+本轮无新增科学/许可结论。测试服务与浏览器验证结束后关闭，用户工作区数据未改动。

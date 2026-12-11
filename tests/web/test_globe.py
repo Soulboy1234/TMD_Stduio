@@ -139,17 +139,21 @@ def test_globe_assets_are_served_and_wired_into_the_page(
 
     status, content_type, script = console.client.get_raw("/static/globe3d.js")
     assert status == 200 and "javascript" in content_type
-    assert "Globe3D" in script and "pointerdown" in script
+    assert "Globe3D" in script and "ViewGestures.bind" in script
     # Labels are projected into the DOM, so the graticule stays readable while it spins.
     assert "setAnnotations" in script
     assert "globe-label--meridian" in script
     assert "spherePoint" in script
+
+    status, _, gestures = console.client.get_raw("/static/view-gestures.js")
+    assert status == 200 and "pointerdown" in gestures and "gesturechange" in gestures
 
     status, _, vendor = console.client.get_raw("/static/vendor/three.min.js")
     assert status == 200
     assert len(vendor) > 500_000 and "WebGLRenderer" in vendor
 
     status, _, page = console.client.get_raw("/")
+    assert page.index("/static/view-gestures.js") < page.index("/static/app.js")
     # The globe is a view of the main display area, not a separate window.
     assert 'id="globe-view"' in page
     assert 'id="globe-canvas"' in page

@@ -1537,3 +1537,12 @@ body.param-dragging * { cursor: grabbing !important; }
   .perturb-head { flex-direction: column; }
   .perturb-inputs { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); }
 }
+
+/* Viewport transforms affect display only; exports retain the full data extent. */
+.interactive-view { cursor: grab; touch-action: none; user-select: none; }
+.interactive-view.view-dragging { cursor: grabbing; }
+.map-view { width: 100%; min-width: 0; }
+.map-view:has(img[hidden]) { display: none; }
+.map-viewport { overflow: hidden; width: 100%; line-height: 0; }
+.map-viewport img { display: block; width: 100%; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; cursor: grab; }
+.map-viewport img.view-dragging { cursor: grabbing; }

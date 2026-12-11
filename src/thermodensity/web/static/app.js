@@ -3186,6 +3186,10 @@ function bindEvents() {
   });
   $("sample-query").addEventListener("click", () => samplePoint(
     Number($("sample-latitude").value), Number($("sample-longitude").value), "simulation"));
+  for (const id of ["map-image", "comparison-image"]) {
+    const view = ViewGestures.image($(id));
+    document.querySelector(`[data-map-reset="${id}"]`).addEventListener("click", view.reset);
+  }
   $("map-image").addEventListener("click", (event) => mapClick(event, "simulation"));
   /* 球面的「复位视角」由各球面面板自己绑定，两个球一起回到初始朝向。 */
   $("export").addEventListener("click", exportResults);

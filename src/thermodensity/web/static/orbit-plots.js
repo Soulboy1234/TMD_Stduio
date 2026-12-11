@@ -100,8 +100,9 @@
     }, {once:true});
     const cursor = svg.querySelector("[data-map-cursor]");
     const paths=svg.querySelectorAll("[data-ground-path]"),fullPath=groundPath(track||columns),samples=svg.querySelector("[data-ground-samples]");
+    const viewport = window.ViewGestures.svg(svg,{},({zoom})=>cursor.setAttribute("r",4.5/zoom));
     let windowKey=null;
-    return {update(index,range="all",rawWindow=null) {
+    return {dispose:viewport.dispose, update(index,range="all",rawWindow=null) {
       const recent=rawWindow?.columns,key=range==="all"?"all":`recent:${rawWindow?.start_index}:${rawWindow?.stop_index}`;
       if(key!==windowKey){
         const path=range==="all"?fullPath:recent?groundPath(recent,0,recent.longitude_deg.length,maxGap):"";

@@ -64,7 +64,7 @@
   function createGround(container,result,single,onSelect,view={},getWindow=()=>null,onRange=()=>{}) {
     const svg=container.querySelector("[data-comparison-ground]"), c=result.columns;
     const lines=groundLines(result,single), hidden=new Set(view.hiddenTracks||[]);
-    let zoom=Math.max(1,Math.min(64,Number(view.groundZoom)||1)), current=0,range=view.groundRange==="recent"?"recent":"all",windowKey=null;
+    let current=0,range=view.groundRange==="recent"?"recent":"all",windowKey=null;
     svg.innerHTML=window.OrbitPlots.groundBackground()+lines.map(line=>{
       const track=result.ground_tracks?.[line.key];
       const path=track?window.OrbitPlots.groundPath(track):"";
@@ -75,6 +75,7 @@
       }).join(""):"";
       return `<g data-ground-line="${line.key}"><path data-ground-outline="${line.key}" d="${path}" fill="none" stroke="white" stroke-width="3.6" vector-effect="non-scaling-stroke"/><path data-ground-colored="${line.key}" d="${path}" fill="none" stroke="${line.color}" stroke-width="2" stroke-dasharray="${line.dash}" vector-effect="non-scaling-stroke"/><path data-ground-dots="${line.key}" d="${dots}" fill="none" stroke="${line.color}" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/><circle data-ground-cursor="${line.key}" r="5" fill="${line.color}" stroke="white" stroke-width="2" vector-effect="non-scaling-stroke"/></g>`;
     }).join("");
+    const viewport=window.ViewGestures.svg(svg,{zoom:view.groundZoom,x:view.groundX,y:view.groundY},({zoom})=>lines.forEach(line=>svg.querySelector(`[data-ground-cursor="${line.key}"]`).setAttribute("r",5/zoom)));
     const image=svg.querySelector("image");
     image.addEventListener("error",()=>{
       image.remove();container.querySelector("[data-comparison-map-note]").textContent="离线底图不可用，保留经纬网和轨迹。";
@@ -97,15 +98,10 @@
         const lon=c[`${line.key}_longitude_deg`]?.[index],lat=c[`${line.key}_latitude_deg`]?.[index];
         const valid=typeof lon==="number"&&Number.isFinite(lon)&&typeof lat==="number"&&Number.isFinite(lat);
         const cursor=svg.querySelector(`[data-ground-cursor="${line.key}"]`);
-        cursor.setAttribute("r",5/zoom);
         cursor.style.visibility=valid?"visible":"hidden";
         if(valid){const [x,y]=window.OrbitPlots.mapPoint(lon,lat);cursor.setAttribute("cx",x);cursor.setAttribute("cy",y);}
       });
       windowKey=key;
-      const lon=c.a_longitude_deg[index],lat=c.a_latitude_deg[index];
-      const center=typeof lon==="number"&&Number.isFinite(lon)&&typeof lat==="number"&&Number.isFinite(lat)?window.OrbitPlots.mapPoint(lon,lat):[410,225];
-      const width=820/zoom,height=450/zoom;
-      svg.setAttribute("viewBox",`${Math.max(0,Math.min(820-width,center[0]-width/2))} ${Math.max(0,Math.min(450-height,center[1]-height/2))} ${width} ${height}`);
       container.querySelector("[data-ground-readout]").textContent=lines.filter(line=>!hidden.has(line.key)).map(line=>`${line.key==="reference"?"参考":line.key.toUpperCase()}: 经度 ${angle(c[`${line.key}_longitude_deg`]?.[index])}° · 纬度 ${angle(c[`${line.key}_latitude_deg`]?.[index])}°`).join("；");
       container.querySelector("[data-ground-window]").textContent=range==="all"?"全部路径由完整共同样本独立生成。":raw?`连续原始共同样本 ${raw.start_index+1}–${raw.stop_index} / ${raw.total}，共 ${raw.stop_index-raw.start_index} 点。`:"正在读取连续原始共同样本…";
     };
@@ -114,7 +110,7 @@
       input.addEventListener("change",()=>{input.checked?hidden.delete(input.value):hidden.add(input.value);update(current);});
     });
     const selector=container.querySelector("[data-ground-range]");selector.value=range;selector.addEventListener("change",()=>{range=selector.value;onRange();update(current);});
-    for(const [action,factor] of [["in",2],["out",.5],["reset",0]])container.querySelector(`[data-ground-${action}]`).addEventListener("click",()=>{zoom=factor?Math.max(1,Math.min(64,zoom*factor)):1;update(current);});
+    for(const [action,factor] of [["in",2],["out",.5],["reset",0]])container.querySelector(`[data-ground-${action}]`).addEventListener("click",()=>{factor?viewport.zoom(factor):viewport.reset();update(current);});
     svg.addEventListener("click",event=>{
       const point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
       const matrix=svg.getScreenCTM();if(!matrix)return;
@@ -132,7 +128,7 @@
       }));
       if(picked!==null)onSelect(picked);
     });
-    return {update,snapshot:()=>({groundZoom:zoom,groundRange:range,hiddenTracks:[...hidden]})};
+    return {update,dispose:viewport.dispose,snapshot:()=>({groundZoom:viewport.snapshot().zoom,groundX:viewport.snapshot().x,groundY:viewport.snapshot().y,groundRange:range,hiddenTracks:[...hidden]})};
   }
 
   function render(container, result, options={}) {
@@ -177,7 +173,7 @@
         <h4>三维轨迹比较</h4>
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-space-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-space-range aria-label="三维比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-space-in>放大</button><button type="button" data-space-out>缩小</button><button type="button" data-space-reset>复位视角</button><button type="button" data-space-retry>重试加载</button></div>
-        <p class="hint">拖动旋转；地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。</p>
+        <p class="hint">滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位；地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。</p>
         <div data-comparison-space class="orbit-comparison-globe"></div>
         <p data-space-status class="hint" role="status"></p><p data-space-window class="hint"></p>
       </section>
@@ -186,7 +182,7 @@
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-ground-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-ground-range aria-label="地面比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-ground-in>放大</button><button type="button" data-ground-out>缩小</button><button type="button" data-ground-reset>全球视图</button></div>
         <p data-comparison-map-note class="hint">共同 UTC 原始点独立生成轨迹；跨日界线、极区与稀疏处断线。点击轨迹附近选择最近显示样本；放大后跟随 A 游标。可取消勾选以查看重叠轨迹。投影不含高度差，请结合高度与三维残差查看。</p>
-        <svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg>
+        <p class="hint">滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg>
         <p data-ground-readout class="hint" aria-live="off"></p><p data-ground-window class="hint"></p>
       </section>
       <div class="orbit-comparison-analysis">
@@ -277,7 +273,7 @@
     container.querySelector("[data-space-retry]").addEventListener("click",()=>space?.setActive(true));
     draw();
     space?.setActive(options.active!==false);
-    return {update,setActive:value=>space?.setActive(value),dispose:()=>{recentLoader.dispose();space?.dispose();},snapshot:()=>({index,selected:[...selected],spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()})};
+    return {update,setActive:value=>space?.setActive(value),dispose:()=>{recentLoader.dispose();ground?.dispose();space?.dispose();},snapshot:()=>({index,selected:[...selected],spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()})};
   }
   window.OrbitComparison={render,panels};
 })();

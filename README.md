@@ -79,6 +79,7 @@ uv lock --check
 uv run --locked pytest -q
 uv run --locked pytest -q -m "not native_model"  # 不调用待核查的具体模型实现
 uv run --locked pytest -q tests/web  # 只跑浏览器控制台与启动器
+node tests/js/view-gestures.cjs  # 滚轮/双指、平移、取消、采样坐标与释放的离线交互检查
 node tests/js/orbit-earth.cjs  # 轨道地球坐标、海岸线与标签的离线几何检查
 node tests/js/orbit-plots.cjs  # 地面底图、跨日界线分段与多分析量 UTC 联动
 node tests/js/orbit-comparison.cjs  # 主要曲线/分组选看、参考残差、来源与独立 UTC 游标

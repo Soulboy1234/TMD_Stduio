@@ -3,7 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const {ViewElement}=require("./view-fixtures.cjs");
 const context = {window:{}};
+vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static/view-gestures.js"),"utf8"),context);
 vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static/orbit-plots.js"),"utf8"),context);
 const plots = context.window.OrbitPlots;
 const data = {
@@ -144,7 +146,8 @@ const paths=[{setAttribute(_,value){this.path=value;}},{setAttribute(_,value){th
 const sampleDots={innerHTML:""};
 const marker={style:{},setAttribute(name,value){this[name]=value;}};
 let builds=0;
-const groundSvg={set innerHTML(markup){this.markup=markup;builds++;},querySelector(selector){return selector==="image"?{addEventListener(){}}:selector==="[data-ground-samples]"?sampleDots:marker;},querySelectorAll(){return paths;}};
+const groundSvg=Object.assign(new ViewElement(),{querySelector(selector){return selector==="image"?{addEventListener(){}}:selector==="[data-ground-samples]"?sampleDots:marker;},querySelectorAll(){return paths;}});
+Object.defineProperty(groundSvg,"innerHTML",{set(markup){this.markup=markup;builds++;}});
 const ground=plots.createGround(groundSvg,longTrack,null);
 ground.update(0,"recent",{start_index:0,stop_index:100,columns:Object.fromEntries(Object.entries(longTrack).map(([k,v])=>[k,v.slice(0,100)]))});assert.equal((paths[0].path.match(/[ML]/g)||[]).length,100);
 assert.ok(paths[0].path.includes("M110.000,204.000 L112.000,204.000"));
@@ -153,6 +156,7 @@ ground.update(299,"recent",{start_index:200,stop_index:300,columns:Object.fromEn
 assert.equal(marker.cx,708);
 ground.update(299,"all");assert.equal((paths[0].path.match(/[ML]/g)||[]).length,300);
 assert.equal(sampleDots.innerHTML,"");
+groundSvg.fire("wheel",{deltaY:-Math.log(2)/.002});assert.equal(marker.r,2.25,"wheel zoom keeps the satellite marker readable");
 assert.equal(paths[0].path,paths[1].path);assert.equal(builds,1,"switching windows never rebuilds the map image");
 assert.ok(plots.groundPath(data,0,4,10).includes("M52.000,200.000"),"recent windows preserve sparse/dateline breaks");
 console.log("2 check groups passed: 100-point windows at start/middle/end, short/all/satellite; map paths and marker with cached background");

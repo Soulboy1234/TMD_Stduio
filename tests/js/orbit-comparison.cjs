@@ -4,14 +4,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 (async()=>{
+const {ViewElement}=require("./view-fixtures.cjs");
 const context = {window:{}};
-for(const file of ["orbit-plots.js","orbit-comparison.js"]){
+for(const file of ["view-gestures.js","orbit-plots.js","orbit-comparison.js"]){
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
 }
-class Node {
-  constructor(){this.listeners={};this.value="";this.style={};this.nodes=new Map();}
-  addEventListener(type,listener){this.listeners[type]=listener;}
-  fire(type,event={}){this.listeners[type]?.(event);}
+class Node extends ViewElement {
+  constructor(){super();this.listeners={};this.value="";this.style={};this.nodes=new Map();}
   setAttribute(key,value){this[key]=value;}
   querySelector(selector){if(!this.nodes.has(selector))this.nodes.set(selector,new Node());return this.nodes.get(selector);}
   remove(){this.removed=true;}
@@ -90,7 +89,7 @@ assert.ok(map.innerHTML.includes("M768.000,202.000 M52.000,200.000"),"map breaks
 assert.ok(map.innerHTML.includes('data-ground-line="b"')&&map.innerHTML.includes('stroke-dasharray="7 3"'));
 container.querySelector("[data-ground-in]").fire("click");
 assert.equal(controller.snapshot().groundZoom,2);
-assert.ok(map.viewBox.endsWith("410 225"),"zoom follows A's selected sample");
+assert.ok(map.viewBox.endsWith("410 225"),"zoom preserves the viewport center");
 const toggle=container.toggles.find(input=>input.value==="b");toggle.checked=false;toggle.fire("change");
 assert.equal(map.querySelector('[data-ground-line="b"]').style.display,"none");
 controller=context.window.OrbitComparison.render(container,result,{view:controller.snapshot()});

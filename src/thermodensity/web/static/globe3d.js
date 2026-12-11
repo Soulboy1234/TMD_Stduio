@@ -142,9 +142,7 @@
     let velocityYaw = 0;
     let velocityPitch = 0;
     let dragging = false;
-    let pointerId = null;
-    let lastX = 0;
-    let lastY = 0;
+    let zoom = 1, panX = 0, panY = 0;
     let lastDx = 0;
     let lastDy = 0;
     let needsRender = true;
@@ -162,7 +160,8 @@
       const halfHorizontal = Math.atan(Math.tan(halfVertical) * camera.aspect);
       const limiting = Math.min(halfVertical, halfHorizontal);
       const distance = (1 / Math.sin(limiting)) * 1.06;
-      camera.position.set(0, 0, distance);
+      camera.position.set(0, 0, Math.max(1.15, distance / zoom));
+      ViewGestures.cameraPan(camera, stage, panX, panY);
       camera.lookAt(0, 0, 0);
       camera.updateProjectionMatrix();
       needsRender = true;
@@ -315,60 +314,33 @@
       }
     }
 
-    function onPointerDown(event) {
-      if (event.pointerType === "mouse" && event.button !== 0) return;
-      dragging = true;
-      pointerId = event.pointerId;
-      lastX = event.clientX;
-      lastY = event.clientY;
-      lastDx = 0;
-      lastDy = 0;
-      velocityYaw = 0;
-      velocityPitch = 0;
-      stage.classList.add("dragging");
-      try {
-        canvas.setPointerCapture(pointerId);
-      } catch (_) {
-        /* capture is a nicety; dragging still works without it */
-      }
-      event.preventDefault();
-    }
-
-    function onPointerMove(event) {
-      if (!dragging || event.pointerId !== pointerId) return;
-      const dx = event.clientX - lastX;
-      const dy = event.clientY - lastY;
-      lastX = event.clientX;
-      lastY = event.clientY;
-      lastDx = dx;
-      lastDy = dy;
-      yaw += dx * SENSITIVITY;
-      pitch = clampPitch(pitch + dy * SENSITIVITY);
-      needsRender = true;
-      event.preventDefault();
-    }
-
-    function onPointerUp(event) {
-      if (!dragging) return;
-      if (event.pointerId !== undefined && pointerId !== null && event.pointerId !== pointerId) {
-        return;
-      }
-      dragging = false;
-      stage.classList.remove("dragging");
-      velocityYaw = lastDx * SENSITIVITY * 0.85;
-      velocityPitch = lastDy * SENSITIVITY * 0.85;
-      lastDx = 0;
-      lastDy = 0;
-      try {
-        if (pointerId !== null && canvas.hasPointerCapture(pointerId)) {
-          canvas.releasePointerCapture(pointerId);
-        }
-      } catch (_) {
-        /* the pointer may already be gone */
-      }
-      pointerId = null;
-      needsRender = true;
-    }
+    const gestures = ViewGestures.bind(canvas, {
+      onStart() { velocityYaw = velocityPitch = lastDx = lastDy = 0; dragging = true; },
+      onRotate(dx, dy) {
+        lastDx = dx; lastDy = dy;
+        yaw += dx * SENSITIVITY;
+        pitch = clampPitch(pitch + dy * SENSITIVITY);
+        needsRender = true;
+      },
+      onPan(dx, dy) {
+        lastDx = lastDy = 0;
+        panX = ViewGestures.clamp(panX + dx / Math.max(1, stage.clientWidth), -2, 2);
+        panY = ViewGestures.clamp(panY + dy / Math.max(1, stage.clientHeight), -2, 2);
+        fitCamera();
+      },
+      onZoom(factor) {
+        lastDx = lastDy = 0; dragging = false;
+        zoom = ViewGestures.clamp(zoom * factor, .5, 8);
+        fitCamera();
+      },
+      onEnd({cancelled}) {
+        dragging = false;
+        if (cancelled) lastDx = lastDy = 0;
+        velocityYaw = lastDx * SENSITIVITY * .85;
+        velocityPitch = lastDy * SENSITIVITY * .85;
+      },
+      onReset: reset,
+    });
 
     function onKeyDown(event) {
       const step = 0.09;
@@ -387,6 +359,8 @@
     function reset() {
       yaw = home.yaw;
       pitch = home.pitch;
+      zoom = 1; panX = panY = 0;
+      fitCamera();
       velocityYaw = 0;
       velocityPitch = 0;
       needsRender = true;
@@ -429,11 +403,7 @@
       global.cancelAnimationFrame(frameHandle);
       if (typeof ResizeObserver !== "undefined") observer.disconnect();
       else global.removeEventListener("resize", fitCamera);
-      canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerup", onPointerUp);
-      canvas.removeEventListener("pointercancel", onPointerUp);
-      canvas.removeEventListener("lostpointercapture", onPointerUp);
+      gestures.dispose();
       canvas.removeEventListener("keydown", onKeyDown);
       canvas.removeEventListener("thermodensity-capture", capture);
       clearGraticule();
@@ -445,11 +415,6 @@
       renderer.dispose();
     }
 
-    canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
-    canvas.addEventListener("pointermove", onPointerMove, { passive: false });
-    canvas.addEventListener("pointerup", onPointerUp);
-    canvas.addEventListener("pointercancel", onPointerUp);
-    canvas.addEventListener("lostpointercapture", onPointerUp);
     canvas.addEventListener("keydown", onKeyDown);
     canvas.addEventListener("thermodensity-capture", capture);
 
