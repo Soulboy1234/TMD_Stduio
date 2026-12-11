@@ -29,13 +29,14 @@ const target={
 const container={
   set innerHTML(markup){
     this.markup=markup;this.nodes=new Map();
-    for(const key of ["cursor","time","prev","next","defaults","ground","map-note"])this.nodes.set(`[data-comparison-${key}]`,new Node());
-    for(const key of ["in","out","reset","readout"])this.nodes.set(`[data-ground-${key}]`,new Node());
+    for(const key of ["cursor","time","prev","next","defaults","ground","map-note","space","separation"])this.nodes.set(`[data-comparison-${key}]`,new Node());
+    for(const prefix of ["ground","space"])for(const key of ["in","out","reset","readout","range","window","retry","status"])this.nodes.set(`[data-${prefix}-${key}]`,new Node());
     this.nodes.set("[data-comparison-charts]",target);
     this.inputs=Array.from(markup.matchAll(/<input type="checkbox" data-comparison-quantity value="([^"]+)" (checked)?/g),m=>Object.assign(new Node(),{value:m[1],checked:!!m[2]}));
     this.toggles=Array.from(markup.matchAll(/data-ground-toggle value="([^"]+)"/g),m=>Object.assign(new Node(),{value:m[1],checked:true}));
+    this.spaceToggles=Array.from(markup.matchAll(/data-space-toggle value="([^"]+)"/g),m=>Object.assign(new Node(),{value:m[1],checked:true}));
   },
-  querySelectorAll(selector){return selector==="[data-ground-toggle]"?this.toggles:this.inputs;},
+  querySelectorAll(selector){return selector==="[data-ground-toggle]"?this.toggles:selector==="[data-space-toggle]"?this.spaceToggles:this.inputs;},
   querySelector(selector){return this.nodes.get(selector);},
 };
 const c={elapsed_s:[0,60],time_utc:["2025-01-01T00:00:00+00:00","2025-01-01T00:01:00+00:00"]};
@@ -121,4 +122,28 @@ assert.ok(map.innerHTML.includes('data-ground-line="reference"')&&!map.innerHTML
 assert.ok(!container.markup.includes("B − 参考")&&!container.markup.includes("RTN 分量"),"single assessment does not duplicate B or show zero A-B differences");
 const overlay=container.inputs.find(input=>input.value==="altitude_m");overlay.checked=true;overlay.fire("change");
 assert.ok(target.markup.includes('stroke="#7962b1"'),"reference keeps purple in single assessment");
-console.log("10 check groups passed: catalog overlays/differences/no environment; revolution UTC/intervals; escaped names/statistics; shared UTC navigation; selection retention; reference residuals/missing; single assessment; map date-line/styles; zoom/visibility persistence and click; map image fallback");
+let spaceUpdates=[],active=[],disposed=0;
+context.window.OrbitComparison3D={create:()=>({update:(...args)=>spaceUpdates.push(args),setActive:value=>active.push(value),dispose:()=>disposed++,snapshot:()=>({spaceZoom:2}),zoom(){}})};
+const long=structuredClone(result);long.reference=null;
+long.columns.elapsed_s=Array.from({length:250},(_,i)=>i);
+long.columns.time_utc=long.columns.elapsed_s.map(t=>new Date(Date.UTC(2025,0,1,0,0,t)).toISOString());
+for(const key of Object.keys(long.columns))if(!["time_utc","elapsed_s"].includes(key))long.columns[key]=long.columns.elapsed_s.map(i=>key.endsWith("longitude_deg")?i/10:1);
+long.columns.difference_longitude_deg=Array(250).fill(1e-8);long.columns.difference_latitude_deg=Array(250).fill(-2e-8);
+long.track_max_gap_s={a:2,b:2};
+controller=context.window.OrbitComparison.render(container,long,{active:true});
+const groundRange=container.querySelector("[data-ground-range]"),spaceRange=container.querySelector("[data-space-range]");
+groundRange.value="recent";groundRange.fire("change");
+assert.equal(controller.snapshot().groundRange,"recent");assert.equal(controller.snapshot().spaceRange,"all");
+map=container.querySelector("[data-comparison-ground]");
+assert.equal((map.querySelector('[data-ground-dots="a"]').d.match(/M/g)||[]).length,100,"at the beginning, forward-fill exactly 100 displayed map points");
+controller.update(150);assert.ok(container.querySelector("[data-ground-window]").textContent.includes("52–151"));
+controller.update(249);assert.ok(container.querySelector("[data-ground-window]").textContent.includes("151–250"));
+spaceRange.value="recent";spaceRange.fire("change");
+assert.equal(controller.snapshot().spaceRange,"recent");assert.equal(spaceUpdates.at(-1)[1],"recent");
+assert.ok(container.querySelector("[data-comparison-separation]").textContent.includes("1.00000e-8"),"small angular separation is visible even when paths overlap");
+assert.ok(container.querySelector("[data-ground-readout]").textContent.includes("24.90000000"),"geographic coordinates retain eight decimal places");
+controller=context.window.OrbitComparison.render(container,long,{view:controller.snapshot(),active:false});
+assert.equal(controller.snapshot().groundRange,"recent");assert.equal(controller.snapshot().spaceRange,"recent");
+controller.setActive(true);controller.setActive(false);controller.dispose();
+assert.deepEqual(active.slice(-3),[false,true,false]);assert.equal(disposed,1);
+console.log("13 check groups passed: quantity catalog; circle UTC; escaped provenance/statistics; shared UTC; selection; reference residuals; single assessment; map date-line/styles; zoom/visibility/click; map fallback; independent 100-point windows/start/middle/end; small angular separation; 3D lifecycle/state retention");

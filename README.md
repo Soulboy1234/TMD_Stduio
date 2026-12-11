@@ -82,6 +82,7 @@ uv run --locked pytest -q tests/web  # 只跑浏览器控制台与启动器
 node tests/js/orbit-earth.cjs  # 轨道地球坐标、海岸线与标签的离线几何检查
 node tests/js/orbit-plots.cjs  # 地面底图、跨日界线分段与多分析量 UTC 联动
 node tests/js/orbit-comparison.cjs  # 主要曲线/分组选看、参考残差、来源与独立 UTC 游标
+node tests/js/orbit-comparison-3d.cjs  # 三维比较的 ITRS 比例、100点窗口、缺口与资源释放
 node tests/js/orbit-ui.cjs  # 历史分页、比较状态/取消/失效、单条参考与辅助轨道来源
 uv run --locked python scripts/acceptance/benchmark_msis_wrapper.py  # 合成内核的包装层基准，不测原生性能
 uv run --locked pytest --cov=thermodensity --cov-report=term-missing

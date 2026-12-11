@@ -14,6 +14,7 @@ import numpy as np
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.orbit.comparison import compare_trajectories, longitude_difference
 from thermodensity.orbit.ground_track import ground_track
+from thermodensity.orbit.spatial_track import spatial_track
 from thermodensity.orbit.time_system import utc
 from thermodensity.services.orbit_analysis import orbit_averages
 from thermodensity.services.orbit_store import OrbitStore
@@ -262,20 +263,31 @@ def evolution_comparison(
     # each path is simplified independently of scalar extrema, never reconstructed.
     periods = [m.get("diagnostics", {}).get("initial_period_s") for m in manifests]
     max_gaps = [float(p) / 30 if p else None for p in periods]
-    tracks = {}
+    tracks, spatial_tracks, track_gaps = {}, {}, {}
     for label, candidate, gap in (("a", a, max_gaps[0]), ("b", b, max_gaps[1])):
         check(cancelled)
         tracks[label] = ground_track(
             candidate["longitude_deg"], candidate["latitude_deg"], a["elapsed_s"], max_gap_s=gap
         )
+        columns[f"{label}_position_itrs_m"] = _ecef(candidate)
+        spatial_tracks[label] = spatial_track(
+            columns[f"{label}_position_itrs_m"], a["elapsed_s"], gap, cancelled
+        )
+        track_gaps[label] = gap
     if reference:
         check(cancelled)
+        reference_gap = min((g for g in max_gaps if g is not None), default=None)
         tracks["reference"] = ground_track(
             observed["longitude_deg"],
             observed["latitude_deg"],
             a["elapsed_s"],
-            max_gap_s=min((g for g in max_gaps if g is not None), default=None),
+            max_gap_s=reference_gap,
         )
+        columns["reference_position_itrs_m"] = observed_xyz
+        spatial_tracks["reference"] = spatial_track(
+            observed_xyz, a["elapsed_s"], reference_gap, cancelled
+        )
+        track_gaps["reference"] = reference_gap
     averages = {}
     for label, run_id, candidate in (("a", a_id, a), ("b", b_id, b)):
         check(cancelled)
@@ -401,6 +413,8 @@ def evolution_comparison(
         "columns": {key: values[selected] for key, values in columns.items()},
         "quantities": QUANTITIES,
         "ground_tracks": tracks,
+        "spatial_tracks": spatial_tracks,
+        "track_max_gap_s": track_gaps,
         "averages": averages,
         "breaks": breaks,
         "warnings": warnings,

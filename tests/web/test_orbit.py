@@ -27,6 +27,7 @@ def test_orbit_offline_geography_assets(console_factory):
     assert page.index("/static/orbit-earth.js") < page.index("/static/orbit.js")
     assert page.index("/static/orbit-plots.js") < page.index("/static/orbit.js")
     assert page.index("/static/orbit-comparison.js") < page.index("/static/orbit.js")
+    assert page.index("/static/orbit-comparison-3d.js") < page.index("/static/orbit-comparison.js")
     assert page.count("<select data-orbit-run") == 3
     assert "轨道演化比较" in page and 'id="orbit-reference-source"' in page
     status, content_type, asset = console.client.get_raw("/static/orbit-coastlines.geojson")
@@ -41,6 +42,8 @@ def test_orbit_offline_geography_assets(console_factory):
     assert status == 200 and "createCharts" in script and "groundMarkup" in script
     status, _, script = console.client.get_raw("/static/orbit-comparison.js")
     assert status == 200 and "OrbitComparison" in script
+    status, _, script = console.client.get_raw("/static/orbit-comparison-3d.js")
+    assert status == 200 and "OrbitComparison3D" in script
 
 
 def test_orbit_natural_color_texture_is_offline_and_traced(console_factory):
@@ -100,6 +103,8 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     assert len(compared["result"]["quantities"]) == 28
     assert "a_drag_work_j_kg" in compared["result"]["columns"]
     assert compared["result"]["ground_tracks"]["a"]["source_count"] > 0
+    assert compared["result"]["spatial_tracks"]["a"]["frame"] == "ITRS / WGS84"
+    assert len(compared["result"]["columns"]["a_position_itrs_m"][0]) == 3
     assert "averages" in compared["result"]
     import base64
 

@@ -70,6 +70,10 @@ def test_evolution_full_metrics_coordinates_controls_and_immutable_sources(compa
     np.testing.assert_allclose(columns["density_ratio"], 0.5)
     for label in ("a", "b"):
         assert result["ground_tracks"][label]["source_count"] == result["shared_samples"]
+        assert result["spatial_tracks"][label]["source_count"] == result["shared_samples"]
+        assert columns[f"{label}_position_itrs_m"].shape == (11, 3)
+    assert result["metrics"]["difference_longitude_deg"]["maximum_absolute"] > 0
+    assert result["metrics"]["difference_latitude_deg"]["maximum_absolute"] > 0
     np.testing.assert_allclose(
         columns["difference_altitude_m"], columns["a_altitude_m"] - columns["b_altitude_m"]
     )
@@ -102,6 +106,10 @@ def test_reference_exact_utc_normalization_and_wgs84_distances(comparison_runs):
     assert result["ground_tracks"]["reference"]["source_count"] == 2
     assert result["ground_tracks"]["reference"]["breaks"]["sparse"] == 1
     assert np.isnan(result["ground_tracks"]["reference"]["longitude_deg"][1])
+    np.testing.assert_allclose(
+        result["columns"]["reference_position_itrs_m"], result["columns"]["a_position_itrs_m"]
+    )
+    assert np.isnan(result["spatial_tracks"]["reference"]["position_itrs_m"][1]).all()
     with pytest.raises(ValueError, match="没有精确共同 UTC"):
         service.compare(
             dict(
