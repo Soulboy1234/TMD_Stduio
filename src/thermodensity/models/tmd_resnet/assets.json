@@ -31,5 +31,9 @@
   "weights/TMDResNetModel_SYMH_AE_IMF_noDaily_Use_SYMH_AE_IMF_noDaily_data_lr3_2023-08-29-19-50.hdf5": {
     "sha256": "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d",
     "bytes": 108111384
+  },
+  "reference/Prepare_Hdf5Data_F107_LymanA.ipynb": {
+    "sha256": "6a21e55d7db88ac1f0c99f49a1005e3b7d0a1cd177fba5fb72cdb7e0b7abe606",
+    "bytes": 33522
   }
 }

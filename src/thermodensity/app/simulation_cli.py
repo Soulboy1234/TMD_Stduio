@@ -32,7 +32,7 @@ def main() -> int:
         "--model",
         action="append",
         metavar="MODEL[:MODE]",
-        help="Repeat for two models. Mode defaults to automatic",
+        help="Repeat for two models. Mode defaults to the model preference (TMD: database)",
     )
     parser.add_argument(
         "--model-option",
@@ -75,6 +75,9 @@ def main() -> int:
             model, assignments = option.split(":", 1)
             name, value = assignments.split("=", 1)
             options.setdefault(model, {})[name] = value
+        settings = load_settings()
+        root = args.data_root or settings.data_root
+        service = SimulationService.from_config(data_root=root)
         jobs = []
         for spec in model_specs:
             model, _, mode = spec.partition(":")
@@ -88,7 +91,9 @@ def main() -> int:
                     args.time,
                     args.altitude,
                     GlobalGrid(args.resolution),
-                    driver_mode=DriverMode(mode or "automatic"),
+                    driver_mode=DriverMode(mode)
+                    if mode
+                    else service.models.registry.get(model).get_metadata().default_driver_mode,
                     driver_interpolation=interpolation,
                     synchronize=not args.local_only,
                     chunk_size=args.chunk_size,
@@ -98,9 +103,6 @@ def main() -> int:
         if options:
             raise ValueError("Model options include a model outside this task")
         manual = load_manual_drivers(args.manual_drivers) if args.manual_drivers else None
-        settings = load_settings()
-        root = args.data_root or settings.data_root
-        service = SimulationService.from_config(data_root=root)
         task = service.create_task(jobs, manual, progress=_progress if args.progress else None)
         fields = task.run()
         bundle = GridExportService(service.history).export(

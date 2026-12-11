@@ -140,6 +140,14 @@ MODE_HELP = {
     ),
 }
 MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
+    "tmd_resnet": {
+        "database": (
+            "默认读取 Studio OMNI 1分钟资料，需此前57小时加8分钟；"
+            "太阳量取OMNI的1 AU调整F10.7及居中81日均值，须有未来40日观测。"
+            "缺测停止，自动补齐遵循全局开关。"
+        ),
+        "manual": "显式导入两项太阳量和八组7分量窗口值；标准差为MC Dropout离散度。",
+    },
     "nrlmsis21": {
         "automatic": (
             "pymsis 原生获取 CelesTrak 空间天气 CSV（可用 PYMSIS_SPACE_WEATHER_FILE "
@@ -477,6 +485,7 @@ class StudioState:
             "validation_status": meta.validation_status,
             "altitude": list(meta.valid_altitude_range) if meta.valid_altitude_range else None,
             "modes": sorted(str(mode) for mode in meta.supported_driver_modes),
+            "default_mode": str(meta.default_driver_mode),
             "options": {name: list(values) for name, values in meta.model_options.items()},
             "mode_notes": MODEL_MODE_NOTES.get(meta.model_id, {}),
             "option_help": {
@@ -946,7 +955,7 @@ class StudioState:
             if meta.status not in RUNNABLE or model_id in disabled:
                 raise ApiError(f"模型 {meta.model_name} 未启用或不可运行")
             try:
-                mode = DriverMode(str(entry.get("mode", DriverMode.AUTOMATIC)))
+                mode = DriverMode(str(entry.get("mode", meta.default_driver_mode)))
             except ValueError as error:
                 raise ApiError(f"{meta.model_name} 的驱动模式无效") from error
             if mode not in meta.supported_driver_modes:

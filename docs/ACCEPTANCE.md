@@ -1,5 +1,30 @@
 # 验收标准与实测证据
 
+## TMD ResNet 数据库默认驱动
+
+2026-12-11，在 `675d399` 后接入默认 Database Provider。离线单元使用合成分钟/日值，
+集成通过真实隔离 DuckDB 存取，源与用途明确标为 synthetic，未访问用户真实数据或网络。
+
+| 检查 | 本次证据 |
+| --- | --- |
+| 窗口/特征 | 全部8组历史按独立UTC条件逐列核对；同输入 Database 与 Manual 的67列float32精确相等 |
+| UTC边界 | 闰日、跨年、整分钟、半分钟、分钟末尾小数秒；延迟当前值不多取未来一分钟 |
+| 完整性/质量 | 任意缺分钟、缺居中81日端点或非法原值报错；质量标记保留并服从策略，取消后不查库 |
+| 默认入口 | 点算 Service、HTTP省略模式、bootstrap、CLI省略模式采用Database，无需手工文件；其它模型默认Automatic |
+| 复用 | 同时刻2×3空间广播仅9次产品/参数批读，57小时历史不按位置重复构建 |
+| 真实权重 | 2025-01-01 00:00Z、0°/0°、400 km，隔离数据库中的合成常量驱动，K=30、seed=0；Database与Manual密度及标准差逐位相等 |
+
+真实权重结果为均值 `1.6466484824816386e−12 kg/m³`、标准差
+`8.615624349213708e−14 kg/m³`，并确认 `ModelService.calculate` 省略模式仍走
+`duckdb-omni-tmd-resnet`。[机器可读记录](evidence/tmd_resnet_database_2026-12-11.json)。
+这验证数据库驱动链路与手工输入一致，不是历史观测科学基准。
+太阳训练文本来源尚待核验，Database明确采用Studio已登记的OMNI 1 AU调整日值，
+状态维持experimental；详细数据与缺测规范见[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
+
+本次 `.venv/bin/pytest -q` 为546通过、0失败（121.62 s），仅1个既有pyatmos弃用警告。
+Ruff、mypy（150源文件）、JS语法、锁文件与构建检查见[构建日志](BUILD_LOG.md)。
+
+
 ## TMD ResNet 手工单点与批量采样
 
 2026-12-11，在 macOS 27.2.1 arm64、Python 3.11.18、NumPy 2.4.6、

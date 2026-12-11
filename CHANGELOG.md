@@ -1,5 +1,11 @@
 # 更新日志
 
+## 未发布 · TMD 数据库默认驱动
+
+- TMD_ResNetModel 默认使用 Studio 数据库，无需手工文件：读取 OMNI 1分钟 SYM-H/AE、GSM IMF 和太阳风，构建57小时窗口与8分钟延迟。
+- 太阳驱动明确使用 OMNI 1 AU调整日F10.7与居中81日均值；保留缺测、源修订与质量检查，不用其它产品或尾随均值替代。
+- 控制台、HTTP、CLI 与点算 Service 统一使用模型声明的默认模式；Manual 继续可选，其它模型默认不变。
+
 ## 未发布 · TMD_ResNetModel 首轮接入
 
 - 注册 Manual 实验模型 `tmd_resnet`，直接加载项目内真实 HDF5，复用作者 67 列预处理与 MC Dropout，输出密度均值及 `ddof=0` 标准差。

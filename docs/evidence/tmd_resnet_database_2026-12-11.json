@@ -1,0 +1,38 @@
+{
+  "scenario": "synthetic complete Studio DuckDB observations; real supplied HDF5; not observations",
+  "utc": "2025-01-01T00:00:00+00:00",
+  "altitude_km": 400,
+  "latitude_deg": 0,
+  "longitude_deg": 0,
+  "driver_mode": "database",
+  "provider_id": "duckdb-omni-tmd-resnet",
+  "mean_kg_m3": 1.6466484824816386e-12,
+  "std_kg_m3": 8.615624349213708e-14,
+  "manual_mean_kg_m3": 1.6466484824816386e-12,
+  "manual_std_kg_m3": 8.615624349213708e-14,
+  "database_manual_bitwise_equal": true,
+  "metadata": {
+    "weights_sha256": "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d",
+    "runtime": "tensorflow=2.20.0;tf-keras=2.20.1",
+    "mc_samples": 30,
+    "mc_seed": 0,
+    "std_ddof": 0,
+    "sampling_strategy": "native_dropout_seeded_blocks_v1",
+    "feature_algorithm": "author_noDaily_67_v1",
+    "chunk_size": 16384,
+    "cache_reuse": false,
+    "package_version": null,
+    "software_version": "3.1.1",
+    "warnings": [
+      "研究试验：300–460 km；标准差为 MC Dropout 总体标准差，非观测误差或置信区间"
+    ],
+    "model_status": "experimental",
+    "validation_status": "experimental: local reference; independent benchmark pending",
+    "license_status": "Author authorized local integration/testing; redistribution unverified",
+    "provider_id": "duckdb-omni-tmd-resnet"
+  },
+  "source_products": [
+    "OMNI_HRO_1MIN",
+    "omni2_daily"
+  ]
+}

@@ -88,6 +88,7 @@ class ModelMetadata:
     orbit_driver_cadence_s: int | None = None
     orbit_linear_drivers: tuple[str, ...] = ()
     orbit_integer_drivers: tuple[str, ...] = ()
+    default_driver_mode: DriverMode = DriverMode.AUTOMATIC
 
 
 @dataclass(frozen=True)

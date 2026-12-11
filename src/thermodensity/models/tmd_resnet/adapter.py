@@ -1,4 +1,4 @@
-"""Experimental Manual-only adapter for the author's supplied 2023 weights."""
+"""Experimental database/manual adapter for the author's supplied 2023 weights."""
 
 from functools import partial
 
@@ -24,8 +24,12 @@ from thermodensity.models.tmd_resnet.runtime import WEIGHT_SHA256, Runtime, summ
 
 VERSION = "SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50"
 REQUIREMENTS = (
-    DriverRequirement("f107", "sfu", "UTC 当日 F10.7，手工情景", solar_tags, 1e-10, 1000),
-    DriverRequirement("f107a", "sfu", "居中81日 F10.7均值，手工情景", solar_tags, 1e-10, 1000),
+    DriverRequirement(
+        "f107", "sfu", "UTC 当日 F10.7；Database=OMNI 1 AU adjusted", solar_tags, 1e-10, 1000
+    ),
+    DriverRequirement(
+        "f107a", "sfu", "居中81日 F10.7均值；Database=OMNI 1 AU adjusted", solar_tags, 1e-10, 1000
+    ),
     *(
         DriverRequirement(
             name,
@@ -63,13 +67,14 @@ class TmdResNet:
             reference="Li et al. (2024), https://doi.org/10.1029/2024SW003952",
             valid_altitude_range=(300, 460),
             required_drivers=REQUIREMENTS,
-            supported_driver_modes=frozenset({DriverMode.MANUAL}),
+            supported_driver_modes=frozenset({DriverMode.DATABASE, DriverMode.MANUAL}),
             available_outputs=("density", "density_std"),
             license_status="Author authorized local integration/testing; redistribution unverified",
             validation_status=reason
             or "experimental: local reference; independent benchmark pending",
             status=ModelStatus.UNAVAILABLE if reason else ModelStatus.EXPERIMENTAL,
-            driver_provider="manual",
+            driver_provider="duckdb-omni-tmd-resnet / manual",
+            default_driver_mode=DriverMode.DATABASE,
             model_options={
                 "mc_samples": ("10", "30", "60"),
                 "mc_seed": ("0", "1", "42", "2026"),
@@ -82,16 +87,21 @@ class TmdResNet:
     ) -> ValidationReport:
         report = validate_altitude(request, self.get_metadata())
         errors = list(report.errors)
-        if request.driver_mode != DriverMode.MANUAL or drivers.mode != DriverMode.MANUAL:
-            errors.append("TMD currently supports Manual only")
+        if (
+            request.driver_mode not in {DriverMode.DATABASE, DriverMode.MANUAL}
+            or drivers.mode != request.driver_mode
+        ):
+            errors.append("TMD requires matching Database or Manual drivers")
         try:
             encode(request, drivers)
         except (KeyError, ValueError, FloatingPointError) as error:
             errors.append(str(error))
-        return ValidationReport(
-            tuple(errors),
-            ("研究试验：300–460 km；标准差为 MC Dropout 总体标准差，非观测误差或置信区间",),
+        warnings: tuple[str, ...] = (
+            "研究试验：300–460 km；标准差为 MC Dropout 总体标准差，非观测误差或置信区间",
         )
+        if request.driver_mode == DriverMode.DATABASE:
+            warnings += ("太阳驱动使用 OMNI 1 AU 调整 F10.7；原训练太阳文本来源仍待独立核验",)
+        return ValidationReport(tuple(errors), warnings)
 
     def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
         report = self.validate_inputs(request, drivers)

@@ -117,7 +117,10 @@ def test_height_and_mode_guards_and_scalar_output():
     with pytest.raises(ModelError, match="300"):
         adapter.calculate(other, drivers)
     assert adapter.get_metadata().orbit_supported is False
-    assert {x.value for x in adapter.get_metadata().supported_driver_modes} == {"manual"}
+    assert {x.value for x in adapter.get_metadata().supported_driver_modes} == {
+        "database",
+        "manual",
+    }
 
 
 @pytest.mark.parametrize(

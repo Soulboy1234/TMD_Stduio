@@ -79,3 +79,59 @@ def encode(request: SimulationRequest, drivers: ResolvedDrivers) -> NDArray[np.f
     if result.shape != (request.time_utc.size, 67) or not np.all(np.isfinite(result)):
         raise ValueError("TMD features require 67 finite columns and positive logarithm inputs")
     return result.astype(np.float32)
+
+
+MINUTE = timedelta(minutes=1)
+
+
+def history_windows(
+    time: datetime, *, delayed: bool = False
+) -> tuple[tuple[datetime, datetime], ...]:
+    """Exact UTC half-open windows on minute labels, including one current sample.
+
+    The author uses (end−1min, end] for current and [start,end) for means.
+    Represent current as [floor(end), floor(end)+1min); do not add the old
+    floating-DOY 0.1-minute tolerance, which could include a future sample.
+    """
+    end = history_tags(time, delayed=delayed)[0]
+    current = end.replace(second=0, microsecond=0)
+    return (
+        (current, current + MINUTE),
+        *((end - timedelta(hours=b), end - timedelta(hours=a)) for a, b in WINDOW_HOURS),
+    )
+
+
+def minute_window_tags(start: datetime, stop: datetime) -> tuple[datetime, ...]:
+    """Minute labels in [start,stop), using exact datetime arithmetic."""
+    first = start.replace(second=0, microsecond=0)
+    if first < start:
+        first += MINUTE
+    last = stop.replace(second=0, microsecond=0)
+    if last < stop:
+        last += MINUTE
+    return tuple(first + i * MINUTE for i in range((last - first) // MINUTE))
+
+
+def history_means(
+    values: dict[datetime, float], times: tuple[datetime, ...], *, delayed: bool = False
+) -> dict[datetime, tuple[float, ...]]:
+    """Prefix sums over already verified complete minutes; normalize only afterwards."""
+    from thermodensity.data.types import EPOCH
+
+    ordered = sorted(values)
+    ticks = np.array([(t - EPOCH) // timedelta(microseconds=1) for t in ordered], dtype=np.int64)
+    prefix = np.concatenate(([0.0], np.cumsum([values[t] for t in ordered], dtype=np.float64)))
+    output = {}
+    for time in times:
+        means = []
+        for start, stop in history_windows(time, delayed=delayed):
+            count = (stop - start) // MINUTE
+            left = np.searchsorted(ticks, (start - EPOCH) // timedelta(microseconds=1))
+            right = np.searchsorted(ticks, (stop - EPOCH) // timedelta(microseconds=1))
+            if count <= 0 or right - left != count:
+                raise ValueError(
+                    f"Incomplete TMD minute window [{start.isoformat()}, {stop.isoformat()})"
+                )
+            means.append(float((prefix[right] - prefix[left]) / count))
+        output[time] = tuple(means)
+    return output

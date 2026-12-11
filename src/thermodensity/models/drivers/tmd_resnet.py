@@ -1,0 +1,141 @@
+"""TMD histories from Studio's exact OMNI minute and daily products."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import cast
+
+import httpx
+import numpy as np
+
+from thermodensity.core.config import AppSettings
+from thermodensity.core.exceptions import DriverError
+from thermodensity.core.operation import checkpoint
+from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
+from thermodensity.data.coverage import merge_windows
+from thermodensity.data.providers.omni import OmniProvider
+from thermodensity.data.providers.omni_daily import DAILY_PRODUCT
+from thermodensity.data.repositories.observations import ObservationRepository
+from thermodensity.data.synchronization import DataSynchronizationService
+from thermodensity.data.types import TimeWindow
+from thermodensity.models.base import ModelMetadata, ResolvedDrivers
+from thermodensity.models.drivers.database import DatabaseDriverReader, sync_policy
+from thermodensity.models.drivers.nrlmsis_database import sources_for
+from thermodensity.models.drivers.timed import resolve_timed
+from thermodensity.models.tmd_resnet.features import (
+    history_means,
+    history_windows,
+    minute_window_tags,
+    solar_tags,
+)
+
+PARAMETERS = {
+    "symh": "SYM-H",
+    "ae": "AE",
+    "bx": "bx_gsm",
+    "by": "by_gsm",
+    "bz": "bz_gsm",
+    "sw_n": "proton_density",
+    "sw_v": "sw_speed",
+    "sw_t": "proton_temperature",
+}
+DAY = timedelta(days=1)
+
+
+@contextmanager
+def omni_sync(
+    settings: AppSettings, repository: ObservationRepository
+) -> Iterator[DataSynchronizationService]:
+    with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) as client:
+        yield DataSynchronizationService(
+            repository, settings.data_root, client, (OmniProvider(),), policy=sync_policy(settings)
+        )
+
+
+def required_minutes(times: tuple[datetime, ...], *, delayed: bool) -> set[datetime]:
+    """Merge before expanding; repeated spatial UTCs never multiply window work."""
+    windows = merge_windows(
+        TimeWindow(a, b) for t in times for a, b in history_windows(t, delayed=delayed)
+    )
+    return {tag for w in windows for tag in minute_window_tags(w.start, w.end)}
+
+
+class TmdResNetDatabaseProvider:
+    def __init__(self, reader: DatabaseDriverReader) -> None:
+        self.reader = reader
+
+    def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
+        times = tuple(sorted(set(cast(list[datetime], request.time_utc.ravel().tolist()))))
+        days = {t: solar_tags(t)[0] for t in times}
+        average_days = {t: tuple(days[t] + n * DAY for n in range(-40, 41)) for t in times}
+        flux_tags = {d for tags in average_days.values() for d in tags}
+        flux = self.reader.read(
+            DAILY_PRODUCT, "F10.7", flux_tags, "sfu", synchronize=request.synchronize
+        )
+        for stamp, value in flux.values.items():
+            if not np.isfinite(value) or not 0 < value <= 1000 or value == 999.9:
+                raise DriverError(f"TMD OMNI daily F10.7 invalid at {stamp.isoformat()}")
+        data: dict[str, dict[datetime, float | tuple[float, ...]]] = {
+            "f107": {t: flux.values[d] for t, d in days.items()},
+            "f107a": {
+                t: float(np.mean([flux.values[d] for d in tags]))
+                for t, tags in average_days.items()
+            },
+        }
+        sources: dict[str, tuple[SourceRecord, ...]] = {
+            "f107": sources_for(flux.sources, set(days.values())),
+            "f107a": sources_for(flux.sources, flux_tags),
+        }
+        methods = {
+            "f107": (
+                "OMNI omni2_daily F10.7 adjusted to 1 AU; target UTC calendar day; no substitution"
+            ),
+            "f107a": (
+                "arithmetic mean of 81 complete daily OMNI 1 AU adjusted F10.7 samples; "
+                "target day ±40 days; no fill or trailing fallback"
+            ),
+        }
+        product = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
+        minute_tags = {
+            delayed: required_minutes(times, delayed=delayed) for delayed in (False, True)
+        }
+        requirements = {r.name: r for r in metadata.required_drivers}
+        for name, parameter in PARAMETERS.items():
+            checkpoint()
+            delayed = name not in {"symh", "ae"}
+            requirement = requirements[name]
+            indexed = self.reader.read(
+                product,
+                parameter,
+                minute_tags[delayed],
+                requirement.unit,
+                synchronize=request.synchronize,
+            )
+            for stamp, value in indexed.values.items():
+                low = 0 if name == "ae" else requirement.minimum
+                if not np.isfinite(value) or not low <= value <= requirement.maximum:
+                    raise DriverError(f"TMD OMNI {parameter} invalid at {stamp.isoformat()}")
+            try:
+                data[name] = dict(history_means(indexed.values, times, delayed=delayed))
+            except ValueError as error:
+                raise DriverError(f"TMD {parameter}: {error}") from error
+            sources[name] = indexed.sources
+            delay = 8 if delayed else 0
+            methods[name] = (
+                f"OMNI_HRO_1MIN {parameter}; delay={delay} min; current=(end-1min,end]; "
+                "history UTC=[end-3h,end),[end-6h,end-3h),[end-9h,end-6h),"
+                "[end-12h,end-9h),[end-33h,end-12h),[end-57h,end-33h); "
+                "sample_counts=[1,180,180,180,180,1260,1440]; missing=0; no interpolation; "
+                "integer UTC minute selection, no floating-day epsilon"
+            )
+            if name == "bx":
+                methods[name] += "; BX_GSE is GSM Bx via GSE/GSM shared X axis"
+        return resolve_timed(
+            request,
+            metadata,
+            "duckdb-omni-tmd-resnet",
+            data,
+            sources,
+            methods,
+            ProvenanceStatus.COMPLETE,
+        )

@@ -1,5 +1,34 @@
 # 开发日志
 
+## 2026-12-11 · TMD ResNet 默认数据库驱动
+
+分支 `feat/tmd-resnet-database`，基线 `675d399`；原有文档移动未改动。
+文件计划为纯UTC窗口函数、专属Database Provider、元数据默认模式及Service/HTTP/CLI/UI入口，
+再补离线驱动/实际DuckDB/入口测试、真实权重对照和文档。最小验收为无手工文件即可按UTC
+在当前数据库构建全部67列；缺分钟/日值/非法值须停止，源、质量及窗口可追溯。
+仍在 `app/` 开发，Python3.11.18、macOS arm64、磁盘与权重沿用本日首轮核验。
+
+新增 `models/drivers/tmd_resnet.py`，通过既有DataService/DatabaseDriverReader和OMNI同步服务
+取得1分钟SYM-H、AE、GSM IMF、太阳风和OMNI日F10.7。构建当前+六段57小时均值、IMF/SW
+8分钟延迟、太阳居中81日均值；不混用小时数据/GFZ Fobs，不以插值或尾随均值填缺。
+按唯一UTC/合并窗口批读，前缀和聚合；源修订、端点、样本数和质量均保留。
+
+`default_driver_mode` 加在ModelMetadata末尾，TMD设Database；Service.calculate、HTTP/CLI
+省略模式按元数据解析，UI优先选择该默认值，显式Manual和其它模型默认保持原行为。
+太阳准备Notebook复制到模型内并登记指纹。其输入文本未注明产品，明确采用现有OMNI
+1 AU调整日值并保留训练来源待核警告；精确UTC取代原代码的浮点DOY补偿，末6秒不纳入
+未来分钟，理由见决策。仍experimental，未开放Automatic或完整轨道传播。
+
+- `.venv/bin/pytest -q`：546通过、0失败，121.62 s，仅1个既有pyatmos弃用警告。
+- 新增离线/集成覆盖真实DuckDB、缺分钟/太阳端点、质量、取消、跨年/闰日、末秒、空间复用、
+  Service/HTTP/CLI默认，普通测试不加载真实权重、不访问外网。
+- 手动模型环境：真实权重+隔离数据库合成驱动，数据库/手工结果逐位相等，均值
+  1.6466484824816386e−12、标准差8.615624349213708e−14 kg/m³；默认点算走Database。
+- 最终专项36项通过；Ruff lint/format、mypy150源文件、pre-commit钩子、105包锁校验、
+  JS语法、sdist/wheel构建通过。资产与差异检查均通过。
+- [验收与证据](ACCEPTANCE.md#tmd-resnet-数据库默认驱动)。未修改用户数据库、研究原件或既有文档移动。
+
+
 ## 2026-12-11 · TMD ResNet 手工真实权重与轨道单点批量实测
 
 分支 `feat/tmd-resnet-manual`，基线 `08e812b`。开始时已有用户的

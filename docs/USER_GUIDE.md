@@ -1,5 +1,17 @@
 # 用户指南
 
+## TMD_ResNetModel 数据库计算
+
+启用可选 TMD 后端后，密度模拟选择 TMD_ResNetModel，默认驱动为 Database。
+选择 UTC、300–460 km 范围内的高度和位置，无需上传手工 JSON。
+在本地数据中心准备 OMNI 1分钟的 SYM-H、AE、GSM Bx/By/Bz、质子密度/温度和太阳风速度，
+覆盖此前57小时加8分钟；OMNI 日 F10.7 需覆盖目标日及前后各40天。
+自动补齐使用原全局设置，关闭后只读本地。缺分钟或日值时按错误显示的产品/参数/UTC区间补齐，
+近期日期若缺未来40天观测，应改选已有完整资料的较早日期，不能用尾随均值代替。
+Manual 模式及原手工 JSON 仍可用于对照，标准差定义和太阳口径待核项见
+[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。代码与权重均在项目内，不依赖外部研究目录。
+
+
 ## 启动与数据目录
 
 按 [README](../README.md) 安装后启动 ThermoDensity Studio。最省事的方式是双击仓库根目录的启动脚本：macOS 用 `start-macos.command`，Windows 用 `start-windows.cmd`。它们从自身位置确定仓库根，复制项目后不需要改脚本；已有 `.venv` 失效时会用 PATH 中的 `uv` 重建。启动后在后台拉起只供本机访问的本地服务，随即用系统默认浏览器打开页面，终端窗口不在前台常驻；要停止时双击同目录的 `stop-macos.command` 或 `stop-windows.cmd`。
@@ -77,7 +89,7 @@
 
 | 模式 | 操作与来源 |
 | --- | --- |
-| Automatic | 默认。NRLMSIS 使用 pymsis/CelesTrak，JB2008 优先检查本地 SET 快照，按各自策略补充下载。日志和结果详情显示实际来源与缓存阶段 |
+| Automatic | NRLMSIS/JB2008 的默认；TMD 默认 Database。NRLMSIS 使用 pymsis/CelesTrak，JB2008 优先检查本地 SET 快照，按各自策略补充下载。日志和结果详情显示实际来源与缓存阶段 |
 | Database | 读取当前工作区。可勾选按需补齐，也可取消勾选只查询本地。数据同步页的 Database 总开关和 GFZ 源开关也会约束 NRLMSIS 自动补齐 |
 | Manual | 选择 Manual 后导入与 CLI 兼容的 JSON。预览核对单位、UTC 标签、数值和 SHA-256。数据质量策略在模拟页「驱动参数策略」中常驻显示 |
 

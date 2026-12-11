@@ -37,7 +37,7 @@ DataService 的查询默认返回当前修订，也可请求全部修订。Panda
 
 | 对象 | 约定 |
 | --- | --- |
-| `ModelMetadata` | ID、名称、模型及包版本、引用和代码来源、有效高度、驱动、可选输出、状态、许可和验证信息。还声明 `supported_driver_modes`、`native_automatic_supported`、`driver_provider`、`provenance_capability` 和 `driver_interpolations` |
+| `ModelMetadata` | 默认驱动模式 `default_driver_mode`（一般 Automatic，TMD 为 Database）、ID、名称、模型及包版本、引用和代码来源、有效高度、驱动、可选输出、状态、许可和验证信息。还声明 `supported_driver_modes`、`native_automatic_supported`、`driver_provider`、`provenance_capability` 和 `driver_interpolations` |
 | `SimulationRequest` | UTC、地理坐标、几何高度、模型 ID、驱动模式、驱动时间插值、质量策略及模型选项。支持 NumPy 广播，标量是零维请求 |
 | `DriverMode`、`DriverRequirement` | 模式及实际输入的名称、单位、时间标签、有效范围和维度。完整窗口由模型声明 |
 | `DriverInterpolation` | `step`（默认）或 `linear`。声明模型能否把原生分辨率的驱动映射到请求时刻 |
@@ -53,7 +53,7 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 | 模式 | 驱动来源 |
 | --- | --- |
-| Automatic | 默认，通常只需时空输入。优先采用模型包的原生下载、缓存及读取，能力不足时使用可信官方 Provider |
+| Automatic | 一般模型的默认；TMD 默认 Database。通常只需时空输入。优先采用模型包的原生下载、缓存及读取，能力不足时使用可信官方 Provider |
 | Database | 查询项目 DuckDB，按设置使用历史同步补齐后重新验证，也可只查本地。JB2008 采用 [专用 SET 数据准备流程](MODEL_VALIDATION.md#将-set-数据显式写入-database) |
 | Manual | 验证用户明确提供的全部参数或文件，包括值、单位、时间标签和维度。任务创建时复制并冻结数组快照；多分量参数必须显式给出完整宽度 |
 

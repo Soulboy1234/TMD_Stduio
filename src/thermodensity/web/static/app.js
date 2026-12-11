@@ -243,6 +243,7 @@ function renderModelRows() {
       select.appendChild(option);
     }
     if (prior && model.modes.includes(prior.mode)) select.value = prior.mode;
+    else if (model.modes.includes(model.default_mode)) select.value = model.default_mode;
     const modeHelp = row.querySelector(`[data-mode-help="${model.id}"]`);
     const modelNote = row.querySelector(`[data-model-note="${model.id}"]`);
     const syncModeHelp = () => {

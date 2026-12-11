@@ -44,6 +44,7 @@ from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.drivers.nrlmsis_automatic import NrlmsisAutomaticProvider
 from thermodensity.models.drivers.nrlmsis_database import NrlmsisDatabaseProvider
 from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.drivers.tmd_resnet import TmdResNetDatabaseProvider, omni_sync
 from thermodensity.models.dtm2013 import DTM2013
 from thermodensity.models.dtm2020 import DTM2020, DTM2020_RESEARCH
 from thermodensity.models.jb2008 import Jb2008
@@ -127,6 +128,12 @@ class ModelService:
                         ("nrlmsis21", DriverMode.DATABASE): NrlmsisDatabaseProvider(reader),
                         ("jb2008", DriverMode.AUTOMATIC): Jb2008AutomaticProvider(settings),
                         ("jb2008", DriverMode.DATABASE): Jb2008DatabaseProvider(reader),
+                        ("tmd_resnet", DriverMode.DATABASE): TmdResNetDatabaseProvider(
+                            DatabaseDriverReader(
+                                DataService(observations),
+                                partial(omni_sync, settings, observations),
+                            )
+                        ),
                     }
                 ),
                 history,
@@ -163,7 +170,7 @@ class ModelService:
         altitude_km: ArrayLike,
         latitude: ArrayLike,
         longitude: ArrayLike,
-        driver_mode: DriverMode | str = DriverMode.AUTOMATIC,
+        driver_mode: DriverMode | str | None = None,
         manual_drivers: Mapping[str, ManualValue] | None = None,
         quality_policy: QualityPolicy | None = None,
         driver_interpolation: DriverInterpolation | str = DriverInterpolation.STEP,
@@ -177,7 +184,9 @@ class ModelService:
             altitude_km=altitude_km,
             latitude=latitude,
             longitude=longitude,
-            driver_mode=driver_mode,
+            driver_mode=driver_mode
+            if driver_mode is not None
+            else self.registry.get(model).get_metadata().default_driver_mode,
             quality_policy=quality_policy,
             driver_interpolation=driver_interpolation,
             synchronize=synchronize,

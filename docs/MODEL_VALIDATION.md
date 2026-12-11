@@ -5,9 +5,9 @@
 ## TMD_ResNetModel
 
 2026-12-11 接入 `tmd_resnet`，版本 `SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50`，
-仅开放 Manual 的 `experimental` 本地研究入口，保守限制几何高度 300–460 km。
+开放 Database（默认）与 Manual 的 `experimental` 本地研究入口，保守限制几何高度 300–460 km。
 这是按论文训练覆盖限制的首轮入口，不能据此声称已验证全部空间/驱动分布。
-Database、Automatic、完整轨道传播与独立科学基准均未验收。
+Database 的离线构建和真实权重对照已通过；Automatic、真实观测科学基准与完整轨道传播仍未验收。
 
 **资产与运行时。** 原始代码副本和完整 HDF5 均在
 [`models/tmd_resnet/`](../src/thermodensity/models/tmd_resnet/README.md) 内，运行时从不回读
@@ -24,7 +24,7 @@ Database、Automatic、完整轨道传播与独立科学基准均未验收。
 每组顺序为当前、此前 0–3、3–6、6–9、9–12、12–33、33–57 h。
 地磁以 t 为端点，IMF/太阳风以 t−8 min 为端点；`time_tags` 长度为 13：
 当前端点，随后六组 `[start, stop)` 的起止 UTC。太阳标量以当日 UTC 00:00 标记，
-F10.7a 表示手工提供的居中 81 日值。本轮不读取观测、不从常量伪造观测窗口。
+F10.7a 表示手工提供的居中 81 日值。Manual 的手工情景不标为观测。
 窗口与时移的训练样本归属、F10.7 产品口径仍待后续阶段核验。
 
 特征编码复用作者 `prediction_SYMH_AE_IMF_TMDModel` 公式：
@@ -33,6 +33,37 @@ UT/24、DOY/365.25、经度/360、纬度/360 依次取 sin/cos；高度 `(km−2
 三组 IMF `/60`、`log10(N)/2`、`(V−200)/900`、`(log10(T)−3)/4`。
 模型最终接收 float32；独立于后端的编码与作者原函数逐列精确相等。
 宽度、单位、标签、非有限值和对数非正值明确拒绝，不补缺测。
+
+**Database（默认）。** 通过 Studio DataService 和 DatabaseDriverReader 查询当前数据根，
+Provider 为 `duckdb-omni-tmd-resnet`。实际参数对应如下，禁止替换为其它来源或较粗分辨率：
+
+| 模型驱动 | Studio 产品 / 字段 | 构建规则 |
+| --- | --- | --- |
+| f107 | `omni/omni2_daily` / `F10.7` | 目标 UTC 日的 1 AU 调整 F10.7 |
+| f107a | 同上 | 目标日前后各40天，共81个完整有效日值的算术均值 |
+| symh、ae | `omni/OMNI_HRO_1MIN` / `SYM-H`、`AE` | t 为端点，当前及六段历史均值 |
+| bx、by、bz | 同上 / `bx_gsm`、`by_gsm`、`bz_gsm` | t−8分钟为端点，GSM 分量；Bx 沿用已登记的 GSE/GSM 共用 X 轴转换 |
+| sw_n、sw_v、sw_t | 同上 / `proton_density`、`sw_speed`、`proton_temperature` | t−8分钟为端点，单位分别 cm⁻³、km/s、K |
+
+当前分钟选 `(end−1min,end]`；历史用 UTC `[start,stop)`，样本数依次
+1、180、180、180、180、1260、1440。整数 UTC 避免浮点 DOY 误差，不再使用原延迟函数的
+额外0.1分钟容差，该容差会在边界前数秒多取一个未来分钟；该差异显式记录在方法与决策中。
+不同位置共享同一 UTC 时只构建一次窗口，重叠历史先合并再批读，并在物理量上求均值后编码。
+原样保留产品、源哈希、修订、质量、窗口端点及样本数；原始非法值不能被均值掩盖。
+
+任意缺分钟或日值都停止并报告参数和 UTC 缺口，不插值、替换小时数据或改成尾随均值。
+自动补齐遵循 Studio 的全局开关和质量策略，`synchronize=False` / CLI `--local-only`
+严格不发网络请求。近期日期可能缺未来40天的太阳观测，这时明确报缺，不能虚构未来均值。
+本次未下载或改动用户真实资料。
+
+太阳准备 Notebook 已复制到模型本地参考目录；其中原文件 `Solar_Index_1999_2025.txt`
+仅列 Year/DOY/UT/F107/LymanA，未记载来源。Database 明确采用 Studio 已登记的 OMNI
+1 AU 调整日产品，并在界面及每次运行警告中说明训练文本来源仍待独立核验。
+此为可追溯的实验选择，不能宣称已确认与原训练太阳口径完全相同。
+
+控制台新选择、HTTP 省略模式、CLI `--model tmd_resnet` 和 `ModelService.calculate`
+省略模式均使用 Database；显式 Manual 仍保留，其它模型继续原默认 Automatic。
+低层请求对象已承载明确模式，直接构造时传 `driver_mode="database"`。
 
 **输出与随机性。** 原生输出除以 10¹² 得到 kg/m³；默认 30 次，选项
 `mc_samples=10/30/60`、`mc_seed=0/1/42/2026`。输出为均值和总体标准差 `ddof=0`，
