@@ -74,6 +74,8 @@ class ResultArchiveService:
                         "altitude_km": field.altitude_km,
                         "density_kg_m3": np.asarray(field.density_kg_m3),
                     }
+                    if field.density_std_kg_m3 is not None:
+                        data["density_std_kg_m3"] = np.asarray(field.density_std_kg_m3)
                     if field.temperature_k is not None:
                         data["temperature_k"] = np.asarray(field.temperature_k)
                     if field.exospheric_temperature_k is not None:
@@ -110,6 +112,7 @@ class ResultArchiveService:
                                         "longitude_deg": "degree_east",
                                         "altitude_km": "km",
                                         "density_kg_m3": "kg m-3",
+                                        "density_std_kg_m3": "kg m-3",
                                         "temperature_k": "K",
                                         "exospheric_temperature_k": "K",
                                         "species_number_density": "m-3",

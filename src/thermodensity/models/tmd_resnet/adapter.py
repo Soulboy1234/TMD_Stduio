@@ -1,0 +1,128 @@
+"""Experimental Manual-only adapter for the author's supplied 2023 weights."""
+
+from functools import partial
+
+import numpy as np
+
+from thermodensity.core.exceptions import ModelError
+from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
+from thermodensity.models.base import (
+    DriverRequirement,
+    ModelMetadata,
+    ModelStatus,
+    ResolvedDrivers,
+    ValidationReport,
+    validate_altitude,
+)
+from thermodensity.models.tmd_resnet.features import (
+    HISTORY_NAMES,
+    encode,
+    history_tags,
+    solar_tags,
+)
+from thermodensity.models.tmd_resnet.runtime import WEIGHT_SHA256, Runtime, summarize
+
+VERSION = "SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50"
+REQUIREMENTS = (
+    DriverRequirement("f107", "sfu", "UTC 当日 F10.7，手工情景", solar_tags, 1e-10, 1000),
+    DriverRequirement("f107a", "sfu", "居中81日 F10.7均值，手工情景", solar_tags, 1e-10, 1000),
+    *(
+        DriverRequirement(
+            name,
+            unit,
+            "当前、0–3、3–6、6–9、9–12、12–33、33–57 h；标签为端点及六组起止",
+            partial(history_tags, delayed=name not in {"symh", "ae"}),
+            low,
+            high,
+            width=7,
+            tag_count=13,
+        )
+        for name, unit, low, high in zip(
+            HISTORY_NAMES,
+            ("nT", "nT", "nT", "nT", "nT", "cm-3", "km/s", "K"),
+            (-1000, 1e-10, -1000, -1000, -1000, 1e-10, 0, 1e-10),
+            (1000, 10000, 1000, 1000, 1000, 1000, 3000, 1e8),
+            strict=True,
+        )
+    ),
+)
+
+
+class TmdResNet:
+    def __init__(self, runtime: Runtime | None = None) -> None:
+        self.runtime = runtime or Runtime()
+
+    def get_metadata(self) -> ModelMetadata:
+        reason = self.runtime.availability()
+        return ModelMetadata(
+            model_id="tmd_resnet",
+            model_name="TMD_ResNetModel",
+            model_version=VERSION,
+            package_name="tf-keras",
+            source_code="model-local reference/model.py.txt and tool.py.txt",
+            reference="Li et al. (2024), https://doi.org/10.1029/2024SW003952",
+            valid_altitude_range=(300, 460),
+            required_drivers=REQUIREMENTS,
+            supported_driver_modes=frozenset({DriverMode.MANUAL}),
+            available_outputs=("density", "density_std"),
+            license_status="Author authorized local integration/testing; redistribution unverified",
+            validation_status=reason
+            or "experimental: local reference; independent benchmark pending",
+            status=ModelStatus.UNAVAILABLE if reason else ModelStatus.EXPERIMENTAL,
+            driver_provider="manual",
+            model_options={
+                "mc_samples": ("10", "30", "60"),
+                "mc_seed": ("0", "1", "42", "2026"),
+            },
+            orbit_disabled_reason="单点批量基准可用；完整轨道传播与多种子收敛尚未验收",
+        )
+
+    def validate_inputs(
+        self, request: SimulationRequest, drivers: ResolvedDrivers
+    ) -> ValidationReport:
+        report = validate_altitude(request, self.get_metadata())
+        errors = list(report.errors)
+        if request.driver_mode != DriverMode.MANUAL or drivers.mode != DriverMode.MANUAL:
+            errors.append("TMD currently supports Manual only")
+        try:
+            encode(request, drivers)
+        except (KeyError, ValueError, FloatingPointError) as error:
+            errors.append(str(error))
+        return ValidationReport(
+            tuple(errors),
+            ("研究试验：300–460 km；标准差为 MC Dropout 总体标准差，非观测误差或置信区间",),
+        )
+
+    def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
+        report = self.validate_inputs(request, drivers)
+        if not report.allowed:
+            raise ModelError("; ".join(report.errors))
+        members = int(request.model_options.get("mc_samples", "30"))
+        seed = int(request.model_options.get("mc_seed", "0"))
+        if members not in (10, 30, 60) or seed not in (0, 1, 42, 2026):
+            raise ModelError("Unsupported TMD MC configuration")
+        features = encode(request, drivers)
+        mean = np.empty(len(features))
+        std = np.empty(len(features))
+        # Each block owns a deterministic RNG sequence. Include block size in the signature.
+        for start in range(0, len(features), request.chunk_size):
+            stop = min(start + request.chunk_size, len(features))
+            samples = self.runtime.native_samples(features[start:stop], members, seed + start)
+            mean[start:stop], std[start:stop] = summarize(samples)
+        return DensityField(
+            request,
+            VERSION,
+            mean.reshape(request.shape),
+            density_std_kg_m3=std.reshape(request.shape),
+            calculation_metadata={
+                "weights_sha256": WEIGHT_SHA256,
+                "runtime": self.runtime.version,
+                "mc_samples": members,
+                "mc_seed": seed,
+                "std_ddof": 0,
+                "sampling_strategy": "native_dropout_seeded_blocks_v1",
+                "feature_algorithm": "author_noDaily_67_v1",
+                "chunk_size": request.chunk_size,
+                "cache_reuse": False,
+            },
+        )

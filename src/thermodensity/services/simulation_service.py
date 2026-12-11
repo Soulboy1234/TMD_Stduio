@@ -171,6 +171,19 @@ class SimulationService:
             report("resolving_drivers")
             task.check_cancelled()
             engine = _engine_metadata(metadata, revision)
+            if metadata.model_id == "tmd_resnet":
+                # Persist results, but do not reuse stochastic grids until the complete
+                # device/batch replay contract is independently accepted.
+                from thermodensity.models.tmd_resnet.runtime import WEIGHT_SHA256
+
+                engine.update(
+                    {
+                        "stochastic_run_id": run_id,
+                        "weights_sha256": WEIGHT_SHA256,
+                        "chunk_size": request.chunk_size,
+                        "cache_policy": "no_reuse_until_grid_replay_validation",
+                    }
+                )
             if point.driver_mode == DriverMode.DATABASE:
                 report("synchronizing" if point.synchronize else "checking_database")
             drivers = self.models.resolve_drivers(point, metadata, supplied)

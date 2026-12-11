@@ -10,6 +10,14 @@
 - 输入字段须有单位、坐标系（适用时）、采样周期与来源。Dst 与 SYM-H 独立记录，日 Ap 与 3 小时 ap 独立记录。太阳风与 IMF 为历史环境观测，只有具体模型确实消费的变量才列在该次驱动中。 [模型实际驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
 - 每次异常值处理须记录规则及影响数量。模型适用范围和越界处理见 [统一模型接口与注册表](ARCHITECTURE.md#统一模型接口与注册表)。
 
+## 密度标准差
+
+`DensityField.density_std_kg_m3` 为可选字段，与密度同形状、单位 kg/m³，必须有限且非负。
+`field_outputs`、NPZ 缓存与 NetCDF 变量名为 `density_std`，CSV/Parquet 和结果下载 NPZ
+使用 `density_std_kg_m3`。它不属于中性组分数密度，参与结果数值哈希，旧制品缺字段时
+读作 None。TMD 当前采用 MC Dropout 总体标准差（`ddof=0`），定义与使用限制见
+[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
+
 ## 产品、采样与来源
 
 | 来源 | 产品 ID | 原生记录周期 | 内容与时间标签 |

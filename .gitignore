@@ -62,3 +62,8 @@ desktop.ini
 .vscode/
 *.swp
 *~
+
+# Author supplied local model artifact; fingerprint tracked in assets.json
+/src/thermodensity/models/tmd_resnet/weights/*.hdf5
+# Exact local notebook copies contain historical workstation paths/output.
+/src/thermodensity/models/tmd_resnet/reference/*.ipynb

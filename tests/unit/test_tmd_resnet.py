@@ -1,0 +1,279 @@
+"""Offline synthetic contract cases; ordinary tests never load the supplied weights."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from thermodensity.compute.cache import GridCache
+from thermodensity.compute.grid_runner import assemble_field
+from thermodensity.core.exceptions import DriverError, ModelError
+from thermodensity.core.grid import GridRequest
+from thermodensity.core.result import field_outputs, result_hash
+from thermodensity.core.schemas import DensityField, SimulationRequest
+from thermodensity.models.drivers.resolver import DriverResolver
+from thermodensity.models.tmd_resnet import TmdResNet
+from thermodensity.models.tmd_resnet.features import encode, history_tags
+from thermodensity.models.tmd_resnet.runtime import Runtime, make_masks, summarize
+from thermodensity.services.manual_drivers import load_manual_drivers
+
+
+class SyntheticRuntime:
+    version = "synthetic-no-backend"
+
+    def availability(self):
+        return None
+
+    def native_samples(self, features, members, seed):
+        assert features.dtype == np.float32 and features.shape[1] == 67
+        return np.tile(np.linspace(1, 3, members)[:, None], (1, len(features))) * 1e-12
+
+
+def scenario(latitude=0, longitude=0, altitude=400):
+    req = SimulationRequest(
+        model="tmd_resnet",
+        time="2008-08-08T12:00:00Z",
+        altitude_km=altitude,
+        latitude=latitude,
+        longitude=longitude,
+        driver_mode="manual",
+    )
+    manual = load_manual_drivers(
+        Path(__file__).parents[2] / "docs/examples/tmd_resnet_manual.json"
+    )["tmd_resnet"]
+    adapter = TmdResNet(SyntheticRuntime())
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), req, manual)
+    return req, adapter, drivers, manual
+
+
+def test_author_feature_contract_and_broadcast():
+    req, adapter, drivers, _ = scenario(np.array([[0], [45]]), np.array([0, 90, 180]))
+    x = encode(req, drivers)
+    assert x.shape == (6, 67)
+    np.testing.assert_allclose(
+        x[0, :11],
+        [
+            0,
+            -1,
+            np.sin(221 / 365.25 * 2 * np.pi),
+            np.cos(221 / 365.25 * 2 * np.pi),
+            0,
+            1,
+            0,
+            1,
+            0.5,
+            np.log10(117.9) / 3,
+            np.log10(134.1864197530864) / 3,
+        ],
+        atol=1e-7,
+    )
+    expected = [
+        -6 / 500,
+        np.log10(75) / 5,
+        0.46 / 60,
+        -0.06 / 60,
+        0.14 / 60,
+        np.log10(7.24) / 2,
+        (327.75 - 200) / 900,
+        (np.log10(28752) - 3) / 4,
+    ]
+    for group, value in enumerate(expected):
+        np.testing.assert_allclose(x[:, 11 + 7 * group : 18 + 7 * group], value, rtol=1e-7)
+    field = adapter.calculate(req, drivers)
+    assert field.density_kg_m3.shape == (2, 3)
+    np.testing.assert_allclose(field.density_kg_m3, 2e-12, rtol=1e-14, atol=0)
+    np.testing.assert_allclose(
+        field.density_std_kg_m3, np.std(np.linspace(1, 3, 30)) * 1e-12, rtol=1e-14, atol=0
+    )
+    assert field.calculation_metadata["std_ddof"] == 0
+
+
+@pytest.mark.parametrize("change", ["width", "unit", "tag", "zero", "nan"])
+def test_invalid_manual_inputs_rejected(change):
+    req, adapter, _, manual = scenario()
+    entry = manual["ae"]
+    if change == "width":
+        entry = replace(entry, values=[75] * 6)
+    elif change == "unit":
+        entry = replace(entry, unit="index")
+    elif change == "tag":
+        tags = list(entry.time_tags)
+        tags[0] = "2008-08-08T11:59:00Z"
+        entry = replace(entry, time_tags=tags)
+    else:
+        entry = replace(entry, values=[0 if change == "zero" else np.nan] * 7)
+    with pytest.raises(DriverError):
+        DriverResolver({}).resolve(adapter.get_metadata(), req, {**manual, "ae": entry})
+
+
+def test_height_and_mode_guards_and_scalar_output():
+    req, adapter, drivers, _ = scenario()
+    f = adapter.calculate(req, drivers)
+    assert isinstance(f.density_kg_m3, float) and isinstance(f.density_std_kg_m3, float)
+    other, _, _, manual = scenario(altitude=299)
+    assert not adapter.validate_inputs(other, drivers).allowed
+    with pytest.raises(ModelError, match="300"):
+        adapter.calculate(other, drivers)
+    assert adapter.get_metadata().orbit_supported is False
+    assert {x.value for x in adapter.get_metadata().supported_driver_modes} == {"manual"}
+
+
+@pytest.mark.parametrize(
+    "t", [datetime(2024, 2, 29, 0, 0, tzinfo=UTC), datetime(2025, 1, 1, 0, 0, 0, 1, tzinfo=UTC)]
+)
+def test_window_endpoint_tags_across_leap_day_and_year(t):
+    tags = history_tags(t)
+    assert tags[:3] == (t, t - timedelta(hours=3), t)
+    assert tags[-2:] == (t - timedelta(hours=57), t - timedelta(hours=33))
+    assert tuple(x - timedelta(minutes=8) for x in tags) == history_tags(t, delayed=True)
+
+
+def test_masks_have_independent_member_and_layer_streams():
+    masks = make_masks(30, 42)
+    again = make_masks(30, 42)
+    for a, b in zip(masks, again, strict=True):
+        np.testing.assert_array_equal(a, b)
+        assert not a.flags.writeable
+        assert set(np.unique(a)) == {0, 2.5}
+        assert len(np.unique(a, axis=0)) == 30
+    assert not np.array_equal(masks[0], masks[4])
+    assert not np.array_equal(masks[0], make_masks(30, 43)[0])
+
+
+def test_std_is_not_a_species_and_survives_cache(tmp_path):
+    req, adapter, drivers, _ = scenario()
+    grid = GridRequest("tmd_resnet", req.time_utc.item(), 400, driver_mode="manual")
+    field = assemble_field(
+        grid,
+        "synthetic",
+        {
+            "density": np.full(grid.grid.shape, 2e-12),
+            "density_std": np.full(grid.grid.shape, 1e-13),
+        },
+        drivers,
+    )
+    assert field.species_number_density == {}
+    assert field_outputs(field).keys() == {"density", "density_std"}
+    other = replace(field, density_std_kg_m3=np.zeros(grid.grid.shape))
+    assert result_hash(other) != result_hash(field)
+    cache = GridCache(tmp_path)
+    entry = cache.publish("a" * 64, "00000000-0000-0000-0000-000000000001", field, lambda: None)
+    loaded = cache.load(
+        "a" * 64,
+        grid,
+        "synthetic",
+        drivers,
+        "00000000-0000-0000-0000-000000000001",
+        artifact_path=entry.path,
+    )
+    assert loaded is not None
+    np.testing.assert_array_equal(loaded.field.density_std_kg_m3, field.density_std_kg_m3)
+    assert loaded.field.species_number_density == {}
+    old = replace(field, density_std_kg_m3=None)
+    old_entry = cache.publish("b" * 64, "00000000-0000-0000-0000-000000000002", old, lambda: None)
+    loaded_old = cache.load(
+        "b" * 64,
+        grid,
+        "synthetic",
+        drivers,
+        "00000000-0000-0000-0000-000000000002",
+        artifact_path=old_entry.path,
+    )
+    assert loaded_old.field.density_std_kg_m3 is None
+
+
+@pytest.mark.parametrize("std", [-1e-12, np.nan, [1e-13]])
+def test_invalid_std_rejected(std):
+    req, _, _, _ = scenario()
+    with pytest.raises(ValueError, match="standard deviation"):
+        DensityField(req, "synthetic", 2e-12, density_std_kg_m3=std)
+    mean, sigma = summarize(np.ones((30, 1)) * 2e-12)
+    assert mean[0] > 0 and sigma[0] < 1e-26
+    with pytest.raises(ModelError):
+        summarize(np.array([[np.nan]]))
+
+
+def test_local_weight_and_backend_diagnostics(tmp_path, monkeypatch):
+    runtime = Runtime()
+    assert runtime.path.parent.name == "weights"
+    assert runtime.path.parent.parent.name == "tmd_resnet"
+    runtime.path = tmp_path / "absent.hdf5"
+    with pytest.raises(ModelError, match="Missing model-local"):
+        runtime.load()
+    runtime.path.write_bytes(b"corrupt synthetic artifact")
+    monkeypatch.setattr(runtime, "availability", lambda: None)
+    with pytest.raises(ModelError, match="SHA-256 mismatch"):
+        runtime.load()
+    monkeypatch.setattr(
+        "thermodensity.models.tmd_resnet.runtime.importlib.util.find_spec", lambda _: None
+    )
+    without_backend = Runtime()
+    without_backend.path = runtime.path
+    assert "optional backend" in without_backend.availability()
+
+
+def test_std_exports_keep_density_units(tmp_path):
+    import pandas as pd
+    import xarray as xr
+
+    from thermodensity.export.netcdf import write_netcdf
+    from thermodensity.export.tables import write_table
+
+    req, _, drivers, _ = scenario()
+    grid = GridRequest("tmd_resnet", req.time_utc.item(), 400, driver_mode="manual")
+    field = assemble_field(
+        grid,
+        "synthetic",
+        {
+            "density": np.full(grid.grid.shape, 2e-12),
+            "density_std": np.full(grid.grid.shape, 1e-13),
+        },
+        drivers,
+    )
+    meta = {
+        "quality_flags": [],
+        "inputs": [],
+        "driver_sources": ["synthetic"],
+        "package_version": None,
+        "software_version": "test",
+        "git_commit": None,
+    }
+    write_netcdf(tmp_path / "grid.nc", grid, field, meta)
+    with xr.open_dataset(tmp_path / "grid.nc", engine="h5netcdf") as ds:
+        assert ds.density_std.attrs["units"] == "kg m-3"
+        np.testing.assert_array_equal(ds.density_std.values[0, 0], field.density_std_kg_m3)
+    write_table(tmp_path / "grid.csv", tmp_path / "grid.parquet", grid, field, meta)
+    for frame in (
+        pd.read_csv(tmp_path / "grid.csv", float_precision="round_trip"),
+        pd.read_parquet(tmp_path / "grid.parquet"),
+    ):
+        np.testing.assert_array_equal(frame.density_std_kg_m3, field.density_std_kg_m3.ravel())
+
+
+def test_varying_history_columns_match_frozen_author_reference():
+    import json
+
+    from thermodensity.models.drivers.manual import ManualValue
+
+    fixture = json.loads(
+        (Path(__file__).parents[1] / "fixtures/tmd_resnet/author_features.json").read_text()
+    )
+    req = SimulationRequest(
+        model="tmd_resnet",
+        time=fixture["time"],
+        altitude_km=fixture["altitude_km"],
+        latitude=fixture["latitude"],
+        longitude=fixture["longitude"],
+        driver_mode="manual",
+    )
+    adapter = TmdResNet(SyntheticRuntime())
+    supplied = {
+        r.name: ManualValue(fixture["physical_drivers"][r.name], r.unit, r.expected_tags(req))
+        for r in adapter.get_metadata().required_drivers
+    }
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), req, supplied)
+    np.testing.assert_array_equal(
+        encode(req, drivers), np.asarray(fixture["expected_float32"], np.float32)
+    )

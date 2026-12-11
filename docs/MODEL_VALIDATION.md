@@ -2,6 +2,68 @@
 
 固定输入与独立参考用于验证各 Adapter 的接口、单位和数值。v1.0.0 中 NRLMSIS 2.1 和 JB2008 已通过固定基准回归，2026-11-24 复核后注册状态仍为 `experimental`。D.7 的本机研究可用性要求具体后端同时满足使用依据、独立基准和同网格实测。适用高度、驱动及未决问题分别见 [模型输入](#模型驱动单位与时间) 和 [待核查事项](OPEN_ISSUES.md)。
 
+## TMD_ResNetModel
+
+2026-12-11 接入 `tmd_resnet`，版本 `SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50`，
+仅开放 Manual 的 `experimental` 本地研究入口，保守限制几何高度 300–460 km。
+这是按论文训练覆盖限制的首轮入口，不能据此声称已验证全部空间/驱动分布。
+Database、Automatic、完整轨道传播与独立科学基准均未验收。
+
+**资产与运行时。** 原始代码副本和完整 HDF5 均在
+[`models/tmd_resnet/`](../src/thermodensity/models/tmd_resnet/README.md) 内，运行时从不回读
+工作区根的研究目录。权重 SHA-256 为
+`885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d`。
+本机 Python 3.11.18、TensorFlow 2.20.0、tf-keras 2.20.1，直接
+`tf_keras.models.load_model(..., compile=False)` 保留原始计算图。检查 67 输入、单输出、
+8,982,369 参数、7 个 `rate=0.6, training=True, noise_shape=None` 的 Dropout。
+依赖通过 `tmd-resnet` extra 锁定；缺依赖或权重时其它模型仍能启动。
+
+**输入规范。** 手工驱动接收 `f107`、`f107a` 两个正标量与
+`symh, ae, bx, by, bz, sw_n, sw_v, sw_t` 八组末轴宽度为 7 的数组。
+单位分别是 sfu、nT、cm⁻³、km/s、K；Bx/By/Bz 为 GSM 分量。
+每组顺序为当前、此前 0–3、3–6、6–9、9–12、12–33、33–57 h。
+地磁以 t 为端点，IMF/太阳风以 t−8 min 为端点；`time_tags` 长度为 13：
+当前端点，随后六组 `[start, stop)` 的起止 UTC。太阳标量以当日 UTC 00:00 标记，
+F10.7a 表示手工提供的居中 81 日值。本轮不读取观测、不从常量伪造观测窗口。
+窗口与时移的训练样本归属、F10.7 产品口径仍待后续阶段核验。
+
+特征编码复用作者 `prediction_SYMH_AE_IMF_TMDModel` 公式：
+UT/24、DOY/365.25、经度/360、纬度/360 依次取 sin/cos；高度 `(km−250)/300`；
+太阳量 `log10/3`；随后八组依次为 `SYM-H/500`、`log10(AE)/5`、
+三组 IMF `/60`、`log10(N)/2`、`(V−200)/900`、`(log10(T)−3)/4`。
+模型最终接收 float32；独立于后端的编码与作者原函数逐列精确相等。
+宽度、单位、标签、非有限值和对数非正值明确拒绝，不补缺测。
+
+**输出与随机性。** 原生输出除以 10¹² 得到 kg/m³；默认 30 次，选项
+`mc_samples=10/30/60`、`mc_seed=0/1/42/2026`。输出为均值和总体标准差 `ddof=0`，
+后者仅表示随机前向离散度，不表示观测误差或置信区间。
+单样本允许为零，均值必须为正。元数据冻结权重、后端、算法、次数、种子与块长。
+本机固定块形状与种子可精确重放；本轮对随机网格关闭缓存复用，每次使用独立缓存键，
+仍保存不可变制品供历史回读。跨设备和网格分块的完整重放签名尚未验收。
+
+**轨道单点内核。** 准备好模型后，对一行特征复制 K 行，一次前向得到 K 个成员。
+按 `SeedSequence.spawn` 为每层、每成员派生独立 PCG64 流；保留率 0.4、缩放 2.5，
+掩码在任务内只读。共享原 Dense/激活/Add 权重，仅替换原 Dropout 节点，避免重复采样。
+相同掩码下逐成员串行、整批、7+7+7+7+2 分块，以及两个空间点分别核对。
+原生随机与冻结掩码的统计对照先以 64 组×30 的 pilot 确定均值/标准差差异的
+六倍标准误容差，再用另一批 64 组×30 验证。该检查只核对推理语义，不能替代独立科学基准。
+`orbit_supported=False` 保留，尚未测全轨道传播、积分稳定性和多种子收敛。
+
+**复现。** 在 `app/` 执行：
+
+```bash
+uv sync --locked --extra tmd-resnet
+uv run --locked --extra tmd-resnet python scripts/acceptance/benchmark_tmd_resnet.py
+```
+
+脚本只用项目内真实权重和[手工 JSON](examples/tmd_resnet_manual.json)，经 ModelService
+在临时数据根验证单点、追溯及同种子结果，再对照作者原函数的均值与标准差。
+JSON 的常量来自作者手工 Notebook；UTC 2008-08-08 12:00Z、赤道 0°E、400 km 是测试选择，
+均为手工合成情景，不是真实观测样本。输出到 `data/tmd-resnet-benchmark.json`，
+包含逐列特征、成员密度、误差、设备、冷启动、进程峰值 RSS、交替计时的中位/P95。
+峰值 RSS 为整次进程高水位，未分别测量各路径增量。计时在 `.numpy()` 后结束，
+掩码生成与模型加载不计入暖采样。证据见[本次验收](ACCEPTANCE.md#tmd-resnet-手工单点与批量采样)。
+
 ## NRLMSIS 2.1
 
 pymsis 0.13.0 在 macOS arm64 使用 CPython 3.11 wheel，包含原生 Fortran 后端。Adapter 须显式指定 `version="2.1"`，对 UTC 日期和时刻、经度、纬度及高度进行数组化计算，并按上游变量枚举和请求维序装配总质量密度、温度及可用中性组分。当前有效高度为 0–1000 km。登记模型和包版本、模型代码及许可，输出必须通过有限性、正值与数量级检查。 [pymsis 源码](https://github.com/SWxTREC/pymsis) · [pymsis 文档](https://swxtrec.github.io/pymsis/) · [CCMC](https://ccmc.gsfc.nasa.gov/models/NRLMSIS~2.1/) · [权利核查](RELEASE_RIGHTS.md)

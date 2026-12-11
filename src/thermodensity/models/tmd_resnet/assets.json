@@ -1,0 +1,35 @@
+{
+  "reference/App - nowcast - manual setting.ipynb": {
+    "sha256": "b0949d93f9aac6b7449dbdc36f35546f1a1593be149cb47dc2d87c8dcb25e85f",
+    "bytes": 426953
+  },
+  "reference/Perpare - data_preprocessing_SYMH_AE_IMF.ipynb": {
+    "sha256": "62143fb83727400644c7ac5e51d5ae54eef009b8fe0ffa335477a7100dcd237e",
+    "bytes": 633578
+  },
+  "reference/dataIO.py.txt": {
+    "source_sha256": "dadaf398c4b326f4bbe64b1b20a09317d97c2f3e42397746dbce67a30fc733d2",
+    "source_bytes": 14059,
+    "sha256": "9208b76258d450760b45c66a0f3ca9cb5fe505edaa74475553dffc05349eabf9",
+    "bytes": 13974,
+    "transformation": "strip trailing whitespace only; no executable changes"
+  },
+  "reference/model.py.txt": {
+    "source_sha256": "ed95e17296df0913358d7295d091e218e7761ed8f6b58fd3f9519eef778240c2",
+    "source_bytes": 14582,
+    "sha256": "ed95e17296df0913358d7295d091e218e7761ed8f6b58fd3f9519eef778240c2",
+    "bytes": 14582,
+    "transformation": "strip trailing whitespace only; no executable changes"
+  },
+  "reference/tool.py.txt": {
+    "source_sha256": "b1547b45a7136b2ad00fab42a647693c8305193fe11cd2f9bff715c88583017b",
+    "source_bytes": 17112,
+    "sha256": "cfd5f4a993aec685b7aaefffee0180e79819f7aba79ba91dc9de9effe17c9455",
+    "bytes": 16979,
+    "transformation": "strip trailing whitespace only; no executable changes"
+  },
+  "weights/TMDResNetModel_SYMH_AE_IMF_noDaily_Use_SYMH_AE_IMF_noDaily_data_lr3_2023-08-29-19-50.hdf5": {
+    "sha256": "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d",
+    "bytes": 108111384
+  }
+}

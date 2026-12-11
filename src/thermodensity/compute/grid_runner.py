@@ -28,11 +28,12 @@ def assemble_field(
         {
             key: value
             for key, value in outputs.items()
-            if key not in {"density", "temperature", "exospheric_temperature"}
+            if key not in {"density", "temperature", "exospheric_temperature", "density_std"}
         },
         outputs.get("exospheric_temperature"),
         drivers.provenance,
         drivers.provenance_status,
+        density_std_kg_m3=outputs.get("density_std"),
     )
 
 

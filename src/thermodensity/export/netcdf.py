@@ -70,6 +70,7 @@ def write_netcdf(
     for name, values in field_outputs(field).items():
         unit = {
             "density": DENSITY_UNIT,
+            "density_std": DENSITY_UNIT,
             "temperature": "K",
             "exospheric_temperature": "K",
         }.get(name, "m-3")

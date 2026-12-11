@@ -1,5 +1,40 @@
 # 开发日志
 
+## 2026-12-11 · TMD ResNet 手工真实权重与轨道单点批量实测
+
+分支 `feat/tmd-resnet-manual`，基线 `08e812b`。开始时已有用户的
+`docs/DEVELOPMENT_PLAN.md` 删除和 `docs/DEVELOPMENT_PLAN/V3.md` 未跟踪移动，原样保留。
+全部开发、Git、测试、构建在 `app/`；本机 arm64、Python 3.11.18、可用空间约 1.1 TiB。
+计划/最小增量为模型子包及本地资产→Manual Service 和均值/标准差→同掩码批量基准；
+验收要求真实 HDF5、原作者逐列/统计对照、数值等价及独立计时，不依赖根研究目录。
+作者本轮明确授权本地复制/接入/测试，分发与独立科学验证不据此关闭。
+
+已复制代码、两个参考 Notebook 和 108,111,384 字节权重到模型子包，SHA-256 与 V4 一致。
+代码参考只规范行尾空白并保留源/副本指纹；Notebook/权重本地忽略。可选后端锁为 TF 2.20.0 / tf-keras 2.20.1。
+直接加载原图，不改权重；Manual 仅限 300–460 km，保持 experimental；错误单位/窗口/宽度/
+非正对数输入拒绝。默认 30 次、种子0；结果含总体标准差及运行配置，贯通哈希/缓存回读/
+NetCDF/表格/下载，兼容旧文件。随机网格的缓存复用暂停，完整轨道能力继续关闭。
+
+真实手工单点均值/标准差为 2.3013148864110313e−12 / 1.231030683457419e−13 kg/m³，
+原作者同序列结果通过预设容差。两位置同掩码串行/整批/尾批、精确重放、pilot/holdout
+分布对照均通过。最终独占性能测试中 K=10/30/60 的整批中位为 2.474/3.107/3.966 ms，
+相对同掩码逐成员约 9.17/15.12/21.34×；非完整轨道性能结论。
+[详细验收](ACCEPTANCE.md#tmd-resnet-手工单点与批量采样) ·
+[完整实测 JSON](evidence/tmd_resnet_manual_2026-12-11.json)。
+
+验证记录：
+
+- 初轮 `.venv/bin/pytest -q`：524 通过；补齐 fixture/导出/历史检查后，
+  最终 `pytest --cov=thermodensity --cov-report=term-missing -q`：527 通过、0失败，
+  覆盖率91%，156.11 s；仅1个既有 pyatmos/pkg_resources 弃用警告。TMD专项18项通过。
+- 真实权重脚本：本机 CPU、每条计时路径 12 轮；不发网络请求，Service 使用临时数据根。
+- `uv lock --check`：105 包解析通过；Ruff lint/format、mypy（149 源文件）、
+  pre-commit全钩子、`git diff --cached --check`通过；13处新增文档链接/锚点有效。
+- `python -m build --no-isolation --outdir <临时目录>`：sdist/wheel均成功；
+  6项本地资产尺寸/哈希校验通过、无软链接，模型注册不导入TensorFlow。
+- 未修改用户数据库、历史缓存/导出、研究原件或既有文档移动；未推送/发布。
+
+
 ## 2026-12-11 · V4 轨道单点批量 Dropout 可行性
 
 只读核对随附 HDF5 的 7 个 Dropout 节点与 DOP853 的阶段求值入口。

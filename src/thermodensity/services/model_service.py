@@ -49,6 +49,7 @@ from thermodensity.models.dtm2020 import DTM2020, DTM2020_RESEARCH
 from thermodensity.models.jb2008 import Jb2008
 from thermodensity.models.nrlmsis21 import Nrlmsis21
 from thermodensity.models.registry import ModelRegistry
+from thermodensity.models.tmd_resnet import TmdResNet
 from thermodensity.services.data_service import DataService
 
 logger = logging.getLogger(__name__)
@@ -117,7 +118,9 @@ class ModelService:
             history = ModelRunRepository(settings.database_path)
             history.recover_exports(settings.data_root / "exports")
             return cls(
-                ModelRegistry([Nrlmsis21(), Jb2008(), DTM2013, DTM2020, DTM2020_RESEARCH]),
+                ModelRegistry(
+                    [Nrlmsis21(), Jb2008(), DTM2013, DTM2020, DTM2020_RESEARCH, TmdResNet()]
+                ),
                 DriverResolver(
                     {
                         ("nrlmsis21", DriverMode.AUTOMATIC): NrlmsisAutomaticProvider(),

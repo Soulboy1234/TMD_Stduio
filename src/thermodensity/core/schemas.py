@@ -230,6 +230,7 @@ class DensityField:
     provenance_status: ProvenanceStatus = ProvenanceStatus.UNKNOWN
     calculation_metadata: Mapping[str, Any] = field(default_factory=dict)
     run_id: str | None = None
+    density_std_kg_m3: Output | None = None
 
     def __post_init__(self) -> None:
         def output(value: Output, name: str, *, species: bool = False) -> Output:
@@ -252,6 +253,13 @@ class DensityField:
                 self,
                 "exospheric_temperature_k",
                 output(self.exospheric_temperature_k, "exospheric temperature"),
+            )
+        if self.density_std_kg_m3 is not None:
+            std = np.asarray(self.density_std_kg_m3, dtype=np.float64)
+            if std.shape != self.request.shape or not np.all(np.isfinite(std) & (std >= 0)):
+                raise ValueError("Invalid density standard deviation shape or values")
+            object.__setattr__(
+                self, "density_std_kg_m3", float(std.item()) if not std.ndim else std
             )
         species = {
             name: output(values, name, species=True)

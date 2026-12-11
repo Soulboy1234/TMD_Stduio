@@ -1,0 +1,459 @@
+import numpy as np
+from IPython.display import display, clear_output
+
+def prediction_SYMH_AE_By_TMDModel(network, ut, doy, lon, lat, alt, f107, f107a, SYMH, AE, By, verboseFlag=0):
+    # Input Normalized
+    # 00. ut    - s   - sin
+    # 01. ut    - s   - cos
+    ut_sin = np.sin((ut/24)*2*np.pi)
+    ut_cos = np.cos((ut/24)*2*np.pi)
+    # 02. doy   - day - sin
+    # 03. doy   - day - cos
+    doy_sin = np.sin((doy/365.25)*2*np.pi)
+    doy_cos = np.cos((doy/365.25)*2*np.pi)
+    # 04. lon   - °   - sin
+    # 05. lon   - °   - cos
+    lon_sin = np.sin((lon/360)*2*np.pi)
+    lon_cos = np.cos((lon/360)*2*np.pi)
+    # 06. lat   - °   - sin
+    # 07. lat   - °   - cos
+    lat_sin = np.sin((lat/360)*2*np.pi)
+    lat_cos = np.cos((lat/360)*2*np.pi)
+    # 08. alt   - km
+    alt = (alt-250)/300
+    # 09. f107        - sfu (daily mean)
+    # 10. f107a       - sfu (81 days mean)
+    f107 = np.log10(f107)/3
+    f107a = np.log10(f107a)/3
+    # 11-17 SYMH - nt
+    SYMH = SYMH/500
+    # 18-24. AE - nt
+    AE = np.log10(AE)/5
+    # 25-31. By - nt
+    By = By/60
+
+    # build input array
+    inputArray = np.array([ut_sin, ut_cos, doy_sin ,doy_cos, lon_sin, lon_cos, lat_sin, lat_cos, alt, f107, f107a])
+    inputArray = inputArray.T
+    inputArray = np.hstack((inputArray,SYMH[:,1:],AE[:,1:],By[:,1:]))
+
+    # predict
+    result = network.predict(inputArray,verbose=verboseFlag)
+    result = result/(10**12)
+    return result
+
+def multipleRun_SYMH_AE_By_TMDModel(network,ut,doy,lon,lat,alt,f107,f107a,SYMH,AE,By,dropoutModelRunTime=10):
+    resultList = np.zeros((len(ut),dropoutModelRunTime))
+    for i in range(dropoutModelRunTime):
+        print(f'RunTime: {i+1}')
+        resultList[:,i] = prediction_SYMH_AE_By_TMDModel(
+            network,ut,doy,lon,lat,alt,f107,f107a,SYMH,AE,By,verboseFlag=1).reshape(len(ut))
+    result       = np.nanmean(resultList, axis=1)
+    result_error = np.nanstd(resultList, axis=1)
+    return result, result_error
+
+def prediction_SYMH_AE_IMF_TMDModel(network, ut, doy, lon, lat, alt, f107, f107a, SYMH, AE, Bx, By, Bz, SW_N, SW_V, SW_T, verboseFlag=0):
+    # Input Normalized
+    # 00. ut    - s   - sin
+    # 01. ut    - s   - cos
+    ut_sin = np.sin((ut/24)*2*np.pi)
+    ut_cos = np.cos((ut/24)*2*np.pi)
+    # 02. doy   - day - sin
+    # 03. doy   - day - cos
+    doy_sin = np.sin((doy/365.25)*2*np.pi)
+    doy_cos = np.cos((doy/365.25)*2*np.pi)
+    # 04. lon   - °   - sin
+    # 05. lon   - °   - cos
+    lon_sin = np.sin((lon/360)*2*np.pi)
+    lon_cos = np.cos((lon/360)*2*np.pi)
+    # 06. lat   - °   - sin
+    # 07. lat   - °   - cos
+    lat_sin = np.sin((lat/360)*2*np.pi)
+    lat_cos = np.cos((lat/360)*2*np.pi)
+    # 08. alt   - km
+    alt = (alt-250)/300
+    # 09. f107        - sfu (daily mean)
+    # 10. f107a       - sfu (81 days mean)
+    f107 = np.log10(f107)/3
+    f107a = np.log10(f107a)/3
+    # 11-17 SYMH - nt
+    SYMH = SYMH/500
+    # 18-24. AE - nt
+    AE = np.log10(AE)/5
+    # 25-31. Bx - nt
+    Bx = Bx/60
+    # 32-38. By - nt
+    By = By/60
+    # 39-45. Bz - nt
+    Bz = Bz/60
+    # 46-52. SW_N
+    SW_N = np.log10(SW_N)/2
+    # 53-59. SW_V
+    SW_V = (SW_V-200)/900
+    # 60-66. SW_T
+    SW_T = (np.log10(SW_T)-3)/4
+
+    # build input array
+    inputArray = np.array([ut_sin, ut_cos, doy_sin ,doy_cos, lon_sin, lon_cos, lat_sin, lat_cos, alt, f107, f107a])
+    inputArray = inputArray.T
+    inputArray = np.hstack((inputArray,SYMH[:,1:],AE[:,1:],Bx[:,1:],By[:,1:],Bz[:,1:],SW_N[:,1:],SW_V[:,1:],SW_T[:,1:]))
+
+    # predict
+    result = network.predict(inputArray,verbose=verboseFlag)
+    result = result/(10**12)
+    return result
+
+def multipleRun_SYMH_AE_IMF_TMDModel(network,ut,doy,lon,lat,alt,f107,f107a,SYMH,AE,Bx,By,Bz,SW_N,SW_V,SW_T,dropoutModelRunTime=10):
+    resultList = np.zeros((len(ut),dropoutModelRunTime))
+    from tqdm import tqdm
+    for i in tqdm(range(dropoutModelRunTime)):
+        # print(f'RunTime: {i+1}')
+        resultList[:,i] = prediction_SYMH_AE_IMF_TMDModel(
+            network,ut,doy,lon,lat,alt,f107,f107a,SYMH,AE,Bx,By,Bz,SW_N,SW_V,SW_T,verboseFlag=0).reshape(len(ut))
+    result       = np.nanmean(resultList, axis=1)
+    result_error = np.nanstd(resultList, axis=1)
+    return result, result_error
+
+def prediction_IMF_TMDModel(network, ut, doy, lon, lat, alt, f107, f107a, Bx, By, Bz, SW_N, SW_V, SW_T, verboseFlag=0):
+    # Input Normalized
+    # 00. ut    - s   - sin
+    # 01. ut    - s   - cos
+    ut_sin = np.sin((ut/24)*2*np.pi)
+    ut_cos = np.cos((ut/24)*2*np.pi)
+    # 02. doy   - day - sin
+    # 03. doy   - day - cos
+    doy_sin = np.sin((doy/365.25)*2*np.pi)
+    doy_cos = np.cos((doy/365.25)*2*np.pi)
+    # 04. lon   - °   - sin
+    # 05. lon   - °   - cos
+    lon_sin = np.sin((lon/360)*2*np.pi)
+    lon_cos = np.cos((lon/360)*2*np.pi)
+    # 06. lat   - °   - sin
+    # 07. lat   - °   - cos
+    lat_sin = np.sin((lat/360)*2*np.pi)
+    lat_cos = np.cos((lat/360)*2*np.pi)
+    # 08. alt   - km
+    alt = (alt-250)/300
+    # 09. f107        - sfu (daily mean)
+    # 10. f107a       - sfu (81 days mean)
+    f107 = np.log10(f107)/3
+    f107a = np.log10(f107a)/3
+    # 11-18. Bx - nt
+    Bx = Bx/60
+    # 19-26. By - nt
+    By = By/60
+    # 27-34. Bz - nt
+    Bz = Bz/60
+    # 35-42. SW_N
+    SW_N = np.log10(SW_N)/2
+    # 43-50. SW_V
+    SW_V = (SW_V-200)/900
+    # 51-58. SW_T
+    SW_T = (np.log10(SW_T)-3)/4
+
+    # build input array
+    inputArray = np.array([ut_sin, ut_cos, doy_sin ,doy_cos, lon_sin, lon_cos, lat_sin, lat_cos, alt, f107, f107a])
+    inputArray = inputArray.T
+    inputArray = np.hstack((inputArray, Bx[:,1:], By[:,1:], Bz[:,1:], SW_N[:,1:], SW_V[:,1:], SW_T[:,1:]))
+
+    # predict
+    result = network.predict(inputArray,verbose=verboseFlag)
+    result = result/(10**12)
+    return result
+
+def multipleRun_IMF_TMDModel(network,ut,doy,lon,lat,alt,f107,f107a,Bx,By,Bz,SW_N,SW_V,SW_T,dropoutModelRunTime=10):
+    resultList = np.zeros((len(ut),dropoutModelRunTime))
+    for i in range(dropoutModelRunTime):
+        print(f'RunTime: {i+1}')
+        resultList[:,i] = prediction_IMF_TMDModel(
+            network,ut,doy,lon,lat,alt,f107,f107a,Bx,By,Bz,SW_N,SW_V,SW_T,verboseFlag=1).reshape(len(ut))
+    result       = np.nanmean(resultList, axis=1)
+    result_error = np.nanstd(resultList, axis=1)
+    return result, result_error
+
+def prediction_SYMH_AE_TMDModel(network, ut, doy, lon, lat, alt, f107, f107a, SYMH, AE, verboseFlag=0):
+    # Input Normalized
+    # Input:
+    # 00. ut    - s   - sin
+    # 01. ut    - s   - cos
+    ut_sin = np.sin((ut/24)*2*np.pi)
+    ut_cos = np.cos((ut/24)*2*np.pi)
+    # 02. doy   - day - sin
+    # 03. doy   - day - cos
+    doy_sin = np.sin((doy/365.25)*2*np.pi)
+    doy_cos = np.cos((doy/365.25)*2*np.pi)
+    # 04. lon   - °   - sin
+    # 05. lon   - °   - cos
+    lon_sin = np.sin((lon/360)*2*np.pi)
+    lon_cos = np.cos((lon/360)*2*np.pi)
+    # 06. lat   - °   - sin
+    # 07. lat   - °   - cos
+    lat_sin = np.sin((lat/360)*2*np.pi)
+    lat_cos = np.cos((lat/360)*2*np.pi)
+    # 08. alt   - km
+    alt = (alt-250)/300
+    # 09. f107        - sfu (daily mean)
+    # 10. f107a       - sfu (81 days mean)
+    f107 = np.log10(f107)/3
+    f107a = np.log10(f107a)/3
+    # 11-17 SYMH - nt
+    SYMH = SYMH/500
+    # 18-24. AE - nt
+    AE = np.log10(AE)/5
+
+    # build input array
+    inputArray = np.array([ut_sin, ut_cos, doy_sin ,doy_cos, lon_sin, lon_cos, lat_sin, lat_cos, alt, f107, f107a])
+    inputArray = inputArray.T
+    inputArray = np.hstack((inputArray,SYMH[:,1:],AE[:,1:]))
+
+    # predict
+    result = network.predict(inputArray,verbose=verboseFlag)
+    result = result/(10**12)
+    return result
+
+def multipleRun_SYMH_AE_TMDModel(network,ut,doy,lon,lat,alt,f107,f107a,SYMH,AE,dropoutModelRunTime=10):
+    resultList = np.zeros((len(ut),dropoutModelRunTime))
+    for i in range(dropoutModelRunTime):
+        print(f'RunTime: {i+1}')
+        resultList[:,i] = prediction_SYMH_AE_TMDModel(
+            network,ut,doy,lon,lat,alt,f107,f107a,SYMH,AE,verboseFlag=1).reshape(len(ut))
+    result       = np.nanmean(resultList, axis=1)
+    result_error = np.nanstd(resultList, axis=1)
+    return result, result_error
+
+def prediction_SYMH_TMDModel(network, ut, doy, lon, lat, alt, f107, f107a, SYMH, verboseFlag=0):
+    # Input Normalized
+    # Input:
+    # 00. ut    - s   - sin
+    # 01. ut    - s   - cos
+    ut_sin = np.sin((ut/24)*2*np.pi)
+    ut_cos = np.cos((ut/24)*2*np.pi)
+    # 02. doy   - day - sin
+    # 03. doy   - day - cos
+    doy_sin = np.sin((doy/365.25)*2*np.pi)
+    doy_cos = np.cos((doy/365.25)*2*np.pi)
+    # 04. lon   - °   - sin
+    # 05. lon   - °   - cos
+    lon_sin = np.sin((lon/360)*2*np.pi)
+    lon_cos = np.cos((lon/360)*2*np.pi)
+    # 06. lat   - °   - sin
+    # 07. lat   - °   - cos
+    lat_sin = np.sin((lat/360)*2*np.pi)
+    lat_cos = np.cos((lat/360)*2*np.pi)
+    # 08. alt   - km
+    alt = (alt-250)/300
+    # 09. f107        - sfu (daily mean)
+    # 10. f107a       - sfu (81 days mean)
+    f107 = np.log10(f107)/3
+    f107a = np.log10(f107a)/3
+    # 11-17 SYMH - nt
+    SYMH = SYMH/500
+
+    # build input array
+    inputArray = np.array([ut_sin, ut_cos, doy_sin ,doy_cos, lon_sin, lon_cos, lat_sin, lat_cos, alt, f107, f107a])
+    inputArray = inputArray.T
+    inputArray = np.hstack((inputArray,SYMH[:,1:]))
+
+    # predict
+    result = network.predict(inputArray,verbose=verboseFlag)
+    result = result/(10**12)
+    return result
+
+def multipleRun_SYMH_TMDModel(network,ut,doy,lon,lat,alt,f107,f107a,SYMH,dropoutModelRunTime=10):
+    resultList = np.zeros((len(ut),dropoutModelRunTime))
+    for i in range(dropoutModelRunTime):
+        print(f'RunTime: {i+1}')
+        resultList[:,i] = prediction_SYMH_TMDModel(
+            network,ut,doy,lon,lat,alt,f107,f107a,SYMH,verboseFlag=1).reshape(len(ut))
+    result       = np.nanmean(resultList, axis=1)
+    result_error = np.nanstd(resultList, axis=1)
+    return result, result_error
+
+def prediction_AE_TMDModel(network, ut, doy, lon, lat, alt, f107, f107a, AE, verboseFlag=0):
+    # Input Normalized
+    # Input:
+    # 00. ut    - s   - sin
+    # 01. ut    - s   - cos
+    ut_sin = np.sin((ut/24)*2*np.pi)
+    ut_cos = np.cos((ut/24)*2*np.pi)
+    # 02. doy   - day - sin
+    # 03. doy   - day - cos
+    doy_sin = np.sin((doy/365.25)*2*np.pi)
+    doy_cos = np.cos((doy/365.25)*2*np.pi)
+    # 04. lon   - °   - sin
+    # 05. lon   - °   - cos
+    lon_sin = np.sin((lon/360)*2*np.pi)
+    lon_cos = np.cos((lon/360)*2*np.pi)
+    # 06. lat   - °   - sin
+    # 07. lat   - °   - cos
+    lat_sin = np.sin((lat/360)*2*np.pi)
+    lat_cos = np.cos((lat/360)*2*np.pi)
+    # 08. alt   - km
+    alt = (alt-250)/300
+    # 09. f107        - sfu (daily mean)
+    # 10. f107a       - sfu (81 days mean)
+    f107 = np.log10(f107)/3
+    f107a = np.log10(f107a)/3
+    # 11-17 AE - nt
+    AE = np.log10(AE)/5
+
+    # build input array
+    inputArray = np.array([ut_sin, ut_cos, doy_sin ,doy_cos, lon_sin, lon_cos, lat_sin, lat_cos, alt, f107, f107a])
+    inputArray = inputArray.T
+    inputArray = np.hstack((inputArray,AE[:,1:]))
+
+    # predict
+    result = network.predict(inputArray,verbose=verboseFlag)
+    result = result/(10**12)
+    return result
+
+def multipleRun_AE_TMDModel(network,ut,doy,lon,lat,alt,f107,f107a,AE,dropoutModelRunTime=10):
+    resultList = np.zeros((len(ut),dropoutModelRunTime))
+    for i in range(dropoutModelRunTime):
+        print(f'RunTime: {i+1}')
+        resultList[:,i] = prediction_AE_TMDModel(
+            network,ut,doy,lon,lat,alt,f107,f107a,AE,verboseFlag=1).reshape(len(ut))
+    result       = np.nanmean(resultList, axis=1)
+    result_error = np.nanstd(resultList, axis=1)
+    return result, result_error
+
+def createInputArrayBySpaceList(ut,doy,f107,f107a,SYMH,AE,Bx,By,Bz,SW_N,SW_V,SW_T,lonList,latList,altList):
+    timeLength = len(ut)
+    lon_input   = np.full([0], 0)
+    lat_input   = np.full([0], 0)
+    alt_input   = np.full([0], 0)
+    ut_input    = np.full([0], 0)
+    doy_input   = np.full([0], 0)
+    f107_input  = np.full([0], 0)
+    f107a_input = np.full([0], 0)
+    SYMH_input  = np.full([0,8], 0)
+    AE_input    = np.full([0,8], 0)
+    Bx_input    = np.full([0,8], 0)
+    By_input    = np.full([0,8], 0)
+    Bz_input    = np.full([0,8], 0)
+    SW_N_input    = np.full([0,8], 0)
+    SW_V_input    = np.full([0,8], 0)
+    SW_T_input    = np.full([0,8], 0)
+    from tqdm import tqdm
+    for ialt in altList:
+        for ilon in tqdm(lonList):
+            for ilat in latList:
+                lon_input   = np.concatenate((lon_input,np.full([timeLength], ilon)))
+                lat_input   = np.concatenate((lat_input,np.full([timeLength], ilat)))
+                alt_input   = np.concatenate((alt_input,np.full([timeLength], ialt)))
+                ut_input    = np.concatenate((ut_input,ut))
+                doy_input   = np.concatenate((doy_input,doy))
+                f107_input  = np.concatenate((f107_input,f107))
+                f107a_input = np.concatenate((f107a_input,f107a))
+                SYMH_input  = np.concatenate((SYMH_input,SYMH))
+                AE_input    = np.concatenate((AE_input,AE))
+                Bx_input    = np.concatenate((Bx_input,Bx))
+                By_input    = np.concatenate((By_input,By))
+                Bz_input    = np.concatenate((Bz_input,Bz))
+                SW_N_input  = np.concatenate((SW_N_input,SW_N))
+                SW_V_input  = np.concatenate((SW_V_input,SW_V))
+                SW_T_input  = np.concatenate((SW_T_input,SW_T))
+
+    # ut,doy,lon,lat,alt,f107,f107a,SYMH,AE,Bx,By,Bz,SW_N,SW_V,SW_T
+    return ut_input,doy_input,lon_input,lat_input,alt_input,f107_input,f107a_input,SYMH_input,AE_input,\
+           Bx_input,By_input,Bz_input,SW_N_input,SW_V_input,SW_T_input
+
+def meshData(data1,data2):
+    data1,data2 = np.meshgrid(data1,data2)
+    data1 = data1.flatten()
+    data2 = data2.flatten()
+    return data1,data2
+
+def createInputTimeLine(startDoy,endDoy,dut):
+    doy = np.arange(startDoy,endDoy+1,1)
+    ut = np.arange(0,24,dut)
+    ut,doy = meshData(ut,doy)
+    return doy,ut
+
+def createInputSpaceIndex_delayUT(doy, ut, data, delayUT):
+    # 要长于目标时段57小时才可获取完整Input
+    dataLength = len(data)
+    time = doy + ut/24
+    if np.max(time)<=np.min(time)+57/24:
+        print('Return: The time series is not long enough.')
+        return [],[],[],[]
+    # init
+    input_data = np.full([dataLength,8], np.nan)
+    for itime in range(len(time)):
+        nowtime = time[itime]
+        nowdoy = doy[itime]
+        if nowtime < np.min(time)+57/24:
+            continue
+        # daily
+        fp = doy==nowdoy
+        input_data[itime,0] = np.nanmean(data[fp])
+        # now (1min内)
+        fp = (time>nowtime-1/(24*60)-delayUT) & (time<=nowtime-delayUT+0.1/(24*60))
+        input_data[itime,1] = np.nanmean(data[fp])
+        # 0-3 mean
+        fp = (time>=nowtime-3/24-delayUT) & (time<nowtime-delayUT)
+        input_data[itime,2] = np.nanmean(data[fp])
+        # 3-6 mean
+        fp = (time>=nowtime-6/24-delayUT) & (time<nowtime-3/24-delayUT)
+        input_data[itime,3] = np.nanmean(data[fp])
+        # 6-9 mean
+        fp = (time>=nowtime-9/24-delayUT) & (time<nowtime-6/24-delayUT)
+        input_data[itime,4] = np.nanmean(data[fp])
+        # 9-12 mean
+        fp = (time>=nowtime-12/24-delayUT) & (time<nowtime-9/24-delayUT)
+        input_data[itime,5] = np.nanmean(data[fp])
+        # 12-33 mean
+        fp = (time>=nowtime-33/24-delayUT) & (time<nowtime-12/24-delayUT)
+        input_data[itime,6] = np.nanmean(data[fp])
+        # 33-57 mean
+        fp = (time>=nowtime-57/24-delayUT) & (time<nowtime-33/24-delayUT)
+        input_data[itime,7] = np.nanmean(data[fp])
+    # remove incomplete data
+    fp = time>np.min(time)+57/24
+#     input_data = input_data[fp,:]
+#     input_doy  = doy[fp]
+#     input_ut   = ut[fp]
+    input_doy = doy
+    input_ut = ut
+    input_from_raw_fp = fp
+    return input_data, input_doy, input_ut, input_from_raw_fp
+
+def date2doy(year,month,day):
+    month_leapyear=[31,29,31,30,31,30,31,31,30,31,30,31]
+    month_notleap= [31,28,31,30,31,30,31,31,30,31,30,31]
+    doy=0
+
+    if month==1:
+          pass
+    elif year%4==0 and (year%100!=0 or year%400==0):
+          for i in range(month-1):
+                  doy+=month_leapyear[i]
+    else:
+          for i in range(month-1):
+                  doy+=month_notleap[i]
+    doy+=day
+    return doy
+
+def doy2date(year,doy):
+    month_leapyear=[31,29,31,30,31,30,31,31,30,31,30,31]
+    month_notleap= [31,28,31,30,31,30,31,31,30,31,30,31]
+
+    if year%4==0 and (year%100!=0 or year%400==0):
+        for i in range(0,12):
+            if doy>month_leapyear[i]:
+                doy-=month_leapyear[i]
+                continue
+            if doy<=month_leapyear[i]:
+                month=i+1
+                day=doy
+                break
+    else:
+        for i in range(0,12):
+            if doy>month_notleap[i]:
+                doy-=month_notleap[i]
+                continue
+            if doy<=month_notleap[i]:
+                month=i+1
+                day=doy
+                break
+    return month,day

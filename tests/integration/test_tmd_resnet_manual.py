@@ -1,0 +1,50 @@
+"""Synthetic optional-backend integration; no TensorFlow or weight reads."""
+
+from pathlib import Path
+
+import numpy as np
+
+from thermodensity.core.config import AppSettings
+from thermodensity.core.grid import GridRequest
+from thermodensity.models.registry import ModelRegistry
+from thermodensity.models.tmd_resnet import TmdResNet
+from thermodensity.services.history_service import HistoryService
+from thermodensity.services.manual_drivers import load_manual_drivers
+from thermodensity.services.model_service import ModelService
+from thermodensity.services.simulation_service import SimulationService
+
+
+class SyntheticRuntime:
+    version = "synthetic-no-backend"
+
+    def availability(self):
+        return None
+
+    def native_samples(self, features, members, seed):
+        return np.broadcast_to(
+            np.linspace(1e-12, 3e-12, members)[:, None], (members, len(features))
+        )
+
+
+def test_manual_service_history_and_stochastic_cache_policy(tmp_path):
+    models = ModelService.from_settings(AppSettings(data_root=tmp_path))
+    models.registry = ModelRegistry([TmdResNet(SyntheticRuntime())])
+    service = SimulationService(models, tmp_path)
+    manual = load_manual_drivers(Path(__file__).parents[2] / "docs/examples/tmd_resnet_manual.json")
+    request = GridRequest(
+        "tmd_resnet", "2008-08-08T12:00:00Z", 400, driver_mode="manual", chunk_size=1000
+    )
+    try:
+        first = service.run([request], manual)[0]
+        second = service.run([request], manual)[0]
+        a, b = models.history.get(first.run_id), models.history.get(second.run_id)
+        assert a["status"] == b["status"] == "success"
+        assert a["cache_key"] != b["cache_key"]
+        assert a["cached_from_run_id"] is b["cached_from_run_id"] is None
+        reopened = HistoryService(models.history, service.cache).open_result(first.run_id)
+        np.testing.assert_array_equal(reopened.density_std_kg_m3, first.density_std_kg_m3)
+        assert reopened.species_number_density == {}
+        assert reopened.calculation_metadata["mc_samples"] == 30
+        assert {item["parameter"] for item in a["inputs"]} == set(manual["tmd_resnet"])
+    finally:
+        models.close()

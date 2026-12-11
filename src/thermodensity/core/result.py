@@ -28,6 +28,8 @@ def field_outputs(field: DensityField) -> dict[str, Output]:
         outputs["temperature"] = field.temperature_k
     if field.exospheric_temperature_k is not None:
         outputs["exospheric_temperature"] = field.exospheric_temperature_k
+    if field.density_std_kg_m3 is not None:
+        outputs["density_std"] = field.density_std_kg_m3
     return outputs
 
 

@@ -1,0 +1,334 @@
+import numpy as np
+import random
+import h5py
+import os
+import pandas as pd
+import time
+
+### 说明
+# 需要两个hdf5文件，太阳活动及空间天气。放置在Data/hdf5Data/
+# 由Prepare_Hdf5Data_F107_LymanA程序 产出 Index_F107_LymanA_F107a_LymanAa_1day.h5
+# 由Prepare_Hdf5Data_SolarWind_IMF程序 产出 Index_IMF_SW_Geomagnetic_PC_1min.h5
+
+### 针对大数据集 数据预处理
+def loadPklData(startYear,endYear,dataPath):
+    for iYear in range(startYear,endYear+1,1):
+        for iMonthFlag in ['1-6','7-12']:
+            nowFileName = 'Metha_TMD_' + str(iYear) + '_' + iMonthFlag
+            try:
+                ut,doy,lon,lat,alt,f107,f107a,Bx,By,Bz,SW_P,SW_N,SW_T,SW_V,SYMH,AE,tmd = \
+                    pd.read_pickle(dataPath + nowFileName + '.pkl') # 20240102 从输入根目录改为输入所在文件夹
+                print('loaded: ' + nowFileName)
+                try:
+                    ut_all    = np.concatenate((ut_all,ut),axis=0)
+                    doy_all   = np.concatenate((doy_all,doy),axis=0)
+                    lon_all   = np.concatenate((lon_all,lon),axis=0)
+                    lat_all   = np.concatenate((lat_all,lat),axis=0)
+                    alt_all   = np.concatenate((alt_all,alt),axis=0)
+                    f107_all  = np.concatenate((f107_all,f107),axis=0)
+                    f107a_all = np.concatenate((f107a_all,f107a),axis=0)
+                    Bx_all    = np.concatenate((Bx_all,Bx),axis=0)
+                    By_all    = np.concatenate((By_all,By),axis=0)
+                    Bz_all    = np.concatenate((Bz_all,Bz),axis=0)
+                    SW_P_all  = np.concatenate((SW_P_all,SW_P),axis=0)
+                    SW_N_all  = np.concatenate((SW_N_all,SW_N),axis=0)
+                    SW_T_all  = np.concatenate((SW_T_all,SW_T),axis=0)
+                    SW_V_all  = np.concatenate((SW_V_all,SW_V),axis=0)
+                    SYMH_all  = np.concatenate((SYMH_all,SYMH),axis=0)
+                    AE_all    = np.concatenate((AE_all,AE),axis=0)
+                    tmd_all   = np.concatenate((tmd_all,tmd),axis=0)
+                    year_all  = np.concatenate((year_all,np.zeros(tmd.shape)+iYear),axis=0)
+                except:
+                    ut_all    = ut
+                    doy_all   = doy
+                    lon_all   = lon
+                    lat_all   = lat
+                    alt_all   = alt
+                    f107_all  = f107
+                    f107a_all = f107a
+                    Bx_all    = Bx
+                    By_all    = By
+                    Bz_all    = Bz
+                    SW_P_all  = SW_P
+                    SW_N_all  = SW_N
+                    SW_T_all  = SW_T
+                    SW_V_all  = SW_V
+                    SYMH_all  = SYMH
+                    AE_all    = AE
+                    tmd_all   = tmd
+                    year_all  = np.zeros(tmd.shape) + iYear
+            except:
+                print('noFile: ' + nowFileName)
+
+    return year_all,ut_all,doy_all,lon_all,lat_all,alt_all,f107_all,f107a_all,Bx_all,By_all,Bz_all,SW_P_all,SW_N_all,SW_T_all,SW_V_all,SYMH_all,AE_all,tmd_all
+
+
+def load_H5Data_AE_SYMH_withHistory(hdf5DataPath,year_target,doy_target,ut_target):
+    h5File = hdf5DataPath + 'Index_IMF_SW_Geomagnetic_PC_1min.h5'
+    dataKeys = ['UT','Hour','Minute','Second','SYMH','AE']
+    finalDF = getH5Data_3DayHistory(year_target,doy_target,dataKeys,h5File)
+    doy  = finalDF['Doy'].values
+    ut   = finalDF['UT'].values
+    AE   = finalDF['AE'].values
+    SYMH = finalDF['SYMH'].values
+
+    AE[AE==99999] = np.nan #2023/12/08 - 早上发现的，还没有使用过 - 对本次训练没有影响，因为99999出现在早起和晚期
+    #SYMH倒是一直都有
+
+    if doy_target<=3:
+        fp = doy<=3
+        doyLim = np.max(doy)
+        doy[fp] = doy[fp] + doyLim
+        doy_target = doy_target + doyLim
+
+    AE_history = calcHistory(AE,doy,ut,doy_target,ut_target)
+    SYMH_history = calcHistory(SYMH,doy,ut,doy_target,ut_target)
+    return AE_history,SYMH_history
+
+def load_H5Data_F107_F107a(hdf5DataPath,year_target,doy_target,ut_target):
+    with h5py.File(hdf5DataPath + 'Index_F107_LymanA_F107a_LymanAa_1day.h5', 'r') as f:
+        nowYear = str(year_target).zfill(4)
+        nowDoy = str(doy_target).zfill(3)
+        F107 = f[nowYear][nowDoy]['F107'][:]
+        F107a = f[nowYear][nowDoy]['F107a'][:]
+    return F107,F107a
+
+def CreatDateList(year,doy):
+    doyList = np.array([doy-3,doy-2,doy-1,doy])
+    yearList = np.array([year,year,year,year])
+    fp = doyList<=0
+    lastYear = year-1
+    if (lastYear % 4==0 and lastYear % 100!=0) or lastYear % 400==0:
+        doyList[fp] = doyList[fp]+366
+    else:
+        doyList[fp] = doyList[fp]+365
+    yearList[fp] = yearList[fp]-1
+    return yearList,doyList
+
+def getH5Data_3DayHistory(year,doy,dataKeys,h5File):
+    outKeys = dataKeys.copy()
+    outKeys.append('Year')
+    outKeys.append('Doy')
+    outKeys.append('DateTime')
+    finalDF = pd.DataFrame(columns=outKeys)
+    with h5py.File(h5File, 'r') as f:
+        yearList,doyList = CreatDateList(year,doy)
+        for i in range(4):
+            iyear = yearList[i]
+            idoy = doyList[i]
+            nowYear = str(iyear).zfill(4)
+            nowDoy = str(idoy).zfill(3)
+            if nowYear in f.keys():
+                if nowDoy in f[nowYear].keys():
+                    df = pd.DataFrame(columns=outKeys)
+                    for key in dataKeys:
+                        df[key] = f[nowYear][nowDoy][key]
+                    df['Year'] = iyear
+                    df['Doy'] = idoy
+                    df['DateTime'] = df['Year'].apply(lambda x:str(x).zfill(4) + ' ')\
+                                + df['Doy'].apply(lambda x:str(x).zfill(3) + ' ')\
+                                + df['Hour'].apply(lambda x:str(x).zfill(2) + ':')\
+                                + df['Minute'].apply(lambda x:str(x).zfill(2) + ':')\
+                                + df['Second'].apply(lambda x:str(x).zfill(2))
+                    df['DateTime'] = pd.to_datetime(df['DateTime'],format="%Y %j %H:%M:%S")
+                    finalDF = pd.concat([finalDF, df])
+                else:
+                    break
+            else:
+                break
+    return finalDF
+
+def calcHistory(data,doy,ut,doy_target,ut_target):
+    time_target = doy_target + ut_target/24
+    time = doy + ut/24
+    Data_history = np.full([8], np.nan)
+    # daily
+    fp = doy==doy_target
+    Data_history[0] = np.nanmean(data[fp])
+    # now
+    fp = (time>time_target-1/(24*60)) & (time<=time_target)
+    Data_history[1] = np.nanmean(data[fp])
+    # 0-3 mean
+    fp = (time>=time_target-3/24) & (time<time_target)
+    Data_history[2] = np.nanmean(data[fp])
+    # 3-6 mean
+    fp = (time>=time_target-6/24) & (time<time_target-3/24)
+    Data_history[3] = np.nanmean(data[fp])
+    # 6-9 mean
+    fp = (time>=time_target-9/24) & (time<time_target-6/24)
+    Data_history[4] = np.nanmean(data[fp])
+    # 9-12 mean
+    fp = (time>=time_target-12/24) & (time<time_target-9/24)
+    Data_history[5] = np.nanmean(data[fp])
+    # 12-33 mean
+    fp = (time>=time_target-33/24) & (time<time_target-12/24)
+    Data_history[6] = np.nanmean(data[fp])
+    # 33-57 mean
+    fp = (time>=time_target-57/24) & (time<time_target-33/24)
+    Data_history[7] = np.nanmean(data[fp])
+    return Data_history
+
+def calcHistory_delayUT(data,doy,ut,doy_target,ut_target,delayUT):
+    time_target = doy_target + ut_target/24
+    time = doy + ut/24
+    Data_history = np.full([8], np.nan)
+    # daily
+    fp = doy==doy_target
+    Data_history[0] = np.nanmean(data[fp])
+    # now # 20231013 限制加了0.1分钟，不知道为什么有些时刻摘不到。可能是ut计算小数点的问题，针对IMF 1min数据做的针对性调整
+    fp = (time>time_target-1/(24*60)-delayUT) & (time<=time_target-delayUT+0.1/(24*60))
+    Data_history[1] = np.nanmean(data[fp])
+    # 0-3 mean
+    fp = (time>=time_target-3/24-delayUT) & (time<time_target-delayUT)
+    Data_history[2] = np.nanmean(data[fp])
+    # 3-6 mean
+    fp = (time>=time_target-6/24-delayUT) & (time<time_target-3/24-delayUT)
+    Data_history[3] = np.nanmean(data[fp])
+    # 6-9 mean
+    fp = (time>=time_target-9/24-delayUT) & (time<time_target-6/24-delayUT)
+    Data_history[4] = np.nanmean(data[fp])
+    # 9-12 mean
+    fp = (time>=time_target-12/24-delayUT) & (time<time_target-9/24-delayUT)
+    Data_history[5] = np.nanmean(data[fp])
+    # 12-33 mean
+    fp = (time>=time_target-33/24-delayUT) & (time<time_target-12/24-delayUT)
+    Data_history[6] = np.nanmean(data[fp])
+    # 33-57 mean
+    fp = (time>=time_target-57/24-delayUT) & (time<time_target-33/24-delayUT)
+    Data_history[7] = np.nanmean(data[fp])
+    return Data_history
+
+def load_H5Data_IMF_withHistory(hdf5DataPath,year_target,doy_target,ut_target,delayUT):
+    h5File = hdf5DataPath + 'Index_IMF_SW_Geomagnetic_PC_1min.h5'
+    dataKeys = ['UT','Hour','Minute','Second','IMF_Bx_GSM','IMF_By_GSM','IMF_Bz_GSM','SW_FlowP','SW_Proton_DNS','SW_Proton_T','SW_Speed']
+    finalDF = getH5Data_3DayHistory(year_target,doy_target,dataKeys,h5File)
+    doy  = finalDF['Doy'].values
+    ut   = finalDF['UT'].values
+    Bx   = finalDF['IMF_Bx_GSM'].values
+    By   = finalDF['IMF_By_GSM'].values
+    Bz   = finalDF['IMF_Bz_GSM'].values
+    SW_P = finalDF['SW_FlowP'].values
+    SW_N = finalDF['SW_Proton_DNS'].values
+    SW_T = finalDF['SW_Proton_T'].values
+    SW_V = finalDF['SW_Speed'].values
+
+    Bx[Bx==9999.99] = np.nan
+    By[By==9999.99] = np.nan
+    Bz[Bz==9999.99] = np.nan
+    SW_P[SW_P==99.99] = np.nan
+    SW_N[SW_N==999.99] = np.nan
+    SW_T[SW_T==9999999] = np.nan
+    SW_V[SW_V==99999.9] = np.nan
+
+    if doy_target<=3:
+        fp = doy<=3
+        doyLim = np.max(doy)
+        doy[fp] = doy[fp] + doyLim
+        doy_target = doy_target + doyLim
+
+    Bx_history = calcHistory_delayUT(Bx,doy,ut,doy_target,ut_target,delayUT)
+    By_history = calcHistory_delayUT(By,doy,ut,doy_target,ut_target,delayUT)
+    Bz_history = calcHistory_delayUT(Bz,doy,ut,doy_target,ut_target,delayUT)
+
+    SW_P_history = calcHistory_delayUT(SW_P,doy,ut,doy_target,ut_target,delayUT)
+    SW_N_history = calcHistory_delayUT(SW_N,doy,ut,doy_target,ut_target,delayUT)
+    SW_T_history = calcHistory_delayUT(SW_T,doy,ut,doy_target,ut_target,delayUT)
+    SW_V_history = calcHistory_delayUT(SW_V,doy,ut,doy_target,ut_target,delayUT)
+
+    return Bx_history,By_history,Bz_history,SW_P_history,SW_N_history,SW_T_history,SW_V_history
+
+# 整合输入信息包括行星际磁场 XYZ分量，太阳风速度，F107
+def dataIntegration(yearList,doyList,utList,delayUT,hdf5DataPath):
+    Bx_List = []
+    By_List = []
+    Bz_List = []
+    SW_P_List = []
+    SW_N_List = []
+    SW_T_List = []
+    SW_V_List = []
+    f107_List = []
+    f107a_List = []
+    SYMH_List = []
+    AE_List = []
+    dataNum = len(yearList)
+    timeBegin = time.time()
+    timeTag = time.time()
+    from tqdm import tqdm
+    for idata in tqdm(range(dataNum)):
+        year_target = yearList[idata]
+        doy_target = doyList[idata]
+        ut_target = utList[idata]
+        Bx_history,By_history,Bz_history,SW_P_history,SW_N_history,SW_T_history,SW_V_history = \
+            load_H5Data_IMF_withHistory(hdf5DataPath,year_target,doy_target,ut_target,delayUT)
+        f107,f107a = load_H5Data_F107_F107a(hdf5DataPath,year_target,doy_target,ut_target)
+        AE,SYMH = load_H5Data_AE_SYMH_withHistory(hdf5DataPath,year_target,doy_target,ut_target)
+
+        f107_List.append(float(f107))
+        f107a_List.append(float(f107a))
+        Bx_List.append(list(Bx_history))
+        By_List.append(list(By_history))
+        Bz_List.append(list(Bz_history))
+        SW_P_List.append(list(SW_P_history))
+        SW_N_List.append(list(SW_N_history))
+        SW_T_List.append(list(SW_T_history))
+        SW_V_List.append(list(SW_V_history))
+        SYMH_List.append(list(SYMH))
+        AE_List.append(list(AE))
+
+        # if (idata+1)%100==0:
+        #     # print('dataNum:{:d}'.format((idata+1)) + 'Total:{:d}'.format((dataNum)) + ' {:f}%'.format(((idata+1)/dataNum*100)))
+        #     # print('days:{:.0f}'.format((idata+1)/1440))
+        #     print('dataNum:{:d} Total:{:d} {:.1f}%'.format(idata+1, dataNum, (idata+1)/dataNum*100))
+        #     print('Elapsed time 100 data:{:.1f} s'.format(time.time() - timeTag))
+        #     print('Elapsed time all:{:.1f} s'.format(time.time() - timeBegin))
+        #     timeTag = time.time()
+
+    year = yearList
+    ut  = utList
+    doy = doyList
+    f107 = np.array(f107_List)
+    f107a = np.array(f107a_List)
+    Bx = np.array(Bx_List)
+    By = np.array(By_List)
+    Bz = np.array(Bz_List)
+    SW_P = np.array(SW_P_List)
+    SW_N = np.array(SW_N_List)
+    SW_T = np.array(SW_T_List)
+    SW_V = np.array(SW_V_List)
+    SYMH = np.array(SYMH_List)
+    AE = np.array(AE_List)
+
+    return year,ut,doy,f107,f107a,Bx,By,Bz,SW_P,SW_N,SW_T,SW_V,SYMH,AE
+
+########################################################################################
+## get batch input
+def getInputBatchLog(data, gt, dataIndexList, batchSize):
+    inputArray = np.zeros([batchSize, data.shape[1]])
+    gtArray = np.zeros([batchSize, 1])
+    try:
+        for i in range(batchSize):
+            index = random.choice(dataIndexList)
+            inputArray[i, :] = data[index]
+            gtArray[i, :] = gt[index]
+        errorFlag = False
+
+    except:
+        errorFlag = True
+    return inputArray, gtArray, errorFlag
+
+# data generator
+def dataGenerator(data, gt, dataIndexList, batchsize=32):
+    while True:
+        errorFlag = True
+        while errorFlag:
+            inputArray, gtArray, errorFlag = getInputBatchLog(data,gt,dataIndexList,batchsize)
+        yield inputArray, gtArray
+
+def saveWeight(savePath,saveName,network):
+    if not os.path.exists(savePath):
+        os.makedirs(savePath)
+    if not os.path.exists(savePath + 'Log'):
+        os.makedirs(savePath + 'Log')
+    if not os.path.exists(savePath + 'History'):
+        os.makedirs(savePath + 'History')
+    network.save_weights(savePath + saveName)

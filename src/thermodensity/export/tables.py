@@ -23,6 +23,7 @@ def write_table(
 ) -> None:
     outputs = {
         "density": "density_kg_m3",
+        "density_std": "density_std_kg_m3",
         "temperature": "temperature_k",
         "exospheric_temperature": "exospheric_temperature_k",
     }

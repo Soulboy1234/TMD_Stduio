@@ -18,6 +18,25 @@ uv run --locked thermodensity
 
 启动器在 `127.0.0.1` 上拉起本地 HTTP 服务（默认端口 8765，被占用时自动退到空闲端口），并把控制台地址打印到终端，随后用系统默认浏览器打开该页面。界面是随包分发的静态页面，不再依赖 Qt 或原生窗口；关闭终端里的进程（或在页面右上角点“退出”）即停止服务。
 
+### TMD_ResNetModel 手工试算
+
+新增 Manual 实验模型 `tmd_resnet`，当前限 300–460 km。所需代码、参考与真实权重已复制到
+`src/thermodensity/models/tmd_resnet/`，运行不依赖外部研究目录。
+安装可选后端后，用项目内手工情景核对密度均值/标准差与批量性能：
+
+```bash
+uv sync --locked --extra tmd-resnet
+uv run --locked --extra tmd-resnet python scripts/acceptance/benchmark_tmd_resnet.py
+uv run --locked --extra tmd-resnet thermodensity
+```
+
+默认 `uv run` 可能同步移除未选择的可选依赖；使用该模型时保留 `--extra tmd-resnet`。
+[手工 JSON](docs/examples/tmd_resnet_manual.json) 为作者 Notebook 常量构造的合成情景，
+可在密度模拟 Manual 模式导入，对应 UTC 2008-08-08 12:00、400 km。
+本轮统计与导出包含标准差，页面密度图默认显示均值。完整说明见
+[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。本地权重不在 Git/发行包中，
+其它安装需要用户按 `assets.json` 提供该权重；模型维持 experimental，轨道传播暂不开放。
+
 ### 一键启动与关闭
 
 仓库根目录有四份双击脚本，按平台选一份即可。脚本会自行 `cd` 到仓库根，所有项目
