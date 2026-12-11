@@ -1,5 +1,6 @@
 """Synthetic complete minute/day inputs; no network or real model weights."""
 
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -44,6 +45,9 @@ class Reader:
         self.calls = []
         self.invalid = invalid
         self.quality = quality
+
+    def session(self):
+        return nullcontext(self)
 
     def read(self, product, parameter, times, unit, *, synchronize):
         tags = sorted(set(times))

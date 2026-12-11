@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-11",
+  "purpose": "Manual smoke test of actual official HRO minute data in an isolated temporary database; not a model accuracy benchmark",
+  "product": "OMNI_HRO_1MIN",
+  "window_start_utc": "2024-05-09T04:27:00+00:00",
+  "window_end_utc": "2024-05-09T04:28:00+00:00",
+  "selected_parameter": "SYM-H",
+  "selected_coverage_complete": true,
+  "rows": 15,
+  "quality_counts": {
+    "fill_value": 13,
+    "valid": 2
+  },
+  "data_urls": [
+    "https://omniweb.gsfc.nasa.gov/cgi/nx1.cgi?activity=retrieve&res=min&spacecraft=omni_min&start_date=2024050904&end_date=2024050904&vars=14&vars=15&vars=16&vars=17&vars=18&vars=21&vars=22&vars=23&vars=24&vars=25&vars=26&vars=27&vars=37&vars=41"
+  ],
+  "data_sha256": [
+    "5e8e7d7af413325183b92fb5a358f28a97cd01f777ff0217d058279b8f0d7530"
+  ],
+  "symh_nT": 3.0,
+  "elapsed_seconds": 7.470497583010001,
+  "attempts": 1,
+  "fallback_used": true,
+  "note": "At this actual 2024 storm minute several IMF/plasma fields are official fill values; these remain missing."
+}

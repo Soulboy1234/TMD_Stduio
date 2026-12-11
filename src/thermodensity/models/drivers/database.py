@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -58,6 +58,15 @@ class DatabaseDriverReader:
         self.data = data
         self.synchronize = synchronize
 
+    @contextmanager
+    def session(self) -> Iterator["DatabaseDriverReader"]:
+        """Share the client/provider route for one model's complete driver snapshot."""
+        if self.synchronize is None:
+            yield self
+        else:
+            with self.synchronize() as sync:
+                yield DatabaseDriverReader(self.data, lambda: nullcontext(sync))
+
     def read(
         self,
         product: Product,
@@ -75,7 +84,7 @@ class DatabaseDriverReader:
         refresh_issues: dict[datetime, tuple[str, str]] = {}
         if synchronize and self.synchronize is not None:
             with self.synchronize() as sync:
-                for window in windows:
+                for index, window in enumerate(windows):
                     report = sync.synchronize(
                         product, window, parameters=(parameter,), mode=SyncMode.ONLINE
                     )
@@ -96,6 +105,22 @@ class DatabaseDriverReader:
                                     label = f"[{span.start.isoformat()}, {span.end.isoformat()})"
                                     refresh_issues[stamp] = (label, error)
                                     break
+                    if any(job.endpoint_unavailable for job in report.jobs):
+                        # No further network attempts. Still classify all unvisited
+                        # spans so allowed stale data remain explicitly marked stale.
+                        for pending in windows[index + 1 :]:
+                            remaining = sync.check_coverage(product, pending, (parameter,))
+                            for pending_span in remaining.spans:
+                                if pending_span.state == CoverageState.AVAILABLE:
+                                    continue
+                                for stamp in expected:
+                                    if pending_span.window.contains(stamp):
+                                        label = (
+                                            f"[{pending_span.window.start.isoformat()}, "
+                                            f"{pending_span.window.end.isoformat()})"
+                                        )
+                                        refresh_issues[stamp] = (label, failures[-1])
+                        break
         values: dict[datetime, float] = {}
         grouped: dict[
             tuple[str, str, str | None, str, str],

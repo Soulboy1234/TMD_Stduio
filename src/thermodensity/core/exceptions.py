@@ -19,11 +19,17 @@ class ProviderError(ThermoDensityError):
 
 class DownloadError(ProviderError):
     def __init__(
-        self, message: str, *, retryable: bool = False, retry_after: float | None = None
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        retry_after: float | None = None,
+        endpoint_unavailable: bool = False,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.retry_after = retry_after
+        self.endpoint_unavailable = endpoint_unavailable
 
     def retry_delay(self, backoff: float) -> float:
         return min(60, max(backoff, self.retry_after or 0))

@@ -60,6 +60,7 @@ class JobResult:
     attempts: int
     rows: int = 0
     error: str | None = None
+    endpoint_unavailable: bool = False
 
     @property
     def status(self) -> DownloadStatus:
@@ -179,7 +180,11 @@ class DataSynchronizationService:
             for index, chunk in enumerate(planned, start=1):
                 checkpoint()
                 report_operation(f"同步 {index}/{len(planned)} · {chunk.start} → {chunk.end}")
-                jobs_list.append(self._run_job(provider, product, chunk))
+                job = self._run_job(provider, product, chunk)
+                jobs_list.append(job)
+                if job.endpoint_unavailable:
+                    report_operation("数据源连接重试耗尽，停止本轮剩余缺口请求；已入库数据保留")
+                    break
             checkpoint()
             if jobs_list:
                 report_operation(f"复查已存覆盖 · {product.product_id}")
@@ -302,7 +307,14 @@ class DataSynchronizationService:
                     job_id, self._timestamp(), attempt, str(error), (*previous_files, *files)
                 )
                 log.error("Download failed on attempt %d: %s", attempt, error)
-                return JobResult(job_id, window, attempt, error=str(error))
+                return JobResult(
+                    job_id,
+                    window,
+                    attempt,
+                    error=str(error),
+                    endpoint_unavailable=isinstance(error, DownloadError)
+                    and error.endpoint_unavailable,
+                )
             log.info(
                 "Download succeeded on attempt %d. Observations by quality: %s",
                 attempt,

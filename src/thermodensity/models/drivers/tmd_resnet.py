@@ -65,11 +65,19 @@ class TmdResNetDatabaseProvider:
         self.reader = reader
 
     def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
+        if request.synchronize:
+            with self.reader.session() as reader:
+                return self._resolve(request, metadata, reader)
+        return self._resolve(request, metadata, self.reader)
+
+    def _resolve(
+        self, request: SimulationRequest, metadata: ModelMetadata, reader: DatabaseDriverReader
+    ) -> ResolvedDrivers:
         times = tuple(sorted(set(cast(list[datetime], request.time_utc.ravel().tolist()))))
         days = {t: solar_tags(t)[0] for t in times}
         average_days = {t: tuple(days[t] + n * DAY for n in range(-40, 41)) for t in times}
         flux_tags = {d for tags in average_days.values() for d in tags}
-        flux = self.reader.read(
+        flux = reader.read(
             DAILY_PRODUCT, "F10.7", flux_tags, "sfu", synchronize=request.synchronize
         )
         for stamp, value in flux.values.items():
@@ -104,7 +112,7 @@ class TmdResNetDatabaseProvider:
             checkpoint()
             delayed = name not in {"symh", "ae"}
             requirement = requirements[name]
-            indexed = self.reader.read(
+            indexed = reader.read(
                 product,
                 parameter,
                 minute_tags[delayed],

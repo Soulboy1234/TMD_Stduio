@@ -87,7 +87,9 @@ def download_http(
         ) from error
     except httpx.TransportError as error:
         raise DownloadError(
-            f"{type(error).__name__} from {url}: {error}", retryable=True
+            f"{type(error).__name__} from {url}: {error}",
+            retryable=True,
+            endpoint_unavailable=isinstance(error, (httpx.ConnectTimeout, httpx.ConnectError)),
         ) from error
     except httpx.HTTPError as error:
         raise DownloadError(f"{type(error).__name__} from {url}: {error}") from error

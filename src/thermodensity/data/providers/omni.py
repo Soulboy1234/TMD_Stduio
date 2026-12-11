@@ -1,8 +1,11 @@
 """NASA SPDF CDAWeb HAPI OMNI products at their native sample cadences."""
 
+import logging
 from datetime import timedelta
 from math import nan
 
+from thermodensity.core.exceptions import DownloadError
+from thermodensity.core.operation import report_operation
 from thermodensity.data.providers.base import Fetch, Payload
 from thermodensity.data.providers.hapi import Column, HapiProduct, HapiProvider
 from thermodensity.data.providers.omni_daily import (
@@ -11,7 +14,10 @@ from thermodensity.data.providers.omni_daily import (
     download_daily,
     parse_daily,
 )
+from thermodensity.data.providers.omni_high_res import download_high_res, parse_high_res
 from thermodensity.data.types import Observation, Product, TimeWindow
+
+logger = logging.getLogger(__name__)
 
 ENDPOINT = "https://cdaweb.gsfc.nasa.gov/hapi"
 
@@ -69,6 +75,7 @@ _HIGH_RES = {
 class OmniProvider(HapiProvider):
     def __init__(self, endpoint: str = ENDPOINT, daily_endpoint: str = DAILY_ENDPOINT) -> None:
         self.daily_endpoint = daily_endpoint
+        self._prefer_web = False
         super().__init__(
             endpoint,
             (
@@ -96,11 +103,29 @@ class OmniProvider(HapiProvider):
     def download(self, product: Product, window: TimeWindow, fetch: Fetch) -> tuple[Payload, ...]:
         if product == DAILY_PRODUCT:
             return download_daily(window, fetch, self.daily_endpoint)
-        return super().download(product, window, fetch)
+        high_res = product.product_id in {"OMNI_HRO_1MIN", "OMNI_HRO_5MIN"}
+        if high_res and self._prefer_web:
+            return download_high_res(product, window, fetch, self.daily_endpoint)
+        try:
+            return super().download(product, window, fetch)
+        except DownloadError as error:
+            if not high_res or self.endpoint != ENDPOINT or not error.endpoint_unavailable:
+                raise
+            self._prefer_web = True
+            message = "CDAWeb连接失败，改用NASA OMNIWeb同一高分辨率产品；保持原分钟分辨率与缺测标记"
+            logger.warning("%s: %s", message, error)
+            report_operation(message)
+            return download_high_res(product, window, fetch, self.daily_endpoint)
 
     def parse(
         self, product: Product, window: TimeWindow, payloads: tuple[Payload, ...]
     ) -> tuple[Observation, ...]:
         if product == DAILY_PRODUCT:
             return parse_daily(payloads[0], window)
+        if (
+            product.product_id in {"OMNI_HRO_1MIN", "OMNI_HRO_5MIN"}
+            and len(payloads) == 1
+            and payloads[0].role == "data"
+        ):
+            return parse_high_res(payloads[0], product, window)
         return super().parse(product, window, payloads)

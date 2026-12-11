@@ -10,6 +10,27 @@
 - 输入字段须有单位、坐标系（适用时）、采样周期与来源。Dst 与 SYM-H 独立记录，日 Ap 与 3 小时 ap 独立记录。太阳风与 IMF 为历史环境观测，只有具体模型确实消费的变量才列在该次驱动中。 [模型实际驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
 - 每次异常值处理须记录规则及影响数量。模型适用范围和越界处理见 [统一模型接口与注册表](ARCHITECTURE.md#统一模型接口与注册表)。
 
+## OMNI 高分辨率备用传输
+
+2026-12-11 核查 NASA [高分辨率主页](https://omniweb.gsfc.nasa.gov/ow_min.html)、
+[原产品选择表](https://omniweb.gsfc.nasa.gov/form/omni_min.html)及
+[HRO字段/填充值说明](https://omniweb.gsfc.nasa.gov/html/HROdocum.html)。
+`OMNI_HRO_1MIN` / `OMNI_HRO_5MIN` 默认仍走 CDAWeb HAPI；仅在默认官方接口发生
+连接/握手失败时，改用 NASA OMNIWeb `nx1.cgi` 的 `omni_min` / `omni_5min` 列表。
+不切到 modified/definitive 产品、不用小时量替代。自定义 HAPI 地址不触发该自动切换。
+
+备用传输校验原产品标识、YYYY/DOY/HR/MN、列序、参数名称、坐标和单位，按原分钟节律解析。
+CGI按整小时返回，写库前严格裁回原 `[start,end)`，不把返回的小时边缘计入覆盖。
+参数变量号为 BX=14、GSE By/Bz=15/16、GSM By/Bz=17/18、速度/三分量=21–24、
+质子密度/温度=25/26、动压=27、AE=37、SYM-H=41；Bx沿用共用X轴派生。
+填充值保留原始token并标missing：IMF9999.99、速度99999.9、密度999.99、
+温度9999999、动压99.99、AE/SYM-H99999。源未提供逐记录发布级别时仍为unknown。
+
+保留实际请求URL、原响应、哈希、修订和质量；转换说明标出OMNIWeb传输。
+OMNIWeb文本的发布精度原样保留，不宣称不同接口的二进制结果逐位相等。
+同一TMD驱动准备共享HTTP客户端与Provider，第一次切换后后续缺口/参数复用备用路线，
+不会每次重试坏掉的HAPI连接。真实填充值继续阻止需要完整覆盖的模型运行。
+
 ## 密度标准差
 
 `DensityField.density_std_kg_m3` 为可选字段，与密度同形状、单位 kg/m³，必须有限且非负。

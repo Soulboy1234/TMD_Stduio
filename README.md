@@ -125,6 +125,8 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./da
 
 ## 常见故障
 
+- OMNI分钟驱动在CDAWeb握手超时时，会明确切换至NASA OMNIWeb同产品下载；备用入口也连接失败则在重试耗尽后停止本轮后续缺口。已入库数据保留，网络恢复后重跑只补缺口。官方填充值仍会报告为缺测，不能把“下载成功”等同于模型窗口完整。
+
 - 找不到 `uv` 或 Python 版本不匹配时，检查 PATH，运行 `uv python install 3.11` 后重新同步锁定环境。
 - 启动后浏览器没有自动打开时，直接访问终端打印的地址（默认 `http://127.0.0.1:8765/`）。端口被占用会自动换端口，所以以打印结果为准；只想自己开浏览器就加 `--no-browser`。页面提示“本地服务已停止”说明进程已退出，重新启动即可。`thermodensity --status` 会给出真实端口与 pid。
 - 双击脚本一闪而过时，在仓库根用 `uv run --locked thermodensity --start` 或 `uv run --locked thermodensity --stop` 复现以获得完整输出；`.cmd` 与 `.command` 会检查 `.venv`，失效时自动调用 `uv sync`，只有 PATH 中也找不到 `uv` 才提示手动安装。macOS 上如果系统提示“无法验证开发者”，在 Finder 里右键选择“打开”一次即可。

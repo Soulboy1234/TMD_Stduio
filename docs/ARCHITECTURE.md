@@ -31,6 +31,12 @@
 
 DataService 的查询默认返回当前修订，也可请求全部修订。Pandas 时间列含 UTC 时区。Xarray 用单一 `observation` 维度保留多个来源、产品与分辨率，时间用 `datetime64` 并标注 UTC。 [历史同步与覆盖](DATA_DICTIONARY.md#历史同步与覆盖)
 
+下载错误携带结构化 `endpoint_unavailable` 标记，仅对连接/握手失败使用。
+单个缺口按既定策略重试耗尽后，本轮停止后续缺口网络请求，复查数据库并保留已有观测。
+DriverReader对未访问窗口仍做本地覆盖检查，需刷新但未刷新的数据继续标stale，
+不因提前终止绕过质量策略；下一次显式运行可以重新尝试连接。
+TMD通过 `DatabaseDriverReader.session()` 在一次完整驱动准备中共享同步客户端/Provider。
+
 ## 统一模型接口与注册表
 
 模型须经 [DensityModel](../src/thermodensity/models/base.py) 契约提供 `get_metadata()`、`validate_inputs(request, drivers)` 和 `calculate(request, drivers)`。模型身份和版本由元数据提供。适配层声明有效高度，在超出范围时阻止计算或给出明确警告，严禁静默外推或将外推标记为正常结果。单位转换与其单元测试要求见 [时间坐标与单位](DATA_DICTIONARY.md#时间坐标与单位)。
