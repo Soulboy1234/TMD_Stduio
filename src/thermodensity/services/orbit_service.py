@@ -35,7 +35,7 @@ from thermodensity.orbit.state import initial_gcrs
 from thermodensity.orbit.time_system import OrbitClock
 from thermodensity.services.data_service import DataService
 from thermodensity.services.model_service import ModelService, _git_commit
-from thermodensity.services.orbit_comparison import evolution_comparison
+from thermodensity.services.orbit_comparison import ComparisonTrackWindows, evolution_comparison
 from thermodensity.services.orbit_context import observation_context
 from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, sha256, write_json
 
@@ -58,6 +58,7 @@ class OrbitService:
             data_root / "orbits", OrbitRunRepository(models.history.database_path)
         )
         self.recovery_warnings = self.store.recover()
+        self.comparison_windows = ComparisonTrackWindows(self.store)
 
     def options(self) -> dict[str, Any]:
         return {
@@ -461,6 +462,9 @@ class OrbitService:
     def results(self, run_id: str, **query: Any) -> dict[str, Any]:
         return self.store.read(run_id, **query)
 
+    def comparison_window(self, window_id: str, display_index: int) -> dict[str, Any]:
+        return self.comparison_windows.read(window_id, display_index)
+
     def averages(self, run_id: str, cancelled: Event, *, recompute: bool = False) -> dict[str, Any]:
         from thermodensity.services.orbit_analysis import orbit_averages
 
@@ -550,6 +554,7 @@ class OrbitService:
             self.request_snapshot(b_id),
             cancelled,
             payload.get("reference"),
+            lambda columns, selected: self.comparison_windows.save((a_id, b_id), columns, selected),
         )
         report(f"轨道演化比较完成 · {result['shared_samples']} 个共同 UTC")
         return result

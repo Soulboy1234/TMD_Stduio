@@ -61,7 +61,7 @@
     ];
   }
 
-  function createGround(container,result,single,onSelect,view={}) {
+  function createGround(container,result,single,onSelect,view={},getWindow=()=>null,onRange=()=>{}) {
     const svg=container.querySelector("[data-comparison-ground]"), c=result.columns;
     const lines=groundLines(result,single), hidden=new Set(view.hiddenTracks||[]);
     let zoom=Math.max(1,Math.min(64,Number(view.groundZoom)||1)), current=0,range=view.groundRange==="recent"?"recent":"all",windowKey=null;
@@ -81,10 +81,10 @@
     },{once:true});
     const update=index=>{
       current=index;
-      const [start,stop]=window.OrbitPlots.displayWindow(c.elapsed_s.length,index,range),key=`${range}:${start}:${stop}`;
+      const raw=getWindow(index),key=range==="all"?"all":`recent:${raw?.start_index}:${raw?.stop_index}`;
       lines.forEach(line=>{
         if(windowKey!==key){
-          const track=range==="all"?result.ground_tracks?.[line.key]:{longitude_deg:c[`${line.key}_longitude_deg`]?.slice(start,stop)||[],latitude_deg:c[`${line.key}_latitude_deg`]?.slice(start,stop)||[],elapsed_s:c.elapsed_s.slice(start,stop)};
+          const track=range==="all"?result.ground_tracks?.[line.key]:{longitude_deg:raw?.columns[`${line.key}_longitude_deg`]||[],latitude_deg:raw?.columns[`${line.key}_latitude_deg`]||[],elapsed_s:raw?.columns.elapsed_s||[]};
           const path=track?window.OrbitPlots.groundPath(track,0,track.longitude_deg.length,result.track_max_gap_s?.[line.key]??Infinity):"";
           for(const part of ["outline","colored"])svg.querySelector(`[data-ground-${part}="${line.key}"]`).setAttribute("d",path);
           const dots=(track?.longitude_deg||[]).map((lon,i)=>{
@@ -107,19 +107,22 @@
       const width=820/zoom,height=450/zoom;
       svg.setAttribute("viewBox",`${Math.max(0,Math.min(820-width,center[0]-width/2))} ${Math.max(0,Math.min(450-height,center[1]-height/2))} ${width} ${height}`);
       container.querySelector("[data-ground-readout]").textContent=lines.filter(line=>!hidden.has(line.key)).map(line=>`${line.key==="reference"?"参考":line.key.toUpperCase()}: 经度 ${angle(c[`${line.key}_longitude_deg`]?.[index])}° · 纬度 ${angle(c[`${line.key}_latitude_deg`]?.[index])}°`).join("；");
-      container.querySelector("[data-ground-window]").textContent=`${range==="recent"?"近100点":"全部点"} · 显示样本 ${start+1}–${stop} / ${c.elapsed_s.length}；全部路径由完整共同样本独立生成。`;
+      container.querySelector("[data-ground-window]").textContent=range==="all"?"全部路径由完整共同样本独立生成。":raw?`连续原始共同样本 ${raw.start_index+1}–${raw.stop_index} / ${raw.total}，共 ${raw.stop_index-raw.start_index} 点。`:"正在读取连续原始共同样本…";
     };
     container.querySelectorAll("[data-ground-toggle]").forEach(input=>{
       input.checked=!hidden.has(input.value);
       input.addEventListener("change",()=>{input.checked?hidden.delete(input.value):hidden.add(input.value);update(current);});
     });
-    const selector=container.querySelector("[data-ground-range]");selector.value=range;selector.addEventListener("change",()=>{range=selector.value;update(current);});
+    const selector=container.querySelector("[data-ground-range]");selector.value=range;selector.addEventListener("change",()=>{range=selector.value;onRange();update(current);});
     for(const [action,factor] of [["in",2],["out",.5],["reset",0]])container.querySelector(`[data-ground-${action}]`).addEventListener("click",()=>{zoom=factor?Math.max(1,Math.min(64,zoom*factor)):1;update(current);});
     svg.addEventListener("click",event=>{
       const point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
       const matrix=svg.getScreenCTM();if(!matrix)return;
       const at=point.matrixTransform(matrix.inverse());let best=Infinity,picked=null;
-      const [start,stop]=window.OrbitPlots.displayWindow(c.elapsed_s.length,current,range);
+      // Curve cursor nodes remain the selectable UTCs; restrict picking to the raw window.
+      const raw=getWindow(current),first=range==="recent"?raw?.columns.elapsed_s[0]:-Infinity,last=range==="recent"?raw?.columns.elapsed_s.at(-1):Infinity;
+      if(first===undefined||last===undefined)return;
+      const start=c.elapsed_s.findIndex(t=>t>=first),after=c.elapsed_s.findIndex(t=>t>last),stop=after<0?c.elapsed_s.length:after;
       lines.filter(line=>!hidden.has(line.key)).forEach(line=>c.elapsed_s.slice(start,stop).forEach((_,offset)=>{
         const i=start+offset;
         const lon=c[`${line.key}_longitude_deg`]?.[i],lat=c[`${line.key}_latitude_deg`]?.[i];
@@ -173,7 +176,7 @@
       <section class="orbit-comparison-space">
         <h4>三维轨迹比较</h4>
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-space-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
-        <div class="toolbar"><label>显示窗口 <select data-space-range aria-label="三维比较显示窗口"><option value="all">全部点</option><option value="recent">近100个点</option></select></label><button type="button" data-space-in>放大</button><button type="button" data-space-out>缩小</button><button type="button" data-space-reset>复位视角</button><button type="button" data-space-retry>重试加载</button></div>
+        <div class="toolbar"><label>显示窗口 <select data-space-range aria-label="三维比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-space-in>放大</button><button type="button" data-space-out>缩小</button><button type="button" data-space-reset>复位视角</button><button type="button" data-space-retry>重试加载</button></div>
         <p class="hint">拖动旋转；地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。</p>
         <div data-comparison-space class="orbit-comparison-globe"></div>
         <p data-space-status class="hint" role="status"></p><p data-space-window class="hint"></p>
@@ -181,7 +184,7 @@
       <section class="orbit-comparison-ground">
         <h4>地面轨迹比较</h4>
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-ground-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
-        <div class="toolbar"><label>显示窗口 <select data-ground-range aria-label="地面比较显示窗口"><option value="all">全部点</option><option value="recent">近100个点</option></select></label><button type="button" data-ground-in>放大</button><button type="button" data-ground-out>缩小</button><button type="button" data-ground-reset>全球视图</button></div>
+        <div class="toolbar"><label>显示窗口 <select data-ground-range aria-label="地面比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-ground-in>放大</button><button type="button" data-ground-out>缩小</button><button type="button" data-ground-reset>全球视图</button></div>
         <p data-comparison-map-note class="hint">共同 UTC 原始点独立生成轨迹；跨日界线、极区与稀疏处断线。点击轨迹附近选择最近显示样本；放大后跟随 A 游标。可取消勾选以查看重叠轨迹。投影不含高度差，请结合高度与三维残差查看。</p>
         <svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg>
         <p data-ground-readout class="hint" aria-live="off"></p><p data-ground-window class="hint"></p>
@@ -206,12 +209,14 @@
         <p class="hint">${escape(result.alignment)}。${escape(result.display_sampling)}。${single?"":"差值为 A − B，RTN 以模拟 B 的 GCRS 状态定义。"}经度跨 ±180° 断线；不插值、不外推。模型间差异不是真实轨道误差或置信区间。</p>
       </details>`;
     const cursor=container.querySelector("[data-comparison-cursor]");
+    const recentLoader=window.OrbitPlots.createRecentWindowLoader(options.loadRecent||(async()=>{throw new Error("请重新比较以读取连续原始样本");}),()=>update(index));
     const update=next=>{
       index=Math.max(0,Math.min(c.elapsed_s.length-1,Number(next)||0));
       cursor.value=index;
       container.querySelector("[data-comparison-time]").textContent=`比较游标 UTC：${c.time_utc[index]} · 显示样本 ${index+1} / ${c.elapsed_s.length}`;
       container.querySelector("[data-comparison-prev]").disabled=index===0;
       container.querySelector("[data-comparison-next]").disabled=index===c.elapsed_s.length-1;
+      if(spaceRange==="recent"||ground?.snapshot().groundRange==="recent")recentLoader.request(index);
       charts.forEach((svg,i)=>{
         svg.querySelector("[data-chart-cursor]")?.setAttribute("d",`M${window.OrbitPlots.chartX(c.elapsed_s,index)},30V185`);
         const value=svg.querySelector("[data-cursor-value]");
@@ -231,9 +236,10 @@
         const distance=label==="difference"?"distance_m":`${label}_reference_distance_m`;
         return `${title} · 当前经差 ${format(c[`${prefix}longitude_deg`]?.[index])}° · 纬差 ${format(c[`${prefix}latitude_deg`]?.[index])}° · 三维距离 ${format(c[distance]?.[index])} m；全区间最大绝对经差 ${format(result.metrics[`${prefix}longitude_deg`]?.maximum_absolute)}° · 纬差 ${format(result.metrics[`${prefix}latitude_deg`]?.maximum_absolute)}°`;
       }).join("；");
-      space?.update(index,spaceRange,[...hiddenSpace]);
-      const [start,stop]=window.OrbitPlots.displayWindow(c.elapsed_s.length,index,spaceRange);
-      container.querySelector("[data-space-window]").textContent=`${spaceRange==="recent"?"近100点":"全部点"} · 显示样本 ${start+1}–${stop} / ${c.elapsed_s.length}；近100点不足时向后补齐，缺测及稀疏处断线。`;
+      const raw=recentLoader.get(index),error=recentLoader.error(index);
+      space?.update(index,spaceRange,[...hiddenSpace],raw);
+      container.querySelector("[data-space-window]").textContent=spaceRange==="all"?"全部路径由完整共同样本独立生成。":error?`连续原始样本读取失败：${error}`:raw?`连续原始共同样本 ${raw.start_index+1}–${raw.stop_index} / ${raw.total}，共 ${raw.stop_index-raw.start_index} 点。`:"正在读取连续原始共同样本…";
+      if(error&&ground?.snapshot().groundRange==="recent")container.querySelector("[data-ground-window]").textContent=`连续原始样本读取失败：${error}`;
     };
     const draw=()=>{
       shown=available.filter(p=>selected.has(p.key));
@@ -263,7 +269,7 @@
     cursor.addEventListener("input",()=>update(cursor.value));
     container.querySelector("[data-comparison-prev]").addEventListener("click",()=>update(index-1));
     container.querySelector("[data-comparison-next]").addEventListener("click",()=>update(index+1));
-    ground=createGround(container,result,single,update,options.view);
+    ground=createGround(container,result,single,update,options.view,i=>recentLoader.get(i),()=>update(index));
     if(window.OrbitComparison3D)space=window.OrbitComparison3D.create(container.querySelector("[data-comparison-space]"),result,{lines:groundLines(result,single),view:options.view,ensureRuntime:options.ensureRuntime,onStatus:message=>container.querySelector("[data-space-status]").textContent=message});
     const spaceSelector=container.querySelector("[data-space-range]");spaceSelector.value=spaceRange;spaceSelector.addEventListener("change",()=>{spaceRange=spaceSelector.value;update(index);});
     container.querySelectorAll("[data-space-toggle]").forEach(input=>{input.checked=!hiddenSpace.has(input.value);input.addEventListener("change",()=>{input.checked?hiddenSpace.delete(input.value):hiddenSpace.add(input.value);update(index);});});
@@ -271,7 +277,7 @@
     container.querySelector("[data-space-retry]").addEventListener("click",()=>space?.setActive(true));
     draw();
     space?.setActive(options.active!==false);
-    return {update,setActive:value=>space?.setActive(value),dispose:()=>space?.dispose(),snapshot:()=>({index,selected:[...selected],spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()})};
+    return {update,setActive:value=>space?.setActive(value),dispose:()=>{recentLoader.dispose();space?.dispose();},snapshot:()=>({index,selected:[...selected],spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()})};
   }
   window.OrbitComparison={render,panels};
 })();

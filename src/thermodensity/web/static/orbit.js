@@ -3,7 +3,7 @@
 (() => {
   const el = (id) => document.getElementById(`orbit-${id}`);
   const O = { root:null, draft:null, run:null, data:null, history:[], view:"3d", generation:0,
-    sequence:0, historySequence:0, compareRevision:0, compareSubmitted:null, comparison:null, comparisonValid:false, compareState:"empty", compareMessage:"", compareView:null, compareSingle:false, auxiliaryPending:null, auxiliaryResult:null, auxiliaryJobIds:new Set(), globe:null, timer:null, active:false, dirty:true, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false, averages:null, averagesPending:null, averagesQueued:null };
+    sequence:0, historySequence:0, compareRevision:0, compareSubmitted:null, comparison:null, comparisonValid:false, compareState:"empty", compareMessage:"", compareView:null, compareSingle:false, auxiliaryPending:null, auxiliaryResult:null, auxiliaryJobIds:new Set(), globe:null, recentView:null, timer:null, active:false, dirty:true, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false, averages:null, averagesPending:null, averagesQueued:null };
   const initialFields = {
     elements:[["a_km","半长轴 (km)"],["e","偏心率"],["i_deg","倾角 (°)"],["raan_deg","升交点赤经 (°)"],["argp_deg","近地点幅角 (°)"],["nu_deg","真近点角 (°)"]],
     cartesian:[["position_km","位置 x,y,z (km)"],["velocity_km_s","速度 x,y,z (km/s)"]],
@@ -193,7 +193,7 @@
   function drawComparison(preserve=false){
     const view=preserve?O.compareView?.snapshot():undefined;
     O.compareView?.dispose?.();
-    O.compareView=window.OrbitComparison.render(el("comparison"),O.comparison,{single:O.compareSingle,view,active:O.active&&O.view==="compare",ensureRuntime:()=>ensureGlobeRuntime()});
+    O.compareView=window.OrbitComparison.render(el("comparison"),O.comparison,{single:O.compareSingle,view,active:O.active&&O.view==="compare",ensureRuntime:()=>ensureGlobeRuntime(),loadRecent:index=>api(`/api/orbit/compare-window?window_id=${encodeURIComponent(O.comparison.track_window_id||"expired")}&index=${index}`)});
   }
   function comparisonProgress(job){
     const pending=O.compareSubmitted;
@@ -337,7 +337,7 @@
   }
   function syncViewChrome(){
     const compare=O.view==="compare";
-    el("copy").hidden=compare;el("export").hidden=compare;
+    el("copy").hidden=compare;el("export").hidden=compare;el("track-window-status").hidden=compare;
     el("player").hidden=compare;el("sample").hidden=compare;el("run-info").hidden=compare;el("log").hidden=compare;
   }
   function render() {
@@ -347,17 +347,33 @@
     sample();
   }
   function sample() {
-    if(!O.data) return; const c=O.data.columns, index=Number(el("cursor").value);
+    if(!O.data) return; if(!((O.view==="3d"&&el("range").value==="recent")||(O.view==="ground"&&el("ground-range").value==="recent")))el("track-window-status").textContent="";const c=O.data.columns, index=Number(el("cursor").value);
     const keys=["time_utc","longitude_deg","latitude_deg","altitude_m","density_kg_m3","drag_acceleration_m_s2","semimajor_axis_m","drag_semimajor_change_m","relative_speed_m_s","area_m2","cd_area_over_mass_m2_kg"];
     el("sample").textContent=keys.map(key=>`${key}: ${c[key]?.[index]??"不可用"}`).join("\n");
     if(O.globe) updateGlobe(); if(O.view==="ground") ground(); if(O.view==="analysis") chart();
   }
+  function rawTrackWindow() {
+    const c=O.data.columns,index=Number(el("cursor").value);
+    if(!O.run){
+      const [start,stop]=window.OrbitPlots.displayWindow(c.elapsed_s.length,index,"recent");
+      el("track-window-status").textContent=`连续预览原始样本 ${start+1}–${stop} / ${c.elapsed_s.length}。`;
+      return {start_index:start,stop_index:stop,total:c.elapsed_s.length,columns:Object.fromEntries(Object.entries(c).map(([key,values])=>[key,values.slice(start,stop)]))};
+    }
+    if(O.recentView?.columns!==c){
+      O.recentView?.loader.dispose();const run=O.run;
+      O.recentView={columns:c,loader:window.OrbitPlots.createRecentWindowLoader(i=>api(`/api/orbit/track-window?run_id=${encodeURIComponent(run)}&at_s=${c.elapsed_s[i]}`),()=>{if(O.recentView?.columns===c)sample();})};
+    }
+    const loader=O.recentView.loader;loader.request(index);const raw=loader.get(index),error=loader.error(index);
+    el("track-window-status").textContent=raw?`连续原始样本 ${raw.start_index+1}–${raw.stop_index} / ${raw.total}，共 ${raw.stop_index-raw.start_index} 点。`:error?`连续原始样本读取失败：${error}`:"正在读取连续原始样本…";
+    return raw||null;
+  }
   function ground() {
     const c=O.data.columns;
+    if(el("ground-range").value!=="recent")el("track-window-status").textContent="";
     if(O.groundView?.columns!==c) {
       O.groundView={columns:c,controller:window.OrbitPlots.createGround(el("ground"),c,()=>showError(new Error("地面轨迹底图未能加载，已保留经纬网与轨迹。")),O.data.ground_track,O.data.manifest.diagnostics.initial_period_s?O.data.manifest.diagnostics.initial_period_s/30:Infinity)};
     }
-    O.groundView.controller.update(Number(el("cursor").value),el("ground-range").value);
+    O.groundView.controller.update(Number(el("cursor").value),el("ground-range").value,el("ground-range").value==="recent"?rawTrackWindow():null);
   }
   function chart() {
     const c=O.data.columns, selected=Array.from(el("quantities").querySelectorAll("input:checked"),input=>input.value), key=selected.join(",");
@@ -435,7 +451,7 @@
     const surface=window.OrbitEarth.createSurface(T,{anisotropy:renderer.capabilities.getMaxAnisotropy(),onError:()=>showError(new Error("自然色底图未能加载，已保留海岸线与经纬网。"))});earth.add(surface.mesh);
     const geography=window.OrbitEarth.create(T,earth,stage,coastlines);
     const marker=new T.Mesh(new T.SphereGeometry(.018,12,8),new T.MeshBasicMaterial({color:0xffa04b}));scene.add(marker);
-    const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x5ee3dd}));scene.add(line);
+    const line=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x5ee3dd}));scene.add(line);
     const link=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffa04b}));scene.add(link);
     const g={renderer,scene,camera,earth,surface,geography,marker,line,link,yaw:.8,pitch:.5,distance:3.8,frame:0,observer:null,drag:null}; O.globe=g;
     const down=e=>{g.drag={x:e.clientX,y:e.clientY};renderer.domElement.setPointerCapture(e.pointerId);};
@@ -448,14 +464,19 @@
   function updateGlobe() {
     const g=O.globe,c=O.data.columns,T=window.THREE,index=Number(el("cursor").value),inertial=el("frame").value==="GCRS";
     const positions=c[inertial?"position_gcrs_m":"position_itrs_m"], range=el("range").value;
-    const [start,stop]=window.OrbitPlots.displayWindow(positions.length,index,range);
-    const points=range==="satellite"?[]:positions.slice(start,stop).map(p=>new T.Vector3(...p.map(v=>v/6378137)));
-    g.line.geometry.dispose();g.line.geometry=new T.BufferGeometry().setFromPoints(points);
+    if(range!=="recent")el("track-window-status").textContent="";
+    const raw=range==="recent"?rawTrackWindow():null;
+    const key=`${inertial}:${range}:${raw?.start_index}:${raw?.stop_index}`;
+    if(g.pathKey!==key){
+      const source=range==="recent"?raw?.columns[inertial?"position_gcrs_m":"position_itrs_m"]||[]:positions;
+      const vertices=range==="satellite"?[]:window.OrbitComparison3D.segments(source,range==="recent"?raw?.columns.elapsed_s:null,range==="recent"?(O.data.manifest.diagnostics.initial_period_s||Infinity)/30:Infinity).vertices;
+      g.line.geometry.dispose();g.line.geometry=new T.BufferGeometry();g.line.geometry.setAttribute("position",new T.Float32BufferAttribute(vertices,3));g.pathKey=key;
+    }
     g.marker.position.set(...positions[index].map(v=>v/6378137));
     const p=g.marker.position;g.link.geometry.dispose();g.link.geometry=new T.BufferGeometry().setFromPoints([p,p.clone().normalize()]);
     if(inertial) {const matrix=new T.Matrix4().makeBasis(new T.Vector3(...c.earth_x_gcrs[index]),new T.Vector3(...c.earth_y_gcrs[index]),new T.Vector3(...c.earth_z_gcrs[index]));g.earth.quaternion.setFromRotationMatrix(matrix);} else g.earth.quaternion.identity();
   }
-  function dispose() {pause();const g=O.globe;if(!g)return;cancelAnimationFrame(g.frame);g.observer.disconnect();g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
+  function dispose() {pause();O.recentView?.loader.dispose();O.recentView=null;const g=O.globe;if(!g)return;cancelAnimationFrame(g.frame);g.observer.disconnect();g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
   function pause(){clearInterval(O.timer);O.timer=null;el("play").textContent="播放";}
   function download(name,content,type="application/json"){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function duration(){if(el("duration-unit").value!=="end"){const result=await api("/api/orbit/duration",{epoch:el("epoch").value,value:Number(el("duration").value),unit:el("duration-unit").value});el("end").value=result.end;}}

@@ -110,6 +110,10 @@ def test_reference_exact_utc_normalization_and_wgs84_distances(comparison_runs):
         result["columns"]["reference_position_itrs_m"], result["columns"]["a_position_itrs_m"]
     )
     assert np.isnan(result["spatial_tracks"]["reference"]["position_itrs_m"][1]).all()
+    raw_window = service.comparison_window(result["track_window_id"], 1)
+    assert raw_window["total"] == 2
+    assert raw_window["columns"]["time_utc"].tolist() == result["columns"]["time_utc"].tolist()
+    assert np.diff(raw_window["columns"]["elapsed_s"])[0] == 600  # real reference gap retained
     with pytest.raises(ValueError, match="没有精确共同 UTC"):
         service.compare(
             dict(
@@ -221,6 +225,39 @@ def test_metrics_precede_display_sampling_and_preserve_extrema(comparison_runs, 
     assert result["ground_tracks"]["a"]["source_count"] == count
     assert result["ground_tracks"]["a"]["breaks"]["dateline"] == 1
     assert np.isnan(result["ground_tracks"]["a"]["longitude_deg"]).any()
+    # Regression: scalar extrema can be almost 200 s apart despite 1 s raw output.
+    # Recent trajectories must use consecutive common originals, not these display nodes.
+    display_times = result["columns"]["elapsed_s"]
+    assert np.max(np.diff(display_times)) > result["track_max_gap_s"]["a"]
+    for index in (0, len(display_times) // 2, len(display_times) - 1):
+        window = service.comparison_window(result["track_window_id"], index)
+        raw_times = window["columns"]["elapsed_s"]
+        assert len(raw_times) == 100
+        np.testing.assert_array_equal(np.diff(raw_times), 1)
+        assert raw_times[window["cursor_index"]] == display_times[index]
+        np.testing.assert_array_equal(
+            window["columns"]["a_longitude_deg"],
+            synthetic(None, a, None)["longitude_deg"][window["start_index"] : window["stop_index"]],
+        )
+
+
+def test_window_expiry_invalid_cursor_and_raw_single_trajectory(comparison_runs):
+    service, a, b = comparison_runs
+    result = service.compare(dict(a=a, b=b), Event(), lambda _: None)
+    token = result["track_window_id"]
+    with pytest.raises(ValueError, match="范围"):
+        service.comparison_window(token, -1)
+    with pytest.raises(ValueError, match="范围"):
+        service.comparison_window(token, len(result["columns"]["elapsed_s"]))
+    service.compare(dict(a=a, b=b), Event(), lambda _: None)
+    with pytest.raises(ValueError, match="失效"):
+        service.comparison_window(token, 0)
+    raw = service.results(a, recent_at_s=600, limit=100)
+    assert raw["start_index"] == 0 and raw["stop_index"] == 11
+    np.testing.assert_array_equal(raw["columns"]["elapsed_s"], np.arange(0, 601, 60))
+    for value in (np.nan, np.inf, -1, 601):
+        with pytest.raises(ValueError, match="window"):
+            service.results(a, recent_at_s=value)
 
 
 def test_old_optional_quantities_remain_missing_and_required_states_are_validated(tmp_path):

@@ -16,7 +16,7 @@
 
   function create(stage,result,options) {
     const c=result.columns,lines=options.lines;
-    let index=0,range=options.view?.spaceRange==="recent"?"recent":"all",hidden=new Set(options.view?.hiddenSpaceTracks||[]);
+    let index=0,range=options.view?.spaceRange==="recent"?"recent":"all",hidden=new Set(options.view?.hiddenSpaceTracks||[]),recent=null;
     let yaw=Number.isFinite(options.view?.spaceYaw)?options.view.spaceYaw:.8,pitch=Number.isFinite(options.view?.spacePitch)?options.view.spacePitch:.5;
     let zoom=Math.max(.5,Math.min(8,Number(options.view?.spaceZoom)||1)),g=null,active=false,closed=false,token=0,pending=false;
     const status=message=>options.onStatus?.(message);
@@ -29,12 +29,12 @@
     }
     function refresh() {
       if(!g)return;
-      const T=window.THREE,[start,stop]=window.OrbitPlots.displayWindow(c.elapsed_s.length,index,range),key=`${range}:${start}:${stop}`;
+      const T=window.THREE,key=range==="all"?"all":`recent:${recent?.start_index}:${recent?.stop_index}`;
       for(const line of lines){
         const objects=g.tracks[line.key];
         if(g.pathKey!==key){
-          const positions=range==="all"?result.spatial_tracks?.[line.key]?.position_itrs_m||[]:c[`${line.key}_position_itrs_m`]||[];
-          const data=range==="all"?segments(positions):segments(positions,c.elapsed_s,result.track_max_gap_s?.[line.key]??Infinity,start,stop);
+          const positions=range==="all"?result.spatial_tracks?.[line.key]?.position_itrs_m||[]:recent?.columns[`${line.key}_position_itrs_m`]||[];
+          const data=range==="all"?segments(positions):segments(positions,recent?.columns.elapsed_s,result.track_max_gap_s?.[line.key]??Infinity);
           for(const [object,values] of [[objects.path,data.vertices],[objects.samples,data.points]]){
             object.geometry.dispose();object.geometry=new T.BufferGeometry();object.geometry.setAttribute("position",new T.Float32BufferAttribute(values,3));
           }
@@ -99,7 +99,7 @@
       finally{if(generation===token)pending=false;}
     }
     return {
-      update(next,nextRange,hiddenKeys){index=next;range=nextRange;hidden=new Set(hiddenKeys);refresh();},
+      update(next,nextRange,hiddenKeys,rawWindow=null){index=next;range=nextRange;hidden=new Set(hiddenKeys);recent=rawWindow;refresh();},
       setActive(value){active=Boolean(value);if(!active){token++;pending=false;release();}else void start();},
       zoom(factor){zoom=factor?Math.max(.5,Math.min(8,zoom*factor)):1;if(!factor){yaw=.8;pitch=.5;}},
       snapshot:()=>({spaceYaw:yaw,spacePitch:pitch,spaceZoom:zoom}),

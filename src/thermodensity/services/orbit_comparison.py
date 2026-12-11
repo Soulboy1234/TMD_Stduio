@@ -3,9 +3,11 @@
 import base64
 import csv
 import io
+from collections.abc import Callable
 from hashlib import sha256
-from threading import Event
+from threading import Event, RLock
 from typing import Any
+from uuid import uuid4
 
 import erfa
 import h5netcdf
@@ -82,6 +84,50 @@ CYCLIC_FIELDS = {
 for quantity in QUANTITIES:
     quantity.update(log=quantity["key"] == "density_kg_m3", wrap=quantity["key"] in CYCLIC_FIELDS)
 REFERENCE_FIELDS = ("time_utc", "longitude_deg", "latitude_deg", "altitude_m")
+
+
+class ComparisonTrackWindows:
+    """One immutable, workspace-local common trajectory; HTTP returns at most 100 rows."""
+
+    def __init__(self, store: OrbitStore) -> None:
+        self.store = store
+        self.lock = RLock()
+        self.saved: tuple[str, tuple[str, ...], dict[str, Any], Any] | None = None
+
+    def save(self, runs: tuple[str, ...], columns: dict[str, Any], selected: Any) -> str:
+        fields = {"time_utc", "elapsed_s"} | {
+            f"{label}_{field}"
+            for label in ("a", "b", "reference")
+            for field in ("longitude_deg", "latitude_deg", "position_itrs_m")
+        }
+        token = str(uuid4())
+        with self.lock:
+            self.saved = token, runs, {k: v for k, v in columns.items() if k in fields}, selected
+        return token
+
+    def read(self, token: str, display_index: int) -> dict[str, Any]:
+        with self.lock:
+            saved = self.saved
+        if saved is None or saved[0] != token:
+            raise ValueError("近100点数据已失效，请重新执行比较")
+        _, runs, columns, selected = saved
+        if not 0 <= display_index < len(selected):
+            raise ValueError("比较游标超出有效范围")
+        for run in set(runs):
+            self.store.manifest(run, verify=False)  # Reject removed source records.
+        index, count = int(selected[display_index]), len(columns["elapsed_s"])
+        stop = min(count, max(100, index + 1))
+        start = max(0, stop - 100)
+        return {
+            "window_id": token,
+            "display_index": display_index,
+            "start_index": start,
+            "stop_index": stop,
+            "total": count,
+            "cursor_index": index - start,
+            "columns": {key: values[start:stop] for key, values in columns.items()},
+            "sampling": "连续原始共同 UTC 样本；不使用曲线抽稀点、不插值、不补缺",
+        }
 
 
 def check(cancelled: Event) -> None:
@@ -200,6 +246,7 @@ def evolution_comparison(
     b_config: dict[str, Any],
     cancelled: Event,
     reference_payload: dict[str, Any] | None = None,
+    remember_window: Callable[[dict[str, Any], Any], str] | None = None,
 ) -> dict[str, Any]:
     check(cancelled)
     manifests = [store.manifest(run_id) for run_id in (a_id, b_id)]
@@ -372,6 +419,8 @@ def evolution_comparison(
             boundaries |= np.r_[False, np.abs(np.diff(values)) > 180]
         cumulative = np.cumsum(boundaries)
         breaks[key] = np.r_[True, np.diff(cumulative[selected]) > 0]
+    check(cancelled)
+    window_id = remember_window(columns, selected) if remember_window is not None else None
     return {
         "a": a_id,
         "b": b_id,
@@ -415,6 +464,7 @@ def evolution_comparison(
         "ground_tracks": tracks,
         "spatial_tracks": spatial_tracks,
         "track_max_gap_s": track_gaps,
+        "track_window_id": window_id,
         "averages": averages,
         "breaks": breaks,
         "warnings": warnings,

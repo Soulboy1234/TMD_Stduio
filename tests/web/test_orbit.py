@@ -106,6 +106,12 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     assert compared["result"]["spatial_tracks"]["a"]["frame"] == "ITRS / WGS84"
     assert len(compared["result"]["columns"]["a_position_itrs_m"][0]) == 3
     assert "averages" in compared["result"]
+    code, raw_window = client.get(
+        "/api/orbit/compare-window?window_id=" + compared["result"]["track_window_id"] + "&index=0"
+    )
+    assert code == 200
+    assert raw_window["total"] == compared["result"]["shared_samples"]
+    assert raw_window["columns"]["time_utc"][0] == compared["result"]["start_utc"]
     import base64
 
     source = result["columns"]
@@ -324,3 +330,23 @@ def test_average_http_recompute_option_reaches_service(console_factory, monkeypa
         results.append(completed["result"])
     assert flags == [False, True]
     assert results[0] == results[1]
+
+
+def test_recent_raw_window_bypasses_single_track_display_decimation(console_factory):
+    console = console_factory()
+    client = console.client
+    request = payload()
+    request["output_step_s"] = 1
+    code, job = client.post("/api/orbit/run", request)
+    assert code == 202
+    run_id = wait_job(client, job["id"])["result"]["run_id"]
+    code, thin = client.get(f"/api/orbit/trajectory?run_id={run_id}&budget=2")
+    assert code == 200 and len(thin["columns"]["elapsed_s"]) == 2
+    assert thin["columns"]["elapsed_s"][-1] == 623
+    code, raw = client.get(f"/api/orbit/track-window?run_id={run_id}&at_s=623")
+    assert code == 200
+    assert (raw["start_index"], raw["stop_index"], raw["total"]) == (524, 624, 624)
+    assert raw["columns"]["elapsed_s"] == list(range(524, 624))
+    for value in ("nan", "-1", "624"):
+        assert client.get(f"/api/orbit/track-window?run_id={run_id}&at_s={value}")[0] == 400
+    assert client.get("/api/orbit/compare-window?window_id=expired&index=0")[0] == 400

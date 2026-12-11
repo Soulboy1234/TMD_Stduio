@@ -36,6 +36,20 @@
     const stop=Math.min(count,Math.max(100,index+1));
     return [Math.max(0,stop-100),stop];
   }
+  // Coalesce rapid cursor changes; a late response never draws an older window.
+  function createRecentWindowLoader(load,onChange) {
+    const cache=new Map(),errors=new Map();let wanted=null,busy=false,closed=false;
+    async function pump(){
+      if(closed||busy||wanted===null||cache.has(wanted)||errors.has(wanted))return;
+      const at=wanted;busy=true;
+      try{
+        const value=await load(at);if(closed)return;
+        cache.set(at,value);if(cache.size>8)cache.delete(cache.keys().next().value);
+      }catch(error){if(!closed){errors.set(at,error.message||String(error));if(errors.size>8)errors.delete(errors.keys().next().value);}}
+      finally{busy=false;if(!closed){if(at===wanted)onChange();else void pump();}}
+    }
+    return {get:index=>cache.get(index),error:index=>errors.get(index),request(index){wanted=index;void pump();},dispose(){closed=true;wanted=null;cache.clear();errors.clear();}};
+  }
   function groundPath(columns, start=0, stop=columns.longitude_deg.length, maxGap=Infinity) {
     let path="",previous=null;
     for(let i=start;i<stop;i++) {
@@ -87,13 +101,13 @@
     const cursor = svg.querySelector("[data-map-cursor]");
     const paths=svg.querySelectorAll("[data-ground-path]"),fullPath=groundPath(track||columns),samples=svg.querySelector("[data-ground-samples]");
     let windowKey=null;
-    return {update(index,range="all") {
-      const [start,stop]=displayWindow(columns.longitude_deg.length,index,range),key=`${range}:${start}:${stop}`;
+    return {update(index,range="all",rawWindow=null) {
+      const recent=rawWindow?.columns,key=range==="all"?"all":`recent:${rawWindow?.start_index}:${rawWindow?.stop_index}`;
       if(key!==windowKey){
-        const path=range==="all"?fullPath:groundPath(columns,start,stop,maxGap);
+        const path=range==="all"?fullPath:recent?groundPath(recent,0,recent.longitude_deg.length,maxGap):"";
         paths.forEach(node=>node.setAttribute("d",path));
-        samples.innerHTML=range==="recent"?columns.longitude_deg.slice(start,stop).map((lon,j)=>{
-          const lat=columns.latitude_deg[start+j];if(!finite(lon)||!finite(lat))return "";
+        samples.innerHTML=range==="recent"&&recent?recent.longitude_deg.map((lon,j)=>{
+          const lat=recent.latitude_deg[j];if(!finite(lon)||!finite(lat))return "";
           const [x,y]=mapPoint(lon,lat);return `<circle cx="${x}" cy="${y}" r="1.6"/>`;
         }).join(""):"";
         windowKey=key;
@@ -202,5 +216,5 @@
       });
     }};
   }
-  window.OrbitPlots = {quantities, displayWindow, mapPoint, groundPath, groundBackground, groundMarkup, createGround, chartMarkup, createCharts, nearestIndex, chartX};
+  window.OrbitPlots = {quantities, displayWindow, createRecentWindowLoader, mapPoint, groundPath, groundBackground, groundMarkup, createGround, chartMarkup, createCharts, nearestIndex, chartX};
 })();

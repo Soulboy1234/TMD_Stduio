@@ -23,6 +23,10 @@ def get(state: "StudioState", path: str, query: dict[str, str]) -> dict[str, Any
         return service.history(int(query.get("limit", 100)), int(query.get("offset", 0)))
     if path == "request":
         return service.request_snapshot(query["run_id"])
+    if path == "compare-window":
+        return service.comparison_window(query["window_id"], int(query["index"]))
+    if path == "track-window":
+        return service.results(query["run_id"], recent_at_s=float(query["at_s"]), limit=100)
     if path in {"results", "trajectory", "series", "sample"}:
         if path == "sample" and "at_s" in query:
             return service.sample_at(query["run_id"], float(query["at_s"]))

@@ -22,6 +22,10 @@ assert.equal(api.segments([[R,0,0]]).points[0],1,"ITRS metres use the same physi
 const c={elapsed_s:Array.from({length:250},(_,i)=>i)};
 for(const key of ["a","b","reference"])c[`${key}_position_itrs_m`]=c.elapsed_s.map(i=>[R*1.1*Math.cos(i/100),R*1.1*Math.sin(i/100),key==="b"?1000:0]);
 const result={columns:c,track_max_gap_s:{a:10,b:10,reference:10},spatial_tracks:Object.fromEntries(["a","b","reference"].map(key=>[key,{position_itrs_m:c[`${key}_position_itrs_m`]}]))};
+const rawWindow=index=>{
+  const stop=Math.min(250,Math.max(100,index+1)),start=Math.max(0,stop-100);
+  return {start_index:start,stop_index:stop,columns:Object.fromEntries(Object.entries(c).map(([key,values])=>[key,values.slice(start,stop)]))};
+};
 const stage={clientWidth:800,clientHeight:440,replaceChildren(...nodes){this.nodes=nodes;}};
 const lines=["a","b","reference"].map(key=>({key})),statuses=[];
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
@@ -33,13 +37,19 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(scene.getObjectByName("a-samples").geometry.attributes.position.count,250);
   const firstGeometry=scene.getObjectByName("a-trajectory").geometry;
   view.update(1,"all",[]);assert.equal(scene.getObjectByName("a-trajectory").geometry,firstGeometry,"cursor motion reuses the all-track buffers");
-  view.update(0,"recent",[]);assert.equal(scene.getObjectByName("a-samples").geometry.attributes.position.count,100);
-  view.update(150,"recent",[]);let attribute=scene.getObjectByName("a-samples").geometry.attributes.position;
+  view.update(0,"recent",[],rawWindow(0));assert.equal(scene.getObjectByName("a-samples").geometry.attributes.position.count,100);
+  view.update(150,"recent",[],rawWindow(150));let attribute=scene.getObjectByName("a-samples").geometry.attributes.position;
   assert.equal(attribute.count,100);assert.ok(Math.abs(attribute.getX(0)-c.a_position_itrs_m[51][0]/R)<1e-6);
-  view.update(249,"recent",["b"]);attribute=scene.getObjectByName("a-samples").geometry.attributes.position;
+  view.update(249,"recent",["b"],rawWindow(249));attribute=scene.getObjectByName("a-samples").geometry.attributes.position;
   assert.ok(Math.abs(attribute.getX(0)-c.a_position_itrs_m[150][0]/R)<1e-6);
   assert.equal(scene.getObjectByName("b-trajectory").visible,false);assert.equal(scene.getObjectByName("b-cursor").visible,false);
   assert.ok(scene.getObjectByName("a-cursor").position.distanceTo(new T.Vector3(...c.a_position_itrs_m[249].map(v=>v/R)))<1e-12);
+  // A sparse scalar cursor must still render all 99 edges of 100 raw neighbours.
+  c.elapsed_s=[0,249];for(const key of ["a","b","reference"])c[`${key}_position_itrs_m`]=[c[`${key}_position_itrs_m`][0],c[`${key}_position_itrs_m`][249]];
+  const dense={start_index:150,stop_index:250,columns:{elapsed_s:Array.from({length:100},(_,i)=>150+i)}};
+  for(const key of ["a","b","reference"])dense.columns[`${key}_position_itrs_m`]=result.spatial_tracks[key].position_itrs_m.slice(150,250);
+  view.update(1,"recent",[],dense);
+  assert.equal(scene.getObjectByName("a-trajectory").geometry.attributes.position.count,198,"99 continuous edges despite the sparse scalar cursor");
   view.zoom(1.5);assert.equal(view.snapshot().spaceZoom,1.5);
   view.setActive(false);assert.equal(frames.size,0);assert.ok(renderers[0].disposed&&renderers[0].lost);
   assert.equal(surfacesDisposed,1);assert.equal(geographiesDisposed,1);assert.equal(disconnected,1);

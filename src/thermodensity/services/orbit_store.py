@@ -230,6 +230,7 @@ class OrbitStore:
         budget: int | None = None,
         start_s: float | None = None,
         end_s: float | None = None,
+        recent_at_s: float | None = None,
     ) -> dict[str, Any]:
         manifest = self.manifest(run_id)
         if (
@@ -247,6 +248,22 @@ class OrbitStore:
                 (times >= (start_s if start_s is not None else -np.inf))
                 & (times <= (end_s if end_s is not None else np.inf))
             )
+            recent = None
+            if recent_at_s is not None:
+                if (
+                    budget is not None
+                    or not np.isfinite(recent_at_s)
+                    or not times[0] <= recent_at_s <= times[-1]
+                ):
+                    raise ValueError("orbit: invalid raw trajectory window")
+                at = int(np.searchsorted(times, recent_at_s))
+                if at > 0 and recent_at_s - times[at - 1] <= times[at] - recent_at_s:
+                    at -= 1
+                stop = min(count, max(100, at + 1))
+                start = max(0, stop - 100)
+                eligible = np.arange(start, stop)
+                offset, limit = 0, 100
+                recent = {"start_index": start, "stop_index": stop, "cursor_index": at - start}
             ground = None
             if budget is not None:
                 period_s = manifest.get("diagnostics", {}).get("initial_period_s")
@@ -309,6 +326,7 @@ class OrbitStore:
             "total": count,
             "offset": offset,
             "columns": columns,
+            **(recent or {}),
             "ground_track": ground,
             "display_sampling": "显示抽稀：保留端点、输入边界及分箱极值；原始样本，不插值"
             if budget
