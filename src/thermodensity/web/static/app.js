@@ -533,6 +533,7 @@ function renderJob(job) {
     log.textContent = job.log.join("\n");
     log.scrollTop = log.scrollHeight;
   }
+  window.OrbitUI?.jobProgress(job);
   updateBusy();
 }
 

@@ -157,23 +157,43 @@
             </div></div>
           </div>
           <div id="orbit-view-compare" class="orbit-view" hidden>
-            <h3>密度背景下的轨道演化</h3>
-            <p class="hint">选择同一卫星在不同密度背景下的模拟结果，查看高度、经纬度及空间分离随时间的变化。比较前核对初始状态、卫星参数、力模型及数值设置；控制条件不一致时，差异不能单独归因于密度模型。</p>
-            <div class="orbit-comparison-inputs">
-              <label>模拟 A <select id="orbit-compare-a"></select></label>
-              <label>模拟 B · 差值基准 <select id="orbit-compare-b"></select></label>
+            <h3>轨道演化比较</h3>
+            <div class="toolbar orbit-compare-modes" role="group" aria-label="比较方式">
+              <button type="button" data-orbit-compare-mode="evolution" aria-pressed="true">模拟间比较</button>
+              <button type="button" data-orbit-compare-mode="reference" aria-pressed="false">参考轨道评估</button>
             </div>
-            <label>比较目标 <select id="orbit-compare-mode"><option value="evolution">轨道演化 · 不同密度背景的影响</option><option value="reference">参考轨道评估 · 同时评估 A、B</option></select></label>
+            <input id="orbit-compare-mode" type="hidden" value="evolution">
+            <p id="orbit-compare-help" class="hint">选择同一卫星在不同密度背景下的两条模拟，核对控制条件后比较轨道演化。</p>
+            <label id="orbit-reference-count-label" hidden>评估对象 <select id="orbit-reference-count"><option value="two">两条模拟</option><option value="one">单条模拟</option></select></label>
+            <div class="orbit-comparison-inputs">
+              <div class="orbit-compare-card orbit-compare-a-card"><label><span id="orbit-compare-a-label">A · 待比较轨道</span> <select id="orbit-compare-a"></select></label><p id="orbit-compare-a-info" class="hint"></p></div>
+              <div id="orbit-compare-b-card" class="orbit-compare-card orbit-compare-b-card"><label><span id="orbit-compare-b-label">B · 差值基准</span> <select id="orbit-compare-b"></select></label><p id="orbit-compare-b-info" class="hint"></p></div>
+            </div>
+            <div class="toolbar"><button id="orbit-compare-swap" type="button">交换 A/B</button><button id="orbit-compare-refresh" type="button">刷新记录</button></div>
+            <p id="orbit-compare-direction" class="hint">差值为 A − B；RTN 基于 B 的 GCRS 状态。控制条件不一致时，差异不能单独归因于密度模型。</p>
             <div id="orbit-reference-inputs" hidden>
-              <p class="hint">上传参考轨道 CSV，仅使用 A、B 和参考轨道精确共同的 UTC 原始点，不插值、不外推。单条模拟评估可将 A、B 选为同一记录。参考坐标必须是 WGS84 大地经纬度（°）和椭球高（m），不能使用海拔或其他坐标系。</p>
+              <p class="hint">仅使用所选模拟与参考轨道精确共同的 UTC 原始点，不插值、不外推。参考坐标必须是 WGS84 大地经纬度（°）和椭球高（m），不能使用海拔或其他坐标系。</p>
               <label>参考数据用途 <select id="orbit-reference-kind"><option value="observed">实测轨道 · 用户提供</option><option value="numerical">数值参考 · 非观测</option><option value="synthetic">合成验证样本 · 非观测</option></select></label>
               <label>来源、版本与精度说明 <textarea id="orbit-reference-source" rows="2" maxlength="2000" placeholder="卫星标识、数据机构、轨道产品版本、精度及处理说明"></textarea></label>
-              <label>参考轨道 CSV · UTF-8，最大 2 MiB <input id="orbit-reference-file" type="file" accept=".csv,text/csv"></label>
+              <div class="toolbar"><label>参考轨道 CSV · UTF-8，最大 2 MiB <input id="orbit-reference-file" type="file" accept=".csv,text/csv"></label><button id="orbit-reference-template" type="button">下载 CSV 模板</button></div>
               <p class="hint">列顺序：time_utc,longitude_deg,latitude_deg,altitude_m。UTC 必须包含时区、严格递增。来源及观测属性由用户声明，软件未独立核验。文件仅用于本次比较，下载结果保留来源与 SHA-256。</p>
-              <button id="orbit-reference-template" type="button">下载格式模板</button>
             </div>
-            <div class="toolbar"><button id="orbit-compare" type="button">比较轨道演化</button><button id="orbit-no-drag" type="button">运行当前结果的无阻力参考</button></div>
-            <div id="orbit-comparison" aria-live="polite"><p class="hint">请选择两条模拟记录后开始比较。</p></div>
+            <div class="toolbar orbit-compare-actions"><button id="orbit-compare" class="primary" type="button" disabled>开始比较</button><button id="orbit-compare-cancel" type="button" hidden>取消比较</button></div>
+            <p id="orbit-compare-status" class="orbit-compare-status" role="status" aria-live="polite">请选择两条不同的模拟记录。</p>
+            <progress id="orbit-compare-progress" aria-label="比较进度" hidden></progress>
+            <details class="orbit-compare-auxiliary"><summary>生成辅助轨道</summary>
+              <p class="hint">复制所选记录的冻结请求，仅关闭大气阻力；将创建新的模拟记录。</p>
+              <label>来源记录 <select id="orbit-no-drag-source"></select></label>
+              <p id="orbit-no-drag-source-info" class="hint"></p>
+              <button id="orbit-no-drag" type="button" disabled>基于所选记录生成无阻力轨道</button>
+              <p id="orbit-no-drag-status" class="hint" role="status"></p>
+              <div id="orbit-no-drag-use" class="toolbar" hidden><span id="orbit-no-drag-result-name"></span><button id="orbit-no-drag-use-a" type="button">用于比较 A</button><button id="orbit-no-drag-use-b" type="button">用于比较 B</button></div>
+            </details>
+            <section class="orbit-comparison-result" aria-label="比较结果">
+              <div class="toolbar orbit-comparison-heading"><h3>比较结果</h3><button id="orbit-comparison-download" type="button" disabled>导出比较 JSON</button></div>
+              <p id="orbit-comparison-stale" class="orbit-comparison-warning" hidden>比较条件已修改，以下为上次结果，待重新计算。</p>
+              <div id="orbit-comparison"><p class="hint">完成比较后，在这里查看主要指标和曲线。</p></div>
+            </section>
           </div>
           <div id="orbit-view-data" class="orbit-view" hidden>
             <div class="toolbar"><label>历史运行 <select id="orbit-history"></select></label><button id="orbit-history-refresh" type="button">刷新</button><button id="orbit-open" type="button">打开历史</button><button id="orbit-frozen-rerun" type="button">冻结输入重跑</button></div>
@@ -182,7 +202,7 @@
             <label>原始点页起始索引 <input id="orbit-offset" type="number" value="0" min="0" step="100"></label><button id="orbit-page" type="button">读取 100 点</button>
             <pre id="orbit-table" class="code small"></pre>
           </div>
-          <div class="orbit-player toolbar"><button id="orbit-play" type="button">播放</button><label>倍速 <select id="orbit-speed"><option>1</option><option selected>10</option><option>100</option></select></label><label>圈界 <select id="orbit-revolution"><option value="0">起点</option></select></label><input id="orbit-cursor" type="range" min="0" max="0" value="0" aria-label="轨道 UTC 游标"></div>
+          <div id="orbit-player" class="orbit-player toolbar"><button id="orbit-play" type="button">播放</button><label>倍速 <select id="orbit-speed"><option>1</option><option selected>10</option><option>100</option></select></label><label>圈界 <select id="orbit-revolution"><option value="0">起点</option></select></label><input id="orbit-cursor" type="range" min="0" max="0" value="0" aria-label="轨道 UTC 游标"></div>
           <pre id="orbit-sample" class="code small"></pre>
           <pre id="orbit-log" class="code small"></pre>
         </div>

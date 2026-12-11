@@ -163,7 +163,6 @@
   manager($("orbit-view-data"),"orbit","选择 / 删除轨道历史");manager($("settings-pane-history").firstElementChild,"history","选择 / 删除运行记录");
   manager($("page-settings"),"trash","结果回收站 · 恢复 / 彻底删除");manager($("orbit-view-data"),"trash","结果回收站 · 恢复 / 彻底删除");
   $("orbit-view-data").prepend(button("下载完整轨道数据",()=>window.OrbitUI.downloadData()));
-  $("orbit-view-compare").append(button("下载比较数据 JSON",()=>window.OrbitUI.downloadComparison()));
   window.ResultControls={refresh,downloadURL,afterPurge};
   let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;mountImages();});}).observe(document.querySelector("main"),{childList:true,subtree:true,attributes:true,attributeFilter:["hidden","src"]});mountImages();
 })();

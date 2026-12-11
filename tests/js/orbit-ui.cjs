@@ -4,12 +4,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 class Element {
-  constructor(id=""){this.id=id;this.value="";this.options=[];this.dataset={};this.listeners={};this.textContent="";}
+  constructor(id=""){this.id=id;this.value="";this.options=[];this.dataset={};this.listeners={};this.textContent="";this.files=[];}
   set innerHTML(markup){
     this.markup=markup;
     this.options=Array.from(markup.matchAll(/<option value="([^"]*)"/g),m=>({value:m[1]}));
     if(this.options.length)this.value=this.options[0].value;
   }
+  setAttribute(key,value){this[key]=value;}
+  removeAttribute(key){delete this[key];}
   addEventListener(type,listener){(this.listeners[type]??=[]).push(listener);}
   async fire(type){for(const listener of this.listeners[type]||[])await listener({target:this});}
   querySelectorAll(){return this.checkedInputs||[];}
@@ -18,11 +20,15 @@ class Element {
 }
 const elements=new Map();
 const el=id=>{if(!elements.has(id))elements.set(id,new Element(id));return elements.get(id);};
+el("orbit-compare-mode").value="evolution";
+el("orbit-reference-count").value="two";
+const modes=["evolution","reference"].map(mode=>Object.assign(new Element(),{dataset:{orbitCompareMode:mode}}));
 const pickers=Array.from({length:3},()=>new Element());
 const views=["3d","ground","analysis","compare","data"].map(key=>el(`orbit-view-${key}`));
 const tabs=views.map(view=>({dataset:{orbitView:view.id.replace("orbit-view-","")}}));
 let runs=Array.from({length:501},(_,i)=>({run_id:`run-${i}`,name:`Synthetic ${i}`}));
-let calls=[],pending=new Map(),displayed=[],jobNumber=0,submissions=[];
+let downloads=[],comparisonError=null;
+let calls=[],pending=new Map(),displayed=[],jobNumber=0,submissions=[],comparisons=[],auxiliaries=[],cancelled=[];
 function trajectory(id){return {columns:{elapsed_s:[0,60],time_utc:["2025-01-01T00:00:00Z","2025-01-01T00:01:00Z"],altitude_m:[400000,399999]},manifest:{name:id,diagnostics:{},warnings:[]}};}
 const api=async(url,payload)=>{
   calls.push(url);
@@ -40,18 +46,32 @@ const api=async(url,payload)=>{
     const job={id:`averages-${++jobNumber}`,kind:"orbit_averages",status:"running"};
     submissions.push({job,payload});return job;
   }
-  if(url==="/api/orbit/compare")return {kind:"orbit_compare",status:"running"};
+  if(url==="/api/orbit/compare"){
+    if(comparisonError)throw new Error(comparisonError);
+    const job={id:`compare-${++jobNumber}`,kind:"orbit_compare",status:"running"};
+    comparisons.push({job,payload});return job;
+  }
+  if(url==="/api/job/cancel"){cancelled.push(payload.id);return {};}
+  if(url.startsWith("/api/orbit/request"))return {name:"Synthetic source",forces:{drag:true}};
+  if(url==="/api/orbit/run"){
+    const job={id:`aux-${++jobNumber}`,kind:"orbit_run",status:"running"};
+    auxiliaries.push({job,payload});return job;
+  }
   throw new Error(`Unexpected API ${url}`);
 };
 const errors=[];
 const context={
-  window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){}};}} ,OrbitComparison:{render:(_,result)=>{displayed.push(result);}}},
-  document:{getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
-  clearInterval,api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
+  window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
+  document:{createElement:()=>({click(){}}),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
+  Blob:class{constructor(parts){this.parts=parts;}},URL:{createObjectURL(blob){downloads.push(JSON.parse(blob.parts[0]));return "blob:fixture";},revokeObjectURL(){}},setTimeout:fn=>fn(),
+  clearInterval,btoa:text=>Buffer.from(text,"binary").toString("base64"),api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
 };
 vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static/orbit.js"),"utf8"),context);
 (async()=>{
   const ui=context.window.OrbitUI;
+  async function finish(job,status="completed",result={},error=""){
+    const final={...job,status,result,error};context.S.job=final;ui.jobProgress(final);await ui.afterJob(final);
+  }
   await ui.show("orbit");
   assert.ok(calls.includes("/api/orbit/history?limit=500&offset=500"));
   assert.ok(pickers.every(p=>p.options.length===502),"all pages can select records beyond the first history page");
@@ -68,15 +88,89 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   resolveOld(trajectory("run-0"));await old;
   assert.ok(pickers.every(p=>p.value==="run-1"));
   assert.ok(el("orbit-run-info").textContent.includes("run-1"));
-  // Never render a completed comparison under a newer input selection.
+  tabs[3].onclick();
+  assert.equal(el("orbit-copy").hidden,true);assert.equal(el("orbit-export").hidden,true);
+  assert.equal(el("orbit-player").hidden,true);assert.equal(el("orbit-sample").hidden,true);
+  assert.equal(el("orbit-compare").disabled,false);
+  el("orbit-compare-b").value=el("orbit-compare-a").value;await el("orbit-compare-b").fire("change");
+  assert.equal(el("orbit-compare").disabled,true,"evolution requires two distinct saved records");
+  el("orbit-compare-b").value="run-1";await el("orbit-compare-b").fire("change");
   await el("orbit-compare").onclick();
+  assert.equal(el("orbit-compare").disabled,true);
+  await el("orbit-compare").onclick();assert.equal(comparisons.length,1,"double submission is suppressed");
   await el("orbit-compare-a").fire("change");
   const marker={kind:"old-comparison"};
-  await ui.afterJob({kind:"orbit_compare",status:"completed",result:marker});
-  assert.ok(!displayed.includes(marker));
+  await finish(comparisons[0].job,"completed",marker);
+  assert.ok(!displayed.some(item=>item.result===marker));
   await el("orbit-compare").onclick();
-  await ui.afterJob({kind:"orbit_compare",status:"failed",error:"No exact common UTC"});
-  assert.equal(el("orbit-comparison").textContent,"No exact common UTC");
+  await finish(comparisons.at(-1).job,"failed",{},"No exact common UTC");
+  assert.equal(el("orbit-compare-status").textContent,"No exact common UTC");
+  assert.equal(el("orbit-compare").textContent,"重试比较");
+  comparisonError="synthetic HTTP failure";await el("orbit-compare").onclick();
+  assert.equal(el("orbit-compare-status").textContent,comparisonError);assert.equal(el("orbit-compare").disabled,false);comparisonError=null;
+  await el("orbit-compare").onclick();
+  const active=comparisons.at(-1).job;
+  ui.jobProgress({...active,total:10,completed:3,message:"Comparing synthetic fixtures"});
+  assert.equal(el("orbit-compare-progress").value,3);
+  await el("orbit-compare-cancel").onclick();assert.equal(cancelled.at(-1),active.id);
+  await finish(active,"cancelled");assert.equal(el("orbit-compare").textContent,"重试比较");
+  await el("orbit-compare").onclick();
+  const good={runs:[{run_id:"run-0",name:"Synthetic 0"},{run_id:"run-1",name:"Synthetic 1"}],shared_samples:2};
+  await finish(comparisons.at(-1).job,"completed",good);
+  assert.equal(el("orbit-comparison-download").disabled,false);
+  el("orbit-compare-swap").onclick();
+  assert.equal(el("orbit-compare-a").value,"run-1");assert.equal(el("orbit-compare-b").value,"run-0");
+  assert.equal(el("orbit-comparison-stale").hidden,false);assert.equal(el("orbit-comparison-download").disabled,true);
+  assert.throws(()=>ui.downloadComparison(),/失效/);
+  const before=displayed.length;
+  await ui.afterJob({...active,status:"completed",result:marker});assert.equal(displayed.length,before,"unrelated late task cannot replace a newer result");
+  // Reference evaluation requires file/source and offers a real single-record UI.
+  modes[1].onclick();
+  assert.equal(el("orbit-reference-inputs").hidden,false);assert.equal(el("orbit-compare").disabled,true);
+  assert.equal(el("orbit-compare-b-label").textContent,"B · 评估轨道");
+  assert.ok(el("orbit-compare-status").textContent.includes("上传"));
+  el("orbit-reference-count").value="one";await el("orbit-reference-count").fire("change");
+  assert.equal(el("orbit-compare-b-card").hidden,true);
+  el("orbit-reference-file").files=[{size:5,arrayBuffer:async()=>new Uint8Array([65,66]).buffer}];
+  el("orbit-reference-source").value="synthetic offline fixture";el("orbit-reference-kind").value="synthetic";
+  await el("orbit-reference-source").fire("input");
+  assert.equal(el("orbit-compare").textContent,"开始评估");assert.equal(el("orbit-compare").disabled,false);
+  await el("orbit-compare").onclick();
+  assert.equal(comparisons.at(-1).payload.a,comparisons.at(-1).payload.b);
+  assert.equal(comparisons.at(-1).payload.reference.kind,"synthetic");
+  const singleResult={...good,runs:[{run_id:"run-1",name:"Synthetic 1"},{run_id:"run-1",name:"Synthetic 1"}],reference:{kind:"synthetic"}};
+  await finish(comparisons.at(-1).job,"completed",singleResult);
+  assert.equal(displayed.at(-1).options.single,true);
+  ui.downloadComparison();assert.equal(downloads.at(-1).assessment_scope,"single");assert.equal(downloads.at(-1).shared_samples,2);
+  runs=runs.filter(r=>r.run_id!=="run-0");await ui.resultsChanged(["run-0"]);
+  assert.equal(el("orbit-comparison-download").disabled,false,"hidden B is not a dependency of single assessment");
+  runs.push({run_id:"run-0",name:"Synthetic 0"});await ui.resultList();
+  // An input change during async file reading must abort submission.
+  let readDone;
+  el("orbit-reference-file").files=[{size:5,arrayBuffer:()=>new Promise(resolve=>readDone=resolve)}];
+  const reading=el("orbit-compare").onclick(),count=comparisons.length;
+  await el("orbit-reference-source").fire("input");readDone(new Uint8Array([65]).buffer);await reading;
+  assert.equal(comparisons.length,count);
+  // No-drag creation uses the explicit source, not the currently opened single trajectory.
+  modes[0].onclick();el("orbit-no-drag-source").value="run-500";
+  await el("orbit-no-drag").onclick();
+  assert.equal(auxiliaries.at(-1).payload.parent_run_id,"run-500");assert.equal(auxiliaries.at(-1).payload.forces.drag,false);
+  runs.push({run_id:"no-drag",name:"Synthetic no drag"});
+  await finish(auxiliaries.at(-1).job,"completed",{run_id:"no-drag"});
+  assert.equal(pickers[0].value,"run-1","auxiliary completion does not replace the single result");
+  el("orbit-no-drag-use-b").onclick();
+  assert.equal(el("orbit-compare-a").value,"run-500");assert.equal(el("orbit-compare-b").value,"no-drag");
+  tabs[2].onclick();assert.equal(el("orbit-player").hidden,false);
+  await el("orbit-compare").onclick();
+  const pair={runs:[{run_id:"run-500",name:"Synthetic 500"},{run_id:"no-drag",name:"Synthetic no drag"}],shared_samples:2};
+  await finish(comparisons.at(-1).job,"completed",pair);
+  runs=runs.filter(r=>r.run_id!=="run-1");await ui.resultsChanged(["run-1"]);
+  assert.equal(el("orbit-comparison-download").disabled,false,"deleting unrelated open single result preserves comparison");
+  await el("orbit-compare").onclick();const deletedTask=comparisons.at(-1).job;
+  runs=runs.filter(r=>r.run_id!=="run-500");await ui.resultsChanged(["run-500"]);
+  const displayedBeforeDelete=displayed.length;await finish(deletedTask,"completed",pair);
+  assert.equal(displayed.length,displayedBeforeDelete);assert.equal(el("orbit-comparison-download").disabled,true);
+  runs.push({run_id:"run-1",name:"Synthetic 1"},{run_id:"run-500",name:"Synthetic 500"});await ui.resultList();
   // Busy jobs queue automatic mean loading; switching records must not lose the new request.
   context.window.OrbitPlots.quantities=[{key:"mean_altitude_m",average:true}];
   el("orbit-quantities").checkedInputs=[{value:"mean_altitude_m"}];
@@ -113,8 +207,15 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   runs=[];await ui.resultsChanged(["run-1"]);
   assert.ok(pickers.every(p=>p.disabled&&p.value===""));
   assert.ok(el("orbit-run-info").textContent.includes("回收站"));
+  runs=[{run_id:"run-0",name:"Synthetic 0"},{run_id:"run-1",name:"Synthetic 1"}];await ui.resultList();context.S.job=null;
+  await el("orbit-compare").onclick();const oldComparison=comparisons.at(-1).job;
   ui.workspace({data_root:"another-isolated-root"});
+  const latestDisplayCount=displayed.length;await finish(oldComparison,"completed",good);
+  assert.equal(displayed.length,latestDisplayCount,"workspace generation rejects completed comparison");
+  await ui.show("orbit");context.S.job=null;await el("orbit-no-drag").onclick();const oldAuxiliary=auxiliaries.at(-1).job;
+  ui.workspace({data_root:"final-isolated-root"});const openCalls=calls.length;
+  await finish(oldAuxiliary,"completed",{run_id:"no-drag"});assert.equal(calls.length,openCalls,"old auxiliary cannot open records in a new workspace");
   assert.ok(pickers.every(p=>p.disabled&&p.options.length===0));
-  assert.ok(errors.includes("No exact common UTC"));
-  console.log("6 check groups passed: queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
+  assert.equal(el("orbit-comparison-download").disabled,true);
+  console.log("12 check groups passed: comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
 })().catch(error=>{console.error(error);process.exitCode=1;});

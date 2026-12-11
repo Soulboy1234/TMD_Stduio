@@ -148,7 +148,7 @@
     const y=v=>high===low?105:182-(v-low)/(high-low)*146;
     for(const value of high===low?[low]:[low,(low+high)/2,high])body+=`<path d="M74,${y(value)}H776" stroke="#dce4ec"/><text x="67" y="${y(value)+4}" text-anchor="end" font-size="10">${value.toPrecision(4)}</text>`;
     lines.forEach((line,lineIndex)=>{
-      const color=lines.length>1?colors[lineIndex%colors.length]:quantity.color;
+      const color=(quantity.comparison&&line.color)||(lines.length>1?colors[lineIndex%colors.length]:quantity.color);
       let path="",connected=false,previous=null;
       line.points.forEach(point=>{
         const value=transform(point.value);
