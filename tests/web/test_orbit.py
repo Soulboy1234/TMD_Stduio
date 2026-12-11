@@ -97,6 +97,10 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     assert compared["result"]["columns"]["time_utc"][0].startswith("2025-")
     assert compared["result"]["metrics"]["difference_altitude_m"]["maximum_absolute"] == 0
     assert compared["result"]["columns"]["a_longitude_deg"]
+    assert len(compared["result"]["quantities"]) == 28
+    assert "a_drag_work_j_kg" in compared["result"]["columns"]
+    assert compared["result"]["ground_tracks"]["a"]["source_count"] > 0
+    assert "averages" in compared["result"]
     import base64
 
     source = result["columns"]

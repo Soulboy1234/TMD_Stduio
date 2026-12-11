@@ -50,7 +50,7 @@
     }
     return path;
   }
-  function groundMarkup(columns) {
+  function groundBackground() {
     let grid = "", ticks = "";
     for (let lon = -180; lon <= 180; lon += 30) {
       const [x] = mapPoint(lon, 0);
@@ -62,12 +62,15 @@
       grid += `<path d="M50,${y}H770"/>`;
       ticks += `<text x="43" y="${y + 4}" text-anchor="end">${latitudeLabel(lat)}</text>`;
     }
-    const path=groundPath(columns);
     return `<rect x="50" y="24" width="720" height="360" fill="#173b61"/>
       <image href="/static/earth-natural-color-2048.jpg" x="50" y="24" width="720" height="360" preserveAspectRatio="none"/>
       <g fill="none" stroke="white" stroke-opacity=".3" stroke-width=".6">${grid}</g>
       <path d="M410,24V384M50,204H770" fill="none" stroke="white" stroke-opacity=".6" stroke-width=".8"/>
-      <g fill="#42516a" font-size="11">${ticks}<text x="410" y="429" text-anchor="middle">经度 · WGS84 / Plate Carrée</text></g>
+      <g fill="#42516a" font-size="11">${ticks}<text x="410" y="429" text-anchor="middle">经度 · WGS84 / Plate Carrée</text></g>`;
+  }
+  function groundMarkup(columns) {
+    const path=groundPath(columns);
+    return groundBackground()+`
       <path data-ground-path d="${path}" fill="none" stroke="#092637" stroke-width="3.5"/>
       <path data-ground-path d="${path}" fill="none" stroke="#66edee" stroke-width="1.8"/>
       <g data-ground-samples fill="#66edee"/>
@@ -199,5 +202,5 @@
       });
     }};
   }
-  window.OrbitPlots = {quantities, displayWindow, groundPath, groundMarkup, createGround, chartMarkup, createCharts, nearestIndex, chartX};
+  window.OrbitPlots = {quantities, displayWindow, mapPoint, groundPath, groundBackground, groundMarkup, createGround, chartMarkup, createCharts, nearestIndex, chartX};
 })();

@@ -8,10 +8,14 @@ for(const file of ["orbit-plots.js","orbit-comparison.js"]){
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
 }
 class Node {
-  constructor(){this.listeners={};this.value="";}
+  constructor(){this.listeners={};this.value="";this.style={};this.nodes=new Map();}
   addEventListener(type,listener){this.listeners[type]=listener;}
   fire(type,event={}){this.listeners[type]?.(event);}
   setAttribute(key,value){this[key]=value;}
+  querySelector(selector){if(!this.nodes.has(selector))this.nodes.set(selector,new Node());return this.nodes.get(selector);}
+  remove(){this.removed=true;}
+  createSVGPoint(){return {matrixTransform(){return {x:414,y:200};}};}
+  getScreenCTM(){return {inverse(){return {};}};}
 }
 class Chart extends Node {
   constructor(key){super();this.key=key;this.cursor=new Node();this.valueNode=new Node();}
@@ -25,11 +29,13 @@ const target={
 const container={
   set innerHTML(markup){
     this.markup=markup;this.nodes=new Map();
-    for(const key of ["cursor","time","prev","next","defaults"])this.nodes.set(`[data-comparison-${key}]`,new Node());
+    for(const key of ["cursor","time","prev","next","defaults","ground","map-note"])this.nodes.set(`[data-comparison-${key}]`,new Node());
+    for(const key of ["in","out","reset","readout"])this.nodes.set(`[data-ground-${key}]`,new Node());
     this.nodes.set("[data-comparison-charts]",target);
     this.inputs=Array.from(markup.matchAll(/<input type="checkbox" data-comparison-quantity value="([^"]+)" (checked)?/g),m=>Object.assign(new Node(),{value:m[1],checked:!!m[2]}));
+    this.toggles=Array.from(markup.matchAll(/data-ground-toggle value="([^"]+)"/g),m=>Object.assign(new Node(),{value:m[1],checked:true}));
   },
-  querySelectorAll(){return this.inputs;},
+  querySelectorAll(selector){return selector==="[data-ground-toggle]"?this.toggles:this.inputs;},
   querySelector(selector){return this.nodes.get(selector);},
 };
 const c={elapsed_s:[0,60],time_utc:["2025-01-01T00:00:00+00:00","2025-01-01T00:01:00+00:00"]};
@@ -38,6 +44,11 @@ const result={
   source_samples:[2,2],shared_samples:2,start_utc:c.time_utc[0],end_utc:c.time_utc[1],
   confounding_controls:[],different_controls:["environment"],density_only_controls:true,
   warnings:["synthetic test"],metrics:{},metric_method:"full shared samples",alignment:"exact UTC",display_sampling:"display only",breaks:{},
+  quantities:[...context.window.OrbitPlots.quantities.filter(q=>!q.driver&&!q.context&&!q.average).map(q=>({...q,group:"轨道物理量"})),
+    {key:"eccentricity",label:"偏心率",unit:"1",group:"轨道物理量"},
+    {key:"raan_deg",label:"升交点赤经",unit:"°",wrap:true,group:"轨道物理量"}],
+  ground_tracks:{a:{longitude_deg:[179,-179],latitude_deg:[1,2]},b:{longitude_deg:[178,-178],latitude_deg:[1,2]}},
+  averages:{a:{rows:[{orbit:2,start_s:0,end_s:60,elapsed_s:30,time_utc:"2025-01-01T00:00:30Z",mean_altitude_m:400000}]},b:{rows:[]}},
 };
 for(const panel of context.window.OrbitComparison.panels(result)){
   for(const [key] of panel.curves)c[key]=[1,2];
@@ -45,17 +56,22 @@ for(const panel of context.window.OrbitComparison.panels(result)){
 }
 let controller=context.window.OrbitComparison.render(container,result);
 assert.equal(target.charts.length,3,"show only the principal evolution curves by default");
-assert.equal(container.inputs.length,12,"all original quantities remain selectable");
+const evolutionCount=context.window.OrbitComparison.panels(result).length;
+assert.equal(container.inputs.length,evolutionCount,"all catalog overlays, differences and circle means remain selectable");
+assert.ok(container.inputs.some(input=>input.value==="drag_work_j_kg")&&container.inputs.some(input=>input.value==="difference_raan_deg"));
+assert.ok(container.inputs.some(input=>input.value==="mean_altitude_drop_m"));
+assert.ok(!container.inputs.some(input=>/driver_|environment_/.test(input.value)),"space environment drivers are excluded");
 assert.ok(container.markup.includes("&lt;script&gt;unsafe&lt;/script&gt;")&&!container.markup.includes("<script>"));
 assert.ok(container.markup.includes("均值 / 偏差")&&container.markup.includes("RMSE"));
-assert.ok(container.markup.includes("各自轨道的密度背景")&&container.markup.includes("非环境控制条件一致"));
+assert.ok(container.markup.includes("沿轨密度")&&container.markup.includes("非环境控制条件一致"));
 assert.ok(target.markup.includes("A · &lt;script&gt;unsafe&lt;/script&gt;"),"legend uses escaped saved names");
 target.charts[0].fire("click",{clientX:776});
 assert.ok(container.querySelector("[data-comparison-time]").textContent.includes(c.time_utc[1]));
 assert.ok(target.charts.every(chart=>chart.cursor.d==="M776,30V185"));
 assert.equal(container.querySelector("[data-comparison-cursor]").value,1);
 container.inputs.forEach(input=>input.checked=true);container.inputs[0].fire("change");
-assert.equal(target.charts.length,12);
+assert.equal(target.charts.length,evolutionCount);
+assert.ok(target.markup.includes("400000 m")&&target.markup.includes("2025-01-01T00:00:30Z"),"revolution samples retain their own midpoint UTC and intervals");
 assert.ok(target.charts.every(chart=>chart.cursor.d==="M776,30V185"),"quantity changes preserve UTC cursor");
 container.querySelector("[data-comparison-prev]").fire("click");
 assert.equal(controller.snapshot().index,0);
@@ -67,6 +83,22 @@ container.querySelector("[data-comparison-defaults]").fire("click");
 assert.equal(target.charts.length,3);assert.equal(controller.snapshot().index,1);
 controller=context.window.OrbitComparison.render(container,result,{view:controller.snapshot()});
 assert.equal(controller.snapshot().index,1,"rename redraw preserves cursor and quantity selection");
+let map=container.querySelector("[data-comparison-ground]");
+assert.ok(map.innerHTML.includes("M768.000,202.000 M52.000,200.000"),"map breaks across the date line independently of curve extrema");
+assert.ok(map.innerHTML.includes('data-ground-line="b"')&&map.innerHTML.includes('stroke-dasharray="7 3"'));
+container.querySelector("[data-ground-in]").fire("click");
+assert.equal(controller.snapshot().groundZoom,2);
+assert.ok(map.viewBox.endsWith("410 225"),"zoom follows A's selected sample");
+const toggle=container.toggles.find(input=>input.value==="b");toggle.checked=false;toggle.fire("change");
+assert.equal(map.querySelector('[data-ground-line="b"]').style.display,"none");
+controller=context.window.OrbitComparison.render(container,result,{view:controller.snapshot()});
+assert.equal(controller.snapshot().groundZoom,2);assert.deepEqual(Array.from(controller.snapshot().hiddenTracks),["b"]);
+map=container.querySelector("[data-comparison-ground]");
+controller.update(0);
+map.fire("click",{clientX:100,clientY:100});
+assert.equal(controller.snapshot().index,1,"map picks the nearest display sample and updates charts");
+map.querySelector("image").fire("error");
+assert.ok(container.querySelector("[data-comparison-map-note]").textContent.includes("保留经纬网"));
 result.reference={kind:"synthetic",source:"<reference>",verification:"user supplied",sha256:"a".repeat(64),samples:2};
 for(const panel of context.window.OrbitComparison.panels(result))for(const [key] of panel.curves){
   c[key]=[0,null];
@@ -75,7 +107,7 @@ for(const panel of context.window.OrbitComparison.panels(result))for(const [key]
 result.confounding_controls=["spacecraft"];
 controller=context.window.OrbitComparison.render(container,result);
 assert.equal(target.charts.length,2,"reference mode prioritizes residuals");
-assert.equal(container.inputs.length,16);
+assert.equal(container.inputs.length,evolutionCount+4);
 assert.ok(container.markup.includes("合成验证样本（非观测）")&&container.markup.includes("&lt;reference&gt;"));
 assert.ok(container.markup.includes("控制条件存在差异")&&container.markup.includes("不可用"));
 assert.ok(!container.markup.includes("NaN")&&!container.markup.includes("Infinity"));
@@ -83,8 +115,10 @@ assert.ok(container.markup.includes("WGS84 地固坐标")&&container.markup.incl
 target.charts[0].fire("click",{clientX:776});
 assert.ok(target.charts[0].valueNode.textContent.includes("不可用"));
 context.window.OrbitComparison.render(container,result,{single:true});
-assert.equal(target.charts.length,2);assert.equal(container.inputs.length,8);
+assert.equal(target.charts.length,2);assert.equal(container.inputs.length,result.quantities.length+7);
+map=container.querySelector("[data-comparison-ground]");
+assert.ok(map.innerHTML.includes('data-ground-line="reference"')&&!map.innerHTML.includes('data-ground-line="b"'),"single assessment maps A and reference only");
 assert.ok(!container.markup.includes("B − 参考")&&!container.markup.includes("RTN 分量"),"single assessment does not duplicate B or show zero A-B differences");
 const overlay=container.inputs.find(input=>input.value==="altitude_m");overlay.checked=true;overlay.fire("change");
 assert.ok(target.markup.includes('stroke="#7962b1"'),"reference keeps purple in single assessment");
-console.log("7 check groups passed: principal/selectable evolution curves; escaped saved names/provenance; shared UTC navigation; quantity/rename cursor retention; reference residuals and missing values; single assessment; stable reference color");
+console.log("10 check groups passed: catalog overlays/differences/no environment; revolution UTC/intervals; escaped names/statistics; shared UTC navigation; selection retention; reference residuals/missing; single assessment; map date-line/styles; zoom/visibility persistence and click; map image fallback");

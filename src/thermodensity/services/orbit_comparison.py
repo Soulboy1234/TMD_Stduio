@@ -13,10 +13,73 @@ import numpy as np
 
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.orbit.comparison import compare_trajectories, longitude_difference
+from thermodensity.orbit.ground_track import ground_track
 from thermodensity.orbit.time_system import utc
+from thermodensity.services.orbit_analysis import orbit_averages
 from thermodensity.services.orbit_store import OrbitStore
 
-FIELDS = ("altitude_m", "longitude_deg", "latitude_deg", "density_kg_m3", "semimajor_axis_m")
+# The response carries this catalog so labels, units and selectable fields stay together.
+QUANTITIES: list[dict[str, Any]] = [
+    dict(key=key, label=label, unit=unit, group=group)
+    for group, entries in (
+        (
+            "轨道位置与形状",
+            (
+                ("altitude_m", "椭球高度演化", "m"),
+                ("longitude_deg", "卫星经度 · 东经为正", "°"),
+                ("latitude_deg", "卫星纬度 · 北纬为正", "°"),
+                ("semimajor_axis_m", "半长轴", "m"),
+                ("eccentricity", "偏心率", "1"),
+                ("inclination_deg", "轨道倾角", "°"),
+                ("raan_deg", "升交点赤经", "°"),
+                ("argument_periapsis_deg", "近地点幅角", "°"),
+                ("true_anomaly_deg", "真近点角", "°"),
+                ("argument_latitude_deg", "纬度幅角（适用时）", "°"),
+                ("longitude_periapsis_deg", "近地点经度（适用时）", "°"),
+                ("true_longitude_deg", "真经度（适用时）", "°"),
+                ("perigee_reference_height_m", "近地点参考高度", "m"),
+                ("apogee_reference_height_m", "远地点参考高度", "m"),
+                ("period_s", "瞬时周期", "s"),
+            ),
+        ),
+        (
+            "密度、阻力与能量",
+            (
+                ("density_kg_m3", "各自轨道的密度背景", "kg/m³"),
+                ("drag_acceleration_m_s2", "阻力加速度", "m/s²"),
+                ("drag_force_n", "阻力大小", "N"),
+                ("drag_semimajor_change_m", "仅阻力累计半长轴变化", "m"),
+                ("total_semimajor_change_m", "总半长轴变化", "m"),
+                ("cumulative_drag_delta_v_m_s", "累计阻力 Δv", "m/s"),
+                ("drag_work_j_kg", "累计阻力比功", "J/kg"),
+                ("specific_energy_j_kg", "轨道比机械能", "J/kg"),
+                ("relative_speed_m_s", "相对大气速度", "m/s"),
+            ),
+        ),
+        (
+            "卫星参数",
+            (
+                ("mass_kg", "卫星质量", "kg"),
+                ("area_m2", "迎风面积", "m²"),
+                ("cd", "阻力系数 Cd", "1"),
+                ("cd_area_over_mass_m2_kg", "Cd·面积/质量", "m²/kg"),
+            ),
+        ),
+    )
+    for key, label, unit in entries
+]
+FIELDS = tuple(q["key"] for q in QUANTITIES)
+CYCLIC_FIELDS = {
+    "longitude_deg",
+    "raan_deg",
+    "argument_periapsis_deg",
+    "true_anomaly_deg",
+    "argument_latitude_deg",
+    "longitude_periapsis_deg",
+    "true_longitude_deg",
+}
+for quantity in QUANTITIES:
+    quantity.update(log=quantity["key"] == "density_kg_m3", wrap=quantity["key"] in CYCLIC_FIELDS)
 REFERENCE_FIELDS = ("time_utc", "longitude_deg", "latitude_deg", "altitude_m")
 
 
@@ -30,11 +93,16 @@ def read_trajectory(store: OrbitStore, run_id: str, cancelled: Event) -> dict[st
     parts: dict[str, list[Any]] = {key: [] for key in keys}
     with h5netcdf.File(store.directory(run_id) / "trajectory.nc", "r") as file:
         count = int(file.attrs["valid_count"])
+        missing = set(keys) - set(file.variables) - set(FIELDS)
+        if missing:
+            raise ValueError("轨道比较缺少必要状态列：" + ", ".join(sorted(missing)))
         for offset in range(0, count, 4096):
             check(cancelled)
             for key in keys:
                 parts[key].append(
-                    np.asarray(file.variables[key][offset : offset + min(4096, count - offset)])
+                    np.asarray(file.variables[key][offset : min(count, offset + 4096)])
+                    if key in file.variables
+                    else np.full(min(4096, count - offset), np.nan)
                 )
     if not count:
         raise ValueError("轨道比较：没有已保存的有效样本")
@@ -158,7 +226,7 @@ def evolution_comparison(
     for key in FIELDS:
         columns[f"a_{key}"], columns[f"b_{key}"] = a[key], b[key]
         columns[f"difference_{key}"] = (
-            longitude_difference(a[key], b[key]) if key == "longitude_deg" else a[key] - b[key]
+            longitude_difference(a[key], b[key]) if key in CYCLIC_FIELDS else a[key] - b[key]
         )
     metric_keys = [
         "distance_m",
@@ -170,6 +238,10 @@ def evolution_comparison(
         "transverse_m",
         "normal_m",
     ]
+    metric_keys.extend(
+        f"difference_{key}" for key in FIELDS if f"difference_{key}" not in metric_keys
+    )
+    metric_keys.extend(("density_difference_kg_m3", "density_ratio"))
     if reference:
         observed_xyz = _ecef(observed)
         for key in REFERENCE_FIELDS[1:]:
@@ -186,6 +258,48 @@ def evolution_comparison(
                     else candidate[key] - observed[key]
                 )
                 metric_keys.append(name)
+    # Build maps before curve decimation. Only common original UTC nodes participate;
+    # each path is simplified independently of scalar extrema, never reconstructed.
+    periods = [m.get("diagnostics", {}).get("initial_period_s") for m in manifests]
+    max_gaps = [float(p) / 30 if p else None for p in periods]
+    tracks = {}
+    for label, candidate, gap in (("a", a, max_gaps[0]), ("b", b, max_gaps[1])):
+        check(cancelled)
+        tracks[label] = ground_track(
+            candidate["longitude_deg"], candidate["latitude_deg"], a["elapsed_s"], max_gap_s=gap
+        )
+    if reference:
+        check(cancelled)
+        tracks["reference"] = ground_track(
+            observed["longitude_deg"],
+            observed["latitude_deg"],
+            a["elapsed_s"],
+            max_gap_s=min((g for g in max_gaps if g is not None), default=None),
+        )
+    averages = {}
+    for label, run_id, candidate in (("a", a_id, a), ("b", b_id, b)):
+        check(cancelled)
+        analysis = orbit_averages(store, run_id, cancelled)
+        # Use each run's own full-circle UTC and intervals. Never subtract averages
+        # from different revolution boundaries or interpolate onto common samples.
+        offset = float(a["elapsed_s"][0] - candidate["elapsed_s"][0])
+        averages[label] = {
+            **analysis,
+            "axis_epoch_utc": manifests[0]["epoch"],
+            "elapsed_offset_s": offset,
+            "rows": [
+                {
+                    **row,
+                    "elapsed_s": row["elapsed_s"] + offset,
+                    "start_s": row["start_s"] + offset,
+                    "end_s": row["end_s"] + offset,
+                }
+                for row in analysis["rows"]
+                if row["complete"]
+                and row["start_utc"] >= common[0]
+                and row["end_utc"] <= common[-1]
+            ],
+        }
     controls = [
         key
         for key in (
@@ -241,7 +355,8 @@ def evolution_comparison(
         # Carry hidden missing common samples and longitude wraps into
         # display segments. Downsampling must not turn a real gap into a solid line.
         boundaries = ~np.isfinite(values)
-        if key.endswith("longitude_deg"):
+        field = key.removeprefix("difference_").removeprefix("a_").removeprefix("b_")
+        if key.endswith("longitude_deg") or field in CYCLIC_FIELDS:
             boundaries |= np.r_[False, np.abs(np.diff(values)) > 180]
         cumulative = np.cumsum(boundaries)
         breaks[key] = np.r_[True, np.diff(cumulative[selected]) > 0]
@@ -273,8 +388,9 @@ def evolution_comparison(
         "density_only_controls": not confounders and "environment" in controls and a_id != b_id,
         "partial_inputs": [m["partial"] for m in manifests],
         "metrics": metrics,
-        "metric_method": "完整共同 UTC 样本等权统计（非时间加权）：bias=mean(A−B)，"
-        "RMSE=sqrt(mean((A−B)²))；末值缺测保留 null",
+        "metric_method": "完整共同 UTC 样本等权统计（非时间加权）：差值 bias=mean(A−B)，"
+        "RMSE=sqrt(mean((A−B)²))；密度比的 bias/RMSE 为比值均值/均方根，非残差；"
+        "末值缺测保留 null",
         "alignment": "仅精确共同 UTC 原始点；不插值、不外推；经度差归一到 [−180°,180°)，"
         "空间距离由相同时刻的三维位置计算",
         "display_sampling": "分箱保留端点及各曲线极值；统计使用全部共同样本，"
@@ -283,6 +399,9 @@ def evolution_comparison(
         if reference
         else None,
         "columns": {key: values[selected] for key, values in columns.items()},
+        "quantities": QUANTITIES,
+        "ground_tracks": tracks,
+        "averages": averages,
         "breaks": breaks,
         "warnings": warnings,
         "warning": "；".join(warnings),
