@@ -1,5 +1,22 @@
 # 开发日志
 
+## 2026-12-13 · TMD 原生 Dropout 按点批量推理
+
+分支 `codex/tmd-long-gaps`，基线 `5f040e6`，保留已有开发计划文档移动。
+运行时与适配器启用[批量采样 v2](MODEL_VALIDATION.md#tmd_resnetmodel)，记录 32,768 行上限。
+新旧随机序列不同，v1 保留用于对照。新增 9 项离线测试修复前失败，覆盖 10/30/60 个成员、
+位置顺序、尾批、播种及调用次数。全量 `.venv/bin/python -m pytest -q` 605 通过、16 警告。
+`uv lock --check`、Ruff 检查及格式、`mypy src/thermodensity scripts`、`git diff --check` 通过。
+
+M5 Max，真实权重与合成输入。验收脚本 `benchmark_tmd_resnet.py --repeats 3` 通过原作者
+逐次及批量对照、两轮各 64 组分布检验、不同种子与 2,185 个相同点跨子批互异及重放检查。
+单点 30 成员中位 1,148 → 154 ms。沿用下节手工剖面，两个独立进程输出均值与总体标准差
+逐字节一致。另重复离线 author_features.json 首行，固定种子 0、外块 16,384、30 成员，
+预热后各运行至少 5 秒且不少于 3 次。采样内核中位耗时 1,024 点 913 → 122 ms，
+16,471 点 2,395 → 1,501 ms。按约 150 ms 间隔读取 IOAccelerator Device Utilization，
+去掉首 0.8 秒，整机均值分别 19.6% → 73.8%、51.8% → 85.8%。含其它进程活动，
+仅供本机参考，不含驱动与绘图。空闲控制台已原端口重启，HTTP 200。独立基准仍待核验。
+
 ## 2026-12-13 · TMD 在 Apple Silicon 上启用 Metal
 
 分支 `codex/tmd-long-gaps`，基线 `de083fa`。保留用户的开发计划文档移动。

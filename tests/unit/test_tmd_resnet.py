@@ -88,6 +88,8 @@ def test_author_feature_contract_and_broadcast():
         field.density_std_kg_m3, np.std(np.linspace(1, 3, 30)) * 1e-12, rtol=1e-14, atol=0
     )
     assert field.calculation_metadata["std_ddof"] == 0
+    assert field.calculation_metadata["sampling_strategy"] == "native_dropout_point_batches_v2"
+    assert field.calculation_metadata["max_batch_rows"] == 32768
 
 
 @pytest.mark.parametrize("change", ["width", "unit", "tag", "zero", "nan"])
@@ -309,6 +311,45 @@ def test_native_members_share_input_and_transfer_once():
         convert_to_tensor=np.asarray,
         stack=stack,
     )
-    samples = runtime.native_samples(features, 3, 42)
+    samples = runtime.native_samples(features, 3, 42, serial=True)
     assert seeds == [42] and transfers == [True]
     np.testing.assert_array_equal(samples, np.array([[1, 11], [2, 12], [3, 13]]) / 1e12)
+
+
+@pytest.mark.parametrize("members", [10, 30, 60])
+@pytest.mark.parametrize("points", [1, 2, 5])
+def test_native_batch_preserves_points_and_seed(monkeypatch, members, points):
+    from types import SimpleNamespace
+
+    from thermodensity.models.tmd_resnet import runtime as backend
+
+    monkeypatch.setattr(backend, "MAX_BATCH_ROWS", 2 * members + 1)
+    runtime = Runtime()
+    calls = []
+    seeds = []
+    rng = np.random.default_rng()
+
+    def seed_rng(seed):
+        nonlocal rng
+        seeds.append(seed)
+        rng = np.random.default_rng(seed)
+
+    def forward(x, *, training):
+        assert training
+        calls.append(len(x))
+        return x[:, :1] + rng.random((len(x), 1))
+
+    runtime.network = forward
+    runtime.tf = SimpleNamespace(
+        random=SimpleNamespace(set_seed=seed_rng),
+        concat=lambda outputs, axis: SimpleNamespace(numpy=lambda: np.concatenate(outputs, axis)),
+    )
+    x = np.zeros((points, 67), np.float32)
+    x[:, 0] = np.arange(points)
+    samples = runtime.native_samples(x, members, 42)
+    assert calls == [min(2, points - i) * members for i in range(0, points, 2)]
+    assert seeds == [42]
+    expected = x[:, :1] + np.random.default_rng(42).random((points, members))
+    np.testing.assert_array_equal(samples, expected.T / 1e12)
+    np.testing.assert_array_equal(samples, runtime.native_samples(x, members, 42))
+    assert not np.array_equal(samples, runtime.native_samples(x, members, 1))

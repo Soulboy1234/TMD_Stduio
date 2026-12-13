@@ -25,6 +25,7 @@ from thermodensity.models.registry import ModelRegistry
 from thermodensity.models.tmd_resnet import TmdResNet
 from thermodensity.models.tmd_resnet.features import HISTORY_NAMES, encode
 from thermodensity.models.tmd_resnet.runtime import (
+    MAX_BATCH_ROWS,
     ROOT,
     WEIGHT_SHA256,
     Runtime,
@@ -127,9 +128,28 @@ def main() -> None:
 
     runtime.tf.random.set_seed(0)
     author_native = np.array([prediction(NativeAuthor(), *original).item() for _ in range(30)])
-    np.testing.assert_allclose(author_native, native[:, 0], rtol=1e-6, atol=1e-19)
+    old = runtime.native_samples(features, 30, 0, serial=True)
+    np.testing.assert_allclose(author_native, old[:, 0], rtol=1e-6, atol=1e-19)
+    runtime.tf.random.set_seed(0)
+    repeated = [np.repeat(arg, 30, axis=0) for arg in original]
+    author_batch = prediction(NativeAuthor(), *repeated).ravel()
+    np.testing.assert_allclose(author_batch, native[:, 0], rtol=1e-6, atol=1e-19)
+    assert np.unique(native).size > 1
+    assert not np.array_equal(native, runtime.native_samples(features, 30, 42))
+    # Identical inputs on both sides of the split must not reuse a mask sequence.
+    boundary = MAX_BATCH_ROWS // 30
+    repeated_points = np.repeat(features, 2 * boundary + 1, axis=0)
+    split = runtime.native_samples(repeated_points, 30, 42)
+    np.testing.assert_array_equal(split, runtime.native_samples(repeated_points, 30, 42))
+    assert np.unique(split.T, axis=0).shape[0] == len(repeated_points)
     np.testing.assert_allclose(
         [author_native.mean(), author_native.std(ddof=0)],
+        np.asarray(summarize(old)).ravel(),
+        rtol=1e-6,
+        atol=1e-19,
+    )
+    np.testing.assert_allclose(
+        [author_batch.mean(), author_batch.std(ddof=0)],
         [float(field.density_kg_m3), float(field.density_std_kg_m3)],
         rtol=1e-6,
         atol=1e-19,
@@ -194,6 +214,24 @@ def main() -> None:
     differences = np.abs(hold_a.mean(axis=0) - hold_b.mean(axis=0))
     assert np.all(differences <= tolerances), (differences, tolerances)
 
+    # Compare the deployed sampler to independent frozen masks with the same pilot rule.
+    def batch_stats(start: int) -> Any:
+        draws = np.stack(
+            [
+                runtime.native_samples(features, 30, seed)[:, 0]
+                for seed in range(start, start + groups)
+            ]
+        )
+        assert np.unique(draws, axis=0).shape[0] == groups
+        return np.column_stack((draws.mean(axis=1), draws.std(axis=1, ddof=0)))
+
+    pilot_batch = batch_stats(100)
+    batch_limits = 6 * np.sqrt(
+        (pilot_batch.var(axis=0, ddof=1) + pilot_b.var(axis=0, ddof=1)) / groups
+    )
+    batch_delta = np.abs(batch_stats(1000).mean(axis=0) - hold_b.mean(axis=0))
+    assert np.all(batch_delta <= batch_limits), (batch_delta, batch_limits)
+
     def author_loop(members: int) -> Any:
         return np.stack([prediction(runtime.network, *original) for _ in range(members)])
 
@@ -202,7 +240,10 @@ def main() -> None:
         fixed = make_masks(members, 2026)
         functions: dict[str, Callable[[], Any]] = {
             "author_predict_loop": partial(author_loop, members),
-            "resident_native_loop": partial(runtime.native_samples, features, members, 0),
+            "resident_native_loop": partial(
+                runtime.native_samples, features, members, 0, serial=True
+            ),
+            "native_batch": partial(runtime.native_samples, features, members, 0),
             "controlled_serial": partial(runtime.member_samples, features, fixed, serial=True),
             "controlled_batch": partial(runtime.member_samples, features, fixed),
         }
@@ -225,6 +266,9 @@ def main() -> None:
             row[f"speedup_vs_{name}"] = (
                 row[name]["median_ms"] / row["controlled_batch"]["median_ms"]
             )
+        row["native_batch_speedup"] = (
+            row["resident_native_loop"]["median_ms"] / row["native_batch"]["median_ms"]
+        )
         row["network_calls_per_sample"] = {"serial": members, "batch": 1}
         measurements.append(row)
         print(json.dumps(row), flush=True)
@@ -262,6 +306,8 @@ def main() -> None:
         },
         "statistical_check": {
             "groups": groups,
+            "batch_six_sigma_tolerances": batch_limits.tolist(),
+            "batch_holdout_differences": batch_delta.tolist(),
             "members_per_group": 30,
             "six_sigma_tolerances": tolerances.tolist(),
             "holdout_differences": differences.tolist(),

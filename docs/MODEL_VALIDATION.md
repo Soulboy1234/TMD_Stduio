@@ -22,8 +22,18 @@ tensorflow-metal 1.2.0，其它平台沿用 TensorFlow 2.20.0、tf-keras 2.20.1�
 加载时用首个 Dense 核执行矩阵乘法，记录探测到的设备。TensorFlow 自动分配算子，
 CPU 探测结果会触发日志警告。Metal 图模式下曾观察到连续 `predict` 重用同批随机结果，
 因此 macOS GPU 上仅对这个模型启用 `run_eagerly`，冻结掩码的无随机图保持不变。
-验收对 pilot 和 holdout 各检查 64 批原生输出互异。实际模拟仍按种子逐次调用原生
-Dropout，每块只转换一次输入并将所有成员输出一次传回 NumPy。
+验收对 pilot 和 holdout 各检查 64 批原生输出互异。实际模拟使用
+`network(..., training=True)` 执行原生 Dropout，不经过 `predict`。
+
+**批量采样。** `native_dropout_point_batches_v2` 将每个点的 67 列特征连续复制 K 行。
+七个 Dropout 层都要求 `noise_shape=None`，各行分别抽样。每次前向最多 32,768 行，
+K=30 时每批最多 1,092 个点，同一点的成员均在一次前向内完成。单个最宽激活张量
+最多 256 MiB，实际峰值还包括中间结果、掩码与后端内存。每个外层计算块以
+`mc_seed + start` 播种一次，持锁完成所有子批，合并后一次传回 NumPy。
+先还原为点×成员，再转为成员×点，逐点计算均值与总体标准差。
+与 v1 逐次调用相比，随机数分配顺序改变，同一数字种子不会重现旧版逐成员结果。
+复现时还须固定算法、设备、依赖、输入顺序、块长、成员数和 `max_batch_rows`。
+原逐次路径仅作验收对照。
 
 **输入规范。** 手工驱动接收 `f107`、`f107a` 两个正标量与
 `symh, ae, bx, by, bz, sw_n, sw_v, sw_t` 八组末轴宽度为 7 的数组。
@@ -122,12 +132,13 @@ uv run --locked --extra tmd-resnet python scripts/acceptance/benchmark_tmd_resne
 ```
 
 脚本只用项目内真实权重和[手工 JSON](examples/tmd_resnet_manual.json)，经 ModelService
-在临时数据根验证单点、追溯及同种子结果，再对照作者原函数的均值与标准差。
+在临时数据根验证单点、追溯及同种子结果，分别以逐次、重复行输入对照作者原函数。
+另检查不同种子、跨子批重复输入、批量与冻结掩码统计分布。
 JSON 的常量来自作者手工 Notebook；UTC 2008-08-08 12:00Z、赤道 0°E、400 km 是测试选择，
 均为手工合成情景，不是真实观测样本。输出到 `data/tmd-resnet-benchmark.json`，
 包含逐列特征、成员密度、误差、设备、冷启动、进程峰值 RSS、交替计时的中位/P95。
 峰值 RSS 为整次进程高水位，未分别测量各路径增量。计时在 `.numpy()` 后结束，
-掩码生成与模型加载不计入暖采样。证据见[本次验收](ACCEPTANCE.md#tmd-resnet-手工单点与批量采样)。
+冻结掩码的预生成与模型加载不计入暖采样，原生批量计时包含输入复制与随机采样。证据见[本次验收](ACCEPTANCE.md#tmd-resnet-手工单点与批量采样)。
 
 ## NRLMSIS 2.1
 

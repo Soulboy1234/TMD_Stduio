@@ -20,6 +20,8 @@ WEIGHT_NAME = (
 )
 WEIGHT_SHA256 = "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d"
 WIDTHS = (512, 1024, 2048, 1024, 512, 256, 128)
+# The widest float32 activation at this limit is 256 MiB, independent of grid size.
+MAX_BATCH_ROWS = 32_768
 # Legacy Keras native Dropout uses a process RNG. Own the whole seeded sequence.
 _NATIVE_LOCK = RLock()
 
@@ -149,14 +151,29 @@ class Runtime:
             except Exception as error:
                 raise ModelError(f"Cannot load TMD local Keras model: {error}") from error
 
-    def native_samples(self, features: Any, members: int, seed: int) -> Any:
+    def native_samples(
+        self, features: Any, members: int, seed: int, *, serial: bool = False
+    ) -> Any:
+        """Return [member, point] in kg/m³. Serial retains v1 for reference checks."""
+        if not 1 <= members <= MAX_BATCH_ROWS:
+            raise ValueError("Invalid TMD member count")
         self.load()
         with _NATIVE_LOCK:
             self.tf.random.set_seed(seed)
-            # Preserve the native Dropout RNG sequence, synchronize once per block.
-            x = self.tf.convert_to_tensor(features)
-            outputs = self.tf.stack([self.network(x, training=True) for _ in range(members)])
-            return outputs.numpy()[:, :, 0].astype(np.float64) / 1e12
+            if serial:
+                x = self.tf.convert_to_tensor(features)
+                outputs = self.tf.stack([self.network(x, training=True) for _ in range(members)])
+                return outputs.numpy()[:, :, 0].astype(np.float64) / 1e12
+
+            # All saved Dropout layers have noise_shape=None, hence independent row masks.
+            # Keep each point's members adjacent. Never reset the RNG at a sub-batch boundary.
+            points = MAX_BATCH_ROWS // members
+            batches = [
+                self.network(np.repeat(features[i : i + points], members, axis=0), training=True)
+                for i in range(0, len(features), points)
+            ]
+            values = self.tf.concat(batches, axis=0).numpy()
+            return values.reshape(len(features), members).T.astype(np.float64) / 1e12
 
     def member_samples(self, features: Any, masks: Any, *, serial: bool = False) -> Any:
         """One point, task-owned frozen masks; exact same graph and masks in either path."""

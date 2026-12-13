@@ -20,7 +20,12 @@ from thermodensity.models.tmd_resnet.features import (
     history_tags,
     solar_tags,
 )
-from thermodensity.models.tmd_resnet.runtime import WEIGHT_SHA256, Runtime, summarize
+from thermodensity.models.tmd_resnet.runtime import (
+    MAX_BATCH_ROWS,
+    WEIGHT_SHA256,
+    Runtime,
+    summarize,
+)
 from thermodensity.models.tmd_resnet.screening import screening_summaries
 
 VERSION = "SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50"
@@ -147,7 +152,8 @@ class TmdResNet:
                 "mc_samples": members,
                 "mc_seed": seed,
                 "std_ddof": 0,
-                "sampling_strategy": "native_dropout_seeded_blocks_v1",
+                "sampling_strategy": "native_dropout_point_batches_v2",
+                "max_batch_rows": MAX_BATCH_ROWS,
                 "feature_algorithm": "author_noDaily_67_v1",
                 "chunk_size": request.chunk_size,
                 "cache_reuse": False,
