@@ -104,16 +104,19 @@ class TmdResNet:
         if request.driver_mode == DriverMode.DATABASE:
             warnings += ("太阳驱动使用 OMNI 1 AU 调整 F10.7；原训练太阳文本来源仍待独立核验",)
         for parameter, stats in screening_summaries(drivers).items():
-            if stats["current_interpolated_count"]:
+            affected = stats["interpolated_model_times_utc"]
+            if affected:
                 warnings += (
-                    f"{parameter}：{stats['current_interpolated_count']}个当前分钟已用双侧有效"
-                    "1分钟OMNI线性补缺（每侧搜索≤180分钟）；端点、权重、来源与质量已记录；"
-                    "历史均值仍只用原始有效分钟，补缺误差不包含在Dropout标准差中",
+                    f"{parameter}：双侧观测线性补缺，当前分钟{stats['current_interpolated_count']}个，"
+                    f"空历史窗口{stats['history_interpolated_count']}个。影响模拟 UTC "
+                    + "、".join(affected[:3])
+                    + (f" 等{len(affected)}个时刻" if len(affected) > 3 else "")
+                    + "。补缺误差不包含在Dropout标准差中",
                 )
             if stats["unique_excluded_count"]:
                 warnings += (
                     f"{parameter}：已从1分钟样本剔除{stats['unique_excluded_count']}个异常点；"
-                    f"历史均值仅使用有效值，最低有效比例{stats['minimum_valid_fraction']:.1%}",
+                    f"历史窗口最低原始有效比例{stats['minimum_valid_fraction']:.1%}",
                 )
         return ValidationReport(tuple(errors), warnings)
 

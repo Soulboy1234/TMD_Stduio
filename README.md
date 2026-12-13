@@ -138,7 +138,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./da
 - 海岸线缺失时仍可使用有经纬网的地图。可用 `CARTOPY_DATA_DIR` 指向已有的 Natural Earth 1:110m 文件目录。 [地图设置](docs/USER_GUIDE.md#密度模拟)
 - 全量测试出现大批 `FileExistsError: [Errno 17] EEXIST` 且堆栈指向当前环境以外的 `sitecustomize.py` 时，说明有第三方注入模块替换了 `pathlib.Path.mkdir`，pytest 无法建立临时基准目录。用 `python scripts/check_environment.py` 查看 `Path.mkdir` 的来源；确认为注入后以 `env -u PYTHONPATH uv run --locked pytest -q` 复核。这是宿主环境问题，不改变产品行为。
 
-TMD Database 的当前 IMF/太阳风缺测默认用双侧有效1分钟OMNI线性补缺（每侧搜索≤3小时），保存端点与质量；历史窗口仍只平均原始有效分钟。详见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
+TMD Database 的IMF/太阳风当前缺测或历史空窗默认用双侧有效 OMNI 分钟观测线性补缺，本地跨度不限。有原始有效分钟的历史窗口仍只平均有效值。结果页标注插值参数和 UTC。详见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 ## 文档
 

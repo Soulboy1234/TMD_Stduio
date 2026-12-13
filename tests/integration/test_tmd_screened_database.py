@@ -188,3 +188,35 @@ def test_current_fill_does_not_bypass_source_endpoint_quality_policy(tmp_path):
         assert field.density_kg_m3 > 0
     finally:
         models.close()
+
+
+def test_long_gap_local_endpoints_beyond_request_and_history_audit(tmp_path):
+    end = STAMP - 8 * MINUTE
+    left, right = end - 20000 * MINUTE, end + 20000 * MINUTE
+    repo = seed(tmp_path, missing_parameter="proton_density")
+    for stamp, value in [(left, 4), (right, 12), (end + MINUTE, -1)]:
+        add_bad_minute(tmp_path, repo, stamp=stamp, value=value, quality=Quality.VALID)
+    models = service(tmp_path)
+    try:
+        field = models.calculate(**point())
+        assert field.density_kg_m3 > 0 and field.provenance_status.value == "partial"
+        row = models.history.get(field.run_id)
+        trace = next(v for v in row["inputs"] if v["parameter"] == "sw_n")
+        assert trace["actual_driver_values"][0] == pytest.approx(8)
+        stats = json.loads(trace["method"])
+        assert stats["history_interpolations"][0]["left_utc"] == left.isoformat()
+        assert stats["history_interpolations"][0]["right_utc"] == right.isoformat()
+        assert stats["unique_excluded_count"] == 3421
+        summary = row["calculation_metadata"]["minute_screening"]["sw_n"]
+        assert summary["interpolated_model_times_utc"] == [STAMP.isoformat()]
+        assert summary["history_interpolated_count"] == 6
+        assert (
+            len(
+                next(s for s in trace["source_records"] if s["data_source"] == "studio")[
+                    "affected_time_windows"
+                ]
+            )
+            == 7
+        )
+    finally:
+        models.close()

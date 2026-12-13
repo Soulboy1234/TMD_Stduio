@@ -324,6 +324,30 @@ class ObservationRepository:
                 values,
             ).fetchdf()
 
+    def neighboring_time(
+        self, product: Product, parameter: str, unit: str, boundary: datetime, *, before: bool
+    ) -> datetime | None:
+        """Nearest candidate beyond an interval, without materializing gaps in sparse archives."""
+        aggregate, comparison = ("max", "<") if before else ("min", ">=")
+        with connect(self.database_path) as connection:
+            row = connection.execute(
+                f"""
+                SELECT {aggregate}(time_utc) FROM current_observations
+                WHERE source = ? AND product_id = ? AND cadence_seconds = ?
+                  AND parameter = ? AND unit = ? AND time_utc {comparison} ?
+                  AND isfinite(value) AND quality_flag NOT IN ('missing','fill_value','suspect')
+                """,
+                [
+                    product.source,
+                    product.product_id,
+                    product.cadence_seconds,
+                    parameter,
+                    unit,
+                    boundary,
+                ],
+            ).fetchone()
+        return row[0] if row else None
+
     def stored_ranges(self) -> pd.DataFrame:
         with connect(self.database_path) as connection:
             return connection.execute("""

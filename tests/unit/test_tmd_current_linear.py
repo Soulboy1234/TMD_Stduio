@@ -1,4 +1,4 @@
-"""Synthetic UTC/physical-unit interpolation; historical windows never use fills."""
+"""Synthetic UTC/physical-unit interpolation; partial windows keep original means."""
 
 import numpy as np
 import pytest
@@ -35,7 +35,7 @@ def test_two_sided_current_interpolation_does_not_fill_history(name):
     assert end + 2 * M not in result.excluded  # irrelevant lookup-only bad minute
 
 
-def test_missing_current_label_is_filled_but_missing_history_label_still_fails():
+def test_missing_current_label_is_filled_and_partial_history_keeps_valid_mean():
     values = minutes("bx")
     end = T - 8 * M
     del values[end]
@@ -47,34 +47,28 @@ def test_missing_current_label_is_filled_but_missing_history_label_still_fails()
     assert group.values[T + M][1] == 10  # absent original remains excluded from history
     assert group.statistics["valid_counts"][1][1] == 179
     del values[end - 10 * M]
-    with pytest.raises(ValueError, match="missing minute labels"):
-        screen_history(values, (T,), "bx", BOUNDS["bx"], (), current_linear=True)
+    partial = screen_history(values, (T,), "bx", BOUNDS["bx"], (), current_linear=True)
+    assert partial.values[T][1] == 10
+    assert partial.statistics["excluded_by_reason"] == {"missing_minute_label": 2}
 
 
-@pytest.mark.parametrize("future_minutes", [None, 181])
-def test_no_extrapolation_or_unbounded_search(future_minutes):
+def test_no_extrapolation():
     values = minutes("bx")
     values[T - 8 * M] = np.nan
-    if future_minutes:
-        values[T - 8 * M + future_minutes * M] = 12
-    with pytest.raises(ValueError, match="no valid 1min OMNI bracket.*180min.*no extrapolation"):
+    with pytest.raises(ValueError, match="no valid 1min OMNI bracket.*no extrapolation"):
         screen_history(values, (T,), "bx", BOUNDS["bx"], (), current_linear=True)
 
 
-def test_current_fill_cannot_rescue_an_empty_history_window():
-    values = minutes("bx")
+@pytest.mark.parametrize("seconds", [0, 30])
+def test_long_gap_empty_windows_use_mean_of_linear_minutes(seconds):
     end = T - 8 * M
-    for i in range(181):
-        values[end - i * M] = np.nan
-    values[end + M] = 12
-    with pytest.raises(ValueError, match="no valid 1min OMNI bracket"):
-        # The previous valid endpoint is >180 minutes away, outside the bound.
-        screen_history(values, (T,), "bx", BOUNDS["bx"], (), current_linear=True)
-    # A later history window can still be empty even with a valid current bracket.
-    values = minutes("bx")
-    values[end] = np.nan
-    values[end + M] = 12
-    for i in range(181, 361):
-        values[end - i * M] = np.nan
-    with pytest.raises(ValueError, match="history window 2.*no valid"):
-        screen_history(values, (T,), "bx", BOUNDS["bx"], (), current_linear=True)
+    stamp = T + seconds * M / 60
+    values = {end - 10000 * M: 10, end + 10000 * M: 30}
+    result = screen_history(values, (stamp,), "bx", BOUNDS["bx"], (), current_linear=True)
+    assert result.values[stamp][0] == pytest.approx(20)
+    assert result.values[stamp][1] == pytest.approx(20 - (89.5 if seconds else 90.5) / 1000)
+    assert result.used == set(values)
+    fills = result.statistics["history_interpolations"]
+    assert [f["window_index"] for f in fills] == list(range(1, 7))
+    assert all(f["model_time_utc"] == stamp for f in fills)
+    assert result.statistics["valid_counts"] == [[0] * 7]

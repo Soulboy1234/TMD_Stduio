@@ -44,7 +44,7 @@ class SyntheticRuntime:
         )
 
 
-def seed(root, *, missing=None):
+def seed(root, *, missing=None, missing_parameter=None):
     repo = ObservationRepository(root / "db/thermodensity.duckdb")
     minute = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
     for product, start, count, step, parameters in (
@@ -56,7 +56,7 @@ def seed(root, *, missing=None):
         for i in range(count):
             tag = start + i * step
             for name, value in parameters.items():
-                if missing and (name, tag) == missing:
+                if name == missing_parameter or (name, tag) == missing:
                     continue
                 rows.append(
                     Observation(
@@ -153,7 +153,7 @@ def test_missing_minute_or_solar_day_reports_exact_gap(tmp_path, parameter, tag)
     models = service(tmp_path)
     try:
         with pytest.raises(DriverError) as error:
-            models.calculate(**point())
+            models.calculate(**point(model_options={"current_gap": "error"}))
         assert parameter in str(error.value) and tag.isoformat() in str(error.value)
         assert models.history.list_runs()[0]["status"] == "failed"
     finally:

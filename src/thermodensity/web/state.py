@@ -181,10 +181,10 @@ MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
     "tmd_resnet": {
         "current_gap": {
             "default": "linear",
-            "default_text": "IMF/太阳风当前分钟缺测时线性补缺；历史均值仍筛异常。",
+            "default_text": "IMF/太阳风当前分钟缺测或历史整窗无有效值时线性补缺。",
             "values": {
-                "linear": "每侧3小时内寻找最近有效1分钟OMNI端点，保存补缺来源和质量；不外推。",
-                "error": "当前分钟缺测即报错，不补缺。",
+                "linear": "本地双侧 OMNI 观测不限跨度，联网每侧补查最多 7 天，不外推。",
+                "error": "当前缺测、历史缺标签或整窗无效时报错，不补缺。",
             },
         },
     },

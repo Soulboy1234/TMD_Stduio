@@ -1,7 +1,6 @@
 """Screen individual OMNI minutes before history means, following the author NaN mean.
 
-No statistical spike clipping: real storms remain real. Current-only interpolation
-is explicit; history means always exclude original bad samples.
+No statistical spike clipping: real storms remain real. Only empty windows need interpolation.
 """
 
 import json
@@ -17,10 +16,10 @@ from thermodensity.data.types import EPOCH
 from thermodensity.models.base import ResolvedDrivers
 from thermodensity.models.tmd_resnet.features import MINUTE, history_windows
 
-ALGORITHM = "omni_1min_valid_mean_current_linear_v2"
+ALGORITHM = "omni_1min_valid_mean_linear_v3"
 LEGACY_ALGORITHM = "omni_1min_valid_mean_v1"
-CURRENT_SEARCH_MINUTES = 180
-CURRENT_FILL_PRODUCT = "tmd-omni-1min-current-linear"
+FILL_PRODUCT = "tmd-omni-1min-window-linear"
+FILL_VERSION = "window_linear_v1"
 SCREENED_NAMES = frozenset({"bx", "by", "bz", "sw_n", "sw_v", "sw_t"})
 FILL_VALUES = {
     "bx": 9999.99,
@@ -72,16 +71,13 @@ def invalid_minutes(
     return excluded
 
 
-def current_targets(times: tuple[datetime, ...]) -> set[datetime]:
-    return {history_windows(t, delayed=True)[0][0] for t in times}
-
-
-def current_bracket(valid: list[datetime], target: datetime) -> tuple[datetime, datetime] | None:
+def observation_bracket(
+    valid: list[datetime], target: datetime
+) -> tuple[datetime, datetime] | None:
     from bisect import bisect_left
 
     i = bisect_left(valid, target)
-    limit = CURRENT_SEARCH_MINUTES * MINUTE
-    if i and i < len(valid) and target - valid[i - 1] <= limit and valid[i] - target <= limit:
+    if i and i < len(valid):
         return valid[i - 1], valid[i]
     return None
 
@@ -96,11 +92,9 @@ def screen_history(
     current_linear: bool = False,
 ) -> ScreenedHistory:
     excluded = invalid_minutes(values, name, bounds, sources)
-    absent_current = current_targets(times) - values.keys() if current_linear else set()
-    excluded.update(dict.fromkeys(absent_current, "missing_minute_label"))
     ordered = sorted(values)
     valid_times = [t for t in ordered if t not in excluded]
-    valid = np.array([t not in excluded for t in ordered])
+    valid = np.array([t not in excluded for t in ordered], dtype=bool)
     samples = np.array([values[t] if ok else 0.0 for t, ok in zip(ordered, valid, strict=True)])
     ticks = np.array([(t - EPOCH) // timedelta(microseconds=1) for t in ordered], dtype=np.int64)
     sums = np.concatenate(([0.0], np.cumsum(samples, dtype=np.float64)))
@@ -110,7 +104,8 @@ def screen_history(
     valid_counts = []
     excluded_counts = []
     needed = np.zeros(len(ordered), dtype=bool)
-    interpolations = []
+    interpolations: list[dict[str, Any]] = []
+    history_fills: list[dict[str, Any]] = []
     for time in times:
         means = []
         point_counts = []
@@ -120,28 +115,42 @@ def screen_history(
             a = int(np.searchsorted(ticks, (start - EPOCH) // timedelta(microseconds=1)))
             b = int(np.searchsorted(ticks, (stop - EPOCH) // timedelta(microseconds=1)))
             needed[a:b] = True
-            absent = sum(start <= t < stop for t in absent_current)
-            if b - a + absent != expected:
+            # First native label in [start, stop), including sub-minute requests.
+            first = start.replace(second=0, microsecond=0)
+            if start > first:
+                first += MINUTE
+            absent = expected - (b - a)
+            if absent and current_linear:
+                for offset in range(expected):
+                    tag = first + offset * MINUTE
+                    if tag not in values:
+                        excluded[tag] = "missing_minute_label"
+            elif absent:
                 raise ValueError(
                     f"{name} missing minute labels UTC [{start.isoformat()}, {stop.isoformat()})"
                 )
             count = int(counts[b] - counts[a])
             if not count:
-                if index == 0 and current_linear:
-                    bracket = current_bracket(valid_times, start)
+                if current_linear:
+                    # The mean of a linear sequence equals its midpoint value.
+                    target = first + (expected - 1) * MINUTE / 2
+                    bracket = observation_bracket(valid_times, target)
                     if bracket is None:
                         raise ValueError(
-                            f"{name} cannot linearly fill current minute UTC {start.isoformat()}: "
-                            f"no valid 1min OMNI bracket within ±{CURRENT_SEARCH_MINUTES}min; "
+                            f"{name} cannot linearly fill window {index} UTC {start.isoformat()}: "
+                            "no valid 1min OMNI bracket; "
                             "no extrapolation"
                         )
                     left, right = bracket
-                    weight = (start - left) / (right - left)
+                    weight = (target - left) / (right - left)
                     value = (1 - weight) * values[left] + weight * values[right]
-                    interpolations.append(
+                    (history_fills if index else interpolations).append(
                         {
                             "model_time_utc": time,
-                            "target_utc": start,
+                            "target_utc": target,
+                            "window_index": index,
+                            "window_start_utc": start,
+                            "window_stop_utc": stop,
                             "value": value,
                             "left_utc": left,
                             "right_utc": right,
@@ -151,13 +160,13 @@ def screen_history(
                             "right_weight": weight,
                             "bracket_seconds": (right - left).total_seconds(),
                             "quality_flag": "interpolated",
-                            "method": "linear in physical units; current only",
+                            "method": "linear in physical units at mean minute label",
                         }
                     )
                     used.update(bracket)
                     means.append(float(value))
                     point_counts.append(0)
-                    point_excluded.append(1)
+                    point_excluded.append(expected)
                     continue
                 label = "current minute" if index == 0 else f"history window {index}"
                 reasons = Counter(excluded[t] for t in ordered[a:b])
@@ -194,11 +203,11 @@ def screen_history(
         "source_fill_value": FILL_VALUES[name],
         "minimum_valid_samples_per_window": 1,
         "current_gap_policy": "linear" if current_linear else "error",
-        "current_search_minutes_each_side": CURRENT_SEARCH_MINUTES,
+        "history_interpolations": history_fills,
         "current_interpolations": interpolations,
         "method": (
             "history: independent per-parameter arithmetic mean of valid original minutes; "
-            "current only: explicit two-sided linear fill if enabled; no extrapolation"
+            "empty windows: explicit two-sided linear fill if enabled; no extrapolation"
         ),
     }
     return ScreenedHistory(results, frozenset(used), excluded, statistics)
@@ -216,6 +225,7 @@ def screening_summaries(drivers: ResolvedDrivers) -> dict[str, Any]:
         if not isinstance(stats, dict) or stats.get("algorithm") not in {
             ALGORITHM,
             LEGACY_ALGORITHM,
+            "omni_1min_valid_mean_current_linear_v2",
         }:
             continue
         expected = np.asarray(stats["expected_counts"], dtype=float)
@@ -225,6 +235,14 @@ def screening_summaries(drivers: ResolvedDrivers) -> dict[str, Any]:
             "unique_excluded_count": stats["unique_excluded_count"],
             "excluded_by_reason": stats["excluded_by_reason"],
             "minimum_valid_fraction": float(np.min(counts[:, 1:] / expected[1:])),
+            "history_interpolated_count": len(stats.get("history_interpolations", [])),
+            "interpolated_model_times_utc": sorted(
+                {
+                    p["model_time_utc"]
+                    for key in ("current_interpolations", "history_interpolations")
+                    for p in stats.get(key, [])
+                }
+            ),
             "current_interpolated_count": len(
                 {p["target_utc"] for p in stats.get("current_interpolations", [])}
             ),

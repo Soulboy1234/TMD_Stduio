@@ -24,7 +24,7 @@ from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.database import DatabaseDriverReader, sync_policy
 from thermodensity.models.drivers.nrlmsis_database import sources_for
 from thermodensity.models.drivers.timed import resolve_timed
-from thermodensity.models.drivers.tmd_current import current_fill_sources, with_current_neighbors
+from thermodensity.models.drivers.tmd_current import window_fill_sources, with_window_neighbors
 from thermodensity.models.tmd_resnet.features import (
     history_means,
     history_windows,
@@ -134,7 +134,7 @@ class TmdResNetDatabaseProvider:
                 linear = request.model_options.get("current_gap", "linear") == "linear"
                 bounds = (requirement.minimum, requirement.maximum)
                 if linear:
-                    indexed = with_current_neighbors(
+                    indexed = with_window_neighbors(
                         reader,
                         indexed,
                         product,
@@ -157,7 +157,7 @@ class TmdResNetDatabaseProvider:
                 except ValueError as error:
                     raise DriverError(f"TMD {parameter}: {error}") from error
                 data[name] = dict(history.values)
-                sources[name] = current_fill_sources(history, indexed.sources)
+                sources[name] = window_fill_sources(history, indexed.sources)
                 stats = history.statistics
                 stats["excluded_source_records"] = [
                     asdict(source) for source in sources_for(indexed.sources, set(history.excluded))
@@ -168,7 +168,8 @@ class TmdResNetDatabaseProvider:
                         indexed.sources,
                         {
                             p[key]
-                            for p in stats["current_interpolations"]
+                            for key_name in ("current_interpolations", "history_interpolations")
+                            for p in stats[key_name]
                             for key in ("left_utc", "right_utc")
                         },
                     )

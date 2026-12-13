@@ -627,8 +627,29 @@ async function refreshResults(page = "simulation") {
   }
 }
 
+function driverFillNote(records) {
+  const parameters = new Set();
+  const times = new Set();
+  for (const record of records || []) {
+    const stats = record.calculation_metadata?.minute_screening || {};
+    for (const [name, summary] of Object.entries(stats)) {
+      for (const utc of summary.interpolated_model_times_utc || []) {
+        parameters.add(name);
+        times.add(utc);
+      }
+    }
+  }
+  if (!times.size) return "";
+  const preview = [...times].sort().slice(0, 3).map(t => t.replace("+00:00", "Z"));
+  const suffix = times.size > 3 ? ` 等 ${times.size} 个时刻` : "";
+  return `TMD 插值输入 · ${[...parameters].join("、")} · 模拟 UTC ${preview.join("、")}${suffix}。各参数完整时刻见下方驱动与质量记录。`;
+}
+
 function renderSimulation() {
   const result = S.results;
+  const fillNote = $("driver-fill-note");
+  fillNote.textContent = driverFillNote(result?.records);
+  fillNote.hidden = !fillNote.textContent;
   const grid = result && result.kind === "grid";
   const series = result && result.kind === "series";
   const section = result && result.kind === "section";

@@ -41,12 +41,13 @@ OMNIWeb文本的发布精度原样保留，不宣称不同接口的二进制结�
 
 ## TMD当前分钟补缺审计
 
-驱动method JSON新增`current_interpolations`和`interpolation_endpoint_sources`，分别保存
+驱动 method JSON 的 `current_interpolations`、`history_interpolations`（含窗口序号及起止）和 `interpolation_endpoint_sources` 分别保存
 目标/模型UTC、两端UTC/值/线性权重/结果/跨度/质量，以及两端原来源/哈希/修订。
-原始缺测仍在excluded明细；派生来源使用`studio/tmd-omni-1min-current-linear`、
+原始缺测仍在excluded明细；派生来源使用`studio/tmd-omni-1min-window-linear`、
 `derived,interpolated`与`interpolation_status=filled`，不会写回观测表。
 有效计数表示原始有效分钟，补后的当前位仍为0，剔除计数为1；摘要新增
-`current_interpolated_count`（按目标分钟去重）。具体窗口、上限和质量授权规则见
+`current_interpolated_count`（按目标分钟去重）、`history_interpolated_count`（补缺窗口数）与
+`interpolated_model_times_utc`（各参数受影响模拟时刻）。整窗插值时原始有效数仍为零。具体窗口、上限和质量授权规则见
 [模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 ## 密度标准差
