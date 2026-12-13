@@ -17,18 +17,27 @@ from thermodensity.services.simulation_service import SimulationService
 class SyntheticRuntime:
     version = "synthetic-no-backend"
 
+    def __init__(self):
+        self.limits = []
+
     def availability(self):
         return None
 
-    def native_samples(self, features, members, seed):
+    def native_samples(self, features, members, seed, *, batch_rows):
+        self.limits.append(batch_rows)
         return np.broadcast_to(
             np.linspace(1e-12, 3e-12, members)[:, None], (members, len(features))
         )
 
 
-def test_manual_service_history_and_stochastic_cache_policy(tmp_path):
+def test_manual_service_history_and_stochastic_cache_policy(tmp_path, monkeypatch):
+    from thermodensity.models.tmd_resnet import batching
+
+    snapshots = iter([(30 * 1024**3, 1), (30 * 1024**3, 2)])
+    monkeypatch.setattr(batching, "memory_snapshot", lambda: next(snapshots))
+    runtime = SyntheticRuntime()
     models = ModelService.from_settings(AppSettings(data_root=tmp_path))
-    models.registry = ModelRegistry([TmdResNet(SyntheticRuntime())])
+    models.registry = ModelRegistry([TmdResNet(runtime)])
     service = SimulationService(models, tmp_path)
     manual = load_manual_drivers(Path(__file__).parents[2] / "docs/examples/tmd_resnet_manual.json")
     request = GridRequest(
@@ -36,7 +45,11 @@ def test_manual_service_history_and_stochastic_cache_policy(tmp_path):
     )
     try:
         first = service.run([request], manual)[0]
+        assert len(runtime.limits) > 1 and set(runtime.limits) == {32768}
+        runtime.limits.clear()
         second = service.run([request], manual)[0]
+        assert set(runtime.limits) == {8192}
+        assert second.calculation_metadata["max_batch_rows"] == 8192
         a, b = models.history.get(first.run_id), models.history.get(second.run_id)
         assert a["status"] == b["status"] == "success"
         assert a["cache_key"] != b["cache_key"]
@@ -45,6 +58,7 @@ def test_manual_service_history_and_stochastic_cache_policy(tmp_path):
         np.testing.assert_array_equal(reopened.density_std_kg_m3, first.density_std_kg_m3)
         assert reopened.species_number_density == {}
         assert reopened.calculation_metadata["mc_samples"] == 30
+        assert reopened.calculation_metadata["max_batch_rows"] == 32768
         assert {item["parameter"] for item in a["inputs"]} == set(manual["tmd_resnet"])
     finally:
         models.close()

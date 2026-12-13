@@ -38,7 +38,7 @@ class SyntheticRuntime:
     def availability(self):
         return None
 
-    def native_samples(self, features, members, seed):
+    def native_samples(self, features, members, seed, *, batch_rows):
         return np.broadcast_to(
             np.linspace(1e-12, 3e-12, members)[:, None], (members, len(features))
         )

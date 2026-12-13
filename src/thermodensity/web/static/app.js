@@ -259,7 +259,7 @@ function renderModelRows() {
       const field = document.createElement("div");
       field.className = "model-field";
       const label = document.createElement("label");
-      label.textContent = ({geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样"})[name] || name;
+      label.textContent = ({geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样", batch_rows: "推理批量上限（行）"})[name] || name;
       const combo = document.createElement("select");
       combo.dataset.option = name;
       combo.innerHTML = '<option value="">模型默认</option>' +

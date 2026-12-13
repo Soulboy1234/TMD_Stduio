@@ -59,6 +59,10 @@ TMD通过 `DatabaseDriverReader.session()` 在一次完整驱动准备中共享�
 | `ValidationReport` | 缺失或无效输入及越界错误、数据质量警告、是否允许计算 |
 | `DensityField` | 标量或广播结果，含密度、可用温度和组分、请求坐标、模型版本及驱动来源 |
 
+需要在分块前确定资源相关参数的适配器可提供 `resolve_grid_options(options, points)`。
+网格执行器在每次网格计算开始时调用一次，传入原始选项和最大块点数。
+返回的选项仅用于该次计算的所有分块，原始请求保留，适配器在结果元数据中记录实际参数。
+
 GUI 模型选择从 [ModelRegistry](../src/thermodensity/models/registry.py) 动态读取。每个模型至少展示名称和版本、可用状态、许可、有效高度、所需输入、最近验证状态、参考文献和代码来源。模型和状态证据见 [模型验证](MODEL_VALIDATION.md)。
 
 ## 驱动模式与解析

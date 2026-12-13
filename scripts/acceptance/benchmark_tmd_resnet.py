@@ -23,9 +23,9 @@ from thermodensity.core.schemas import SimulationRequest
 from thermodensity.models.drivers.resolver import DriverResolver
 from thermodensity.models.registry import ModelRegistry
 from thermodensity.models.tmd_resnet import TmdResNet
+from thermodensity.models.tmd_resnet.batching import DEFAULT_ROWS
 from thermodensity.models.tmd_resnet.features import HISTORY_NAMES, encode
 from thermodensity.models.tmd_resnet.runtime import (
-    MAX_BATCH_ROWS,
     ROOT,
     WEIGHT_SHA256,
     Runtime,
@@ -137,7 +137,7 @@ def main() -> None:
     assert np.unique(native).size > 1
     assert not np.array_equal(native, runtime.native_samples(features, 30, 42))
     # Identical inputs on both sides of the split must not reuse a mask sequence.
-    boundary = MAX_BATCH_ROWS // 30
+    boundary = DEFAULT_ROWS // 30
     repeated_points = np.repeat(features, 2 * boundary + 1, axis=0)
     split = runtime.native_samples(repeated_points, 30, 42)
     np.testing.assert_array_equal(split, runtime.native_samples(repeated_points, 30, 42))

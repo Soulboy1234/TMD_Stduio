@@ -13,6 +13,8 @@ from numpy.typing import NDArray
 
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.files import file_sha256
+from thermodensity.core.operation import checkpoint
+from thermodensity.models.tmd_resnet.batching import DEFAULT_ROWS
 
 ROOT = Path(__file__).resolve().parent
 WEIGHT_NAME = (
@@ -20,8 +22,6 @@ WEIGHT_NAME = (
 )
 WEIGHT_SHA256 = "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d"
 WIDTHS = (512, 1024, 2048, 1024, 512, 256, 128)
-# The widest float32 activation at this limit is 256 MiB, independent of grid size.
-MAX_BATCH_ROWS = 32_768
 # Legacy Keras native Dropout uses a process RNG. Own the whole seeded sequence.
 _NATIVE_LOCK = RLock()
 
@@ -152,10 +152,16 @@ class Runtime:
                 raise ModelError(f"Cannot load TMD local Keras model: {error}") from error
 
     def native_samples(
-        self, features: Any, members: int, seed: int, *, serial: bool = False
+        self,
+        features: Any,
+        members: int,
+        seed: int,
+        *,
+        serial: bool = False,
+        batch_rows: int = DEFAULT_ROWS,
     ) -> Any:
         """Return [member, point] in kg/m³. Serial retains v1 for reference checks."""
-        if not 1 <= members <= MAX_BATCH_ROWS:
+        if not 1 <= members <= batch_rows:
             raise ValueError("Invalid TMD member count")
         self.load()
         with _NATIVE_LOCK:
@@ -167,12 +173,18 @@ class Runtime:
 
             # All saved Dropout layers have noise_shape=None, hence independent row masks.
             # Keep each point's members adjacent. Never reset the RNG at a sub-batch boundary.
-            points = MAX_BATCH_ROWS // members
-            batches = [
-                self.network(np.repeat(features[i : i + points], members, axis=0), training=True)
-                for i in range(0, len(features), points)
-            ]
-            values = self.tf.concat(batches, axis=0).numpy()
+            points = batch_rows // members
+            batches = []
+            try:
+                for i in range(0, len(features), points):
+                    checkpoint()
+                    x = np.repeat(features[i : i + points], members, axis=0)
+                    batches.append(self.network(x, training=True))
+                values = self.tf.concat(batches, axis=0).numpy()
+            except self.tf.errors.ResourceExhaustedError as error:
+                raise ModelError(
+                    f"TMD 推理内存不足（每批上限 {batch_rows} 行），请降低批量行数后重试。"
+                ) from error
             return values.reshape(len(features), members).T.astype(np.float64) / 1e12
 
     def member_samples(self, features: Any, masks: Any, *, serial: bool = False) -> Any:

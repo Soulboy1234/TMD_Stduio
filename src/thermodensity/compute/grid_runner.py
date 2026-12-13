@@ -48,12 +48,18 @@ def run_grid(
     grid = request.grid
     outputs: dict[str, FloatArray] = {}
     version = adapter.get_metadata().model_version
+    # Resolve resource-dependent options once so all grid blocks use the same RNG layout.
+    resolve_options = getattr(adapter, "resolve_grid_options", None)
+    block_request = request
+    if resolve_options is not None:
+        options = resolve_options(request.model_options, min(request.chunk_size, grid.size))
+        block_request = replace(request, model_options=options)
     last_part: DensityField
     for start in range(0, grid.size, request.chunk_size):
         before_block()
         stop = min(start + request.chunk_size, grid.size)
         rows, columns = np.divmod(np.arange(start, stop), grid.longitude.size)
-        point_request = request.point_request(grid.latitude[rows], grid.longitude[columns])
+        point_request = block_request.point_request(grid.latitude[rows], grid.longitude[columns])
         length = stop - start
         block_drivers = replace(
             drivers,

@@ -179,6 +179,12 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
 }
 MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
     "tmd_resnet": {
+        "batch_rows": {
+            "default_text": (
+                "Apple Silicon 按可用内存与内存压力自动选择。"
+                "每点占用行数等于采样次数。复现时按原记录 max_batch_rows 选择固定值。"
+            ),
+        },
         "current_gap": {
             "default": "linear",
             "default_text": "IMF/太阳风当前分钟缺测或历史整窗无有效值时线性补缺。",

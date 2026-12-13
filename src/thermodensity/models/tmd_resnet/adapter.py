@@ -1,5 +1,6 @@
 """Experimental database/manual adapter for the author's supplied 2023 weights."""
 
+from collections.abc import Mapping
 from functools import partial
 
 import numpy as np
@@ -14,6 +15,7 @@ from thermodensity.models.base import (
     ValidationReport,
     validate_altitude,
 )
+from thermodensity.models.tmd_resnet.batching import ROW_LIMITS, choose_rows
 from thermodensity.models.tmd_resnet.features import (
     HISTORY_NAMES,
     encode,
@@ -21,7 +23,6 @@ from thermodensity.models.tmd_resnet.features import (
     solar_tags,
 )
 from thermodensity.models.tmd_resnet.runtime import (
-    MAX_BATCH_ROWS,
     WEIGHT_SHA256,
     Runtime,
     summarize,
@@ -83,6 +84,7 @@ class TmdResNet:
             default_driver_mode=DriverMode.DATABASE,
             model_options={
                 "mc_samples": ("10", "30", "60"),
+                "batch_rows": tuple(map(str, ROW_LIMITS)),
                 "mc_seed": ("0", "1", "42", "2026"),
                 "current_gap": ("linear", "error"),
             },
@@ -125,6 +127,11 @@ class TmdResNet:
                 )
         return ValidationReport(tuple(errors), warnings)
 
+    def resolve_grid_options(self, options: Mapping[str, str], points: int) -> dict[str, str]:
+        members = int(options.get("mc_samples", "30"))
+        rows = choose_rows(points, members, options.get("batch_rows"))
+        return {**options, "batch_rows": str(rows)}
+
     def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
         report = self.validate_inputs(request, drivers)
         if not report.allowed:
@@ -134,12 +141,17 @@ class TmdResNet:
         if members not in (10, 30, 60) or seed not in (0, 1, 42, 2026):
             raise ModelError("Unsupported TMD MC configuration")
         features = encode(request, drivers)
+        rows = choose_rows(
+            min(len(features), request.chunk_size), members, request.model_options.get("batch_rows")
+        )
         mean = np.empty(len(features))
         std = np.empty(len(features))
         # Each block owns a deterministic RNG sequence. Include block size in the signature.
         for start in range(0, len(features), request.chunk_size):
             stop = min(start + request.chunk_size, len(features))
-            samples = self.runtime.native_samples(features[start:stop], members, seed + start)
+            samples = self.runtime.native_samples(
+                features[start:stop], members, seed + start, batch_rows=rows
+            )
             mean[start:stop], std[start:stop] = summarize(samples)
         return DensityField(
             request,
@@ -153,7 +165,7 @@ class TmdResNet:
                 "mc_seed": seed,
                 "std_ddof": 0,
                 "sampling_strategy": "native_dropout_point_batches_v2",
-                "max_batch_rows": MAX_BATCH_ROWS,
+                "max_batch_rows": rows,
                 "feature_algorithm": "author_noDaily_67_v1",
                 "chunk_size": request.chunk_size,
                 "cache_reuse": False,

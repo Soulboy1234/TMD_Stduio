@@ -26,7 +26,7 @@ class SyntheticRuntime:
     def availability(self):
         return None
 
-    def native_samples(self, features, members, seed):
+    def native_samples(self, features, members, seed, *, batch_rows):
         assert features.dtype == np.float32 and features.shape[1] == 67
         return np.tile(np.linspace(1, 3, members)[:, None], (1, len(features))) * 1e-12
 
@@ -318,12 +318,10 @@ def test_native_members_share_input_and_transfer_once():
 
 @pytest.mark.parametrize("members", [10, 30, 60])
 @pytest.mark.parametrize("points", [1, 2, 5])
-def test_native_batch_preserves_points_and_seed(monkeypatch, members, points):
+def test_native_batch_preserves_points_and_seed(members, points):
     from types import SimpleNamespace
 
-    from thermodensity.models.tmd_resnet import runtime as backend
-
-    monkeypatch.setattr(backend, "MAX_BATCH_ROWS", 2 * members + 1)
+    limit = 2 * members + 1
     runtime = Runtime()
     calls = []
     seeds = []
@@ -346,10 +344,10 @@ def test_native_batch_preserves_points_and_seed(monkeypatch, members, points):
     )
     x = np.zeros((points, 67), np.float32)
     x[:, 0] = np.arange(points)
-    samples = runtime.native_samples(x, members, 42)
+    samples = runtime.native_samples(x, members, 42, batch_rows=limit)
     assert calls == [min(2, points - i) * members for i in range(0, points, 2)]
     assert seeds == [42]
     expected = x[:, :1] + np.random.default_rng(42).random((points, members))
     np.testing.assert_array_equal(samples, expected.T / 1e12)
-    np.testing.assert_array_equal(samples, runtime.native_samples(x, members, 42))
-    assert not np.array_equal(samples, runtime.native_samples(x, members, 1))
+    np.testing.assert_array_equal(samples, runtime.native_samples(x, members, 42, batch_rows=limit))
+    assert not np.array_equal(samples, runtime.native_samples(x, members, 1, batch_rows=limit))

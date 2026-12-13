@@ -34,6 +34,8 @@ uv run --locked --extra tmd-resnet thermodensity
 Apple Silicon 的原生 arm64 环境会随该选项安装 Metal。更新依赖后重启控制台，
 在 TMD 运行记录的 `calculation_metadata.runtime` 或服务日志查看 `matmul=GPU:0`。
 该字段记录首层矩阵乘法探测结果。驱动处理和其它模型仍可占用 CPU，小批量推理也可能比 CPU 慢。
+“推理批量上限（行）”保留模型默认即可在 Apple Silicon 上按内存余量和压力自动选择。
+需要复现时，按运行记录的 `max_batch_rows` 选择固定档位。详见[批量选择](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 IMF和太阳风历史均值只用OMNI原生1分钟数据，先剔除填充值、坏质量和非法物理值，
 再用有效样本求均值；有效/剔除数量随运行保存，当前值或整窗无有效样本时明确报错。
