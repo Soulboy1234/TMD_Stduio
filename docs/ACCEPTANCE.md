@@ -1,5 +1,21 @@
 # 验收标准与实测证据
 
+## 4.0.0 官方内核对照复核
+
+2026-12-14，基于 `e11aa88`，macOS arm64、Python 3.11.18。按[许可复核](RELEASE_RIGHTS.md#2026-12-14-官方内核复核)在临时目录独立编译两个官方内核，未更换应用默认依赖或修改测试。与下方历史记录中的默认安装环境分开计数。
+
+| 检查 | 结果 |
+| --- | --- |
+| NRL 原版 | GNU Fortran 16.2、NumPy F2PY、pymsis 0.13.0 原接口，未应用启动路径和质量密度补丁。16 项仅依赖 NRL 的测试通过 |
+| 双官方内核 | 另将隔离副本中 JB2008 调用接至未改动的 SpaceWx Fortran，记录真实内核标识。全部 27 项原生测试首轮 23 通过、4 失败。临时包漏带构建修订信息导致 NetCDF 断言失败，补记基线提交及临时适配器、两内核 SHA-256 后复测 |
+| 最终 `pytest -q -m native_model` | 24 通过、3 失败。上述 16 项已包含在内。3 个 Orekit 固定点均通过密度容差及温度检查，随后在 `tests/model_regression/test_jb2008.py:70` 检查 pyatmos 1.2.7 版本时失败。实际为 `SpaceWx-b18c1607239d`，未放宽断言 |
+| 纬度口径 | 当前适配器直接使用 WGS84 大地纬度，官方 Fortran SAT(2) 与移植源码 SAT[1] 注释要求地心纬度。把原基准数值直接送核，三点最大相对误差约 6.87×10⁻⁷。若视作大地纬度按 WGS84 与高度先转换，最大约 8.77×10⁻⁴，超过 2×10⁻⁵。参考点是直接入核的角度；两种坐标路径见下文，未改动基准或生产路径 |
+| 观测对照 | 使用 ESA Swarm-C 加速度计反演产品与同期驱动，按 UTC 逐点配对。TMD 核对作者特征、多个随机种子和去除补窗时刻的敏感性。原始数据和统计仅作内部研究，未据此确认科学精度 |
+
+2026-12-14 复核 Orekit 固定提交（Apache-2.0）。[原始用例](https://github.com/CS-SI/Orekit/blob/bdf730121dae7f63db84bcbe6d9bf342d18d7a20/src/test/java/org/orekit/models/earth/atmosphere/JB2008Test.java)对 SATLAT 只做角度转弧度，[底层参数](https://github.com/CS-SI/Orekit/blob/bdf730121dae7f63db84bcbe6d9bf342d18d7a20/src/main/java/org/orekit/models/earth/atmosphere/JB2008.java)注明地心纬度，而[位置向量入口](https://github.com/CS-SI/Orekit/blob/bdf730121dae7f63db84bcbe6d9bf342d18d7a20/src/main/java/org/orekit/models/earth/atmosphere/AbstractJacchiaBowmanModel.java)使用地球形状转换得到的大地纬度。原始点不能同时证明 WGS84 入口转换正确。后续需用独立的地固位置向量及对应密度验证两层契约。
+
+本次没有在默认的 pymsis 修改版二进制及 pyatmos 翻译版上通过全部 27 项。D.7、平台和发布权利门槛仍未满足，不创建正式标签。
+
 ## 4.0.0 本地开发基线
 
 2026-12-13，macOS arm64，Python 3.11.18，隔离数据根。下表区分工程一致性、合成场景和科学精度。

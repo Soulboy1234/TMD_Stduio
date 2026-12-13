@@ -1,5 +1,15 @@
 # 发布权利核查
 
+## 2026-12-14 官方内核复核
+
+2026-12-13 至 14 日复核。所有者未提供单独授权，仅核对公开条款并在隔离环境开展本机非商业学术研究。
+以下适用范围不延伸到二进制分发、商业服务、第三方翻译或 GitHub 发布。
+
+- **NRLMSIS 2.1**　重新下载[官方原版](https://map.nrl.navy.mil/map/pub/nrl/NRLMSIS/NRLMSIS2.1/nrlmsis2.1.tar.gz)，SHA-256 与下文原版一致。按原协议 §2、§4，使用原始参数、未改动的 Fortran 文件和独立 F2PY 接口，在临时包附原协议及 §4(c) 声明。pymsis 0.13.0 的 MIT 接口取自锁文件所列 sdist（SHA-256 `8c3bd36fa188361a5caa92ae054e9f0a93b8a5de6935e201c312d9d0fdbbbe70`）。[软件包条款](https://raw.githubusercontent.com/SWxTREC/pymsis/v0.13.0/MSIS2_LICENSE)与[构建脚本](https://raw.githubusercontent.com/SWxTREC/pymsis/v0.13.0/tools/download_source.py)仍有下述修改权限与说明问题。未取得预编译修改版的补充授权。
+- **JB2008**　[SpaceWx 许可](https://spacewx.com/wp-content/uploads/2026/10/JB2008_License_Agreement.pdf)及[官方 ZIP](https://sol.spacenvironment.net/JB2008/downloadables/jb2008.zip)哈希与下文一致。按 §3、5、6，仅从自己的程序调用原版 `JB2008.f`（SHA-256 `b18c1607239db881940a7b91635a7af39edc82306cf10854ec12080397227999`），使用隔离的外部接口与归档驱动。§7 的输出发表条件仍适用。[ATMOS 源码](https://raw.githubusercontent.com/lcx366/ATMOS/ac957e7aa9732ba7786163599974275a9e5fe8cd/pyatmos/jb2008/JB2008_subfunc.py)自述从 Fortran 翻译。在两个上游仓库的公开 issue 检索中未找到可证明两份修改或翻译获许可的答复。未找到依据不等于权利方否认授权。
+- **Swarm**　用户已确认接受 [ESA 条款](https://earth.esa.int/eogateway/documents/20142/1564626/Terms-and-Conditions-for-the-use-of-ESA-Data.pdf)（1.1，2023-09-20）并限定内部科研用途。Data provided by the European Space Agency (ESA). [数据门户](https://swarm-diss.eo.esa.int/)的原始数据、内部对照报告及统计不进入 Git。后续公开使用须另查 §B.5、B.9、B.10 等条件。
+- **版本库**　构建件排除作者参考代码，但 Git 另有三份 `models/tmd_resnet/reference/*.py.txt` 受跟踪，现有本地接入授权没有明确其公开分发范围。合并或推送前还须确认这部分历史内容。未修改或发布第三方源码、模型权重及驱动文件。
+
 2026-11-24 复核当前安装、锁定分发件和权利人公开条款。D.7 核查范围为项目所有者在自己电脑上进行个人、非商业的学术研究。两个现有后端均登记为 `experimental`。各自的具体依据见下文。
 
 ## 权利与分发要求
