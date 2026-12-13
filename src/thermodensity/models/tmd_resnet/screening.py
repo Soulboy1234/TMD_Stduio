@@ -97,7 +97,6 @@ def screen_history(
     valid = np.array([t not in excluded for t in ordered], dtype=bool)
     samples = np.array([values[t] if ok else 0.0 for t, ok in zip(ordered, valid, strict=True)])
     ticks = np.array([(t - EPOCH) // timedelta(microseconds=1) for t in ordered], dtype=np.int64)
-    sums = np.concatenate(([0.0], np.cumsum(samples, dtype=np.float64)))
     counts = np.concatenate(([0], np.cumsum(valid, dtype=np.int64)))
     used: set[datetime] = set()
     results = {}
@@ -178,7 +177,8 @@ def screen_history(
                     f"[{start.isoformat()}, {stop.isoformat()}); excluded: {detail}; "
                     f"model UTC={time.isoformat()} (OMNI delay=8min)"
                 )
-            means.append(float((sums[b] - sums[a]) / count))
+            # Subtracting large cumulative totals can erase a small valid minute.
+            means.append(float(np.sum(samples[a:b], dtype=np.float64) / count))
             point_counts.append(count)
             point_excluded.append(int(expected - count))
         results[time] = tuple(means)

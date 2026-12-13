@@ -54,6 +54,7 @@ def run_grid(
     if resolve_options is not None:
         options = resolve_options(request.model_options, min(request.chunk_size, grid.size))
         block_request = replace(request, model_options=options)
+    calculate_block = getattr(adapter, "calculate_grid_block", None)
     last_part: DensityField
     for start in range(0, grid.size, request.chunk_size):
         before_block()
@@ -75,7 +76,11 @@ def run_grid(
                 for trace in drivers.provenance
             ),
         )
-        last_part = adapter.calculate(point_request, block_drivers)
+        last_part = (
+            calculate_block(point_request, block_drivers, point_offset=start)
+            if calculate_block is not None
+            else adapter.calculate(point_request, block_drivers)
+        )
         if last_part.request is not point_request or last_part.model_version != version:
             raise ModelError("Adapter returned an inconsistent grid block")
         values = field_outputs(last_part)

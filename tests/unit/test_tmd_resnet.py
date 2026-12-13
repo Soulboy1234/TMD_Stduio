@@ -351,3 +351,11 @@ def test_native_batch_preserves_points_and_seed(members, points):
     np.testing.assert_array_equal(samples, expected.T / 1e12)
     np.testing.assert_array_equal(samples, runtime.native_samples(x, members, 42, batch_rows=limit))
     assert not np.array_equal(samples, runtime.native_samples(x, members, 1, batch_rows=limit))
+
+
+def test_manual_wind_speed_must_be_positive_in_every_window():
+    req, adapter, _, manual = scenario()
+    wind = replace(manual["sw_v"], values=[400] * 6 + [0])
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), req, {**manual, "sw_v": wind})
+    with pytest.raises(ModelError, match="sw_v"):
+        adapter.calculate(req, drivers)

@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v3.1.1 本地开发基线**，包含物理计算修复、模拟命名与回收站、轨道演化比较，以及轨道显示和逐圈统计恢复，见[更新日志](CHANGELOG.md)。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。两个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
+ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v4.0.0 本地开发基线**，新增 TMD_ResNetModel 实验支持、OMNI 分钟驱动筛选和轨道比较交互，修复网格采样与偏差统计，见[更新日志](CHANGELOG.md)。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。三个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
 另有正在实施的「轨道模拟」开发增量：三种初值、离线耦合传播、单页展示、比较、历史和科学导出。当前完整 v3 尚未验收，支持范围见 [轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量) 与 [阶段证据](docs/ORBIT_VALIDATION.md)。
 
@@ -35,10 +35,10 @@ Apple Silicon 的原生 arm64 环境会随该选项安装 Metal。更新依赖�
 在 TMD 运行记录的 `calculation_metadata.runtime` 或服务日志查看 `matmul=GPU:0`。
 该字段记录首层矩阵乘法探测结果。驱动处理和其它模型仍可占用 CPU，小批量推理也可能比 CPU 慢。
 “推理批量上限（行）”保留模型默认即可在 Apple Silicon 上按内存余量和压力自动选择。
-需要复现时，按运行记录的 `max_batch_rows` 选择固定档位。详见[批量选择](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
+历史网格重跑自动沿用已记录的 `max_batch_rows`。新建任务复现时可手动选择同一档位。详见[批量选择](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 IMF和太阳风历史均值只用OMNI原生1分钟数据，先剔除填充值、坏质量和非法物理值，
-再用有效样本求均值；有效/剔除数量随运行保存，当前值或整窗无有效样本时明确报错。
+再用有效样本求均值；有效/剔除数量随运行保存，当前值或整窗无有效样本时默认用双侧有效观测线性补缺，无双侧端点或选择严格模式时报错。
 [手工 JSON](docs/examples/tmd_resnet_manual.json) 为作者 Notebook 常量构造的合成情景，
 可在密度模拟 Manual 模式导入，对应 UTC 2008-08-08 12:00、400 km。
 本轮统计与导出包含标准差，页面密度图默认显示均值。完整说明见
@@ -147,6 +147,8 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./da
 TMD Database 的IMF/太阳风当前缺测或历史空窗默认用双侧有效 OMNI 分钟观测线性补缺，本地跨度不限。有原始有效分钟的历史窗口仍只平均有效值。结果页标注插值参数和 UTC。详见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 ## 文档
+
+- [v4 TMD 接入计划](docs/DEVELOPMENT_PLAN/V4.md) · [v4.0.0 本地验收](docs/ACCEPTANCE.md#400-本地开发基线)
 
 - [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN.md) · [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md)
 - [用户指南](docs/USER_GUIDE.md) · [架构](docs/ARCHITECTURE.md) · [数据字典](docs/DATA_DICTIONARY.md)

@@ -144,6 +144,14 @@ class HistoryService:
         for run_id in run_ids:
             run = self.details(run_id)
             request = request_from_run(run)
+            # A different memory budget changes the allocation of Dropout draws.
+            # Pin the recorded limit for reruns only, preserving the archived request.
+            if request.model == "tmd_resnet" and "batch_rows" not in request.model_options:
+                rows = (run.get("calculation_metadata") or {}).get("max_batch_rows")
+                if rows is not None:
+                    request = replace(
+                        request, model_options={**request.model_options, "batch_rows": str(rows)}
+                    )
             requests.append(request)
             parents[request.model] = run_id
             if request.driver_mode == DriverMode.MANUAL:

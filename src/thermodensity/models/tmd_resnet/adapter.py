@@ -133,6 +133,12 @@ class TmdResNet:
         return {**options, "batch_rows": str(rows)}
 
     def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
+        return self.calculate_grid_block(request, drivers, point_offset=0)
+
+    def calculate_grid_block(
+        self, request: SimulationRequest, drivers: ResolvedDrivers, *, point_offset: int
+    ) -> DensityField:
+        """Use the same flattened point indices for whole arrays and streamed grids."""
         report = self.validate_inputs(request, drivers)
         if not report.allowed:
             raise ModelError("; ".join(report.errors))
@@ -150,7 +156,7 @@ class TmdResNet:
         for start in range(0, len(features), request.chunk_size):
             stop = min(start + request.chunk_size, len(features))
             samples = self.runtime.native_samples(
-                features[start:stop], members, seed + start, batch_rows=rows
+                features[start:stop], members, seed + point_offset + start, batch_rows=rows
             )
             mean[start:stop], std[start:stop] = summarize(samples)
         return DensityField(
@@ -163,6 +169,7 @@ class TmdResNet:
                 "runtime": self.runtime.version,
                 "mc_samples": members,
                 "mc_seed": seed,
+                "seed_schedule": "mc_seed_plus_global_block_start_v1",
                 "std_ddof": 0,
                 "sampling_strategy": "native_dropout_point_batches_v2",
                 "max_batch_rows": rows,

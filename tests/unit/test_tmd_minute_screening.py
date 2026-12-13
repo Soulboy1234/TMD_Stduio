@@ -122,3 +122,12 @@ def test_current_fill_error_identifies_source_quality_and_delayed_model_time():
     assert f"[{end.isoformat()}, {(end + M).isoformat()})" in message
     assert "excluded: fill_value=1" in message
     assert f"model UTC={T.isoformat()} (OMNI delay=8min)" in message
+
+
+def test_small_valid_temperatures_survive_large_earlier_window():
+    values = minutes("sw_t")
+    end = T - 8 * M
+    for i in range(181):
+        values[end - i * M] = 1e-9
+    result = screen_history(values, (T,), "sw_t", BOUNDS["sw_t"], ())
+    np.testing.assert_allclose(result.values[T][:2], [1e-9, 1e-9], rtol=1e-14, atol=0)

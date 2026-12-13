@@ -1,5 +1,22 @@
 # 开发日志
 
+## 2026-12-13 · v4.0.0 本地开发基线
+
+分支 `codex/tmd-long-gaps`，起点 `c39969b`。保留工作区原有开发计划文件移动，未纳入本次提交。
+审查以 TMD 驱动、随机采样、网格与重跑、模型偏差统计、轨迹显示和科学文件为重点。
+
+修复前已复现网格分块重复播种、重跑缺失批量上限、微小合法样本被累计差抹去、
+手工零风速未拒绝、标量比较失败、极值相对差溢出和中位数精度丢失。
+运行时警告按错误处理时，轨迹弦距计算在本机矩阵乘法处失败。地面和空间轨迹现用逐行点积，
+独立测试改用逐分量乘积求和，保持 10 m 误差门槛。
+
+- `pytest -q -m "not native_model" -W error::RuntimeWarning` 595 通过，0 失败，0 警告（132.91 s）。依据发布权利核查，27 项第三方原生测试未执行。
+- `pytest -q tests/orbit tests/web -W error::RuntimeWarning` 227 通过，0 失败。
+- `uv lock --check --offline`、`pre-commit run --all-files`、7 个 Node 脚本、`git diff --check` 与 `uv build --offline` 通过。
+- 临时环境从 wheel 安装后版本 4.0.0，源码与 wheel 的控制台离线验收各 12 项通过。两种构建件均未包含本地权重、Notebook、作者参考代码或数据库。
+- 实权重对照与 NetCDF 结果见[本地验收](ACCEPTANCE.md#400-本地开发基线)。科学基准、权利与跨平台缺口见[未决事项](OPEN_ISSUES.md)。
+
+
 ## 2026-12-13 · Apple Silicon 按内存选择 TMD 推理批量
 
 分支 `codex/tmd-long-gaps`，基线 `97b1816`，保留已有开发计划移动。

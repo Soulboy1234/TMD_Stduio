@@ -1,5 +1,23 @@
 # 验收标准与实测证据
 
+## 4.0.0 本地开发基线
+
+2026-12-13，macOS arm64，Python 3.11.18，隔离数据根。下表区分工程一致性、合成场景和科学精度。
+
+| 检查 | 本次证据 |
+| --- | --- |
+| 安装与质量 | 空环境 `uv sync --locked --offline`，锁文件、Ruff、mypy、pre-commit、sdist 和 wheel 检查通过 |
+| 应用工作流 | `verify_web_console.py --clean` 12 项通过，含合成双模型全球场、时序、剖面、扰动、导出、历史与重启。7 个 Node 测试脚本通过 |
+| 轨道 | `verify_orbit.py --days 1` 合成恒密度 24 h 完成，1,441 个样本，23,104 次模型调用。另有离线 Orekit 数值参考，范围见[轨道验证](ORBIT_VALIDATION.md#离线参考的来源) |
+| TMD 实权重 | `benchmark_tmd_resnet.py --repeats 3` 通过作者编码、受控掩码、随机分布与重放检查。合成 Manual 常量，400 km、0°/0°、K=30、seed=0，得到均值 2.3309234301249185e−12、总体标准差 1.1050944727947709e−13 kg/m³ |
+| TMD 全球场 | 同一[手工情景](examples/tmd_resnet_manual.json)，2008-08-08 12:00 UTC、400 km、5° 全球 37×72、K=30、seed=42、块长 1,000、批量上限 32,768。分块与同顺序整阵列的均值和标准差最大绝对差均为 0。TensorFlow 2.18.1、tf-keras 2.18.0，首层探测 GPU:0 |
+| 持久性 | 在临时数据库关闭并重开 Service，原网格、历史回读、自动档位重跑的结果哈希均为 `c71d33f1d8a86493d2a6d2ab72440e8e35c305f2d3f640e4a1cd5f7d80ebf2b2`。NetCDF 回读核对两变量、单位、UTC、维序和种子策略 |
+
+以上对照使用合成驱动，不能推断真实观测精度。旧网格的随机序列差异见[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
+[发布权利](RELEASE_RIGHTS.md)仍有待核查项，未执行 27 项 NRLMSIS/JB2008 原生测试，双模型 D.7、TMD 独立基准及其他目标平台仍未验收。保留实验状态，不打正式标签。
+离线套件结果见[构建日志](BUILD_LOG.md)。
+
+
 ## TMD当前分钟线性补缺
 
 2026-12-11，所有者明确授权当前缺测用双侧有效1分钟OMNI线性补缺，替代上一阶段的当前缺测即停止。

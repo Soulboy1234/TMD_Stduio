@@ -209,3 +209,36 @@ def test_perturbation_summary_counts_negative_perturbations_as_data():
     assert summary.absolute.maximum_absolute == pytest.approx(3.0)
     assert summary.relative_percent.mean == pytest.approx(0.0)
     assert summary.relative_percent.maximum_absolute == pytest.approx(100.0)
+
+
+def test_scalar_and_field_percentages_agree_near_float_limit():
+    assert single_deviation(1e308, 5e307) == (-5e307, -50.0)
+    assert deviation_summary([1e308], [5e307]).relative_percent.mean == -50.0
+
+
+def test_signed_perturbation_overflow_only_masks_absolute_difference():
+    with np.errstate(over="raise"):
+        absolute, relative, _ = compare_perturbations([1e308], [-1e308])
+        summary = perturbation_summary([-1e308], [1e308])
+    assert np.isnan(absolute.values[0])
+    assert absolute.invalid == {"nonfinite_result": 1}
+    assert relative.values[0] == 200.0
+    assert summary.absolute_points == 0
+    assert summary.relative_percent.mean == 200.0
+    assert summary.excluded == {"nonfinite_absolute": 1}
+
+
+def test_median_keeps_small_values_in_presence_of_large_outlier():
+    summary = deviation_summary([0, 0, 0], [1e-30, 2e-30, 1e308])
+    assert summary.absolute.median_absolute == 2e-30
+
+
+@pytest.mark.parametrize("compare", [compare_density, compare_perturbations])
+def test_scalar_comparisons_return_readonly_zero_dimensional_arrays(compare):
+    absolute, relative, ratio = compare(4.0, 2.0)
+    for item in (absolute, relative, ratio):
+        assert isinstance(item.values, np.ndarray)
+        assert item.values.shape == () and not item.values.flags.writeable
+    assert relative.values.item() == 100
+    assert ratio.values.item() == pytest.approx(np.log10(2))
+    assert np.isnan(compare(1.0, 0.0)[1].values.item())

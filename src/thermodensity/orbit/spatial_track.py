@@ -42,7 +42,9 @@ def spatial_track(
                 direction = b - a
                 square = float(direction @ direction)
                 inside = points[start + 1 : end]
-                fractions = np.clip((inside - a) @ direction / square, 0, 1) if square else 0
+                # Row-wise dot products avoid spurious BLAS matmul warnings on macOS.
+                dots = np.einsum("ij,j->i", inside - a, direction)
+                fractions = np.clip(dots / square, 0, 1) if square else 0
                 errors = np.linalg.norm(
                     inside - (a + np.asarray(fractions)[..., None] * direction), axis=1
                 )

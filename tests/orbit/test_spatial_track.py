@@ -9,6 +9,7 @@ from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.orbit.spatial_track import spatial_track
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_itrs_track_uses_original_vertices_and_bounds_chord_error():
     # Dense enough that several original samples fit within the 10 m chord bound.
     angle = np.linspace(0, np.pi, 6001)
@@ -20,7 +21,7 @@ def test_itrs_track_uses_original_vertices_and_bounds_chord_error():
     errors = np.full(len(original), np.inf)
     for a, b in zip(kept[:-1], kept[1:], strict=True):
         delta = b - a
-        fraction = np.clip((original - a) @ delta / (delta @ delta), 0, 1)
+        fraction = np.clip(np.sum((original - a) * delta, axis=1) / (delta @ delta), 0, 1)
         errors = np.minimum(
             errors, np.linalg.norm(original - (a + fraction[:, None] * delta), axis=1)
         )

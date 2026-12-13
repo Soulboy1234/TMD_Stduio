@@ -16,7 +16,9 @@ def _simplify(points: np.ndarray[Any, Any], tolerance: float) -> list[int]:
         direction = b - a
         square = float(direction @ direction)
         interior = points[first + 1 : last]
-        fractions = np.clip((interior - a) @ direction / square, 0, 1) if square else 0
+        # Row-wise dot products avoid spurious BLAS matmul warnings on macOS.
+        dots = np.einsum("ij,j->i", interior - a, direction)
+        fractions = np.clip(dots / square, 0, 1) if square else 0
         projected = a + np.asarray(fractions)[..., None] * direction
         errors = np.linalg.norm(interior - projected, axis=1)
         index = first + 1 + int(np.argmax(errors))

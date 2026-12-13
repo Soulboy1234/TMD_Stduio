@@ -39,6 +39,8 @@ def encode(request: SimulationRequest, drivers: ResolvedDrivers) -> NDArray[np.f
         shape = request.shape + ((7,) if name in HISTORY_NAMES else ())
         if values.shape != shape or not np.all(np.isfinite(values)):
             raise ValueError(f"Invalid TMD {name} shape or nonfinite values")
+        if name == "sw_v" and np.any(values <= 0):
+            raise ValueError("TMD sw_v must be positive in every window")
         if name in {"f107", "f107a", "ae", "sw_n", "sw_t"} and np.any(values <= 0):
             raise ValueError(f"TMD {name} must be positive for log10")
     times = request.time_utc.ravel().tolist()

@@ -119,10 +119,11 @@ def _stable_rms(values: FloatArray) -> float:
 
 def _stable_median(values: FloatArray) -> float:
     """Median that does not overflow while averaging the two middle samples."""
-    scale = float(np.max(np.abs(values)))
-    if scale == 0:
-        return 0.0
-    return float(scale * np.median(values / scale))
+    # Magnitudes are nonnegative. Only the middle pair needs averaging.
+    left, right = (values.size - 1) // 2, values.size // 2
+    ordered = np.partition(values, (left, right))
+    lo, hi = float(ordered[left]), float(ordered[right])
+    return lo + (hi - lo) / 2
 
 
 def _metrics(values: FloatArray, mask: NDArray[np.bool_]) -> DeviationMetrics:
@@ -181,7 +182,8 @@ def compare_density(
 
     absolute = np.subtract(a, b, out=values(), where=masks.valid)
     with np.errstate(over="ignore", under="ignore"):
-        relative = np.divide(absolute, b, out=values(), where=masks.relative_valid) * 100.0
+        relative = np.divide(absolute, b, out=values(), where=masks.relative_valid)
+        relative *= 100.0
     # Subtract logarithms to avoid overflow and underflow in the density ratio.
     log_ratio = np.log10(a, out=values(), where=masks.log_valid) - np.log10(
         b, out=values(), where=masks.log_valid
@@ -190,6 +192,7 @@ def compare_density(
     def difference(
         name: str, formula: str, unit: str, data: FloatArray, **reasons: int
     ) -> Difference:
+        data = np.asarray(data)
         data.setflags(write=False)
         return Difference(name, formula, unit, data, base | {k: v for k, v in reasons.items() if v})
 
@@ -216,6 +219,22 @@ def compare_density(
     )
 
 
+def _perturbation_differences(
+    a: FloatArray, b: FloatArray, finite: NDArray[np.bool_]
+) -> tuple[FloatArray, FloatArray]:
+    """Keep representable percentages even when opposite signs overflow subtraction."""
+    valid = finite & (b != 0)
+    with np.errstate(over="ignore", under="ignore"):
+        absolute = np.subtract(a, b, out=np.full(a.shape, np.nan), where=finite)
+        relative = np.divide(absolute, np.abs(b), out=np.full(a.shape, np.nan), where=valid)
+        overflow = finite & ~np.isfinite(absolute)
+        if overflow.any():
+            absolute[overflow] = np.nan
+            relative[overflow] = a[overflow] / np.abs(b[overflow]) - np.sign(b[overflow])
+        relative *= 100.0
+    return absolute, relative
+
+
 def compare_perturbations(
     delta_a: ArrayLike, delta_b: ArrayLike
 ) -> tuple[Difference, Difference, Difference]:
@@ -238,9 +257,7 @@ def compare_perturbations(
     def values() -> FloatArray:
         return np.full(a.shape, np.nan)
 
-    absolute = np.subtract(a, b, out=values(), where=finite)
-    with np.errstate(over="ignore", under="ignore"):
-        relative = np.divide(absolute, np.abs(b), out=values(), where=nonzero_denominator) * 100.0
+    absolute, relative = _perturbation_differences(a, b, finite)
     log_ratio = np.log10(np.abs(a), out=values(), where=nonzero_both) - np.log10(
         np.abs(b), out=values(), where=nonzero_both
     )
@@ -248,13 +265,20 @@ def compare_perturbations(
     def difference(
         name: str, formula: str, unit: str, data: FloatArray, **reasons: int
     ) -> Difference:
+        data = np.asarray(data)
         data.setflags(write=False)
         return Difference(name, formula, unit, data, base | {k: v for k, v in reasons.items() if v})
 
     overflow = nonzero_denominator & ~np.isfinite(relative)
     relative[overflow] = np.nan
     return (
-        difference("absolute_difference", "Δρ_A − Δρ_B", DENSITY_UNIT, absolute),
+        difference(
+            "absolute_difference",
+            "Δρ_A − Δρ_B",
+            DENSITY_UNIT,
+            absolute,
+            nonfinite_result=int((finite & ~np.isfinite(absolute)).sum()),
+        ),
         difference(
             "relative_difference",
             "100 × (Δρ_A − Δρ_B) / |Δρ_B|",
@@ -279,7 +303,7 @@ def perturbation_summary(reference: ArrayLike, candidate: ArrayLike) -> Deviatio
 
     与 :func:`deviation_summary` 同一张表、同一组指标，只换掩膜：负扰动是正常
     数据，不因符号被剔除；相对族的除数是 ``|Δρ_reference|``，所以参照为负时
-    「候选更接近零」仍然得到负的百分比，而不是被符号翻转成「更大」。
+    候选值向零增加时得到正的百分比。
     """
     reference_values = np.asarray(reference, dtype=float)
     candidate_values = np.asarray(candidate, dtype=float)
@@ -288,11 +312,8 @@ def perturbation_summary(reference: ArrayLike, candidate: ArrayLike) -> Deviatio
     finite = np.isfinite(reference_values) & np.isfinite(candidate_values)
     zero_reference = finite & (reference_values == 0)
     nonzero_reference = finite & ~zero_reference
-    with np.errstate(invalid="ignore", over="ignore"):
-        difference = candidate_values - reference_values
+    difference, relative = _perturbation_differences(candidate_values, reference_values, finite)
     absolute_mask = finite & np.isfinite(difference)
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
-        relative = np.divide(difference, np.abs(reference_values)) * 100.0
     relative_mask = nonzero_reference & np.isfinite(relative)
 
     excluded = {
@@ -300,6 +321,7 @@ def perturbation_summary(reference: ArrayLike, candidate: ArrayLike) -> Deviatio
         for reason, mask in (
             ("nonfinite_value", ~finite),
             ("zero_reference", zero_reference),
+            ("nonfinite_absolute", finite & ~absolute_mask),
             ("nonfinite_relative", nonzero_reference & ~relative_mask),
         )
         if mask.any()
@@ -371,7 +393,7 @@ def single_deviation(reference: float, candidate: float) -> tuple[float | None, 
     if reference == 0:
         return difference, None
     with np.errstate(over="ignore"):
-        relative = float(100 * difference / reference)
+        relative = float(difference / reference * 100.0)
     if not np.isfinite(relative):
         return difference, None
     return difference, relative

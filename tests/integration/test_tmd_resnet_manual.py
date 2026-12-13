@@ -19,12 +19,14 @@ class SyntheticRuntime:
 
     def __init__(self):
         self.limits = []
+        self.seeds = []
 
     def availability(self):
         return None
 
     def native_samples(self, features, members, seed, *, batch_rows):
         self.limits.append(batch_rows)
+        self.seeds.append(seed)
         return np.broadcast_to(
             np.linspace(1e-12, 3e-12, members)[:, None], (members, len(features))
         )
@@ -46,9 +48,13 @@ def test_manual_service_history_and_stochastic_cache_policy(tmp_path, monkeypatc
     try:
         first = service.run([request], manual)[0]
         assert len(runtime.limits) > 1 and set(runtime.limits) == {32768}
+        expected = list(range(0, request.grid.size, request.chunk_size))
+        assert runtime.seeds == expected
+        runtime.seeds.clear()
         runtime.limits.clear()
         second = service.run([request], manual)[0]
         assert set(runtime.limits) == {8192}
+        assert runtime.seeds == expected
         assert second.calculation_metadata["max_batch_rows"] == 8192
         a, b = models.history.get(first.run_id), models.history.get(second.run_id)
         assert a["status"] == b["status"] == "success"
@@ -59,6 +65,16 @@ def test_manual_service_history_and_stochastic_cache_policy(tmp_path, monkeypatc
         assert reopened.species_number_density == {}
         assert reopened.calculation_metadata["mc_samples"] == 30
         assert reopened.calculation_metadata["max_batch_rows"] == 32768
+        assert (
+            reopened.calculation_metadata["seed_schedule"] == "mc_seed_plus_global_block_start_v1"
+        )
+        history = HistoryService(models.history, service.cache)
+        requests, supplied, _ = history.prepare_rerun([first.run_id])
+        assert requests[0].model_options["batch_rows"] == "32768"
+        runtime.limits.clear()
+        runtime.seeds.clear()
+        service.run(requests, supplied)
+        assert set(runtime.limits) == {32768} and runtime.seeds == expected
         assert {item["parameter"] for item in a["inputs"]} == set(manual["tmd_resnet"])
     finally:
         models.close()
