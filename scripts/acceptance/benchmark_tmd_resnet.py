@@ -179,6 +179,9 @@ def main() -> None:
             a.append(runtime.network.predict(np.repeat(features, 30, axis=0), verbose=0))
             b.append(runtime.member_samples(features, make_masks(30, seed + 10000)) * 1e12)
 
+        # A seeded graph on Metal can replay the same entire batch on every call.
+        assert np.unique(np.stack(a), axis=0).shape[0] == groups, "Repeated Dropout batches"
+
         def stats(v: Any) -> Any:
             arr = np.asarray(v).reshape(groups, 30) / 1e12
             return np.column_stack((arr.mean(axis=1), arr.std(axis=1, ddof=0)))

@@ -34,7 +34,7 @@ def initial_gcrs(initial: InitialState, eop: EarthOrientation) -> FloatArray:
         )
     elif initial.mode == "cartesian":
         assert initial.position_km is not None and initial.velocity_km_s is not None
-        state = np.array((*initial.position_km, *initial.velocity_km_s)) * 1000
+        state = np.array((*initial.position_km, *initial.velocity_km_s)) * 1000.0
         if initial.frame == "ITRS":
             state = to_gcrs(state, t, eop)
     else:

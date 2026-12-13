@@ -38,8 +38,11 @@ thermodensity-grid = "thermodensity.app.simulation_cli:main"
 
 [project.optional-dependencies]
 tmd-resnet = [
-    "tensorflow==2.20.0",
-    "tf-keras==2.20.1",
+    "tensorflow==2.18.1; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "tf-keras==2.18.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "tensorflow-metal==1.2.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "tensorflow==2.20.0; sys_platform != 'darwin' or platform_machine != 'arm64'",
+    "tf-keras==2.20.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
 ]
 
 [build-system]

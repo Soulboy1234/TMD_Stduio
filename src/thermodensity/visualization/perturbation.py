@@ -11,6 +11,7 @@ from matplotlib.axes import Axes
 from matplotlib.colors import Normalize
 from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
 from matplotlib.figure import Figure
+from numpy.typing import NDArray
 
 from thermodensity.core.schemas import DensityField
 from thermodensity.visualization.density_section import (
@@ -25,7 +26,7 @@ from thermodensity.visualization.density_section import (
 PERTURBATION_COLORMAP = DIVERGING_COLORMAP
 
 
-def _delta(current: DensityField, reference: DensityField) -> np.ndarray:
+def _delta(current: DensityField, reference: DensityField) -> NDArray[np.float64]:
     """Subtract after proving both runs share every coordinate."""
     if current.request.shape != reference.request.shape:
         raise ValueError("Perturbation requires matching result shapes")
@@ -39,7 +40,7 @@ def _delta(current: DensityField, reference: DensityField) -> np.ndarray:
     )
 
 
-def _series(fields: Sequence[DensityField], deltas: Sequence[np.ndarray]) -> Figure:
+def _series(fields: Sequence[DensityField], deltas: Sequence[NDArray[np.float64]]) -> Figure:
     figure = Figure(figsize=(9.2, 4.6), layout="constrained")
     panel = figure.add_subplot(1, 1, 1)
     for field, delta in zip(fields, deltas, strict=True):
@@ -70,7 +71,7 @@ def _series(fields: Sequence[DensityField], deltas: Sequence[np.ndarray]) -> Fig
 
 def _section(
     fields: Sequence[DensityField],
-    deltas: Sequence[np.ndarray],
+    deltas: Sequence[NDArray[np.float64]],
     *,
     axis: SectionAxis,
 ) -> Figure:
@@ -122,7 +123,7 @@ def _section(
 
 def draw_perturbation_deltas(
     fields: Sequence[DensityField],
-    deltas: Sequence[np.ndarray],
+    deltas: Sequence[NDArray[np.float64]],
     *,
     axis: SectionAxis | None = None,
 ) -> Figure:

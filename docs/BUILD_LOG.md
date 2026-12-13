@@ -1,5 +1,28 @@
 # 开发日志
 
+## 2026-12-13 · TMD 在 Apple Silicon 上启用 Metal
+
+分支 `codex/tmd-long-gaps`，基线 `de083fa`。保留用户的开发计划文档移动。
+原环境 TensorFlow 2.20 仅发现 CPU，隔离加载 Metal 1.2 缺少动态库。
+更新 arm64 macOS 的可选依赖及锁文件，按 NumPy 2.0 类型声明补全绘图数组类型与浮点乘数。
+运行时记录首层矩阵乘法设备，按块回传成员。新增单测在原代码失败。
+Metal 图模式的 64 批 predict 只有一组统计量，原统计验收失败。
+改用模型级即时执行后两轮 64 批均互异且通过原容差，详见[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
+
+本机 M5 Max、Python 3.11.18，以真实本地权重和手工合成驱动验证，未使用真实观测。
+`scripts/acceptance/benchmark_tmd_resnet.py --repeats 3` 以临时输出通过作者对照、
+重放、分块和统计检查，实测 `matmul=GPU:0`。另用两个独立进程分别隐藏和启用 GPU，
+以手工 JSON 常量构造 2008-08-08 12:00–13:30 UTC 每分钟、400 km、经度 0°、
+纬度间隔 1° 的剖面，91×181 点、种子 0、30 次采样。驱动已解析后第二次调用适配器，
+CPU 8.23 秒（进程 CPU 时间 113.81 秒），GPU 1.98 秒（进程 CPU 时间 1.97 秒）。
+各自重放一致，跨设备均值、总体标准差最大相对差分别 1.94×10⁻⁶、1.82×10⁻⁵ 以内。
+仅供本机性能参考，不含数据库、其它模型和绘图。单点 GPU 调度开销可能超过收益。
+
+`uv lock --check`、`uv pip check`、Ruff 检查和格式、`mypy src/thermodensity scripts`
+及 `git diff --check` 通过。离线 `.venv/bin/python -m pytest -q` 596 项通过，
+有 pyatmos 弃用及轨迹矩阵运算警告。确认任务完成后重启单个控制台，端口与数据根保持不变，
+任务接口响应 HTTP 200。独立科学基准和发布许可仍按[未决问题](OPEN_ISSUES.md)跟踪。
+
 ## 2026-12-13 · TMD 长缺测与空历史窗口
 
 分支 `codex/tmd-long-gaps`，基线 `6da5651`。保留原有开发计划文档移动。

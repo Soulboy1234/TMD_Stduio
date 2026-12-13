@@ -280,3 +280,35 @@ def test_varying_history_columns_match_frozen_author_reference():
     np.testing.assert_array_equal(
         encode(req, drivers), np.asarray(fixture["expected_float32"], np.float32)
     )
+
+
+def test_native_members_share_input_and_transfer_once():
+    from types import SimpleNamespace
+
+    runtime = Runtime()
+    calls = []
+    seeds = []
+    transfers = []
+    features = np.ones((2, 67), np.float32)
+
+    def forward(x, *, training):
+        assert training and x is features
+        calls.append(x)
+        return np.array([[len(calls)], [10 + len(calls)]], np.float32)
+
+    def stack(outputs):
+        def transfer():
+            transfers.append(True)
+            return np.stack(outputs)
+
+        return SimpleNamespace(numpy=transfer)
+
+    runtime.network = forward
+    runtime.tf = SimpleNamespace(
+        random=SimpleNamespace(set_seed=seeds.append),
+        convert_to_tensor=np.asarray,
+        stack=stack,
+    )
+    samples = runtime.native_samples(features, 3, 42)
+    assert seeds == [42] and transfers == [True]
+    np.testing.assert_array_equal(samples, np.array([[1, 11], [2, 12], [3, 13]]) / 1e12)

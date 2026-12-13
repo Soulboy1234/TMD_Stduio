@@ -11,6 +11,7 @@ from matplotlib.axes import Axes
 from matplotlib.colors import Normalize
 from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
 from matplotlib.figure import Figure
+from numpy.typing import NDArray
 
 from thermodensity.core.schemas import DensityField
 from thermodensity.visualization.density_map import (
@@ -31,7 +32,7 @@ COORDINATE_LABELS = {
 
 def _aligned(
     fields: Sequence[DensityField], axis: SectionAxis
-) -> tuple[list[datetime], np.ndarray, float]:
+) -> tuple[list[datetime], NDArray[np.float64], float]:
     """Check that every field is the same section and return its shared axes."""
     if not fields:
         raise ValueError("At least one density section is required")
@@ -74,7 +75,7 @@ def _time_edges(times: Sequence[datetime]) -> list[datetime]:
     return edges
 
 
-def _coordinate_edges(axis: SectionAxis, coordinates: np.ndarray) -> np.ndarray:
+def _coordinate_edges(axis: SectionAxis, coordinates: NDArray[np.float64]) -> NDArray[np.float64]:
     lower, upper = (-90.0, 90.0) if axis == "latitude" else (-180.0, 180.0)
     return np.concatenate(([lower], (coordinates[:-1] + coordinates[1:]) / 2, [upper]))
 
@@ -155,7 +156,7 @@ def draw_section(
 
 def draw_section_difference(
     fields: Sequence[DensityField],
-    differences: Sequence[np.ndarray],
+    differences: Sequence[NDArray[np.float64]],
     *,
     axis: SectionAxis,
     label: str,

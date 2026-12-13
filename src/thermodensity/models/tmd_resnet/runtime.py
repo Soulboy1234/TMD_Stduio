@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import logging
+import sys
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -123,8 +125,27 @@ class Runtime:
                         tuple(tf.TensorSpec([None, w], tf.float32) for w in WIDTHS),
                     ],
                 )
+                # Probe a real Dense kernel. GPU discovery alone does not prove placement.
+                kernel = next(
+                    layer.kernel
+                    for layer in network.layers
+                    if isinstance(layer, keras.layers.Dense)
+                )
+                probe = tf.matmul(tf.zeros([1, 67], dtype=tf.float32), kernel)
+                device = probe.device.split("/device:")[-1]
+                if sys.platform == "darwin" and device.startswith("GPU"):
+                    # Metal 1.2 repeats seeded Dropout masks across graph-mode predict calls.
+                    # Only change this model. The explicit-mask graph has no random ops.
+                    network.run_eagerly = True
+                self.version = (
+                    f"tensorflow={tf.__version__};tf-keras={keras.__version__};matmul={device}"
+                )
+                logger = logging.getLogger(__name__)
+                if device.startswith("CPU"):
+                    logger.warning("TMD ResNet 使用 CPU 推理，未启用 GPU 加速。%s", self.version)
+                else:
+                    logger.info("TMD ResNet %s", self.version)
                 self.tf, self.network, self.controlled = tf, network, controlled
-                self.version = f"tensorflow={tf.__version__};tf-keras={keras.__version__}"
             except Exception as error:
                 raise ModelError(f"Cannot load TMD local Keras model: {error}") from error
 
@@ -132,12 +153,10 @@ class Runtime:
         self.load()
         with _NATIVE_LOCK:
             self.tf.random.set_seed(seed)
-            return (
-                np.stack(
-                    [self.network(features, training=True).numpy()[:, 0] for _ in range(members)]
-                ).astype(np.float64)
-                / 1e12
-            )
+            # Preserve the native Dropout RNG sequence, synchronize once per block.
+            x = self.tf.convert_to_tensor(features)
+            outputs = self.tf.stack([self.network(x, training=True) for _ in range(members)])
+            return outputs.numpy()[:, :, 0].astype(np.float64) / 1e12
 
     def member_samples(self, features: Any, masks: Any, *, serial: bool = False) -> Any:
         """One point, task-owned frozen masks; exact same graph and masks in either path."""

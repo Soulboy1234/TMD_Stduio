@@ -31,6 +31,10 @@ uv run --locked --extra tmd-resnet thermodensity
 ```
 
 默认 `uv run` 可能同步移除未选择的可选依赖；使用该模型时保留 `--extra tmd-resnet`。
+Apple Silicon 的原生 arm64 环境会随该选项安装 Metal。更新依赖后重启控制台，
+在 TMD 运行记录的 `calculation_metadata.runtime` 或服务日志查看 `matmul=GPU:0`。
+该字段记录首层矩阵乘法探测结果。驱动处理和其它模型仍可占用 CPU，小批量推理也可能比 CPU 慢。
+
 IMF和太阳风历史均值只用OMNI原生1分钟数据，先剔除填充值、坏质量和非法物理值，
 再用有效样本求均值；有效/剔除数量随运行保存，当前值或整窗无有效样本时明确报错。
 [手工 JSON](docs/examples/tmd_resnet_manual.json) 为作者 Notebook 常量构造的合成情景，

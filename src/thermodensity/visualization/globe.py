@@ -23,6 +23,7 @@ from matplotlib import colormaps
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
+from numpy.typing import NDArray
 
 from thermodensity.compute.comparison import Difference
 from thermodensity.core.grid import GridRequest
@@ -63,7 +64,7 @@ class GlobeTexture:
     warnings: tuple[str, ...]
 
 
-def _limits(values: np.ndarray, color_limits: ColorLimits | None) -> tuple[float, float]:
+def _limits(values: NDArray[np.float64], color_limits: ColorLimits | None) -> tuple[float, float]:
     lower = float(np.min(values))
     upper = float(np.max(values))
     if not upper > lower:
@@ -75,12 +76,12 @@ def _limits(values: np.ndarray, color_limits: ColorLimits | None) -> tuple[float
 
 
 def _resample(
-    values: np.ndarray,
-    latitude: np.ndarray,
-    longitude: np.ndarray,
+    values: NDArray[np.float64],
+    latitude: NDArray[np.float64],
+    longitude: NDArray[np.float64],
     height: int,
     width: int,
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Bilinear resample onto the texture grid, wrapping in longitude.
 
     Drawing the source grid cell by cell leaves hairline seams between
@@ -112,7 +113,7 @@ def _resample(
 
 def _bake(
     request: GridRequest,
-    values: np.ndarray,
+    values: NDArray[np.float64],
     *,
     vmin: float,
     vmax: float,

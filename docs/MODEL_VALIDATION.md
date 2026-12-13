@@ -13,10 +13,17 @@ Database 的离线构建和真实权重对照已通过；Automatic、真实观�
 [`models/tmd_resnet/`](../src/thermodensity/models/tmd_resnet/README.md) 内，运行时从不回读
 工作区根的研究目录。权重 SHA-256 为
 `885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d`。
-本机 Python 3.11.18、TensorFlow 2.20.0、tf-keras 2.20.1，直接
+Python 3.11，macOS arm64 使用 TensorFlow 2.18.1、tf-keras 2.18.0 和
+tensorflow-metal 1.2.0，其它平台沿用 TensorFlow 2.20.0、tf-keras 2.20.1。直接
 `tf_keras.models.load_model(..., compile=False)` 保留原始计算图。检查 67 输入、单输出、
 8,982,369 参数、7 个 `rate=0.6, training=True, noise_shape=None` 的 Dropout。
 依赖通过 `tmd-resnet` extra 锁定；缺依赖或权重时其它模型仍能启动。
+
+加载时用首个 Dense 核执行矩阵乘法，记录探测到的设备。TensorFlow 自动分配算子，
+CPU 探测结果会触发日志警告。Metal 图模式下曾观察到连续 `predict` 重用同批随机结果，
+因此 macOS GPU 上仅对这个模型启用 `run_eagerly`，冻结掩码的无随机图保持不变。
+验收对 pilot 和 holdout 各检查 64 批原生输出互异。实际模拟仍按种子逐次调用原生
+Dropout，每块只转换一次输入并将所有成员输出一次传回 NumPy。
 
 **输入规范。** 手工驱动接收 `f107`、`f107a` 两个正标量与
 `symh, ae, bx, by, bz, sw_n, sw_v, sw_t` 八组末轴宽度为 7 的数组。

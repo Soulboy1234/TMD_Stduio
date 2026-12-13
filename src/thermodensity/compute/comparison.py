@@ -181,7 +181,7 @@ def compare_density(
 
     absolute = np.subtract(a, b, out=values(), where=masks.valid)
     with np.errstate(over="ignore", under="ignore"):
-        relative = np.divide(absolute, b, out=values(), where=masks.relative_valid) * 100
+        relative = np.divide(absolute, b, out=values(), where=masks.relative_valid) * 100.0
     # Subtract logarithms to avoid overflow and underflow in the density ratio.
     log_ratio = np.log10(a, out=values(), where=masks.log_valid) - np.log10(
         b, out=values(), where=masks.log_valid
@@ -240,7 +240,7 @@ def compare_perturbations(
 
     absolute = np.subtract(a, b, out=values(), where=finite)
     with np.errstate(over="ignore", under="ignore"):
-        relative = np.divide(absolute, np.abs(b), out=values(), where=nonzero_denominator) * 100
+        relative = np.divide(absolute, np.abs(b), out=values(), where=nonzero_denominator) * 100.0
     log_ratio = np.log10(np.abs(a), out=values(), where=nonzero_both) - np.log10(
         np.abs(b), out=values(), where=nonzero_both
     )
@@ -292,7 +292,7 @@ def perturbation_summary(reference: ArrayLike, candidate: ArrayLike) -> Deviatio
         difference = candidate_values - reference_values
     absolute_mask = finite & np.isfinite(difference)
     with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
-        relative = np.divide(difference, np.abs(reference_values)) * 100
+        relative = np.divide(difference, np.abs(reference_values)) * 100.0
     relative_mask = nonzero_reference & np.isfinite(relative)
 
     excluded = {
@@ -333,7 +333,7 @@ def deviation_summary(reference: ArrayLike, candidate: ArrayLike) -> DeviationSu
         difference = candidate_values - reference_values
     absolute_mask = masks.valid & np.isfinite(difference)
     with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
-        relative = np.divide(difference, reference_values) * 100
+        relative = np.divide(difference, reference_values) * 100.0
     relative_mask = masks.relative_valid & np.isfinite(relative)
 
     excluded = {

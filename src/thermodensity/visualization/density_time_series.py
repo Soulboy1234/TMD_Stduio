@@ -10,6 +10,7 @@ from matplotlib import colormaps
 from matplotlib.axes import Axes
 from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
 from matplotlib.figure import Figure
+from numpy.typing import NDArray
 
 from thermodensity.core.schemas import DensityField
 
@@ -25,7 +26,7 @@ class SeriesCurve:
 
     label: str
     times: Sequence[datetime]
-    values: np.ndarray
+    values: NDArray[np.float64]
     group: int = 0
     color_index: int = 0
 
