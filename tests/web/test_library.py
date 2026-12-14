@@ -77,6 +77,9 @@ def test_each_kind_retains_at_least_five_groups(
     assert "→" in series["results"][0]["label"]
     assert series["results"][0]["samples"] == 4
     assert len(library(console, "grid")["results"]) == grids["retention"]
+    reopened = console_factory(console.state.settings)
+    assert library(reopened, "grid") == grids
+    assert library(reopened, "series") == series
 
     status, body = console.client.get("/api/library?kind=unknown")
     assert status == 400 and "未知结果类型" in body["error"]
@@ -373,33 +376,36 @@ def test_globe_marks_each_density_sphere_with_its_own_model(
     assert difference["difference"]["formula"] == "A − B"
 
 
+def _series_payload(altitude: int = 400) -> dict[str, Any]:
+    return grid_payload(
+        output="time_series",
+        altitude_km=altitude,
+        series={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "latitude": 10,
+            "longitude": 20,
+        },
+    )
+
+
+def _section_payload() -> dict[str, Any]:
+    return grid_payload(
+        output="latitude_time",
+        section={
+            "end": "2025-01-01T15:00:00Z",
+            "step_hours": 1,
+            "fixed": 120,
+            "resolution_deg": 5,
+        },
+    )
+
+
 def test_reopen_density_groups(console_factory: Callable[..., Console]) -> None:
     first = console_factory()
     run(first, grid_payload())
-    run(
-        first,
-        grid_payload(
-            output="time_series",
-            series={
-                "end": "2025-01-01T15:00:00Z",
-                "step_hours": 1,
-                "latitude": 10,
-                "longitude": 20,
-            },
-        ),
-    )
-    run(
-        first,
-        grid_payload(
-            output="latitude_time",
-            section={
-                "end": "2025-01-01T15:00:00Z",
-                "step_hours": 1,
-                "fixed": 120,
-                "resolution_deg": 5,
-            },
-        ),
-    )
+    run(first, _series_payload())
+    run(first, _section_payload())
     reopened = console_factory(first.state.settings)
     for kind in ("grid", "series", "section"):
         assert library(reopened, kind)["results"] == library(first, kind)["results"]
@@ -415,6 +421,105 @@ def test_reopen_density_groups(console_factory: Callable[..., Console]) -> None:
     status, job = reopened.client.post("/api/history/open", {"run_ids": [key]})
     assert status == 202
     assert wait_job(reopened.client, job["id"])["result"]["kind"] == "series"
+
+
+def test_restart_defers_sample_drivers_and_reads_grid_records_once(
+    console_factory: Callable[..., Console], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from thermodensity.services.history_service import HistoryService
+
+    first = console_factory()
+    run(first, _section_payload())
+    listing = library(first, "section")
+    expected = first.client.get("/api/results?page=section")
+    drivers = first.client.get("/api/perturbation/inputs")
+    run(first, grid_payload())
+    grid_ids = [m["run_id"] for m in library(first)["results"][0]["models"]]
+    calls: list[str] = []
+    original = HistoryService.details
+
+    def track(self: HistoryService, run_id: str) -> dict[str, Any]:
+        calls.append(run_id)
+        return original(self, run_id)
+
+    monkeypatch.setattr(HistoryService, "details", track)
+    reopened = console_factory(first.state.settings)
+    assert reopened.client.get("/api/results?page=simulation")[1]["kind"] == "grid"
+    assert library(reopened, "section") == listing
+    assert calls == grid_ids
+    key = listing["current_id"]
+    ids = [m["run_id"] for m in listing["results"][0]["models"]]
+    assert reopened.client.post("/api/results/delete", {"result_ids": [key]})[0] == 200
+    assert reopened.client.post("/api/results/restore", {"kind": "model", "run_ids": ids})[0] == 200
+    assert calls == grid_ids
+    assert reopened.client.post("/api/results/select", {"result_id": key}) == expected
+    assert reopened.client.get("/api/perturbation/inputs") == drivers
+    assert reopened.client.get("/api/results?page=section") == expected
+    assert calls == grid_ids + ids
+
+
+def test_changed_sample_history_cannot_replace_current_selection(
+    console_factory: Callable[..., Console],
+) -> None:
+    from thermodensity.data.database.schema import transaction
+
+    first = console_factory()
+    run(first, _series_payload())
+    run(first, grid_payload())
+    reopened = console_factory(first.state.settings)
+    saved = library(reopened, "series")["results"][0]
+    with transaction(first.state.settings.database_path) as connection:
+        connection.execute(
+            "UPDATE model_runs SET input_hash='changed' WHERE run_id=?",
+            [saved["models"][0]["run_id"]],
+        )
+    status, error = reopened.client.post("/api/results/select", {"result_id": saved["id"]})
+    assert status == 400 and "校验失败" in error["error"]
+    assert reopened.client.get("/api/results?page=simulation")[1]["kind"] == "grid"
+
+
+def test_damaged_latest_drivers_fall_back_without_replacing_healthy_group(
+    console_factory: Callable[..., Console],
+) -> None:
+    from thermodensity.data.database.schema import transaction
+
+    first = console_factory()
+    run(first, grid_payload())
+    run(first, _series_payload())
+    key = library(first, "series")["results"][0]["models"][0]["run_id"]
+    with transaction(first.state.settings.database_path) as connection:
+        connection.execute(
+            """UPDATE model_run_inputs SET driver_time_tags='["bad timestamp"]' WHERE run_id=?""",
+            [key],
+        )
+    reopened = console_factory(first.state.settings)
+    assert reopened.client.get("/api/results?page=simulation")[1]["kind"] == "grid"
+    assert not library(reopened, "series")["results"]
+    status, job = reopened.client.post("/api/history/open", {"run_ids": [key]})
+    assert status == 202
+    assert wait_job(reopened.client, job["id"])["status"] == "failed"
+    assert not library(reopened, "series")["results"]
+    assert reopened.state.last_output == "grid"
+
+
+def test_restart_rejects_invalid_sample_outputs_before_listing(
+    console_factory: Callable[..., Console],
+) -> None:
+    from thermodensity.data.database.schema import transaction
+
+    first = console_factory()
+    for altitude in (400, 410):
+        run(first, _series_payload(altitude))
+    damaged, good = library(first, "series")["results"]
+    with transaction(first.state.settings.database_path) as connection:
+        connection.execute(
+            "UPDATE density_results SET outputs=(SELECT outputs FROM density_results "
+            "WHERE run_id=?) WHERE run_id=?",
+            [good["models"][0]["run_id"], damaged["models"][1]["run_id"]],
+        )
+    reopened = console_factory(first.state.settings)
+    assert library(reopened, "series")["results"] == [good]
+    assert reopened.client.get("/api/results?page=simulation")[1]["kind"] == "series"
 
 
 def test_enabled_models_first(console_factory: Callable[..., Console]) -> None:

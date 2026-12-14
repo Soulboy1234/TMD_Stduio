@@ -1,5 +1,7 @@
 """Launch the local console, open the default browser, and keep serving until exit."""
 
+from __future__ import annotations
+
 import argparse
 import logging
 import os
@@ -7,18 +9,18 @@ import sys
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from thermodensity import APP_NAME, __version__
 from thermodensity.app import lifecycle
 from thermodensity.core.config import AppSettings, load_settings
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.core.logging import configure_logging
-from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.web import runtime
 from thermodensity.web.preferences import Preferences
-from thermodensity.web.server import create_server
-from thermodensity.web.state import ApiError, StudioState
+
+if TYPE_CHECKING:
+    from thermodensity.web.state import StudioState
 
 logger = logging.getLogger(__name__)
 DEFAULT_PORT = 8765
@@ -63,6 +65,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         except (OSError, ValueError, RuntimeError) as error:
             _fail(error)
             return 1
+    # Only the serving process needs the scientific stack. The launcher may
+    # simply reopen an existing console without ever creating a workspace.
+    from thermodensity.services.desktop_workspace import DesktopWorkspace
+    from thermodensity.web.state import ApiError, StudioState
+
     try:
         configure_logging(settings.log_dir, settings.log_level)
         workspace = DesktopWorkspace.open(settings)
@@ -132,6 +139,8 @@ def _session_settings(args: argparse.Namespace, preferences: Preferences) -> App
 
 
 def _bind(state: StudioState, host: str, port: int) -> Any:
+    from thermodensity.web.server import create_server
+
     try:
         return create_server(state, host, port)
     except OSError:

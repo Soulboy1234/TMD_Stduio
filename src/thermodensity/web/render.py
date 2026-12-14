@@ -49,18 +49,14 @@ from thermodensity.visualization.density_time_series import (
 )
 from thermodensity.visualization.globe import render_difference_texture, render_texture
 from thermodensity.visualization.perturbation import draw_perturbation_deltas
+from thermodensity.web.view_options import (
+    DIFFERENCE_KEYS,
+    DIFFERENCE_VIEW_PREFIX,
+    SECTION_PANELS_VIEW,
+    SERIES_OVERLAY_VIEW,
+)
 
 PNG_DPI = 110
-DIFFERENCE_KEYS = ("absolute", "relative", "log10")
-DIFFERENCE_LABELS = {
-    "absolute": "绝对差 A − B [kg m-3]",
-    "relative": "相对差 100 × (A − B) / B [%]",
-    "log10": "对数比 log10(A / B)",
-}
-#: 时序比较的叠加视图键；剖面比较的分面视图键。
-SERIES_OVERLAY_VIEW = "overlay"
-SECTION_PANELS_VIEW = "panels"
-DIFFERENCE_VIEW_PREFIX = "diff:"
 #: 差值纵轴说明：绝对值与百分比、对数比各自的语义不同，图与诊断行共用。
 #: 图内文字只用拉丁字符与单位符号：matplotlib 默认字体没有中文字形，
 #: 写入中文会在 PNG 上变成方框，中文解释统一放在诊断行里。
@@ -68,12 +64,6 @@ DIFFERENCE_AXIS_LABELS = {
     "absolute": "Δρ = A − B [kg m⁻³]",
     "relative": "100 × (A − B) / B [%]",
     "log10": "log10(A / B) [1]",
-}
-#: 扰动值的三种差值：对象是已保存的 Δρ，负值合法，相对差以 |ΔρB| 为分母。
-PERTURBATION_DIFFERENCE_LABELS = {
-    "absolute": "绝对差 ΔρA − ΔρB [kg m-3]",
-    "relative": "相对差 100 × (ΔρA − ΔρB) / |ΔρB| [%]",
-    "log10": "对数比 log10(|ΔρA| / |ΔρB|)",
 }
 PERTURBATION_DIFFERENCE_AXIS_LABELS = {
     "absolute": "Δρ_A − Δρ_B [kg m⁻³]",

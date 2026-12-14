@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, TypeAlias
 
@@ -125,6 +126,16 @@ class DriverTrace:
 
 def utc_array(value: Any) -> TimeArray:
     """Parse timezone-aware inputs. NumPy datetime64 represents UTC by contract."""
+    if isinstance(value, list):
+        # JSON section histories repeat the same ISO tags at every position.
+        # Keep string references instead of building a fixed-width Unicode array.
+        tags = np.asarray(value, dtype=object)
+        if tags.size and all(type(tag) is str for tag in tags.flat):
+            parse = lru_cache(maxsize=128)(parse_utc)
+            return np.fromiter(map(parse, tags.flat), dtype=np.object_, count=tags.size).reshape(
+                tags.shape
+            )
+
     items = np.asarray(value)
     output = np.empty(items.shape, dtype=object)
     for index in np.ndindex(items.shape):

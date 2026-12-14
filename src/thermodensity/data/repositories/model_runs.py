@@ -390,11 +390,24 @@ class ModelRunRepository:
             columns = [c[0] for c in query.description]
             return [dict(zip(columns, row, strict=True)) for row in query.fetchall()]
 
-    def stored_outputs(self, run_id: str) -> bytes:
+    def sample_output(self, run_id: str) -> dict[str, Any]:
+        """Fetch saved numeric results without the per-point driver JSON."""
         with connect(self.database_path) as connection:
-            row = connection.execute(
-                "SELECT outputs FROM density_results WHERE run_id=?", [run_id]
-            ).fetchone()
-            if not row or row[0] is None:
+            query = connection.execute(
+                """
+                SELECT m.request, m.model_version, m.calculation_metadata,
+                       m.input_hash, m.result_hash, d.outputs
+                FROM model_runs m JOIN density_results d USING (run_id)
+                WHERE m.run_id=? AND d.kind IN ('series', 'section')
+                  AND NOT EXISTS (SELECT 1 FROM result_purges p
+                                  WHERE p.kind='model' AND p.run_id=m.run_id)
+                """,
+                [run_id],
+            )
+            row = query.fetchone()
+            if not row or row[-1] is None:
                 raise ValueError("未保存此运行的数值结果")
-            return bytes(row[0])
+            record = dict(zip((c[0] for c in query.description), row, strict=True))
+        for key in ("request", "calculation_metadata"):
+            record[key] = json.loads(record[key])
+        return record

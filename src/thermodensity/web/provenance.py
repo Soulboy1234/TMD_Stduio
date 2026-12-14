@@ -13,7 +13,7 @@ history and the exported scientific files.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 #: 逐点数组只保留统计摘要；完整数值仍在 DuckDB 运行历史与导出文件里。
@@ -91,43 +91,31 @@ def _plain(value: Any) -> Any:
     return str(value)
 
 
-def _collect(values: Any, out: list[Any]) -> None:
-    """Append every element of a stored array, keeping ``None`` as a null."""
-    if isinstance(values, Mapping) or isinstance(values, (str, bytes)):
-        out.append(values)
-        return
-    if isinstance(values, Iterable):
-        for item in values:
-            _collect(item, out)
-        return
-    out.append(values)
+def _is_array(item: Any) -> bool:
+    return not isinstance(item, (str, bytes, Mapping)) and isinstance(item, Iterable)
 
 
-def _flat(values: Any) -> list[Any]:
-    """Flatten nested arrays into elements; null elements stay in the count."""
-    out: list[Any] = []
-    _collect(values, out)
-    return out
-
-
-def _numbers(values: Any) -> list[float]:
-    numbers: list[float] = []
-    for item in _flat(values):
-        if isinstance(item, bool):
-            continue
-        if isinstance(item, (int, float)):
+def _collect_numbers(values: Iterable[Any], numbers: list[float]) -> int:
+    """Count all leaves in one pass, retaining only finite values for the median."""
+    count = 0
+    for item in values:
+        if isinstance(item, float) or (isinstance(item, int) and not isinstance(item, bool)):
             number = float(item)
             if math.isfinite(number):
                 numbers.append(number)
-    return numbers
+        elif _is_array(item):
+            count += _collect_numbers(item, numbers)
+            continue
+        count += 1
+    return count
 
 
-def _median(numbers: Sequence[float]) -> float:
-    ordered = sorted(numbers)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) / 2
+def _median(numbers: list[float]) -> float:
+    numbers.sort()
+    middle = len(numbers) // 2
+    if len(numbers) % 2:
+        return numbers[middle]
+    return (numbers[middle - 1] + numbers[middle]) / 2
 
 
 def numeric_summary(values: Any) -> dict[str, Any] | None:
@@ -136,11 +124,12 @@ def numeric_summary(values: Any) -> dict[str, Any] | None:
     ``count`` 是数组元素总数（含空值），``valid`` 才是参与统计的有限数值个数，
     这样缺测不会被摘要掩盖。
     """
-    numbers = _numbers(values)
+    numbers: list[float] = []
+    count = _collect_numbers((values,), numbers)
     if not numbers:
         return None
     return {
-        "count": len(_flat(values)),
+        "count": count,
         "valid": len(numbers),
         "min": min(numbers),
         "max": max(numbers),
@@ -166,10 +155,28 @@ def array_shape(values: Any) -> list[int]:
 
 def stamp_summary(values: Any) -> dict[str, Any] | None:
     """Count and first/last label of one stored time-tag array."""
-    stamps = [str(item) for item in _flat(values) if item is not None]
-    if not stamps:
+    count = 0
+    first = last = None
+
+    def visit(items: Iterable[Any]) -> None:
+        nonlocal count, first, last
+        for item in items:
+            if type(item) is not str:
+                if item is None:
+                    continue
+                if _is_array(item):
+                    visit(item)
+                    continue
+                item = str(item)
+            if first is None:
+                first = item
+            last = item
+            count += 1
+
+    visit((values,))
+    if not count:
         return None
-    return {"count": len(stamps), "first": stamps[0], "last": stamps[-1]}
+    return {"count": count, "first": first, "last": last}
 
 
 def request_summary(request: Mapping[str, Any] | None) -> dict[str, Any]:

@@ -1,24 +1,30 @@
 """Global figures using offline Cartopy resources and a 300 dpi Agg writer."""
 
+from __future__ import annotations
+
 import logging
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from threading import Lock
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import cartopy
-import cartopy.crs as ccrs
 import numpy as np
-from cartopy.io import shapereader
-from matplotlib.axes import Axes
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.colors import Normalize
-from matplotlib.figure import Figure
 
 from thermodensity.compute.comparison import Difference
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.result import encode_json
 from thermodensity.core.schemas import DensityField, FloatArray
+
+if sys.platform == "darwin":
+    # Initialize Cartopy's PROJ binding on the main thread. When pyproj 3.7.2
+    # first loads on a short-lived request thread, later forks (e.g. Git for
+    # run provenance) can crash on macOS, even after that thread has exited.
+    import pyproj  # noqa: F401
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
 
 Scale = Literal["log10", "linear"]
 #: 二维地图投影。交互式球面不是这里的一种投影：它由 `globe.py` 的纹理加浏览器渲染。
@@ -31,6 +37,9 @@ logger = logging.getLogger(__name__)
 
 
 def _coastline() -> tuple[tuple[object, ...], tuple[str, ...]]:
+    import cartopy
+    from cartopy.io import shapereader
+
     relative = Path("shapefiles/natural_earth/physical/ne_110m_coastline.shp")
     diagnostics: list[str] = []
     for option in ("pre_existing_data_dir", "data_dir", "repo_data_dir"):
@@ -90,6 +99,12 @@ def draw_map(
     own UTC and altitude in its title instead of claiming the first field's
     timestamp for the whole figure.
     """
+    # Console startup also uses the map types and validators. Only load the
+    # backends (and scan system fonts) when a figure is actually requested.
+    import cartopy.crs as ccrs
+    from matplotlib.colors import Normalize
+    from matplotlib.figure import Figure
+
     if len(fields) not in (1, 2) or (difference is not None and len(fields) != 2):
         raise ValueError("A map requires one or two density fields or a two-model difference")
     if titles is not None and len(titles) != len(fields):
@@ -199,6 +214,8 @@ def write_png(
     color_limits: ColorLimits | None = None,
 ) -> tuple[str, ...]:
     with _plot_lock:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
         figure, warnings = draw_map(
             request,
             fields,

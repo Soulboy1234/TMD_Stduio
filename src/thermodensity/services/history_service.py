@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -14,6 +14,7 @@ import numpy as np
 from thermodensity.compute.cache import GridCache
 from thermodensity.compute.grid_runner import assemble_field
 from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.operation import checkpoint
 from thermodensity.core.result import field_outputs, result_hash
 from thermodensity.core.schemas import (
     DensityField,
@@ -94,6 +95,43 @@ def _drivers(run: dict[str, Any]) -> ResolvedDrivers:
     )
 
 
+@dataclass(frozen=True)
+class SampleGroup:
+    fields: tuple[DensityField, ...]
+    records: tuple[dict[str, Any], ...]
+    drivers: tuple[DriverTrace, ...]
+
+
+@dataclass(frozen=True)
+class StoredSamples:
+    """Numeric results verified at startup, bound to their original workspace."""
+
+    fields: tuple[DensityField, ...]
+    input_hashes: tuple[str, ...]
+    history: "HistoryService"
+
+    def load(self) -> SampleGroup:
+        fields = []
+        records = []
+        traces: list[DriverTrace] = []
+        for field, input_hash in zip(self.fields, self.input_hashes, strict=True):
+            checkpoint()
+            run = self.history.details(str(field.run_id))
+            if run["input_hash"] != input_hash or run["result_hash"] != result_hash(field):
+                raise ValueError(f"运行 {field.run_id} 输入或数值校验失败")
+            drivers = _drivers(run)
+            fields.append(
+                replace(
+                    field,
+                    driver_metadata=drivers.provenance,
+                    provenance_status=drivers.provenance_status,
+                )
+            )
+            records.append(run)
+            traces.extend(driver_traces(field.model_id, field.request, drivers))
+        return SampleGroup(tuple(fields), tuple(records), tuple(traces))
+
+
 class HistoryService:
     def __init__(self, repository: ModelRunRepository, cache: GridCache) -> None:
         self.repository = repository
@@ -146,9 +184,16 @@ class HistoryService:
     def groups(self, limit: int, run_id: str | None = None) -> list[dict[str, Any]]:
         return self.repository.result_groups(limit, run_id)
 
-    def open_samples(self, run: dict[str, Any]) -> tuple[DensityField, tuple[DriverTrace, ...]]:
+    def stored_samples(self, ids: Sequence[str]) -> StoredSamples:
+        outputs = [self._sample_output(run_id) for run_id in ids]
+        return StoredSamples(
+            tuple(field for field, _ in outputs), tuple(key for _, key in outputs), self
+        )
+
+    def _sample_output(self, run_id: str) -> tuple[DensityField, str]:
+        """Validate a series or section before listing it, without loading drivers."""
+        run = self.repository.sample_output(run_id)
         data = run["request"]
-        run_id = str(run["run_id"])
         request = SimulationRequest(
             model=data["model"],
             time=data["time_utc"],
@@ -162,17 +207,17 @@ class HistoryService:
             chunk_size=data["chunk_size"],
             model_options=data["model_options"],
         )
-        drivers = _drivers(run)
-        with np.load(BytesIO(self.repository.stored_outputs(run_id)), allow_pickle=False) as arrays:
-            field = assemble_field(request, run["model_version"], dict(arrays), drivers)
+        with np.load(BytesIO(run["outputs"]), allow_pickle=False) as arrays:
+            field = assemble_field(request, run["model_version"], dict(arrays), None)
         if result_hash(field) != run["result_hash"]:
             raise ValueError(f"运行 {run_id} 数值校验失败")
-        return (
-            replace(field, run_id=run_id, calculation_metadata=run["calculation_metadata"]),
-            driver_traces(request.model, request, drivers),
-        )
+        field = replace(field, run_id=run_id, calculation_metadata=run["calculation_metadata"])
+        return field, run["input_hash"]
 
     def open_result(self, run_id: str) -> DensityField:
+        return self.open_grid(run_id)[0]
+
+    def open_grid(self, run_id: str) -> tuple[DensityField, dict[str, Any]]:
         with workspace_lock(database_root(self.repository.database_path)):
             run = self.details(run_id)
             request = request_from_run(run)
@@ -204,9 +249,10 @@ class HistoryService:
                 or entry.owner_id != str(run["cached_from_run_id"] or run_id)
             ):
                 raise ValueError(f"结果缓存校验失败，请恢复原文件或重新运行：{path}")
-            return replace(
+            field = replace(
                 entry.field, run_id=run_id, calculation_metadata=run["calculation_metadata"]
             )
+            return field, run
 
     def prepare_rerun(
         self, run_ids: Sequence[str]

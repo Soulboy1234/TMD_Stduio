@@ -28,6 +28,29 @@ def test_numeric_summary_reports_count_and_range_without_nonfinite_values() -> N
     assert numeric_summary([float("nan"), None]) is None
 
 
+def test_numeric_summary_counts_mixed_values_in_one_pass() -> None:
+    values = [
+        [3, 1.5, float("inf"), True, None],
+        ("4", {"ignored": 2}, float("-inf"), False),
+        [],
+        [0, 5],
+    ]
+    assert numeric_summary(iter(values)) == {
+        "count": 11,
+        "valid": 4,
+        "min": 0.0,
+        "max": 5.0,
+        "median": 2.25,
+    }
+    assert numeric_summary([False, True, "0", None]) is None
+
+
+def test_stamp_summary_skips_nulls_but_keeps_other_scalar_labels() -> None:
+    tags = [None, [], (0, "middle"), [None, b"opaque", {"label": 1}, ""], None]
+    assert stamp_summary(iter(tags)) == {"count": 5, "first": "0", "last": ""}
+    assert stamp_summary([None, [None], ()]) is None
+
+
 def test_stamp_summary_keeps_the_window_not_every_label() -> None:
     tags = [[f"2025-01-01T{hour:02d}:00:00Z" for hour in range(3)] for _ in range(4)]
     assert stamp_summary(tags) == {

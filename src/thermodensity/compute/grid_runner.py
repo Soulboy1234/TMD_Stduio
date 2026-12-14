@@ -8,7 +8,7 @@ import numpy as np
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.result import field_outputs
-from thermodensity.core.schemas import DensityField, FloatArray, SimulationRequest
+from thermodensity.core.schemas import DensityField, FloatArray, ProvenanceStatus, SimulationRequest
 from thermodensity.models.base import DensityModel, ResolvedDrivers
 
 
@@ -16,8 +16,9 @@ def assemble_field(
     request: GridRequest | SimulationRequest,
     model_version: str,
     outputs: Mapping[str, FloatArray],
-    drivers: ResolvedDrivers,
+    drivers: ResolvedDrivers | None,
 ) -> DensityField:
+    """Validate outputs, leaving provenance unknown for a numeric preview."""
     for array in outputs.values():
         array.setflags(write=False)
     return DensityField(
@@ -31,8 +32,8 @@ def assemble_field(
             if key not in {"density", "temperature", "exospheric_temperature", "density_std"}
         },
         outputs.get("exospheric_temperature"),
-        drivers.provenance,
-        drivers.provenance_status,
+        drivers.provenance if drivers is not None else (),
+        drivers.provenance_status if drivers is not None else ProvenanceStatus.UNKNOWN,
         density_std_kg_m3=outputs.get("density_std"),
     )
 

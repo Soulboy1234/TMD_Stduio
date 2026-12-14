@@ -156,13 +156,20 @@ def test_orbit_presets_height_and_independent_sun_sync_rate(console_factory):
         ),
     ],
 )
-def test_original_download_round_trip_for_every_output(console_factory, kind, output, extra):
+@pytest.mark.parametrize("reopen", [False, True])
+def test_original_download_round_trip_for_every_output(
+    console_factory, kind, output, extra, reopen
+):
     console = console_factory()
     run(console.client, "/api/simulation", grid_payload(output=output, **extra))
     group = console.client.get(f"/api/library?kind={kind}")[1]["results"][0]
     refs = [f"{group['id']}:{model['model_id']}" for model in group["models"]]
+    if reopen and kind != "grid":
+        # Keep the requested group out of the initial view, with its drivers still on disk.
+        run(console.client, "/api/simulation", grid_payload())
+    client = console_factory(console.state.settings).client if reopen else console.client
     with archive(
-        console.client, {"result_ids": [group["id"]], "pair": refs, "view": {"quantity": "density"}}
+        client, {"result_ids": [group["id"]], "pair": refs, "view": {"quantity": "density"}}
     ) as downloaded:
         fields = getattr(console.state, kind).fields
         for index, field in enumerate(fields, 1):
@@ -175,6 +182,11 @@ def test_original_download_round_trip_for_every_output(console_factory, kind, ou
             assert rows[-1]["time_utc"] == field.time_utc.flat[-1].isoformat()
             metadata = json.loads(downloaded.read(prefix + ".json"))
             assert metadata["run_id"] == str(field.run_id)
+            if kind != "grid":
+                source = getattr(console.state, kind).records[index - 1]["inputs"][0]
+                saved = metadata["record"]["inputs"][0]
+                assert saved["driver_time_tags"] == source["driver_time_tags"]
+                assert saved["actual_driver_values"] == source["actual_driver_values"]
             assert metadata["units"]["density_kg_m3"] == "kg m-3"
         derived = json.loads(downloaded.read("derived-and-drivers.json"))
         absolute = derived["comparison"]["differences"][0]

@@ -100,6 +100,29 @@ def test_version_command_prints_without_touching_storage(tmp_path: Path) -> None
     assert not data_root.exists()
 
 
+def test_background_launcher_does_not_import_the_console(tmp_path: Path) -> None:
+    # The launcher only manages the child process, including on a second double click.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from thermodensity.app import lifecycle, main
+lifecycle.start = lambda args, settings, open_browser: 0
+assert main.main(["--start", "--no-browser"]) == 0
+assert not {"numpy", "duckdb", "thermodensity.web.server"} & sys.modules.keys()
+""",
+        ],
+        cwd=tmp_path,
+        env=launcher_environment(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_invalid_settings_block_startup(tmp_path: Path) -> None:
     result = run_module(
         env=clean_environment(

@@ -33,11 +33,16 @@ class ResultEntry:
     summary: dict[str, Any]
 
     @property
+    def run_ids(self) -> tuple[str, ...]:
+        return tuple(str(model["run_id"]) for model in self.summary["models"])
+
+    @property
     def fields(self) -> tuple[Any, ...]:
         return tuple(self.outcome.fields)
 
-    def field(self, model_id: str) -> Any | None:
-        return next((field for field in self.fields if field.model_id == model_id), None)
+    def field(self, model_id: str, *, listing: bool = False) -> Any | None:
+        fields = self.outcome.listing_fields if listing else self.fields
+        return next((field for field in fields if field.model_id == model_id), None)
 
     def payload(self) -> dict[str, Any]:
         """JSON-ready description; the arrays stay on the server."""
@@ -68,6 +73,7 @@ class ResultLibrary:
         *,
         result_id: str | None = None,
         created_at: datetime | None = None,
+        oldest: bool = False,
     ) -> ResultEntry:
         if kind not in RESULT_KINDS:
             raise ValueError(f"未知结果类型 {kind}")
@@ -84,7 +90,7 @@ class ResultLibrary:
         )
         bucket = self._entries[kind]
         bucket[:] = [item for item in bucket if item.result_id != entry.result_id]
-        bucket.insert(0, entry)
+        bucket.insert(len(bucket) if oldest else 0, entry)
         del bucket[self.retention :]
         return entry
 
@@ -121,21 +127,15 @@ class ResultLibrary:
 
     def remove_runs(self, run_ids: set[str]) -> None:
         for kind, entries in self._entries.items():
-            self._removed.extend(
-                entry
-                for entry in entries
-                if any(str(field.run_id) in run_ids for field in entry.fields)
-            )
+            self._removed.extend(entry for entry in entries if run_ids.intersection(entry.run_ids))
             self._entries[kind] = [
-                entry
-                for entry in entries
-                if not any(str(field.run_id) in run_ids for field in entry.fields)
+                entry for entry in entries if not run_ids.intersection(entry.run_ids)
             ]
         self._removed = self._removed[-self.retention * len(RESULT_KINDS) :]
 
     def restore_runs(self, run_ids: set[str], still_deleted: set[str]) -> None:
         for entry in tuple(self._removed):
-            ids = {str(field.run_id) for field in entry.fields}
+            ids = set(entry.run_ids)
             if ids & run_ids and not ids & still_deleted:
                 bucket = self._entries[entry.kind]
                 bucket.insert(0, entry)
@@ -145,9 +145,7 @@ class ResultLibrary:
     def forget_runs(self, run_ids: set[str]) -> None:
         self.remove_runs(run_ids)
         self._removed = [
-            entry
-            for entry in self._removed
-            if not any(str(field.run_id) in run_ids for field in entry.fields)
+            entry for entry in self._removed if not run_ids.intersection(entry.run_ids)
         ]
 
     def __len__(self) -> int:
@@ -170,7 +168,7 @@ def figure_label(kind: ResultKind, outcome: Any) -> str:
     matplotlib 的默认字体没有中文字形，写进图里的中文会变成方框；中文措辞留给
     结果选择器和诊断行，图内只用这段只含拉丁字符的标签。
     """
-    fields = tuple(outcome.fields)
+    fields = tuple(outcome.listing_fields)
     if not fields:
         return ""
     if kind == "grid":
@@ -198,7 +196,7 @@ def figure_label(kind: ResultKind, outcome: Any) -> str:
 
 def describe(kind: ResultKind, outcome: Any) -> tuple[str, str, dict[str, Any]]:
     """Human-readable group label plus the facts every comparison relies on."""
-    fields = tuple(outcome.fields)
+    fields = tuple(outcome.listing_fields)
     if not fields:
         raise ValueError("空结果不能加入结果库")
     models = [

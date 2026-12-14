@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -57,3 +58,29 @@ def test_utc_precision_is_checked_before_datetime_truncation() -> None:
     assert parse_utc("2025-01-01T20:00:00.000001+08:00") == expected
     assert utc_array(np.datetime64("2025-01-01T12:00:00.000001")).item() == expected
     assert parse_utc("2025-01-01T12:00:00.000001000Z") == expected
+
+
+def test_utc_array_reuses_repeated_section_tags_only_within_one_call() -> None:
+    # Synthetic JSON-shaped (time, position, component) tags from a section.
+    first = "2024-01-01T08:00:00+08:00"
+    second = "2024-01-01T00:00:00.000001Z"
+    tags = [[[first, second]] * 180, [[second, first]] * 180]
+    later = T0 + timedelta(microseconds=1)
+    with patch("thermodensity.core.schemas.parse_utc", wraps=parse_utc) as parse:
+        result = utc_array(tags)
+        assert parse.call_count == 2
+        assert result.tolist() == [[[T0, later]] * 180, [[later, T0]] * 180]
+        assert result[0, 0, 0].tzinfo is UTC
+        utc_array(tags)
+        assert parse.call_count == 4
+
+
+def test_utc_array_preserves_mixed_inputs_shapes_and_validation() -> None:
+    assert utc_array(T0.isoformat()).shape == ()
+    assert utc_array([[], []]).shape == (2, 0)
+    assert utc_array([T0.isoformat(), T0, np.datetime64("2024-01-01")]).tolist() == [T0] * 3
+    assert utc_array([np.array(["2024-01-01"], dtype="datetime64[ns]")]).tolist() == [[T0]]
+    with pytest.raises(ValueError, match="microsecond"):
+        utc_array([[T0.isoformat(), "2024-01-01T00:00:00.0000001Z"]])
+    with pytest.raises(ValueError, match="timezone-aware"):
+        utc_array([T0.isoformat(), "2024-01-01T00:00:00"])

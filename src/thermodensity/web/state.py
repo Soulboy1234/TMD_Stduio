@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 from threading import Event, RLock
 from typing import Any, cast
@@ -49,6 +50,7 @@ from thermodensity.services.desktop_data import (
     nearest_observation,
 )
 from thermodensity.services.desktop_workspace import DesktopWorkspace
+from thermodensity.services.history_service import HistoryService, SampleGroup, StoredSamples
 from thermodensity.services.manual_preview import prepare_manual
 from thermodensity.services.perturbation_service import (
     PerturbationStats,
@@ -75,9 +77,6 @@ from thermodensity.visualization.density_map import (
     nearest_grid_point,
     validate_color_limits,
 )
-from thermodensity.visualization.density_section import SectionScale
-from thermodensity.visualization.density_time_series import TimeSeriesScale
-from thermodensity.visualization.perturbation import draw_perturbation_deltas
 from thermodensity.web.jobs import BEGIN_PUBLICATION, Job
 from thermodensity.web.library import (
     MAX_COMPARISON_GROUPS,
@@ -92,28 +91,13 @@ from thermodensity.web.library import (
 from thermodensity.web.perturbation import curve_payload
 from thermodensity.web.preferences import Preferences
 from thermodensity.web.provenance import provenance_records
-from thermodensity.web.render import (
+from thermodensity.web.view_options import (
     DIFFERENCE_KEYS,
     DIFFERENCE_LABELS,
     DIFFERENCE_VIEW_PREFIX,
     PERTURBATION_DIFFERENCE_LABELS,
     SECTION_PANELS_VIEW,
     SERIES_OVERLAY_VIEW,
-    browse_view,
-    globe_compare_view,
-    globe_difference_view,
-    globe_view,
-    map_view,
-    png_data_url,
-    section_difference_view,
-    section_perturbation_difference_view,
-    section_perturbation_view,
-    section_view,
-    series_compare_view,
-    series_difference_view,
-    series_perturbation_difference_view,
-    series_perturbation_view,
-    series_view,
 )
 
 logger = logging.getLogger(__name__)
@@ -298,6 +282,15 @@ class GridOutcome:
     fields: tuple[DensityField, ...]
     records: tuple[dict[str, Any], ...]
 
+    @classmethod
+    def restore(cls, history: HistoryService, ids: Sequence[str]) -> "GridOutcome":
+        results = [history.open_grid(key) for key in ids]
+        return cls(tuple(field for field, _ in results), tuple(run for _, run in results))
+
+    @property
+    def listing_fields(self) -> tuple[DensityField, ...]:
+        return self.fields
+
     def request(self, index: int) -> GridRequest:
         field = self.fields[index]
         return GridRequest(
@@ -310,19 +303,40 @@ class GridOutcome:
 
 @dataclass(frozen=True)
 class SeriesOutcome:
-    fields: tuple[DensityField, ...]
-    records: tuple[dict[str, Any], ...]
-    drivers: tuple[DriverTrace, ...] = ()
+    """Use numeric previews for listings and selection checks, full fields for analysis."""
+
+    source: SampleGroup | StoredSamples
+
+    @property
+    def listing_fields(self) -> tuple[DensityField, ...]:
+        return self.source.fields
+
+    @cached_property
+    def samples(self) -> SampleGroup:
+        return self.source.load() if isinstance(self.source, StoredSamples) else self.source
+
+    @cached_property
+    def summaries(self) -> list[dict[str, Any]]:
+        return provenance_records(self.records)
+
+    @property
+    def fields(self) -> tuple[DensityField, ...]:
+        return self.samples.fields
+
+    @property
+    def records(self) -> tuple[dict[str, Any], ...]:
+        return self.samples.records
+
+    @property
+    def drivers(self) -> tuple[DriverTrace, ...]:
+        return self.samples.drivers
 
 
 @dataclass(frozen=True)
-class SectionOutcome:
-    fields: tuple[DensityField, ...]
-    records: tuple[dict[str, Any], ...]
+class SectionOutcome(SeriesOutcome):
     axis: SectionAxis
     fixed: float
     resolution_deg: int
-    drivers: tuple[DriverTrace, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -614,37 +628,43 @@ class StudioState:
         self.workspace.history.save_group(kind, group_id, created, outcome.fields, section)
         self.library.add(kind, outcome, result_id=group_id, created_at=created)
 
-    def _load_group(self, group: dict[str, Any]) -> ResultEntry:
+    def _load_group(self, group: dict[str, Any], *, restoring: bool = False) -> ResultEntry:
         history = self.workspace.history
         ids = group["ids"]
-        records = tuple(history.details(key) for key in ids)
         kind = group["kind"]
-        outcome: GridOutcome | SeriesOutcome | SectionOutcome
+        outcome: GridOutcome | SeriesOutcome
         if kind == "grid":
-            outcome = GridOutcome(tuple(history.open_result(key) for key in ids), records)
+            outcome = GridOutcome.restore(history, ids)
         else:
-            samples = [history.open_samples(record) for record in records]
-            fields = tuple(field for field, _ in samples)
-            traces = tuple(trace for _, curves in samples for trace in curves)
+            samples = history.stored_samples(ids)
             if kind == "series":
-                outcome = SeriesOutcome(fields, records, traces)
+                outcome = SeriesOutcome(samples)
             else:
-                outcome = SectionOutcome(
-                    fields, records, drivers=traces, **json.loads(group["section_info"])
-                )
+                outcome = SectionOutcome(samples, **json.loads(group["section_info"]))
+            # Validate the first visible group and explicit history opens before
+            # publishing them. A damaged driver must not displace a good result.
+            if not restoring or not self.library:
+                _ = outcome.samples
         return self.library.add(
-            kind, outcome, result_id=group["group_id"], created_at=group["created_at"]
+            kind,
+            outcome,
+            result_id=group["group_id"],
+            created_at=group["created_at"],
+            oldest=restoring,
         )
 
     def _restore_groups(self) -> None:
-        for group in reversed(self.workspace.history.groups(self.library.retention)):
+        # The repository returns the newest groups first across all kinds.
+        for group in self.workspace.history.groups(self.library.retention):
             try:
-                entry = self._load_group(group)
+                entry = self._load_group(group, restoring=True)
             except Exception:
                 logger.exception("无法恢复密度结果组 %s", group["group_id"])
                 continue
-            setattr(self, entry.kind, entry.outcome)
-            self.last_output = entry.kind
+            if getattr(self, entry.kind) is None:
+                setattr(self, entry.kind, entry.outcome)
+            if len(self.library) == 1:
+                self.last_output = entry.kind
 
     def library_payload(self, kind: str) -> dict[str, Any]:
         if kind not in RESULT_KINDS:
@@ -674,11 +694,18 @@ class StudioState:
         entry = self.library.get(str(payload.get("result_id", "")))
         if entry is None:
             raise ApiError("所选结果组不存在，请刷新")
-        setattr(self, entry.kind, entry.outcome)
-        self.last_output = entry.kind
-        self._legacy_sample_ids.clear()
-        self._globe_cache.clear()
-        self.perturbations.clear()
+        # Finish the potentially slow read before changing the active result.
+        if isinstance(entry.outcome, SeriesOutcome):
+            _ = entry.outcome.samples
+        with self._lock:
+            self.ensure_idle()
+            if self.library.get(entry.result_id) is not entry:
+                raise ApiError("所选结果组已失效，请刷新", 409)
+            setattr(self, entry.kind, entry.outcome)
+            self.last_output = entry.kind
+            self._legacy_sample_ids.clear()
+            self._globe_cache.clear()
+            self.perturbations.clear()
         return self.results(entry.kind)
 
     def manage_results(
@@ -701,9 +728,7 @@ class StudioState:
             if any(entry is None for entry in entries):
                 raise ApiError("所选结果组不存在，请刷新")
             ids = list(
-                dict.fromkeys(
-                    str(field.run_id) for entry in entries if entry for field in entry.fields
-                )
+                dict.fromkeys(run_id for entry in entries if entry for run_id in entry.run_ids)
             )
         if not isinstance(ids, list) or not all(isinstance(key, str) for key in ids):
             raise ApiError("请选择结果 ID")
@@ -741,7 +766,7 @@ class StudioState:
             for attr in ("grid", "series", "section"):
                 retained = self.library.entries(attr)
                 current = getattr(self, attr)
-                if current is None or any(str(f.run_id) in ids for f in current.fields):
+                if current is None or any(str(f.run_id) in ids for f in current.listing_fields):
                     setattr(self, attr, retained[0].outcome if retained else None)
             if getattr(self, self.last_output, None) is None:
                 self.last_output = next(
@@ -799,9 +824,8 @@ class StudioState:
         else:
             kind = str(payload.get("kind", self.last_output))
             outcomes = [getattr(self, kind, None)] if kind in RESULT_KINDS else []
-        fields = tuple(field for outcome in outcomes if outcome for field in outcome.fields)
-        records = tuple(record for outcome in outcomes if outcome for record in outcome.records)
-        if not fields:
+        run_ids = {f.run_id for outcome in outcomes if outcome for f in outcome.listing_fields}
+        if not run_ids:
             raise ApiError("没有可下载的结果")
         service = ResultArchiveService(self.settings.data_root)
 
@@ -812,20 +836,24 @@ class StudioState:
             or not all(isinstance(r, str) for r in pair)
         ):
             raise ApiError("比较结果选择无效")
-        paired = [self._parse_result_ref(ref)[1] for ref in pair]
-        if any(field.run_id not in {f.run_id for f in fields} for field in paired):
+        paired = [self._parse_result_ref(ref, listing=True)[1] for ref in pair]
+        if any(field.run_id not in run_ids for field in paired):
             raise ApiError("比较对象不在下载结果组内")
         view = payload.get("view", {})
         perturb_store = self.perturbation_store
 
-        def operation(_report: Any, cancelled: Event) -> dict[str, Any]:
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            with operation_context(report, cancelled):
+                fields = tuple(f for outcome in outcomes if outcome for f in outcome.fields)
+                records = tuple(r for outcome in outcomes if outcome for r in outcome.records)
+                checkpoint()
             extras: dict[str, Any] = {"view": view, "drivers": [], "perturbations": []}
             deltas = {}
             for outcome in outcomes:
                 if not outcome:
                     continue
                 extras["drivers"].extend(asdict(t) for t in getattr(outcome, "drivers", ()))
-                if not isinstance(outcome, (SeriesOutcome, SectionOutcome)):
+                if not isinstance(outcome, SeriesOutcome):
                     continue
                 for field in outcome.fields:
                     loaded = perturb_store.load(
@@ -888,14 +916,16 @@ class StudioState:
     def _result_ref(entry: ResultEntry, field: DensityField) -> str:
         return f"{entry.result_id}:{field.model_id}"
 
-    def _parse_result_ref(self, ref: str) -> tuple[ResultEntry, DensityField]:
+    def _parse_result_ref(
+        self, ref: str, *, listing: bool = False
+    ) -> tuple[ResultEntry, DensityField]:
         result_id, separator, model_id = ref.partition(":")
         if not separator or not result_id.strip() or not model_id.strip():
             raise ApiError("结果引用应为“结果组 ID:模型 ID”")
         entry = self.library.get(result_id.strip())
         if entry is None:
             raise ApiError("结果组不存在或已被新的运行替换，请刷新结果列表")
-        field = entry.field(model_id.strip())
+        field = entry.field(model_id.strip(), listing=listing)
         if field is None:
             raise ApiError("所选结果组不包含该模型")
         return entry, field
@@ -1284,7 +1314,7 @@ class StudioState:
                 task.run()
             fields = task.completed_fields
             records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
-            self.series = SeriesOutcome(fields, records, task.driver_traces)
+            self.series = SeriesOutcome(SampleGroup(fields, records, task.driver_traces))
             self._remember("series", self.series)
             self.section = None
             self.perturbations.clear()
@@ -1311,12 +1341,10 @@ class StudioState:
             fields = task.completed_fields
             records = tuple(workspace.history.details(str(field.run_id)) for field in fields)
             self.section = SectionOutcome(
-                fields,
-                records,
+                SampleGroup(fields, records, task.driver_traces),
                 cast(SectionAxis, requests[0].axis),
                 requests[0].fixed,
                 requests[0].resolution_deg,
-                task.driver_traces,
             )
             self._remember("section", self.section)
             self.series = None
@@ -1355,7 +1383,7 @@ class StudioState:
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
             ],
-            "records": provenance_records(outcome.records),
+            "records": outcome.summaries,
         }
 
     def _section_payload(self) -> dict[str, Any]:
@@ -1375,7 +1403,7 @@ class StudioState:
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
             ],
-            "records": provenance_records(outcome.records),
+            "records": outcome.summaries,
             "axis": outcome.axis,
             "fixed": outcome.fixed,
             "resolution_deg": outcome.resolution_deg,
@@ -1559,6 +1587,8 @@ class StudioState:
             raise ApiError("二维地图只支持 Plate Carrée 或 Robinson 投影")
         projection = cast(Projection, requested_projection)
         limits = self._limits(query)
+        from thermodensity.web.render import map_view
+
         try:
             payload = map_view(
                 request,
@@ -1598,6 +1628,8 @@ class StudioState:
 
     def globe_payload(self, query: dict[str, str]) -> dict[str, Any]:
         """Texture(s) for one or two interactive globes, sharing scale and limits."""
+        from thermodensity.web.render import globe_compare_view, globe_difference_view, globe_view
+
         page = query.get("page", "grid")
         comparison = page == "comparison"
         selection: dict[str, str] = {}
@@ -1695,6 +1727,13 @@ class StudioState:
             raise ApiError("手动色标需填写有限上下限，且下限小于上限") from error
 
     def series_payload(self, query: dict[str, str]) -> dict[str, Any]:
+        from thermodensity.visualization.density_time_series import TimeSeriesScale
+        from thermodensity.web.render import (
+            series_compare_view,
+            series_difference_view,
+            series_view,
+        )
+
         scale = cast(TimeSeriesScale, query.get("scale", "log"))
         if scale not in ("log", "linear"):
             raise ApiError("时间序列只支持对数或线性纵轴")
@@ -2142,6 +2181,11 @@ class StudioState:
         view: str,
     ) -> dict[str, Any]:
         """Overlay saved Δρ curves or draw the chosen difference of the A/B pair."""
+        from thermodensity.web.render import (
+            series_perturbation_difference_view,
+            series_perturbation_view,
+        )
+
         items, notes, missing = self._perturbation_items(
             entries, field_a, field_b, "series", noun="定点时间序列"
         )
@@ -2180,6 +2224,9 @@ class StudioState:
         return payload
 
     def section_payload(self, query: dict[str, str]) -> dict[str, Any]:
+        from thermodensity.visualization.density_section import SectionScale
+        from thermodensity.web.render import section_difference_view, section_view
+
         scale = cast(SectionScale, query.get("scale", "log10"))
         if scale not in ("log10", "linear"):
             raise ApiError("时变剖面只支持 log10 或线性密度色标")
@@ -2378,6 +2425,11 @@ class StudioState:
         高度，否则色标会掩盖两组之间的坐标差异；差值视图在此之上还要求两侧都有
         记录，取差对象是 Δρ 而不是密度。
         """
+        from thermodensity.web.render import (
+            section_perturbation_difference_view,
+            section_perturbation_view,
+        )
+
         items, notes, missing = self._perturbation_items(
             entries, field_a, field_b, "section", noun="时变剖面"
         )
@@ -2429,7 +2481,7 @@ class StudioState:
 
     # ------------------------------------------------------------ perturbation
 
-    def _time_outcome(self) -> tuple[SeriesOutcome | SectionOutcome, str]:
+    def _time_outcome(self) -> tuple[SeriesOutcome, str]:
         """The time-varying result the page is showing, never a stale one."""
         if self.last_output == "series" and self.series is not None and self.series.fields:
             return self.series, "series"
@@ -2438,7 +2490,7 @@ class StudioState:
         raise ApiError("扰动值需要当前显示的定点时间序列或时变剖面结果")
 
     @staticmethod
-    def _traces(outcome: SeriesOutcome | SectionOutcome, model_id: str) -> tuple[DriverTrace, ...]:
+    def _traces(outcome: SeriesOutcome, model_id: str) -> tuple[DriverTrace, ...]:
         return tuple(trace for trace in outcome.drivers if trace.model == model_id)
 
     def perturbation_inputs(self) -> dict[str, Any]:
@@ -2561,7 +2613,7 @@ class StudioState:
         )
 
     def _perturbation_records(
-        self, outcome: SeriesOutcome | SectionOutcome, kind: PerturbationKind
+        self, outcome: SeriesOutcome, kind: PerturbationKind
     ) -> tuple[list[tuple[DensityField, PerturbationRecord]], list[str]]:
         """Records for the current fields, restoring saved ones run by run."""
         axis = outcome.axis if isinstance(outcome, SectionOutcome) else None
@@ -2632,6 +2684,9 @@ class StudioState:
                 **empty,
                 "diagnostics": ["尚无扰动值结果", *notes, *problems],
             }
+        from thermodensity.visualization.perturbation import draw_perturbation_deltas
+        from thermodensity.web.render import png_data_url
+
         figure = draw_perturbation_deltas(
             [field for field, _record in records],
             [record.delta for _field, record in records],
@@ -2903,9 +2958,7 @@ class StudioState:
                 setattr(self, entry.kind, entry.outcome)
                 self.last_output = entry.kind
             else:
-                fields = tuple(workspace.history.open_result(run_id) for run_id in ids)
-                records = tuple(workspace.history.details(run_id) for run_id in ids)
-                self.grid = GridOutcome(fields, records)
+                self.grid = GridOutcome.restore(workspace.history, ids)
                 self.library.add("grid", self.grid)
                 self.last_output = "grid"
             self.perturbations.clear()
@@ -3082,6 +3135,8 @@ class StudioState:
         return self._start("browse", operation).view()
 
     def _browse_payload(self, result: BrowseResult, window: TimeWindow) -> dict[str, Any]:
+        from thermodensity.web.render import browse_view
+
         count = len(result.records)
         columns = (
             "time_utc",
