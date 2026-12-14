@@ -1,5 +1,16 @@
 # 开发日志
 
+## 4.1.0 本地合并
+
+2026-12-14，`main` 从 `d5a4372` 快进到 `codex/resnet-orbit-performance` 的
+`25d1f63`，共 21 个提交。同步项目版本、锁文件、README、更新日志与[验收范围](ACCEPTANCE.md#410-本地开发基线)。
+保留工作区原有的计划文件移动，不纳入版本提交。
+
+- `pytest -q -m "not native_model"` 598 通过、0 失败，27 项原生模型测试未选择。7 个 Node 脚本通过。
+- `uv lock --check --offline`、Ruff 检查和格式、mypy、Git 差异空白检查通过。
+- `uv build --offline --no-build-isolation` 构建源码包和 wheel 成功，wheel 元数据版本为 4.1.0。
+- 复核未决问题，沿用实验性模型限制，仅记录本地开发快照。
+
 ## 2026-12-14 · 沿轨 ResNet 推理性能
 
 分支 `codex/resnet-orbit-performance`，基线 `0313296`。保留原有计划文件移动。
