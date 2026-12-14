@@ -4,6 +4,7 @@ import base64
 import json
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,8 +33,16 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
     assert "ThermoDensity Studio" in body
     assert "/static/app.js" in body
 
+    before = datetime.now(UTC).date()
     status, bootstrap = console.client.get("/api/bootstrap")
+    after = datetime.now(UTC).date()
     assert status == 200
+    defaults = bootstrap["defaults"]
+    day = defaults["time"][:10]
+    assert day in {before.isoformat(), after.isoformat()}
+    assert defaults["time"] == f"{day}T00:00:00Z"
+    assert defaults["series_end"] == f"{day}T23:00:00Z"
+    assert defaults["series_step_hours"] == 1
     assert bootstrap["version"] == __version__
     assert bootstrap["data_root"] == str(console.state.settings.data_root)
     assert [model["id"] for model in bootstrap["models"]][:2] == ["first", "second"]

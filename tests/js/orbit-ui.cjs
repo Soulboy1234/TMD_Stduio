@@ -72,7 +72,14 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   async function finish(job,status="completed",result={},error=""){
     const final={...job,status,result,error};context.S.job=final;ui.jobProgress(final);await ui.afterJob(final);
   }
+  const defaults={time:"2028-02-29T00:00:00Z",series_end:"2028-02-29T23:00:00Z"};
+  ui.workspace({data_root:"initial",defaults});
   await ui.show("orbit");
+  assert.equal(el("orbit-epoch").value,defaults.time);
+  assert.equal(el("orbit-end").value,defaults.series_end);
+  assert.equal(el("orbit-valid-start").value,defaults.time);
+  assert.equal(el("orbit-valid-end").value,defaults.series_end);
+  assert.equal(el("orbit-issued").value,"");
   el("orbit-period-source").options=[{value:"database"},{value:"automatic"}];
   el("orbit-period-source").value="automatic";
   el("orbit-density-mode").value="model";

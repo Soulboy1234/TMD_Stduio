@@ -114,7 +114,11 @@
     const m={details,rows,mode};managers.push(m);
     tools.append(button("刷新列表",()=>refreshManager(m)),button(mode==="trash"?"恢复所选":"删除所选 · 可恢复",()=>mutate(m)));
     if(mode==="trash"){const remove=button("彻底删除所选 · 不可恢复",()=>purge(m));remove.classList.add("danger");tools.append(remove);}
-    details.addEventListener("toggle",()=>{if(details.open)guarded(()=>refreshManager(m))();});host.prepend(details);return m;
+    details.addEventListener("toggle",()=>{if(details.open)guarded(()=>refreshManager(m))();});
+    const heading=host.querySelector(":scope > h2, :scope > .settings-head");
+    if(heading)heading.after(details);
+    else host.prepend(details);
+    return m;
   }
   async function refreshManager(m){
     const root=S.bootstrap?.data_root;

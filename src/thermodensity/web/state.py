@@ -529,13 +529,10 @@ class StudioState:
 
     @staticmethod
     def _defaults() -> dict[str, Any]:
-        # MSIS needs 40 days after the selected day for its centered F10.7 mean.
-        historical = (datetime.now(UTC) - timedelta(days=42)).replace(
-            hour=12, minute=0, second=0, microsecond=0
-        )
+        day = datetime.now(UTC).date().isoformat()
         return {
-            "time": historical.isoformat(),
-            "series_end": (historical + timedelta(hours=24)).isoformat(),
+            "time": f"{day}T00:00:00Z",
+            "series_end": f"{day}T23:00:00Z",
             "series_step_hours": 1,
             "altitude_km": 400.0,
             "resolution_deg": 2,

@@ -161,8 +161,12 @@ function applyBootstrap(data) {
   $("change-root").disabled = data.pinned;
   $("change-root").title = data.pinned ? "此会话由 THERMODENSITY_DATA_ROOT 指定数据根" : "切换数据根";
   const defaults = data.defaults;
-  if (!$("time").value) $("time").value = defaults.time;
-  if (!$("series-end").value) $("series-end").value = defaults.series_end;
+  for (const id of ["time", "browse-start", "sync-window-start"]) {
+    if (!$(id).value) $(id).value = defaults.time;
+  }
+  for (const id of ["series-end", "browse-end", "sync-window-end"]) {
+    if (!$(id).value) $(id).value = defaults.series_end;
+  }
   if (!$("altitude").value) $("altitude").value = defaults.altitude_km;
   if (!$("series-step").value) $("series-step").value = defaults.series_step_hours;
   if (!$("latitude").value) $("latitude").value = defaults.latitude;
@@ -176,17 +180,6 @@ function applyBootstrap(data) {
   fillHistoryModels();
   fillSyncSources();
   $("sync-auto").checked = data.auto_sync;
-  if (!$("browse-start").value) {
-    const now = new Date();
-    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const previous = new Date(day.getTime() - 86400000);
-    $("browse-start").value = previous.toISOString().replace(".000Z", "Z");
-    $("browse-end").value = day.toISOString().replace(".000Z", "Z");
-  }
-  if (!$("sync-window-start").value) {
-    $("sync-window-start").value = $("browse-start").value;
-    $("sync-window-end").value = $("browse-end").value;
-  }
   if (S.syncOverview) {
     for (const item of S.syncOverview.sources) {
       item.enabled = !data.disabled_sources.includes(item.source);
@@ -2411,6 +2404,9 @@ function renderCoverage(data) {
     `${data.first_day} → ${data.last_day} · 每格一天（UTC），颜色越深当日已存时间标签越多${partial}。` +
     "包含源缺测填充值；不代表各参数均有效，也不代表某一分辨率的模型驱动完整。";
   $("sync-coverage-body").hidden = false;
+  // Measure after revealing the calendar. Reopening the page also reloads it.
+  const scroll = $("sync-coverage-scroll");
+  scroll.scrollLeft = scroll.scrollWidth - scroll.clientWidth;
   $("sync-coverage-empty").hidden = true;
   $("sync-coverage-message").textContent = `${scope} · 更新于 ${shortUtc(data.generated_at)}`;
 }
