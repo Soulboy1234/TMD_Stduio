@@ -41,26 +41,70 @@ const spread=plots.chartMarkup({...data,density_std_kg_m3:[0,1e-13,2e-13,3e-13]}
 assert.ok(spread.includes("M74.000,182.000") && spread.includes("3.000e-13"));
 assert.ok(plots.quantities.filter(q=>q.checked).length>1);
 
-class SVG {
-  constructor(key) {this.dataset={orbitChart:key};this.listener=null;this.cursor={setAttribute:(name,value)=>{this.lastCursor=value;}};this.value={};}
+class SVG extends ViewElement {
+  constructor(key) {
+    super();
+    this.clientWidth=800;this.clientHeight=230;this.dataset={orbitChart:key};
+    this.readout={};this.parentElement={querySelector:()=>this.readout};
+    this.cursor={setAttribute:(name,value)=>{this.lastCursor=value;}};this.value={};
+  }
   querySelector(selector) {return selector==="[data-chart-cursor]"?this.cursor:this.value;}
-  addEventListener(_,listener) {this.listener=listener;}
-  getBoundingClientRect() {return {left:0,width:800};}
 }
 const container = {
   set innerHTML(markup) {
     this.markup=markup;
-    this.charts=Array.from(markup.matchAll(/data-orbit-chart="([^"]+)"/g),match=>new SVG(match[1]));
+    this.charts=Array.from(markup.matchAll(/data-orbit-chart="([^"]+)"(.*?)<\/svg>/gs),match=>{
+      const chart=new SVG(match[1]);
+      if(!match[2].includes("data-chart-cursor"))chart.cursor=null;
+      return chart;
+    });
   },
   querySelectorAll(){return this.charts;},
 };
 let picked = null;
+const unavailable=plots.createCharts(container,data,[sigma.key],index=>picked=index);
+const emptyChart=container.charts[0];
+assert.ok(container.markup.includes("未计算"));
+assert.equal(emptyChart.badge,undefined,"no lock on missing plots");
+emptyChart.fire("click",{clientX:76});
+assert.equal(picked,null,"missing curves do not select a UTC");
+assert.ok(!emptyChart.fire("wheel",{deltaY:-400}).defaultPrevented);
+assert.equal(Object.keys(unavailable.snapshot()).length,0);
+unavailable.dispose();
 const view = plots.createCharts(container,data,["density_kg_m3","altitude_m"],index=>picked=index);
 assert.equal(container.charts.length,2);
 view.update(1);
+assert.ok(container.markup.includes("orbit-chart-heading"));
+assert.ok(container.charts.every(chart=>chart.readout.textContent===chart.value.textContent),"visible and downloadable readouts agree");
 assert.ok(container.charts.every(chart=>chart.lastCursor==="M81.02,30V185"));
-container.charts[1].listener({clientX:74+702*.9});
+container.charts[1].fire("click",{clientX:74+702*.9});
 assert.equal(picked,2);
+const [untouched,analysis]=container.charts;
+assert.equal(analysis.viewBox,"0 0 800 230");
+analysis.fire("wheel",{clientX:700,clientY:100,deltaY:-Math.log(2)/.002});
+assert.equal(analysis.viewBox,"350 50 400 115");
+assert.equal(untouched.viewBox,"0 0 800 230","each physical quantity has an independent viewport");
+analysis.fire("click",{clientX:200,clientY:120});
+assert.equal(picked,2,"zoomed x=200 selects UTC at data x=450 instead of screen x=200");
+analysis.fire("pointerdown",{clientX:320,clientY:120});
+analysis.fire("pointermove",{clientX:360,clientY:140});
+analysis.fire("pointerup",{clientX:360,clientY:140});
+assert.equal(analysis.viewBox,"330 40 400 115");
+analysis.fire("click",{clientX:90,clientY:120});
+assert.equal(picked,2,"drag does not select UTC");
+view.update(1);
+assert.ok(analysis.readout.textContent.includes("4.0000e+5"),"the current physical value stays available after zoom and pan");
+const saved=view.snapshot();
+assert.equal(saved.altitude_m.x,330,"cursor updates preserve manual pan");
+view.dispose();
+assert.ok(analysis.badge.removed);
+const redrawn=plots.createCharts(container,data,["altitude_m"],index=>picked=index,null,null,saved);
+assert.equal(container.charts[0].viewBox,"330 40 400 115","redrawing quantities retains the matching viewport");
+redrawn.dispose();
+assert.match(curve,/vector-effect="non-scaling-stroke"/);
+assert.match(map,/data-ground-path [^>]*vector-effect="non-scaling-stroke"/);
+assert.match(map,/data-map-cursor [^>]*vector-effect="non-scaling-stroke"/);
+console.log("Orbit analysis viewport passed: first click UTC, independent zoom/pan, transformed pick, redraw and disposal");
 plots.createCharts(container,data,[],()=>{});
 assert.equal(container.charts.length,0);
 assert.ok(container.markup.includes("勾选"));
@@ -162,6 +206,9 @@ assert.equal(marker.cx,708);
 ground.update(299,"all");assert.equal((paths[0].path.match(/[ML]/g)||[]).length,300);
 assert.equal(sampleDots.innerHTML,"");
 groundSvg.fire("click");groundSvg.fire("wheel",{deltaY:-Math.log(2)/.002});assert.equal(marker.r,2.25,"wheel zoom keeps the satellite marker readable");
+ground.update(0,"recent",{start_index:0,stop_index:100,columns:Object.fromEntries(Object.entries(longTrack).map(([k,v])=>[k,v.slice(0,100)]))});
+assert.match(sampleDots.innerHTML,/<circle [^>]*vector-effect="non-scaling-stroke"/,"window changes keep dots at a stable radius");
+assert.match(observedMarkup,/<circle [^>]*vector-effect="non-scaling-stroke"/,"plot samples retain their size when zoomed");
 assert.equal(paths[0].path,paths[1].path);assert.equal(builds,1,"switching windows never rebuilds the map image");
 assert.ok(plots.groundPath(data,0,4,10).includes("M52.000,200.000"),"recent windows preserve sparse/dateline breaks");
 console.log("2 check groups passed: 100-point windows at start/middle/end, short/all/satellite; map paths and marker with cached background");

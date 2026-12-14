@@ -31,7 +31,32 @@
   }
   const loadImage=src=>new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(new Error("无法读取图片"));i.src=src;});
   const blobURL=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(blob);});
-  function wrapText(ctx,text,x,y,width){let line="";for(const ch of text){if(ctx.measureText(line+ch).width>width){ctx.fillText(line,x,y);y+=18;line="";}line+=ch;}if(line)ctx.fillText(line,x,y);return y+18;}
+  function wrapText(ctx, text, x, y, width, measureOnly=false) {
+    let line = "";
+    for (const ch of text) {
+      if (ctx.measureText(line + ch).width > width) {
+        if (!measureOnly) ctx.fillText(line, x, y);
+        y += 18;
+        line = "";
+      }
+      line += ch;
+    }
+    if (line && !measureOnly) ctx.fillText(line, x, y);
+    return y + 18;
+  }
+  function rasterCrop(target) {
+    const frame = target.closest(".map-viewport,.chart-viewport");
+    if (!frame) return [0, 0, 1, 1];
+    const view = frame.getBoundingClientRect(), image = target.getBoundingClientRect();
+    return [(view.left - image.left) / image.width, (view.top - image.top) / image.height,
+      view.width / image.width, view.height / image.height];
+  }
+  function svgDownloadSize(target) {
+    // A smaller viewBox is a tighter crop, not a lower resolution.
+    const box = target.viewBox.baseVal;
+    const width = Math.max(target.id === "orbit-ground" ? 820 : 800, target.clientWidth || 0);
+    return [width, Math.round(width * box.height / box.width)];
+  }
   async function imageDownload(target){
     if(!target.getClientRects().length||target.closest("[hidden]")||!target.getBoundingClientRect().width)throw new Error("请先展示这张图");
     const loading=target.closest(".globe-view")?.querySelector("[data-globe-loading]");
@@ -41,11 +66,28 @@
     const shown=grid?.meta;
     if(grid&&!shown)throw new Error("请先加载当前结果的地图");
     let source,temporary=null;
-    if(target.tagName==="IMG") {if(!target.src)throw new Error("尚无图片");source=await loadImage(target.src);}
+    const [x,yTop,spanX,spanY]=rasterCrop(target);
+    // Capture the fixed chart header and cursor value alongside the SVG. Playback
+    // can move the cursor while the cloned image is loading.
+    const chart=target.closest("#orbit-charts section");
+    const heading=chart?.querySelector(".orbit-chart-heading")?.textContent ||
+      target.getAttribute("aria-label") || target.alt || "ThermoDensity Studio";
+    const readout=chart?.querySelector(".orbit-chart-value")?.textContent;
+    const orbitLegend=Array.from(chart?.querySelectorAll(".orbit-chart-legend span") || [],
+      item => ({text:item.textContent, color:getComputedStyle(item).borderLeftColor}));
+    const orbitNote=target.closest("#page-orbit")?
+      $("orbit-run-info").textContent+" · "+$("orbit-frame-note").textContent+" · NASA/GSFC Blue Marble 静态底图 / Natural Earth 海岸线（含地图时）。图片按显示采样；数值分析请下载完整数据。":"";
+    if(target.tagName==="IMG") {
+      const src=target.src;
+      if(!src)throw new Error("尚无图片");
+      source=await loadImage(src);
+      if(src!==target.src||target.closest("[hidden]"))throw new Error("图面已切换，请重新下载");
+    }
     else if(target.tagName.toLowerCase()==="svg"){
       if(!target.children.length)throw new Error("尚无图片");
-      const clone=target.cloneNode(true),box=target.viewBox.baseVal;
-      clone.setAttribute("xmlns","http://www.w3.org/2000/svg");clone.setAttribute("width",box.width||800);clone.setAttribute("height",box.height||440);
+      const clone=target.cloneNode(true),[width,height]=svgDownloadSize(target);
+      if(chart)for(const text of clone.querySelectorAll("[data-chart-heading],[data-cursor-value]"))text.remove();
+      clone.setAttribute("xmlns","http://www.w3.org/2000/svg");clone.setAttribute("width",width);clone.setAttribute("height",height);
       for(const img of clone.querySelectorAll("image")){
         const href=img.getAttribute("href")||img.getAttributeNS("http://www.w3.org/1999/xlink","href");
         if(href&&!href.startsWith("data:")){const response=await fetch(href);if(!response.ok)throw new Error("底图读取失败");img.setAttribute("href",await blobURL(await response.blob()));img.removeAttributeNS("http://www.w3.org/1999/xlink","href");}
@@ -56,10 +98,26 @@
     if(grid&&shown!==grid.meta)throw new Error("地图已切换，请重新下载");
     const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
     if(!w||!h)throw new Error("尚无图片");
-    const orbitLegend=target.closest("#orbit-charts section")?.querySelectorAll(".orbit-chart-legend span")||[];
-    const canvas=document.createElement("canvas");canvas.width=Math.max(w,800);canvas.height=h+330+orbitLegend.length*54;const ctx=canvas.getContext("2d");ctx.fillStyle="#f6f9fc";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(source,0,0,w,h);
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.max(w,800);
+    const ctx=canvas.getContext("2d");
+    function caption(measureOnly) {
+      ctx.font="13px system-ui";ctx.fillStyle="#263847";
+      let y=wrapText(ctx,heading,12,h+24,canvas.width-24,measureOnly);
+      if(readout)y=wrapText(ctx,readout,12,y,canvas.width-24,measureOnly);
+      for(const item of orbitLegend){
+        if(!measureOnly){ctx.fillStyle=item.color;ctx.fillRect(12,y-10,18,3);}
+        ctx.fillStyle="#263847";y=wrapText(ctx,item.text,38,y,canvas.width-50,measureOnly)+6;
+      }
+      return y;
+    }
+    canvas.height=chart?wrapText(ctx,orbitNote.slice(0,650),12,caption(true),canvas.width-24,true):h+330;
+    ctx.fillStyle="#f6f9fc";ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(source,x*w,yTop*h,spanX*w,spanY*h,0,0,w,h);
     if(target.tagName==="CANVAS"){
       const stage=target.parentElement,rect=target.getBoundingClientRect(),scale=w/rect.width;
+      // The screen clips projected labels to the stage. Keep them out of the PNG caption too.
+      ctx.save();ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
       for(const label of stage.querySelectorAll(".orbit-earth-label,.globe-label")){
         const style=getComputedStyle(label),r=label.getBoundingClientRect();if(style.visibility==="hidden"||style.display==="none"||Number(style.opacity)===0)continue;
         const x=(r.left-rect.left)*scale,y=(r.top-rect.top)*scale;
@@ -72,13 +130,9 @@
         }
         ctx.globalAlpha=1;ctx.textBaseline="alphabetic";
       }
+      ctx.restore();
     }
-    ctx.font="13px system-ui";ctx.fillStyle="#263847";let y=h+24;
-    y=wrapText(ctx,target.getAttribute("aria-label")||target.alt||"ThermoDensity Studio",12,y,canvas.width-24);
-    for(const item of orbitLegend){
-      ctx.fillStyle=getComputedStyle(item).borderLeftColor;ctx.fillRect(12,y-10,18,3);
-      ctx.fillStyle="#263847";y=wrapText(ctx,item.textContent,38,y,canvas.width-50)+6;
-    }
+    let y=caption(false);
     const globePanel=target.closest(".globe-stage")?S.globe.panels[target.closest("#page-comparison")?"comparison":"simulation"]:null;
     const legend=globePanel?.downloadLegend;
     if(legend?.colors.length){
@@ -90,7 +144,9 @@
       y=wrapText(ctx,globePanel.note.textContent,12,y,canvas.width-24);
     }
     let note="";
-    if(target.closest("#page-orbit")) note=$("orbit-run-info").textContent+" · "+$("orbit-frame-note").textContent+" · NASA/GSFC Blue Marble 静态底图 / Natural Earth 海岸线（含地图时）。图片按显示采样；数值分析请下载完整数据。";
+    if(orbitNote)note=orbitNote;
+    else if(target.id==="browse-image")note=$("browse-message").textContent;
+    else if(target.id==="perturb-canvas"||target.id==="perturb-image")note=$("perturb-window").textContent+" · "+$(target.id==="perturb-image"?"perturb-diagnostics":"perturb-note").textContent;
     else note=target.closest("#page-comparison")?JSON.stringify({selection:S.compare.kind,a:selectedPair(S.compare.kind)[0],b:selectedPair(S.compare.kind)[1],view:S.compare.kind==="grid"?S.compare.view:S.compare[`${S.compare.kind}View`],quantity:S.compare.kind==="grid"?"density":S.compare[`${S.compare.kind}Quantity`]}):$("map-diagnostics")?.textContent||"当前面板视图；原始 UTC、坐标、单位与来源见数据下载。";
     wrapText(ctx,note.slice(0,650),12,y,canvas.width-24);
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));if(!blob)throw new Error("图片编码失败");saveBlob(blob,`${target.id||target.dataset.orbitChart||(target.closest("#orbit-globe")?"orbit-globe":"density-globe")}.png`);
@@ -107,7 +163,7 @@
       tools.append(button("下载图片 PNG",()=>imageDownload(target)),button("下载完整数据",()=>dataDownload(target)));
       if(target.id==="perturb-canvas")tools.append(button("下载输入展示 JSON",()=>saveJSON(S.perturb,"displayed-driver-inputs.json")));
       imageTools.set(target,tools);tools.hidden=Boolean(target.hidden||target.closest("[hidden]"));
-      const host=target.closest(".figure-frame,.globe-stage,#orbit-globe")||target;
+      const host=target.closest(".figure-frame,.globe-stage,#orbit-globe,.ground-viewport,#browse-chart-layer,#perturb-chart-box")||target;
       if(host===target)target.after(tools);else host.after(tools);
       // Orbit globe canvases are disposed on tab changes; remove their paired tools too.
       if(target.closest("#orbit-globe")){tools.dataset.orbitCanvas="true";}

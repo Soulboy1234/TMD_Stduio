@@ -64,10 +64,10 @@
   function createGround(container,result,single,onSelect,view={},getWindow=()=>null,onRange=()=>{}) {
     const svg=container.querySelector("[data-comparison-ground]"), c=result.columns;
     const lines=groundLines(result,single), hidden=new Set(view.hiddenTracks||[]);
-    let current=0,range=view.groundRange==="recent"?"recent":"all",windowKey=null;
+    let current=0,range=view.groundRange==="recent"?"recent":"all",windowKey="all";
     svg.innerHTML=window.OrbitPlots.groundBackground()+lines.map(line=>{
       const track=result.ground_tracks?.[line.key];
-      const path=track?window.OrbitPlots.groundPath(track):"";
+      const path=track?window.OrbitPlots.groundPath(track,0,track.longitude_deg.length,result.track_max_gap_s?.[line.key]??Infinity):"";
       // Explicit points preserve single samples and sparse tracks with no valid edges.
       const dots=track?track.longitude_deg.map((lon,i)=>{
         const lat=track.latitude_deg[i];if(!Number.isFinite(lon)||!Number.isFinite(lat)||lon===null||lat===null)return "";
@@ -75,7 +75,10 @@
       }).join(""):"";
       return `<g data-ground-line="${line.key}"><path data-ground-outline="${line.key}" d="${path}" fill="none" stroke="white" stroke-width="3.6" vector-effect="non-scaling-stroke"/><path data-ground-colored="${line.key}" d="${path}" fill="none" stroke="${line.color}" stroke-width="2" stroke-dasharray="${line.dash}" vector-effect="non-scaling-stroke"/><path data-ground-dots="${line.key}" d="${dots}" fill="none" stroke="${line.color}" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/><circle data-ground-cursor="${line.key}" r="5" fill="${line.color}" stroke="white" stroke-width="2" vector-effect="non-scaling-stroke"/></g>`;
     }).join("");
-    const viewport=window.ViewGestures.svg(svg,{zoom:view.groundZoom,x:view.groundX,y:view.groundY},({zoom})=>lines.forEach(line=>svg.querySelector(`[data-ground-cursor="${line.key}"]`).setAttribute("r",5/zoom)));
+    const cursors=lines.map(line=>svg.querySelector(`[data-ground-cursor="${line.key}"]`));
+    const viewport=window.OrbitPlots.groundViewport(svg,cursors,5,{
+      zoom:view.groundZoom,x:view.groundX,y:view.groundY,onPick:pick,
+    });
     const image=svg.querySelector("image");
     image.addEventListener("error",()=>{
       image.remove();container.querySelector("[data-comparison-map-note]").textContent="离线底图不可用，保留经纬网和轨迹。";
@@ -111,23 +114,27 @@
     });
     const selector=container.querySelector("[data-ground-range]");selector.value=range;selector.addEventListener("change",()=>{range=selector.value;onRange();update(current);});
     for(const [action,factor] of [["in",2],["out",.5],["reset",0]])container.querySelector(`[data-ground-${action}]`).addEventListener("click",()=>{factor?viewport.zoom(factor):viewport.reset();update(current);});
-    svg.addEventListener("click",event=>{
-      const point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
-      const matrix=svg.getScreenCTM();if(!matrix)return;
-      const at=point.matrixTransform(matrix.inverse());let best=Infinity,picked=null;
+    function pick(event) {
+      const at=viewport.local({x:event.clientX,y:event.clientY});
+      if(at.x<50||at.x>770||at.y<24||at.y>384)return;
+      let best=Infinity,picked=null;
       // Curve cursor nodes remain the selectable UTCs; restrict picking to the raw window.
       const raw=getWindow(current),first=range==="recent"?raw?.columns.elapsed_s[0]:-Infinity,last=range==="recent"?raw?.columns.elapsed_s.at(-1):Infinity;
       if(first===undefined||last===undefined)return;
-      const start=c.elapsed_s.findIndex(t=>t>=first),after=c.elapsed_s.findIndex(t=>t>last),stop=after<0?c.elapsed_s.length:after;
-      lines.filter(line=>!hidden.has(line.key)).forEach(line=>c.elapsed_s.slice(start,stop).forEach((_,offset)=>{
-        const i=start+offset;
-        const lon=c[`${line.key}_longitude_deg`]?.[i],lat=c[`${line.key}_latitude_deg`]?.[i];
-        if(typeof lon!=="number"||!Number.isFinite(lon)||typeof lat!=="number"||!Number.isFinite(lat))return;
-        const [x,y]=window.OrbitPlots.mapPoint(lon,lat),distance=(x-at.x)**2+(y-at.y)**2;
-        if(distance<best){best=distance;picked=i;}
-      }));
+      const start=c.elapsed_s.findIndex(t=>t>=first);
+      if(start<0)return;
+      for(const line of lines) {
+        if(hidden.has(line.key))continue;
+        const longitudes=c[`${line.key}_longitude_deg`],latitudes=c[`${line.key}_latitude_deg`];
+        for(let i=start;i<c.elapsed_s.length&&c.elapsed_s[i]<=last;i++) {
+          const lon=longitudes?.[i],lat=latitudes?.[i];
+          if(!Number.isFinite(lon)||!Number.isFinite(lat))continue;
+          const [x,y]=window.OrbitPlots.mapPoint(lon,lat),distance=(x-at.x)**2+(y-at.y)**2;
+          if(distance<best){best=distance;picked=i;}
+        }
+      }
       if(picked!==null)onSelect(picked);
-    });
+    }
     return {update,dispose:viewport.dispose,snapshot:()=>({groundZoom:viewport.snapshot().zoom,groundX:viewport.snapshot().x,groundY:viewport.snapshot().y,groundRange:range,hiddenTracks:[...hidden]})};
   }
 
@@ -152,7 +159,7 @@
     const kpis=ref?(single?["a"]:["a","b"]).map(label=>card(`${label.toUpperCase()} − 参考 · 位置距离 RMSE`,result.metrics[`${label}_reference_distance_m`].rmse,"m")).join(""):
       card("最大空间分离",result.metrics.distance_m.maximum_absolute,"m")+card("共同终点高度差 A − B",result.metrics.difference_altitude_m.final,"m");
     const defaults=ref?["reference_distance_m","reference_altitude_m"]:["altitude_m","difference_altitude_m","distance_m"];
-    let selected=new Set(options.view?.selected||defaults), index=options.view?.index||0, charts=[], shown=[], ground=null,space=null;
+    let selected=new Set(options.view?.selected||defaults), index=options.view?.index||0, chartViews=null, shown=[], ground=null,space=null;
     let spaceRange=options.view?.spaceRange==="recent"?"recent":"all",hiddenSpace=new Set(options.view?.hiddenSpaceTracks||[]);
     container.innerHTML=`
       <div class="orbit-comparison-summary">
@@ -181,7 +188,7 @@
         <h4>地面轨迹比较</h4>
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-ground-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-ground-range aria-label="地面比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-ground-in>放大</button><button type="button" data-ground-out>缩小</button><button type="button" data-ground-reset>全球视图</button></div>
-        <p data-comparison-map-note class="hint">共同 UTC 原始点独立生成轨迹；跨日界线、极区与稀疏处断线。点击轨迹附近选择最近显示样本；放大后跟随 A 游标。可取消勾选以查看重叠轨迹。投影不含高度差，请结合高度与三维残差查看。</p>
+        <p data-comparison-map-note class="hint">共同 UTC 原始点独立生成轨迹，在跨日界线、极区与稀疏处断线。解锁后点击地图可选取最近的显示样本，移动 UTC 游标会保留当前视野。可取消勾选以查看重叠轨迹。投影不含高度差，请结合高度与三维残差查看。</p>
         <p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><div class="ground-viewport"><svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg></div>
         <p data-ground-readout class="hint" aria-live="off"></p><p data-ground-window class="hint"></p>
       </section>
@@ -189,7 +196,7 @@
       <aside class="orbit-comparison-options"><h4>选择比较物理量</h4>
         <div class="orbit-comparison-groups">${[...new Set(available.map(p=>p.group))].map(group=>`<fieldset><legend>${escape(group)}</legend>${available.filter(p=>p.group===group).map(p=>`<label><input type="checkbox" data-comparison-quantity value="${p.key}" ${selected.has(p.key)?"checked":""}>${escape(p.label)}</label>`).join("")}</fieldset>`).join("")}</div>
         <button type="button" data-comparison-defaults>恢复主要曲线</button>
-        <p class="hint">各量独立纵轴，共用 UTC；未计算或奇异角显示不可用。逐圈量使用各自完整圈与圈中点 UTC，仅叠加，不计算异圈差值；不含空间环境驱动。</p>
+        <p class="hint">各量独立纵轴，共用 UTC。单击曲线选择时刻并解锁，可独立缩放、拖动，双击复位。未计算或奇异角显示不可用。逐圈量使用各自完整圈与圈中点 UTC，仅叠加，不计算异圈差值，不含空间环境驱动。</p>
       </aside>
       <div data-comparison-charts class="orbit-charts"></div>
       </div>
@@ -213,18 +220,14 @@
       container.querySelector("[data-comparison-prev]").disabled=index===0;
       container.querySelector("[data-comparison-next]").disabled=index===c.elapsed_s.length-1;
       if(spaceRange==="recent"||ground?.snapshot().groundRange==="recent")recentLoader.request(index);
-      charts.forEach((svg,i)=>{
-        svg.querySelector("[data-chart-cursor]")?.setAttribute("d",`M${window.OrbitPlots.chartX(c.elapsed_s,index)},30V185`);
-        const value=svg.querySelector("[data-cursor-value]");
-        if(value)value.textContent=shown[i].curves.map(([key])=>{
-          const label=key.startsWith("a_")?"A":key.startsWith("b_")?"B":key.startsWith("reference_")?"参考":key==="density_ratio"?"A / B":"A − B";
-          if(shown[i].average){
-            const row=result.averages?.[key.startsWith("a_")?"a":"b"]?.rows.find(r=>r.start_s<=c.elapsed_s[index]&&c.elapsed_s[index]<=r.end_s);
-            return `${label}: ${format(row?.[shown[i].key])} ${shown[i].unit} · 所在完整圈`;
-          }
-          return `${label}: ${format(c[key]?.[index])} ${shown[i].unit}`;
-        }).join("；");
-      });
+      chartViews.update(index,i=>shown[i].curves.map(([key])=>{
+        const label=key.startsWith("a_")?"A":key.startsWith("b_")?"B":key.startsWith("reference_")?"参考":key==="density_ratio"?"A / B":"A − B";
+        if(shown[i].average){
+          const row=result.averages?.[key.startsWith("a_")?"a":"b"]?.rows.find(r=>r.start_s<=c.elapsed_s[index]&&c.elapsed_s[index]<=r.end_s);
+          return `${label}: ${format(row?.[shown[i].key])} ${shown[i].unit} · 所在完整圈`;
+        }
+        return `${label}: ${format(c[key]?.[index])} ${shown[i].unit}`;
+      }).join("；"));
       ground?.update(index);
       const labels=ref?(single?["a"]:["a","b"]):["difference"];
       container.querySelector("[data-comparison-separation]").textContent=labels.map(label=>{
@@ -238,6 +241,8 @@
       if(error&&ground?.snapshot().groundRange==="recent")container.querySelector("[data-ground-window]").textContent=`连续原始样本读取失败：${error}`;
     };
     const draw=()=>{
+      const saved=chartViews?.snapshot()??options.view?.charts;
+      chartViews?.dispose();
       shown=available.filter(p=>selected.has(p.key));
       const target=container.querySelector("[data-comparison-charts]");
       target.innerHTML=shown.length?shown.map(panel=>{
@@ -245,14 +250,10 @@
           points:panel.average?(result.averages?.[key.startsWith("a_")?"a":"b"]?.rows||[]).map((r,i,rows)=>({elapsed_s:r.elapsed_s,time_utc:r.time_utc,value:r[panel.key],break_before:i>0&&Math.abs(r.start_s-rows[i-1].end_s)>1e-6,interval:`第 ${r.orbit} 圈 · ${r.start_utc} → ${r.end_utc}`})):c.elapsed_s.map((t,i)=>({elapsed_s:t,time_utc:c.time_utc[i],value:c[key]?.[i],break_before:result.breaks?.[key]?.[i]})),
         }));
         const legend=`<div class="orbit-chart-legend">${series.map((line,i)=>`<span style="border-color:${line.color}">${escape(line.source)}</span>`).join("")}</div>`;
-        return `<section>${legend}<svg data-comparison-chart="${panel.key}" viewBox="0 0 800 230" role="img" aria-label="${escape(panel.label)}">${window.OrbitPlots.chartMarkup(c,{...panel,comparison:true,color:"#237fae"},series)}</svg></section>`;
+        return window.OrbitPlots.chartPanel(legend,c,{...panel,comparison:true,color:"#237fae"},series);
       }).join(""):'<p class="hint">请勾选至少一项显示曲线。</p>';
-      charts=Array.from(target.querySelectorAll("[data-comparison-chart]"));
-      charts.forEach(svg=>svg.addEventListener("click",event=>{
-        const bounds=svg.getBoundingClientRect();
-        const fraction=Math.max(0,Math.min(1,((event.clientX-bounds.left)/bounds.width*800-74)/702));
-        update(window.OrbitPlots.nearestIndex(c.elapsed_s,c.elapsed_s[0]+fraction*(c.elapsed_s.at(-1)-c.elapsed_s[0])));
-      }));
+      const charts=Array.from(target.querySelectorAll("[data-comparison-chart]"));
+      chartViews=window.OrbitPlots.bindChartViews(charts,c.elapsed_s,update,saved);
       update(index);
     };
     const inputs=Array.from(container.querySelectorAll("[data-comparison-quantity]"));
@@ -273,7 +274,10 @@
     container.querySelector("[data-space-retry]").addEventListener("click",()=>space?.setActive(true));
     draw();
     space?.setActive(options.active!==false);
-    return {update,setActive:value=>space?.setActive(value),dispose:()=>{recentLoader.dispose();ground?.dispose();space?.dispose();},snapshot:()=>({index,selected:[...selected],spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()})};
+    return {update,setActive:value=>space?.setActive(value),
+      dispose:()=>{recentLoader.dispose();chartViews.dispose();ground?.dispose();space?.dispose();},
+      snapshot:()=>({index,selected:[...selected],charts:chartViews.snapshot(),spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()}),
+    };
   }
   window.OrbitComparison={render,panels};
 })();

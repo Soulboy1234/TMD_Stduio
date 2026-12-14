@@ -45,10 +45,7 @@
     "}",
   ].join("\n");
 
-  const SENSITIVITY = 0.0055; // radians per pixel
   const PITCH_LIMIT = (78 * Math.PI) / 180;
-  const MIN_SPIN = 1e-4;
-  const DECAY = 0.93;
 
   const DEG = Math.PI / 180;
   /* The graticule sits just above the surface so the sphere still occludes the
@@ -90,15 +87,201 @@
     return points;
   }
 
-  function clampPitch(value) {
-    return Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, value));
-  }
-
   function homeRotation(longitudeDeg) {
     return {
       yaw: -Math.PI / 2 - (longitudeDeg * Math.PI) / 180,
       pitch: 0.12,
     };
+  }
+
+  // Camera-space intersection of a pointer ray with the visible unit sphere.
+  // f is the focal length in CSS pixels and d is the fixed eye distance.
+  function surfacePoint(x, y, f, d) {
+    x /= f;
+    y /= f;
+    const r2 = x*x + y*y;
+    const discriminant = 1 - (d*d - 1)*r2;
+    if (discriminant < 0) return null;
+    const depth = (d - Math.sqrt(discriminant)) / (1 + r2);
+    return {x:x*depth, y:y*depth, z:d-depth};
+  }
+
+  function surfaceDrag(x, y, dx, dy, f, d, pitch) {
+    const a = surfacePoint(x-dx, y+dy, f, d);
+    const b = surfacePoint(x, y, f, d);
+    const c = Math.cos(pitch), s = Math.sin(pitch);
+    const scale = (d - 1) / f;
+    // Undo pitch. A horizontal turn preserves the height of the grabbed
+    // parallel, so solve for the new pitch at b, then match the longitudes.
+    if (a && b) {
+      const height = a.y*c + a.z*s, z = a.z*c - a.y*s;
+      const ratio = height / Math.hypot(b.y, b.z);
+      if (Math.abs(ratio) <= 1 && Math.abs(z) > .02) {
+        const angle = Math.asin(ratio);
+        const next = (z > 0 ? angle : Math.PI-angle) - Math.atan2(b.y, b.z);
+        const nextZ = b.z*Math.cos(next) - b.y*Math.sin(next);
+        const turn = Math.atan2(b.x, nextZ) - Math.atan2(a.x, z);
+        const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
+        const tilt = Math.atan2(Math.sin(next-pitch), Math.cos(next-pitch));
+        // A near-pole drag can imply a discontinuous flip around the axis.
+        if (Math.hypot(yaw, tilt) < .05 + 6*scale*Math.hypot(dx, dy)) return [yaw, tilt];
+      }
+    }
+    // Beyond the limb or at a pole, keep the angular speed of a center drag.
+    return [dx*scale/c, dy*scale];
+  }
+
+  // Orbit views move a Z-up camera. Density views turn the sphere itself.
+  // Both use the same screen projection and normalized center displacement.
+  function navigation(renderer, camera, stage, view, {radius=1, minDistance=0, densityHome, invalidate}) {
+    const canvas = renderer.domElement;
+    const {clamp} = global.ViewGestures;
+    const home = densityHome || {yaw:.8, pitch:.5};
+    const direction = densityHome ? 1 : -1;
+    const limit = densityHome ? PITCH_LIMIT : 1.4;
+    const halfFov = camera.fov*Math.PI/360;
+    let width, height, distance, focal;
+    let spin = false, velocityX = 0, velocityY = 0, lastTime = 0;
+    function orient() {
+      if (!width) return;
+      if (!densityHome) {
+        const horizontal = distance*Math.cos(view.pitch);
+        camera.position.set(horizontal*Math.cos(view.yaw), horizontal*Math.sin(view.yaw), distance*Math.sin(view.pitch));
+        camera.lookAt(0, 0, 0);
+      }
+      invalidate();
+    }
+    function project() {
+      if (!width) return;
+      camera.zoom = view.zoom;
+      focal = height*view.zoom/(2*Math.tan(halfFov));
+      // Keep some of the projected globe/track visible, including on diagonal
+      // pans. A fixed offset limit would break edge anchoring at high zoom.
+      const extent = Math.max(0, focal*radius/Math.sqrt(distance*distance - radius*radius) - 16);
+      const x = Math.max(0, Math.abs(view.panX)-.5)*width;
+      const y = Math.max(0, Math.abs(view.panY)-.5)*height;
+      const overflow = Math.hypot(x, y);
+      if (overflow > extent) {
+        const excess = 1 - extent/overflow;
+        view.panX -= Math.sign(view.panX)*x*excess/width;
+        view.panY -= Math.sign(view.panY)*y*excess/height;
+      }
+      global.ViewGestures.cameraPan(camera, stage, view.panX, view.panY);
+      invalidate();
+    }
+    function resize() {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      if (!w || !h) return gestures.lock();
+      if (w === width && h === height) return;
+      width = w; height = h;
+      renderer.setSize(w, h, false);
+      const halfAngle = Math.min(halfFov, Math.atan(Math.tan(halfFov)*w/h));
+      distance = Math.max(minDistance, (densityHome ? 1.06 : 1.12)*radius/Math.sin(halfAngle));
+      camera.far = Math.max(100, distance*8);
+      if (densityHome) camera.position.set(0, 0, distance);
+      project();
+      orient();
+    }
+    function stop() {
+      spin = false;
+      velocityX = velocityY = 0;
+    }
+    function transform(factor, anchor, dx=0, dy=0) {
+      stop();
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height || !width) return;
+      const x = Number.isFinite(anchor?.x) ? (anchor.x-rect.left)/rect.width - .5 : 0;
+      const y = Number.isFinite(anchor?.y) ? (anchor.y-rect.top)/rect.height - .5 : 0;
+      const zoom = clamp(view.zoom*factor, .5, 8);
+      const ratio = zoom/view.zoom;
+      view.panX = x + (view.panX + dx/rect.width - x)*ratio;
+      view.panY = y + (view.panY + dy/rect.height - y)*ratio;
+      if (view.zoom !== zoom) gestures.setZoom(zoom);
+      view.zoom = zoom;
+      project();
+    }
+    function reset() {
+      stop();
+      Object.assign(view, home, {zoom:1, panX:0, panY:0});
+      gestures.setZoom(1);
+      project();
+      orient();
+    }
+    function rotate(yaw, pitch) {
+      view.yaw += direction*yaw;
+      view.pitch = clamp(view.pitch + pitch, -limit, limit);
+      orient();
+    }
+    const gestures = global.ViewGestures.bind(canvas, {
+      onLock: stop,
+      onStart(event) { stop(); lastTime = event.timeStamp; },
+      onPan(dx, dy) { transform(1, null, dx, dy); },
+      onTransform: transform,
+      onRotateAt(dx, dy, anchor, event) {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height || !width) return;
+        const x = ((anchor.x-rect.left)/rect.width - .5 - view.panX)*width;
+        const y = (.5 + view.panY - (anchor.y-rect.top)/rect.height)*height;
+        const [yaw, pitch] = surfaceDrag(x, y, dx*width/rect.width, dy*height/rect.height, focal, distance, view.pitch);
+        rotate(yaw, pitch);
+        if (!densityHome) return;
+        const ms = Math.max(1, event.timeStamp-lastTime);
+        const blend = 1 - Math.exp(-ms/24);
+        velocityX += blend*(yaw/ms-velocityX);
+        velocityY += blend*(pitch/ms-velocityY);
+        lastTime = event.timeStamp;
+      },
+      onEnd({cancelled, event}) {
+        if (!densityHome || cancelled || event.timeStamp-lastTime > 75 ||
+            global.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return stop();
+        // Bound momentum by projected speed, independently of the event rate.
+        const speed = Math.hypot(velocityX, velocityY)*focal/(distance-1);
+        if (!(speed > .015)) return stop();
+        const gain = Math.min(.75, .8/speed);
+        velocityX *= gain;
+        velocityY *= gain;
+        spin = true;
+        lastTime = event.timeStamp;
+      },
+      onReset: reset,
+    });
+    function advance(now) {
+      if (!spin) return;
+      const decay = Math.exp(-Math.max(0, now-lastTime)/140);
+      lastTime = now;
+      rotate(velocityX*140*(1-decay), velocityY*140*(1-decay));
+      velocityX *= decay;
+      velocityY *= decay;
+      if (Math.hypot(velocityX, velocityY)*focal/(distance-1) < .015) stop();
+    }
+    function keydown(event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const step = .09/view.zoom;
+      if (event.key === "ArrowLeft") rotate(-step, 0);
+      else if (event.key === "ArrowRight") rotate(step, 0);
+      else if (event.key === "ArrowUp") rotate(0, step);
+      else if (event.key === "ArrowDown") rotate(0, -step);
+      else if (event.key === "Home" || event.key === "0") reset();
+      else if (event.key === "+" || event.key === "=") transform(1.5);
+      else if (event.key === "-") transform(1/1.5);
+      else return;
+      stop();
+      event.preventDefault();
+    }
+    canvas.tabIndex = 0;
+    if (!densityHome) canvas.setAttribute("aria-label","三维轨迹，拖动或方向键旋转，右键或 Shift 拖动平移，滚轮、双指或加减键缩放，双击或 Home 复位");
+    canvas.addEventListener("keydown", keydown);
+    gestures.setZoom(view.zoom);
+    resize();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    if (observer) observer.observe(stage);
+    else global.addEventListener("resize", resize);
+    return {advance, reset, lock:gestures.lock, zoom:factor=>factor ? transform(factor) : reset(), dispose() {
+      if (observer) observer.disconnect();
+      else global.removeEventListener("resize", resize);
+      canvas.removeEventListener("keydown", keydown);
+      gestures.dispose();
+    }};
   }
 
   function create(canvas, options) {
@@ -137,36 +320,16 @@
     const home = homeRotation(
       Number.isFinite(settings.initialLongitude) ? settings.initialLongitude : 0,
     );
-    let yaw = home.yaw;
-    let pitch = home.pitch;
-    let velocityYaw = 0;
-    let velocityPitch = 0;
-    let dragging = false;
-    let zoom = 1, panX = 0, panY = 0;
-    let lastDx = 0;
-    let lastDy = 0;
+    const view = {...home, zoom:1, panX:0, panY:0};
     let needsRender = true;
     let frameHandle = 0;
-    let lastFrame = 0;
     let disposed = false;
     let texture = null;
     let textureRevision = 0;
 
-    function fitCamera() {
-      const width = Math.max(1, stage.clientWidth);
-      const height = Math.max(1, stage.clientHeight);
-      renderer.setSize(width, height, false);
-      camera.aspect = width / height;
-      const halfVertical = (camera.fov * Math.PI) / 360;
-      const halfHorizontal = Math.atan(Math.tan(halfVertical) * camera.aspect);
-      const limiting = Math.min(halfVertical, halfHorizontal);
-      const distance = (1 / Math.sin(limiting)) * 1.06;
-      camera.position.set(0, 0, Math.max(1.15, distance / zoom));
-      ViewGestures.cameraPan(camera, stage, panX, panY);
-      camera.lookAt(0, 0, 0);
-      camera.updateProjectionMatrix();
-      needsRender = true;
-    }
+    const controls = navigation(renderer, camera, stage, view, {
+      densityHome:home, invalidate() { needsRender = true; },
+    });
 
     const worldNormal = new THREE.Vector3();
     const screenPoint = new THREE.Vector3();
@@ -290,7 +453,7 @@
     }
 
     function render() {
-      globe.rotation.set(pitch, yaw, 0, "XYZ");
+      globe.rotation.set(view.pitch, view.yaw, 0, "XYZ");
       renderer.render(scene, camera);
       updateLabels();
     }
@@ -298,76 +461,15 @@
     function tick(now) {
       if (disposed) return;
       frameHandle = global.requestAnimationFrame(tick);
-      const delta = lastFrame ? Math.min(40, now - lastFrame) : 16.7;
-      lastFrame = now;
-      if (!dragging && (Math.abs(velocityYaw) > MIN_SPIN || Math.abs(velocityPitch) > MIN_SPIN)) {
-        const step = delta / 16.7;
-        yaw += velocityYaw * step;
-        pitch = clampPitch(pitch + velocityPitch * step);
-        const decay = Math.pow(DECAY, step);
-        velocityYaw *= decay;
-        velocityPitch *= decay;
-        needsRender = true;
-      }
+      controls.advance(now);
       if (needsRender) {
         needsRender = false;
         render();
       }
     }
 
-    const gestures = ViewGestures.bind(canvas, {
-      onStart() { velocityYaw = velocityPitch = lastDx = lastDy = 0; dragging = true; },
-      onRotate(dx, dy) {
-        lastDx = dx; lastDy = dy;
-        yaw += dx * SENSITIVITY;
-        pitch = clampPitch(pitch + dy * SENSITIVITY);
-        needsRender = true;
-      },
-      onPan(dx, dy) {
-        lastDx = lastDy = 0;
-        panX = ViewGestures.clamp(panX + dx / Math.max(1, stage.clientWidth), -2, 2);
-        panY = ViewGestures.clamp(panY + dy / Math.max(1, stage.clientHeight), -2, 2);
-        fitCamera();
-      },
-      onZoom(factor) {
-        lastDx = lastDy = 0; dragging = false;
-        zoom = ViewGestures.clamp(zoom * factor, .5, 8);
-        fitCamera();
-      },
-      onEnd({cancelled}) {
-        dragging = false;
-        if (cancelled || global.matchMedia?.("(prefers-reduced-motion: reduce)").matches) lastDx = lastDy = 0;
-        velocityYaw = lastDx * SENSITIVITY * .85;
-        velocityPitch = lastDy * SENSITIVITY * .85;
-      },
-      onReset: reset,
-    });
-
-    function onKeyDown(event) {
-      const step = 0.09;
-      if (event.key === "ArrowLeft") yaw -= step;
-      else if (event.key === "ArrowRight") yaw += step;
-      else if (event.key === "ArrowUp") pitch = clampPitch(pitch + step);
-      else if (event.key === "ArrowDown") pitch = clampPitch(pitch - step);
-      else if (event.key === "Home") reset();
-      else return;
-      velocityYaw = 0;
-      velocityPitch = 0;
-      needsRender = true;
-      event.preventDefault();
-    }
-
-    function reset() {
-      yaw = home.yaw;
-      pitch = home.pitch;
-      zoom = 1; panX = panY = 0;
-      fitCamera();
-      velocityYaw = 0;
-      velocityPitch = 0;
-      needsRender = true;
-    }
-
     function setTexture(url, onReady, onError) {
+      controls.lock();
       const revision = ++textureRevision;
       new THREE.TextureLoader().load(
         url,
@@ -398,15 +500,12 @@
       );
     }
 
-    function capture() { renderer.render(scene, camera); }
+    function capture() { render(); }
 
     function dispose() {
       disposed = true;
       global.cancelAnimationFrame(frameHandle);
-      if (typeof ResizeObserver !== "undefined") observer.disconnect();
-      else global.removeEventListener("resize", fitCamera);
-      gestures.dispose();
-      canvas.removeEventListener("keydown", onKeyDown);
+      controls.dispose();
       canvas.removeEventListener("thermodensity-capture", capture);
       clearGraticule();
       labels.replaceChildren();
@@ -417,29 +516,19 @@
       renderer.dispose();
     }
 
-    canvas.addEventListener("keydown", onKeyDown);
     canvas.addEventListener("thermodensity-capture", capture);
-
-    const observer =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => fitCamera())
-        : null;
-    if (observer) observer.observe(stage);
-    else global.addEventListener("resize", fitCamera);
-
-    fitCamera();
     frameHandle = global.requestAnimationFrame(tick);
 
     return {
       setTexture,
       setAnnotations,
-      reset,
+      reset: controls.reset,
       dispose,
       get rotation() {
-        return { yaw, pitch };
+        return { yaw:view.yaw, pitch:view.pitch };
       },
     };
   }
 
-  global.Globe3D = { create };
+  global.Globe3D = { create, navigation };
 })(window);

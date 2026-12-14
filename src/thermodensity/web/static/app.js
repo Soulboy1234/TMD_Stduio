@@ -824,6 +824,7 @@ function renderSimulation(phase = "loading") {
   $("perturbation").hidden = !timeSeries;
   $("perturb-result").hidden = true;
   $("perturb-forms").replaceChildren();
+  hidePerturbHover();
   $("perturb-canvas").hidden = true;
   $("perturb-window").textContent = "";
   $("perturb-legend").replaceChildren();
@@ -833,8 +834,6 @@ function renderSimulation(phase = "loading") {
   } else {
     S.perturb = null;
     S.perturbView = null;
-    S.perturbHover = null;
-    $("perturb-tooltip").hidden = true;
   }
   if (grid) {
     fillViewSelect($("view-select"), result.views, S.map.view);
@@ -969,42 +968,45 @@ function sampleCenter(box, meta) {
   return [lat, lon];
 }
 
-async function loadSeries() {
-  const revision = densityRevision;
-  try {
-    const data = await api(`/api/series?scale=${encodeURIComponent(S.seriesScale)}`);
-    if (revision !== densityRevision) return;
-    $("series-image").src = data.image;
-    $("series-image").hidden = false;
-    $("empty-figure").hidden = true;
-    $("map-diagnostics").textContent = [
-      ...(data.diagnostics || []),
-      "要比较保留的时间序列结果，请到「多模型比较」选择结果类型「定点时间序列」。",
-    ].join("\n");
-  } catch (error) {
-    if (revision !== densityRevision) return;
-    $("series-image").hidden = true;
-    $("empty-figure").hidden = false;
-    $("map-diagnostics").textContent = error.message;
-  }
+// A new scale, view or model pair can replace a request without changing result IDs.
+const chartRequests = new WeakMap();
+
+function startChartRequest(image, empty) {
+  const request = Symbol();
+  chartRequests.set(image, request);
+  image.hidden = true;
+  empty.hidden = false;
+  empty.textContent = "正在绘制图表…";
+  return () => chartRequests.get(image) === request;
 }
 
-async function loadSection() {
+function loadSeries() {
+  return loadTimeImage("series", S.seriesScale,
+    "要比较保留的时间序列结果，请到「多模型比较」选择结果类型「定点时间序列」。");
+}
+
+function loadSection() {
+  return loadTimeImage("section", S.sectionScale,
+    "要并排比较保留的剖面结果，请到「多模型比较」选择结果类型「时变剖面」。");
+}
+
+async function loadTimeImage(kind, scale, note) {
+  const image = $(`${kind}-image`), empty = $("empty-figure");
   const revision = densityRevision;
+  const current = startChartRequest(image, empty);
+  const stale = () => !current() || revision !== densityRevision;
   try {
-    const data = await api(`/api/section?scale=${encodeURIComponent(S.sectionScale)}`);
-    if (revision !== densityRevision) return;
-    $("section-image").src = data.image;
-    $("section-image").hidden = false;
-    $("empty-figure").hidden = true;
-    $("map-diagnostics").textContent = [
-      ...(data.diagnostics || []),
-      "要并排比较保留的剖面结果，请到「多模型比较」选择结果类型「时变剖面」。",
-    ].join("\n");
+    const data = await api(`/api/${kind}?scale=${encodeURIComponent(scale)}`);
+    if (stale()) return;
+    if (image.src !== data.image) image.src = data.image;
+    await image.decode?.();
+    if (stale()) return;
+    image.hidden = false;
+    empty.hidden = true;
+    $("map-diagnostics").textContent = [...(data.diagnostics || []), note].join("\n");
   } catch (error) {
-    if (revision !== densityRevision) return;
-    $("section-image").hidden = true;
-    $("empty-figure").hidden = false;
+    if (stale()) return;
+    empty.textContent = "无法显示图表，请查看诊断信息。";
     $("map-diagnostics").textContent = error.message;
   }
 }
@@ -1724,6 +1726,7 @@ let browseProbeTimer = null;
 let browseHoverPoint = null;
 
 function hideBrowseHover() {
+  if (!browseHoverPoint) return;
   clearTimeout(browseProbeTimer);
   S.browseProbeSeq += 1;
   $("browse-crosshair").hidden = true;
@@ -1740,8 +1743,9 @@ function showBrowseCrosshair(x) {
 function browseHover(event) {
   const view = S.browseView;
   const image = $("browse-image");
-  if (!view || !image.naturalWidth) return;
+  if (!view || !image.naturalWidth || event.buttons) return hideBrowseHover();
   const rect = image.getBoundingClientRect();
+  if (!rect.width || !rect.height) return hideBrowseHover();
   const scaleX = image.naturalWidth / rect.width;
   const scaleY = image.naturalHeight / rect.height;
   const px = (event.clientX - rect.left) * scaleX;
@@ -1754,8 +1758,14 @@ function browseHover(event) {
   const fraction = (px - row.bbox[0]) / row.bbox[2];
   if (fraction < 0 || fraction > 1) { hideBrowseHover(); return; }
   const moment = view.start + fraction * (view.end - view.start);
-  browseHoverPoint = { x: px / scaleX, y: py / scaleY, scaleX };
+  // Hit testing uses the transformed image. The overlays belong to the fixed viewport.
+  const frame = image.parentElement.getBoundingClientRect();
+  browseHoverPoint = {
+    x: event.clientX - frame.left, y: event.clientY - frame.top,
+    offsetX: rect.left - frame.left, scaleX,
+  };
   showBrowseCrosshair(browseHoverPoint.x);
+  $("browse-tooltip").hidden = true;
   clearTimeout(browseProbeTimer);
   const token = ++S.browseProbeSeq;
   browseProbeTimer = setTimeout(async () => {
@@ -1778,9 +1788,9 @@ function showBrowseProbe(data) {
   const point = browseHoverPoint;
   if (!view || !point) return;
   const row = view.axes.find((axis) => axis.parameter === data.parameter);
-  if (data.time && row) {
+  if (data.time && row && view.end > view.start) {
     const fraction = (Date.parse(data.time) - view.start) / (view.end - view.start);
-    showBrowseCrosshair((row.bbox[0] + fraction * row.bbox[2]) / point.scaleX);
+    showBrowseCrosshair(point.offsetX + (row.bbox[0] + fraction * row.bbox[2]) / point.scaleX);
   }
   const unit = data.unit ? ` <span class="tt-unit">${escapeHtml(data.unit)}</span>` : "";
   const samples = (data.samples || []).map((sample) => {
@@ -1794,9 +1804,11 @@ function showBrowseProbe(data) {
     `<div class="tt-title">${escapeHtml(data.parameter || "")}${unit}</div>` +
     (data.time ? `<div class="tt-time">${formatUtcMoment(data.time)}</div>` : "") +
     (samples.length ? samples.join("") : '<div class="tt-empty">该时刻没有可用观测</div>');
-  const tip = $("browse-tooltip");
+  positionChartTooltip($("browse-tooltip"), $("browse-chart-layer"), point);
+}
+
+function positionChartTooltip(tip, layer, point) {
   tip.hidden = false;
-  const layer = $("browse-chart-layer");
   let left = point.x + 14;
   if (left + tip.offsetWidth > layer.clientWidth - 4) left = point.x - tip.offsetWidth - 14;
   let top = point.y + 14;
@@ -1836,9 +1848,11 @@ function formatSampleClock(iso, headerIso) {
 }
 
 function formatBrowseValue(value) {
+  if (value == null || value === "") return "—";
   const number = Number(value);
   if (!Number.isFinite(number)) return "—";
   if (number === 0) return "0";
+  if (Math.abs(number) < .001) return number.toExponential(3);
   const digits = Math.max(0, Math.min(6, 3 - Math.floor(Math.log10(Math.abs(number)))));
   const text = number.toFixed(digits);
   return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
@@ -1893,6 +1907,8 @@ async function loadPerturbation() {
 }
 
 function renderPerturbation(data) {
+  perturbViewport.lock();
+  perturbViewport.reset();
   const start = Date.parse(data.window.start);
   const end = Date.parse(data.window.end);
   const samples = Number(data.window.samples).toLocaleString("zh-CN");
@@ -2136,6 +2152,7 @@ function perturbY(layout, rowTop, rowHeight, domain, value) {
 }
 
 function drawPerturbChart() {
+  hidePerturbHover();
   const view = S.perturbView;
   const layout = perturbLayout();
   const canvas = $("perturb-canvas");
@@ -2150,25 +2167,13 @@ function drawPerturbChart() {
   ctx.clearRect(0, 0, layout.width, layout.height);
   ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
 
-  const hover = S.perturbHover;
-  if (hover) {
-    const x = perturbX(layout, hover.time);
-    ctx.strokeStyle = "#9fb0c2";
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(x, layout.top);
-    ctx.lineTo(x, layout.height - layout.bottom + 4);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
   view.rows.forEach((row, index) => {
     const rowTop = perturbRowTop(layout, index);
     const rowHeight = layout.heights[index];
     const [lower, upper] = perturbRange(row);
     const ticks = perturbTicks(lower, upper);
     const domain = [ticks[0], ticks[ticks.length - 1]];
+    row.domain = domain;
     ctx.fillStyle = PERTURB_INK;
     ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily;
     ctx.textAlign = "left";
@@ -2196,22 +2201,18 @@ function drawPerturbChart() {
       ctx.setLineDash(series.dash ? series.dash.split(" ").map(Number) : []);
       ctx.beginPath();
       series.times.forEach((time, point) => {
+        if (!Number.isFinite(series.values[point])) return;
         const x = perturbX(layout, time);
         const y = perturbY(layout, rowTop, rowHeight, domain, series.values[point]);
-        if (point === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        if (Number.isFinite(series.values[point-1])) ctx.lineTo(x, y);
+        else if (Number.isFinite(series.values[point+1])) ctx.moveTo(x, y);
+        else {
+          ctx.moveTo(x+2, y);
+          ctx.arc(x, y, 2, 0, 2*Math.PI);
+        }
       });
       ctx.stroke();
       ctx.setLineDash([]);
-      if (hover && hover.row === index) {
-        const point = nearestIndex(series.times, hover.time);
-        const x = perturbX(layout, series.times[point]);
-        const y = perturbY(layout, rowTop, rowHeight, domain, series.values[point]);
-        ctx.fillStyle = series.color;
-        ctx.beginPath();
-        ctx.arc(x, y, row.components > 1 ? 2.5 : 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
   });
 
@@ -2248,6 +2249,7 @@ function perturbTickLabel(time, span) {
 }
 
 function formatPerturbValue(value) {
+  if (value == null || value === "") return "—";
   const number = Number(value);
   if (!Number.isFinite(number)) return "—";
   if (number === 0) return "0";
@@ -2278,10 +2280,13 @@ function nearestIndex(times, target) {
 function perturbHover(event) {
   const view = S.perturbView;
   const layout = perturbLayout();
-  if (!view || !layout) return;
-  const rect = $("perturb-canvas").getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
+  if (!view || !layout || event.buttons) return hidePerturbHover();
+  const canvas = $("perturb-canvas");
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return hidePerturbHover();
+  const scaleX = rect.width / layout.width, scaleY = rect.height / layout.height;
+  const x = (event.clientX - rect.left) / scaleX;
+  const y = (event.clientY - rect.top) / scaleY;
   const index = view.rows.findIndex((_row, position) => {
     const top = perturbRowTop(layout, position);
     return y >= top && y <= top + layout.heights[position];
@@ -2291,35 +2296,61 @@ function perturbHover(event) {
     return;
   }
   const row = view.rows[index];
-  const first = row.series[0];
-  if (!first) {
-    hidePerturbHover();
-    return;
-  }
   const fraction = (x - layout.left) / (layout.width - layout.left - layout.right);
   const time = view.start + fraction * (view.end - view.start);
-  const point = nearestIndex(first.times, time);
-  S.perturbHover = { row: index, time: first.times[point] };
-  drawPerturbChart();
-  showPerturbTooltip(event, row, S.perturbHover.time);
+  // Each model's constant runs are compressed independently, so the nearest displayed
+  // timestamp may not belong to the first series in the row.
+  let sample = Infinity;
+  for (const { times } of row.series) {
+    const stamp = times[nearestIndex(times, time)];
+    if (Math.abs(stamp - time) < Math.abs(sample - time)) sample = stamp;
+  }
+  if (!Number.isFinite(sample) || !row.domain) return hidePerturbHover();
+  // Keep the full-resolution bitmap untouched while the pointer moves.
+  if (S.perturbHover?.row !== index || S.perturbHover.time !== sample) {
+    S.perturbHover = { row: index, time: sample };
+    const frame = canvas.parentElement.getBoundingClientRect();
+    const screenX = stamp => rect.left - frame.left + perturbX(layout, stamp) * scaleX;
+    const rowTop = perturbRowTop(layout, index);
+    const line = $("perturb-crosshair");
+    line.style.left = `${screenX(sample)}px`;
+    line.hidden = false;
+    const markers = $("perturb-markers");
+    markers.innerHTML = row.series.map(series => {
+      const pos = nearestIndex(series.times, sample);
+      if (!Number.isFinite(series.values[pos])) return "";
+      const y = perturbY(layout, rowTop, layout.heights[index], row.domain, series.values[pos]);
+      const left = screenX(series.times[pos]), top = rect.top - frame.top + y * scaleY;
+      return `<span style="left:${left}px;top:${top}px;background:${series.color}"></span>`;
+    }).join("");
+    markers.hidden = false;
+    showPerturbTooltip(row, sample);
+  }
+  const box = $("perturb-chart-box");
+  const bounds = box.getBoundingClientRect();
+  positionChartTooltip($("perturb-tooltip"), box, {
+    x: event.clientX - bounds.left, y: event.clientY - bounds.top,
+  });
 }
 
 function hidePerturbHover() {
   if (!S.perturbHover) return;
   S.perturbHover = null;
+  $("perturb-crosshair").hidden = true;
+  $("perturb-markers").hidden = true;
   $("perturb-tooltip").hidden = true;
-  drawPerturbChart();
 }
 
-function showPerturbTooltip(event, row, time) {
+function showPerturbTooltip(row, time) {
   const groups = [];
   for (const series of row.series) {
+    if (!series.times.length) continue;
+    const point = nearestIndex(series.times, time);
     let group = groups.find((item) => item.model === series.model);
     if (!group) {
-      group = { model: series.model, label: series.label, color: series.color, parts: [] };
+      group = { model: series.model, label: series.label, color: series.color, time: series.times[point], parts: [] };
       groups.push(group);
     }
-    const point = nearestIndex(series.times, time);
     group.parts.push({ component: series.component, value: series.values[point] });
   }
   const lines = groups.map((group) => {
@@ -2328,24 +2359,16 @@ function showPerturbTooltip(event, row, time) {
       ? parts.map((part) => `#${part.component} ${formatPerturbValue(part.value)}`).join(" · ")
       : formatPerturbValue(parts[0].value);
     const wide = row.components > 1 ? " vector" : "";
+    const clock = group.time === time ? "" : ` <span class="tt-at">${formatSampleClock(group.time, time)}</span>`;
     return `<div class="tt-row"><span class="tt-label">` +
       `<span class="swatch" style="display:inline-block;width:8px;height:8px;border-radius:2px;` +
       `margin-right:5px;background:${group.color}"></span>${escapeHtml(group.label)}</span>` +
-      `<span class="tt-value${wide}">${text}</span></div>`;
+      `<span class="tt-value${wide}">${text}${clock}</span></div>`;
   });
   const tooltip = $("perturb-tooltip");
   tooltip.innerHTML =
     `<div class="tt-title">${escapeHtml(row.name)} <span class="tt-unit">${escapeHtml(row.unit)}</span></div>` +
-    `<div class="tt-time">${formatPerturbTime(time)}</div>` + lines.join("");
-  tooltip.hidden = false;
-  const box = $("perturb-chart-box").getBoundingClientRect();
-  const point = { x: event.clientX - box.left, y: event.clientY - box.top };
-  let left = point.x + 14;
-  if (left + tooltip.offsetWidth > box.width - 4) left = point.x - tooltip.offsetWidth - 14;
-  let top = point.y + 14;
-  if (top + tooltip.offsetHeight > box.height - 4) top = point.y - tooltip.offsetHeight - 14;
-  tooltip.style.left = `${Math.max(4, left)}px`;
-  tooltip.style.top = `${Math.max(4, top)}px`;
+    `<div class="tt-time">${formatUtcMoment(time)}</div>` + lines.join("");
 }
 
 /* ---------------------------------------------------------------------- sync */
@@ -3277,7 +3300,8 @@ async function loadComparisonSeriesImage() {
    视图重试一次，而不是把整块面板留在报错状态。 */
 async function loadSeriesOrSectionImage(config) {
   const selection = config.ids.join(",");
-  const stale = () => S.compare[config.kind].join(",") !== selection;
+  const current = startChartRequest(config.image, config.empty);
+  const stale = () => !current() || S.compare[config.kind].join(",") !== selection;
   const params = new URLSearchParams({ scale: config.scale, results: selection });
   if (config.params) {
     for (const [key, value] of Object.entries(config.params())) {
@@ -3289,9 +3313,11 @@ async function loadSeriesOrSectionImage(config) {
   try {
     const data = await api(`/api/${config.kind}?${params.toString()}`);
     if (stale()) return;
+    if (config.image.src !== data.image) config.image.src = data.image;
+    await config.image.decode?.();
+    if (stale()) return;
     fillViewSelect(config.select, data.views, data.view || requested);
     config.setView(config.select.value || config.fallback);
-    config.image.src = data.image;
     config.image.hidden = false;
     config.empty.hidden = true;
     config.diagnostics.textContent = (data.diagnostics || []).join("\n");
@@ -3438,6 +3464,21 @@ async function loadComparisonSectionImage() {
 
 /* ------------------------------------------------------------------ actions */
 
+let perturbViewport;
+
+function bindChartViews() {
+  for (const [id, page] of [["map-image", "simulation"], ["comparison-image", "comparison"]]) {
+    const view = ViewGestures.image($(id), { onPick: event => mapClick(event, page) });
+    document.querySelector(`[data-map-reset="${id}"]`).addEventListener("click", view.reset);
+  }
+  for (const id of ["series-image", "section-image", "comparison-series-image",
+    "comparison-section-image", "perturb-image"]) {
+    ViewGestures.image($(id));
+  }
+  ViewGestures.image($("browse-image"), { onChange: hideBrowseHover });
+  perturbViewport = ViewGestures.image($("perturb-canvas"), { onChange: hidePerturbHover });
+}
+
 function bindEvents() {
   for (const button of document.querySelectorAll("#nav button")) {
     button.addEventListener("click", () => showPage(button.dataset.page));
@@ -3516,11 +3557,7 @@ function bindEvents() {
   });
   $("sample-query").addEventListener("click", () => samplePoint(
     Number($("sample-latitude").value), Number($("sample-longitude").value), "simulation"));
-  for (const id of ["map-image", "comparison-image"]) {
-    const view = ViewGestures.image($(id));
-    document.querySelector(`[data-map-reset="${id}"]`).addEventListener("click", view.reset);
-  }
-  $("map-image").addEventListener("click", (event) => mapClick(event, "simulation"));
+  bindChartViews();
   /* 球面的「复位视角」由各球面面板自己绑定，两个球一起回到初始朝向。 */
   $("export").addEventListener("click", exportResults);
 
@@ -3615,7 +3652,6 @@ function bindEvents() {
   });
   $("comparison-sample").addEventListener("click", () => samplePoint(
     Number($("comparison-latitude").value), Number($("comparison-longitude").value), "comparison"));
-  $("comparison-image").addEventListener("click", (event) => mapClick(event, "comparison"));
 
   const historyTable = $("history-table");
   historyBar = resultSelectionBar(historyTable, syncHistorySelection);

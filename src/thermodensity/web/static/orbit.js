@@ -342,7 +342,7 @@
       for(const [key,values] of Object.entries(page.columns))data.columns[key].push(...values);
       data.next_offset=page.next_offset;
     }
-    dispose(); O.groundView?.controller.dispose(); O.groundView=null; O.run=runId; O.data=data; O.context=null;O.averages=null;O.averagesPending=null;O.averagesQueued=null;el("averages-status").textContent="";O.analysisView=null;el("context-status").textContent="尚未读取本地环境观测；勾选环境分析量后读取，或点击刷新。"; el("cursor").max=Math.max(0,data.columns.elapsed_s.length-1); el("cursor").value=0;
+    dispose(); disposePlots(); O.run=runId; O.data=data; O.context=null;O.averages=null;O.averagesPending=null;O.averagesQueued=null;el("averages-status").textContent="";el("context-status").textContent="尚未读取本地环境观测；勾选环境分析量后读取，或点击刷新。"; el("cursor").max=Math.max(0,data.columns.elapsed_s.length-1); el("cursor").value=0;
     const m=data.manifest;el("history").value=runId;syncRecordPickers();savedName();
     el("revolution").innerHTML='<option value="0">起点</option>'+(m.diagnostics.orbit_statistics||[]).map((r,i)=>`<option value="${r.end_s}">${i+1}${r.complete?"":" · 不完整圈"}</option>`).join("");
     el("run-info").textContent=`已保存结果：${m.storage_name||m.name} · ${m.status}${m.partial?" · 部分结果":""}\n${m.scenario} · ${m.model} · ${m.epoch} → ${m.actual_end}\n${m.termination_reason}\n${m.warnings.join("；")}\n${data.display_sampling} · 显示 ${data.columns.elapsed_s.length} / ${data.total} 个原始点`;
@@ -402,8 +402,15 @@
     el("run-info").hidden = compare;
     el("log").hidden = compare;
   }
+  function disposePlots() {
+    O.groundView?.controller.dispose();
+    O.groundView=null;
+    O.analysisView?.controller.dispose();
+    O.analysisView=null;
+  }
   function clearTrajectoryDisplay(message) {
     dispose();
+    disposePlots();
     O.run = null;
     syncRecordPickers();
     O.data = null;
@@ -412,9 +419,6 @@
     O.averages = null;
     O.averagesPending = null;
     O.averagesQueued = null;
-    O.groundView?.controller.dispose();
-    O.groundView = null;
-    O.analysisView = null;
     for (const id of ["ground", "charts", "sample", "table", "log", "analysis-time",
       "averages-status", "context-status", "track-window-status"]) {
       el(id).replaceChildren();
@@ -464,9 +468,16 @@
   }
   function chart() {
     const c=O.data.columns, selected=Array.from(el("quantities").querySelectorAll("input:checked"),input=>input.value), key=selected.join(",");
-    if(O.analysisView?.columns!==c||O.analysisView?.key!==key) {
-      O.analysisView={columns:c,key,controller:window.OrbitPlots.createCharts(el("charts"),c,selected,index=>{el("cursor").value=index;sample();},O.context,O.averages)};
-      el("analysis-time").textContent=`共同 UTC 时间轴：${c.time_utc[0]} → ${c.time_utc.at(-1)}；各分析量使用独立纵轴，点击任一曲线联动游标。`;
+    const previous=O.analysisView;
+    if(previous?.columns!==c||previous.key!==key||previous.context!==O.context||previous.averages!==O.averages) {
+      const saved=previous?.columns===c?previous.controller.snapshot():undefined;
+      previous?.controller.dispose();
+      const controller=window.OrbitPlots.createCharts(el("charts"),c,selected,index=>{
+        el("cursor").value=index;
+        sample();
+      },O.context,O.averages,saved);
+      O.analysisView={columns:c,key,context:O.context,averages:O.averages,controller};
+      el("analysis-time").textContent=`共同 UTC 时间轴：${c.time_utc[0]} → ${c.time_utc.at(-1)}。各分析量使用独立纵轴。单击曲线联动游标并解锁，可独立缩放、拖动，双击复位。`;
     }
     O.analysisView.controller.update(Number(el("cursor").value));
   }
@@ -493,7 +504,7 @@
     O.averagesPending=null;
     if(job.status!=="completed"){el("averages-status").textContent=job.error||"逐圈平均计算已取消，可重试。";return;}
     if(job.result.run_id!==O.run)return;
-    O.averages=job.result;O.analysisView=null;
+    O.averages=job.result;
     el("averages-status").textContent=[`完整圈 ${job.result.complete_count} 个；首尾不完整圈不进入趋势。`,job.result.method,job.result.height_definition,job.result.height_drop_definition,...job.result.warnings].join("\n");
     if(job.result.download)download("orbit-averages.json",JSON.stringify(job.result,null,2));
     if(O.view==="analysis")chart();
@@ -517,7 +528,7 @@
       download("orbit-environment-observations.json",JSON.stringify(result,null,2));
       return;
     }
-    O.context=result;O.analysisView=null;
+    O.context=result;
     el("context-status").textContent=[
       result.purpose,`读取时间：${result.queried_at_utc}`,result.sampling,
       ...result.series.map(s=>`${s.parameter} · ${s.source}/${s.product_id} · ${s.cadence_seconds} s · ${s.valid_count}/${s.original_count} 个有效点`),
@@ -540,19 +551,22 @@
     const marker=new T.Mesh(new T.SphereGeometry(.018,12,8),new T.MeshBasicMaterial({color:0xffa04b}));scene.add(marker);
     const line=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x5ee3dd}));scene.add(line);
     const link=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffa04b}));scene.add(link);
-    const g={renderer,scene,camera,earth,surface,geography,marker,line,link,yaw:.8,pitch:.5,distance:3.8,frame:0,observer:null,zoom:1,panX:0,panY:0}; O.globe=g;
-    g.gestures=window.ViewGestures.bind(renderer.domElement,{
-      onRotate(dx,dy){g.yaw-=dx*.008;g.pitch=Math.max(-1.4,Math.min(1.4,g.pitch+dy*.008));},
-      onZoom(factor){g.zoom=Math.max(.5,Math.min(8,g.zoom*factor));},
-      onPan(dx,dy){g.panX=window.ViewGestures.clamp(g.panX+dx/Math.max(1,stage.clientWidth),-2,2);g.panY=window.ViewGestures.clamp(g.panY+dy/Math.max(1,stage.clientHeight),-2,2);},
-      onReset(){g.zoom=1;g.panX=g.panY=0;g.yaw=.8;g.pitch=.5;},
-    });
-    function resize(){const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;const halfVertical=camera.fov*Math.PI/360,halfHorizontal=Math.atan(Math.tan(halfVertical)*camera.aspect);g.distance=Math.max(3.8,1.12/Math.sin(Math.min(halfVertical,halfHorizontal)));camera.updateProjectionMatrix();}
-    g.observer=new ResizeObserver(resize);g.observer.observe(stage);resize();
-    function tick(){if(O.globe!==g)return;const distance=Math.max(1.03,g.distance/g.zoom);camera.position.set(distance*Math.cos(g.pitch)*Math.cos(g.yaw),distance*Math.cos(g.pitch)*Math.sin(g.yaw),distance*Math.sin(g.pitch));camera.lookAt(0,0,0);window.ViewGestures.cameraPan(camera,stage,g.panX,g.panY);renderer.render(scene,camera);g.geography.updateLabels(camera);g.frame=requestAnimationFrame(tick);}tick(); updateGlobe();
+    const g={renderer,scene,camera,earth,surface,geography,marker,line,link,frame:0,dirty:true}; O.globe=g;
+    const view={yaw:.8,pitch:.5,zoom:1,panX:0,panY:0};
+    g.gestures=window.Globe3D.navigation(renderer,camera,stage,view,{minDistance:3.8,invalidate(){g.dirty=true;}});
+    function tick(){
+      if(O.globe!==g)return;
+      if(g.dirty||g.map!==surface.mesh.material.map){
+        g.dirty=false;g.map=surface.mesh.material.map;
+        renderer.render(scene,camera);geography.updateLabels(camera);
+      }
+      g.frame=requestAnimationFrame(tick);
+    }
+    updateGlobe();tick();
   }
   function updateGlobe() {
     const g=O.globe,c=O.data.columns,T=window.THREE,index=Number(el("cursor").value),inertial=el("frame").value==="GCRS";
+    g.dirty=true;
     const positions=c[inertial?"position_gcrs_m":"position_itrs_m"], range=el("range").value;
     if(range!=="recent")el("track-window-status").textContent="";
     const raw=range==="recent"?rawTrackWindow():null;
@@ -566,7 +580,7 @@
     const p=g.marker.position;g.link.geometry.dispose();g.link.geometry=new T.BufferGeometry().setFromPoints([p,p.clone().normalize()]);
     if(inertial) {const matrix=new T.Matrix4().makeBasis(new T.Vector3(...c.earth_x_gcrs[index]),new T.Vector3(...c.earth_y_gcrs[index]),new T.Vector3(...c.earth_z_gcrs[index]));g.earth.quaternion.setFromRotationMatrix(matrix);} else g.earth.quaternion.identity();
   }
-  function dispose() {pause();O.recentView?.loader.dispose();O.recentView=null;const g=O.globe;if(!g)return;g.gestures.dispose();cancelAnimationFrame(g.frame);g.observer.disconnect();g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
+  function dispose() {pause();O.recentView?.loader.dispose();O.recentView=null;const g=O.globe;if(!g)return;g.gestures.dispose();cancelAnimationFrame(g.frame);g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
   function pause(){clearInterval(O.timer);O.timer=null;el("play").textContent="播放";}
   function download(name,content,type="application/json"){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function duration(){if(el("duration-unit").value!=="end"){const result=await api("/api/orbit/duration",{epoch:el("epoch").value,value:Number(el("duration").value),unit:el("duration-unit").value});el("end").value=result.end;}}
@@ -724,7 +738,7 @@
       syncComparison();
     },
     async show(page){O.active=page==="orbit";if(!O.active){O.compareView?.setActive?.(false);dispose();return;}try{if(!O.options){const generation=O.generation;const options=await api("/api/orbit/options");if(generation!==O.generation)return;O.options=options;el("model").innerHTML='<option value="">请选择模型</option>'+options.models.map(m=>`<option value="${escapeHtml(m.id)}" ${m.enabled?"":"disabled"}>${escapeHtml(m.name)} · ${m.status}${m.enabled?"":" · "+escapeHtml(m.disabled_reason)}</option>`).join("");if(!O.draft)O.draft=template();fill();await history();}render();}catch(error){showError(error);}},
-    async afterJob(job){if(job.kind==="orbit_compare"){await afterComparison(job);return;}if(await afterNoDrag(job))return;if(job.kind==="orbit_averages"){afterAverages(job);return;}if(job.kind==="orbit_context"){afterContext(job);return;}el("log").textContent=(job.log||[]).join("\n");if(job.status!=="completed"){if(job.result?.run_id){await history();await open(job.result.run_id);}showError(new Error(job.error||job.status));return;}if(job.kind==="orbit_preview"){dispose();O.run=null;syncRecordPickers();O.context=null;O.averages=null;O.averagesPending=null;O.averagesQueued=null;el("averages-status").textContent="";O.analysisView=null;el("context-status").textContent="二体预览不读取环境观测。";O.data={columns:job.result.columns,manifest:{diagnostics:{}}};el("cursor").max=job.result.columns.elapsed_s.length-1;el("cursor").value=0;el("run-info").textContent=job.result.assumptions;render();return;}if(job.kind==="orbit_validate"){const current=JSON.stringify(read());el("preflight").textContent=O.checked===current?[`覆盖检查通过 · 结束 UTC ${job.result.end_utc}`,`预计 ${job.result.estimated_output_points} 个输出点 · 约 ${(job.result.estimated_bytes/1048576).toFixed(2)} MiB`,`环境覆盖 ${job.result.coverage.environment_start} → ${job.result.coverage.environment_end}`, ...job.result.warnings].join("\n"):"预检期间配置已改变，请重新检查覆盖。";return;}if(job.kind==="orbit_export"){const a=document.createElement("a");a.href=job.result.download_url;a.download=job.result.download_name||"orbit-export.zip";a.click();return;}if(job.result?.run_id){await history();await open(job.result.run_id);}}
+    async afterJob(job){if(job.kind==="orbit_compare"){await afterComparison(job);return;}if(await afterNoDrag(job))return;if(job.kind==="orbit_averages"){afterAverages(job);return;}if(job.kind==="orbit_context"){afterContext(job);return;}el("log").textContent=(job.log||[]).join("\n");if(job.status!=="completed"){if(job.result?.run_id){await history();await open(job.result.run_id);}showError(new Error(job.error||job.status));return;}if(job.kind==="orbit_preview"){dispose();disposePlots();O.run=null;syncRecordPickers();O.context=null;O.averages=null;O.averagesPending=null;O.averagesQueued=null;el("averages-status").textContent="";el("context-status").textContent="二体预览不读取环境观测。";O.data={columns:job.result.columns,manifest:{diagnostics:{}}};el("cursor").max=job.result.columns.elapsed_s.length-1;el("cursor").value=0;el("run-info").textContent=job.result.assumptions;render();return;}if(job.kind==="orbit_validate"){const current=JSON.stringify(read());el("preflight").textContent=O.checked===current?[`覆盖检查通过 · 结束 UTC ${job.result.end_utc}`,`预计 ${job.result.estimated_output_points} 个输出点 · 约 ${(job.result.estimated_bytes/1048576).toFixed(2)} MiB`,`环境覆盖 ${job.result.coverage.environment_start} → ${job.result.coverage.environment_end}`, ...job.result.warnings].join("\n"):"预检期间配置已改变，请重新检查覆盖。";return;}if(job.kind==="orbit_export"){const a=document.createElement("a");a.href=job.result.download_url;a.download=job.result.download_name||"orbit-export.zip";a.click();return;}if(job.result?.run_id){await history();await open(job.result.run_id);}}
   };
   bind(); syncComparison(); O.draft=template();O.autoName=O.draft.name;fill();window.addEventListener("pagehide",dispose);
 })();

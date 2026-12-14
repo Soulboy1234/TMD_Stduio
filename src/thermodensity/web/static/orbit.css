@@ -86,8 +86,21 @@
   color: var(--plot-text);
   border-radius: var(--control-radius);
 }
-.orbit-charts svg { cursor: crosshair; }
 .orbit-charts { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+/* Keep units, current values and the lock outside the zoomable plot. */
+.orbit-chart-info {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  min-height: 34px;
+  padding: 5px 98px 5px 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.orbit-chart-value { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.orbit-chart-viewport > button.view-lock { top: 0; right: 0; }
+.orbit-chart-viewport svg :is([data-chart-heading], [data-cursor-value]) { display: none; }
 .orbit-chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; margin: 0 0 8px; }
 .orbit-chart-legend span { border-left: 3px solid; padding-left: 5px; }
 .orbit-chart-legend label { display: flex; align-items: center; gap: 6px; border-left: 3px solid; padding: 3px 8px; }

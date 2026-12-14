@@ -17,20 +17,25 @@
   function create(stage,result,options) {
     const c=result.columns,lines=options.lines;
     let index=0,range=options.view?.spaceRange==="recent"?"recent":"all",hidden=new Set(options.view?.hiddenSpaceTracks||[]),recent=null;
-    let yaw=Number.isFinite(options.view?.spaceYaw)?options.view.spaceYaw:.8,pitch=Number.isFinite(options.view?.spacePitch)?options.view.spacePitch:.5;
-    let zoom=Math.max(.5,Math.min(8,Number(options.view?.spaceZoom)||1)),g=null,active=false,closed=false,token=0,pending=false;
-    let panX=Math.max(-2,Math.min(2,Number(options.view?.spacePanX)||0)),panY=Math.max(-2,Math.min(2,Number(options.view?.spacePanY)||0));
-    function reset(){zoom=1;yaw=.8;pitch=.5;panX=panY=0;}
+    const view={
+      yaw:Number.isFinite(options.view?.spaceYaw)?options.view.spaceYaw:.8,
+      pitch:Number.isFinite(options.view?.spacePitch)?options.view.spacePitch:.5,
+      zoom:Math.max(.5,Math.min(8,Number(options.view?.spaceZoom)||1)),
+      panX:Number.isFinite(options.view?.spacePanX)?options.view.spacePanX:0,
+      panY:Number.isFinite(options.view?.spacePanY)?options.view.spacePanY:0,
+    };
+    let g=null,active=false,closed=false,token=0,pending=false;
     const status=message=>options.onStatus?.(message);
     function release() {
       if(!g)return;
       const old=g;g=null;
-      old.gestures?.dispose();cancelAnimationFrame(old.frame);old.observer?.disconnect();old.surface?.dispose();old.geography?.dispose();
+      old.gestures?.dispose();cancelAnimationFrame(old.frame);old.surface?.dispose();old.geography?.dispose();
       old.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});
       old.renderer.dispose();old.renderer.forceContextLoss();stage.replaceChildren();
     }
     function refresh() {
       if(!g)return;
+      g.dirty=true;
       const T=window.THREE,key=range==="all"?"all":`recent:${recent?.start_index}:${recent?.stop_index}`;
       for(const line of lines){
         const objects=g.tracks[line.key];
@@ -59,7 +64,7 @@
         if(closed||!active||generation!==token)return;
         const T=window.THREE,renderer=new T.WebGLRenderer({antialias:true});
         const scene=new T.Scene(),camera=new T.PerspectiveCamera(40,1,.01,100);camera.up.set(0,0,1);
-        g={renderer,scene,camera,frame:0,observer:null,tracks:{},pathKey:null};
+        g={renderer,scene,camera,frame:0,dirty:true,tracks:{},pathKey:null};
         stage.replaceChildren(renderer.domElement);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
         const earth=new T.Group();scene.add(earth);
         g.surface=window.OrbitEarth.createSurface(T,{anisotropy:renderer.capabilities.getMaxAnisotropy(),onError:()=>status("自然色底图不可用，保留地球、海岸线和经纬网。")});earth.add(g.surface.mesh);
@@ -76,28 +81,16 @@
         }
         g.links=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xfff3ad}));scene.add(g.links);
         const current=g;
-        function resize(){
-          if(g!==current)return;
-          const width=Math.max(1,stage.clientWidth),height=Math.max(1,stage.clientHeight);
-          renderer.setSize(width,height,false);camera.aspect=width/height;
-          const vertical=camera.fov*Math.PI/360,horizontal=Math.atan(Math.tan(vertical)*camera.aspect);
-          current.distance=radius*1.12/Math.sin(Math.min(vertical,horizontal));camera.far=Math.max(100,current.distance*8);camera.updateProjectionMatrix();
-        }
-        current.gestures=window.ViewGestures.bind(renderer.domElement,{
-          onRotate(dx,dy){yaw-=dx*.008;pitch=Math.max(-1.4,Math.min(1.4,pitch+dy*.008));},
-          onZoom(factor){zoom=Math.max(.5,Math.min(8,zoom*factor));},
-          onPan(dx,dy){panX=window.ViewGestures.clamp(panX+dx/Math.max(1,stage.clientWidth),-2,2);panY=window.ViewGestures.clamp(panY+dy/Math.max(1,stage.clientHeight),-2,2);},
-          onReset:reset,
-        });
-        renderer.domElement.tabIndex=0;renderer.domElement.setAttribute("aria-label","三维轨迹：滚轮或双指缩放，拖动旋转，右键或 Shift 拖动平移，双击复位");
-        renderer.domElement.onkeydown=e=>{if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();yaw+=e.key==="ArrowLeft"?.1:e.key==="ArrowRight"?-.1:0;pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.key==="ArrowUp"?.1:e.key==="ArrowDown"?-.1:0)));};
-        current.observer=new ResizeObserver(resize);current.observer.observe(stage);resize();refresh();
+        current.gestures=window.Globe3D.navigation(renderer,camera,stage,view,{radius,invalidate(){current.dirty=true;}});
+        refresh();
         function tick(){
           if(g!==current)return;
-          const distance=Math.max(1.03,current.distance/zoom);
-          camera.position.set(distance*Math.cos(pitch)*Math.cos(yaw),distance*Math.cos(pitch)*Math.sin(yaw),distance*Math.sin(pitch));camera.lookAt(0,0,0);
-          window.ViewGestures.cameraPan(camera,stage,panX,panY);
-          renderer.render(scene,camera);current.geography.updateLabels(camera);current.frame=requestAnimationFrame(tick);
+          const map=current.surface.mesh.material.map;
+          if(current.dirty||current.map!==map){
+            current.dirty=false;current.map=map;
+            renderer.render(scene,camera);current.geography.updateLabels(camera);
+          }
+          current.frame=requestAnimationFrame(tick);
         }
         tick();status(coastlines?"地固 ITRS · WGS84 · 真实高度与等比例位置；亮色连线连接同 UTC 的轨道位置。":"海岸线不可用，保留自然色底图和经纬网；地固 ITRS，位置等比例。 ");
       }catch(error){if(generation===token&&!closed){release();status(`三维视图未能加载：${error.message}；可点击重试，其他比较图仍可使用。`);}}
@@ -106,8 +99,12 @@
     return {
       update(next,nextRange,hiddenKeys,rawWindow=null){index=next;range=nextRange;hidden=new Set(hiddenKeys);recent=rawWindow;refresh();},
       setActive(value){active=Boolean(value);if(!active){token++;pending=false;release();}else void start();},
-      zoom(factor){zoom=factor?Math.max(.5,Math.min(8,zoom*factor)):1;if(!factor)reset();},
-      snapshot:()=>({spaceYaw:yaw,spacePitch:pitch,spaceZoom:zoom,spacePanX:panX,spacePanY:panY}),
+      zoom(factor){
+        if(g)g.gestures.zoom(factor);
+        else if(factor)view.zoom=Math.max(.5,Math.min(8,view.zoom*factor));
+        else Object.assign(view,{zoom:1,yaw:.8,pitch:.5,panX:0,panY:0});
+      },
+      snapshot:()=>({spaceYaw:view.yaw,spacePitch:view.pitch,spaceZoom:view.zoom,spacePanX:view.panX,spacePanY:view.panY}),
       dispose(){closed=true;active=false;token++;pending=false;release();},
     };
   }

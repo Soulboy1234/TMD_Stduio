@@ -76,3 +76,115 @@ image.fire("load");assert.equal(image.getBoundingClientRect().width,820,"new res
 const panCalls=[];api.cameraPan({setViewOffset:(...v)=>panCalls.push(v)},{clientWidth:800,clientHeight:400},.25,-.1);assert.deepEqual(panCalls[0],[800,400,-200,40,800,400]);
 view.dispose();assert.ok(svg.badge.removed);assert.equal(svg.capture.size,0);
 console.log("13 check groups passed: lock/unlock and scroll protection; wheel anchor/bounds; flat pan; drag vs tap picking; pinch midpoint/scale; two-to-one transition; cancellation/capture; right/shift pan; wheel units/trackpad; Safari gestures; dispose/rebind; transformed density-map picking/reset; camera-only pan");
+
+// Reproduce at the 1× boundary. While the right finger moves 100 CSS pixels,
+// the content below the left finger must stay fixed, including on the first frame.
+function raster() {
+  const el = new ViewElement();
+  el.style.transform = "";
+  el.getBoundingClientRect = function() {
+    const [x, y, z] = (this.style.transform.match(/-?[\d.]+/g) || [0, 0, 1]).map(Number);
+    return {left: 30+x, top: 15+y, width: this.offsetWidth*z, height: this.offsetHeight*z};
+  };
+  return el;
+}
+function pinch(el) {
+  el.fire("click");
+  const finger = (type, pointerId, clientX) => el.fire(type, {pointerId, pointerType:"touch", clientX, clientY:100});
+  finger("pointerdown", 1, 100);
+  finger("pointerdown", 2, 200);
+  finger("pointermove", 2, 300);
+  finger("pointerup", 2, 300);
+  finger("pointerup", 1, 100);
+}
+const plot = raster(), rasterView = api.image(plot, {onPick(){}});
+pinch(plot);
+const pinched = plot.getBoundingClientRect();
+close(pinched.left+70*2, 100);
+close(pinched.top+85*2, 100);
+const track = new ViewElement(), trackView = api.svg(track);
+pinch(track);
+close(trackView.snapshot().zoom, 2);
+close(trackView.snapshot().x, 50);
+close(trackView.snapshot().y, 50);
+close(trackView.local({x:100, y:100}).x, 100);
+
+// Zoom buttons keep the current crop's centre, not the centre of the original bitmap.
+rasterView.zoom(2);
+const enlarged = plot.getBoundingClientRect();
+close((440-enlarged.left)/enlarged.width, (440-pinched.left)/pinched.width);
+close((240-enlarged.top)/enlarged.height, (240-pinched.top)/pinched.height);
+const drag = (dx,dy) => {
+  plot.fire("pointerdown");
+  plot.fire("pointermove",{clientX:410+dx,clientY:225+dy});
+  plot.fire("pointerup");
+};
+drag(3,0);
+close(plot.getBoundingClientRect().left, enlarged.left);
+drag(-31.25, 17.5);
+close(plot.getBoundingClientRect().left, enlarged.left-31.25);
+close(plot.getBoundingClientRect().top, enlarged.top+17.5);
+assert.ok(plot.fire("click").stopped);
+drag(0,0);
+assert.ok(!plot.fire("click").stopped, "new press immediately after drag is selectable");
+plot.fire("pointerdown");
+plot.fire("pointermove",{clientX:445});
+plot.fire("pointercancel");
+assert.ok(!plot.classes.has("view-dragging"));
+drag(0,0);
+assert.ok(!plot.fire("click").stopped, "a cancelled pointer cannot eat the next tap");
+plot.ownerDocument.fire("keydown",{key:"Escape"});
+assert.equal(plot.badge.textContent,"🔒");
+assert.equal(plot.style.touchAction,"auto");
+plot.badge.fire("click");
+plot.fire("pointerdown");
+plot.fire("load");
+assert.equal(plot.capture.size,0);
+assert.equal(plot.badge.textContent,"🔒");
+rasterView.dispose();
+const originalRaster = raster();
+const oldView = api.image(originalRaster);
+const newView = api.image(originalRaster);
+assert.equal(originalRaster.events.get("load").length, 1, "rebind releases the old load listener");
+originalRaster.fire("click");
+newView.zoom(3);
+oldView.dispose();
+originalRaster.fire("pointerdown");
+originalRaster.fire("pointermove",{clientX:411});
+close(originalRaster.getBoundingClientRect().left, 30-820+1);
+newView.dispose();
+
+const curve = new ViewElement();
+curve.clientWidth = 400;
+curve.clientHeight = 115;
+let selections = 0;
+const chart = api.svg(curve, {width:800, height:230, pickOnUnlock:true, onPick(){selections++;}});
+curve.fire("click");
+assert.equal(selections,1);
+curve.fire("wheel",{deltaY:-Math.log(2)/.002,clientX:330,clientY:90});
+close(chart.local({x:330,y:90}).x,660);
+close(chart.local({x:330,y:90}).y,180);
+curve.fire("pointerdown",{clientX:270,clientY:80});
+curve.fire("pointermove",{clientX:281,clientY:71});
+curve.fire("pointerup");
+curve.fire("click");
+assert.equal(selections,1);
+close(chart.local({x:341,y:81}).x,660);
+close(chart.local({x:341,y:81}).y,180);
+chart.dispose();
+
+// Safari pinch includes translation. Native touch + gesture events must not double scale.
+const safari = new ViewElement(), safariView = api.svg(safari);
+safari.fire("click");
+safari.fire("gesturestart",{clientX:150,clientY:100});
+safari.fire("gesturechange",{clientX:200,clientY:100,scale:2});
+safari.fire("gestureend");
+close(safariView.snapshot().x,50);
+safariView.reset();
+for (const id of [1,2]) safari.fire("pointerdown",{pointerId:id, pointerType:"touch",clientX:id*100});
+safari.fire("gesturestart");
+safari.fire("gesturechange",{scale:2});
+safari.fire("pointermove",{pointerId:2,clientX:300});
+close(safariView.snapshot().zoom,2);
+safariView.dispose();
+console.log("Pinch anchors, crop centre, high-zoom pan, tap recovery, Escape, result change, chart geometry and Safari event overlap passed");

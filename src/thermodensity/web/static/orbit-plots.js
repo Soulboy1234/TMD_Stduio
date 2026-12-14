@@ -69,40 +69,53 @@
     let grid = "", ticks = "";
     for (let lon = -180; lon <= 180; lon += 30) {
       const [x] = mapPoint(lon, 0);
-      grid += `<path d="M${x},24V384"/>`;
+      grid += `<path d="M${x},24V384" vector-effect="non-scaling-stroke"/>`;
       if (lon % 60 === 0) ticks += `<text x="${x}" y="404" text-anchor="middle">${longitudeLabel(lon)}</text>`;
     }
     for (let lat = -90; lat <= 90; lat += 30) {
       const [,y] = mapPoint(0, lat);
-      grid += `<path d="M50,${y}H770"/>`;
+      grid += `<path d="M50,${y}H770" vector-effect="non-scaling-stroke"/>`;
       ticks += `<text x="43" y="${y + 4}" text-anchor="end">${latitudeLabel(lat)}</text>`;
     }
     return `<rect x="50" y="24" width="720" height="360" fill="#173b61"/>
       <image href="/static/earth-natural-color-2048.jpg" x="50" y="24" width="720" height="360" preserveAspectRatio="none"/>
       <g fill="none" stroke="white" stroke-opacity=".3" stroke-width=".6">${grid}</g>
-      <path d="M410,24V384M50,204H770" fill="none" stroke="white" stroke-opacity=".6" stroke-width=".8"/>
+      <path d="M410,24V384M50,204H770" fill="none" stroke="white" stroke-opacity=".6" stroke-width=".8" vector-effect="non-scaling-stroke"/>
       <g fill="#42516a" font-size="11">${ticks}<text x="410" y="429" text-anchor="middle">经度 · WGS84 / Plate Carrée</text></g>`;
   }
-  function groundMarkup(columns) {
-    const path=groundPath(columns);
+  function groundMarkup(columns, path=groundPath(columns)) {
     return groundBackground()+`
-      <path data-ground-path d="${path}" fill="none" stroke="#092637" stroke-width="3.5"/>
-      <path data-ground-path d="${path}" fill="none" stroke="#66edee" stroke-width="1.8"/>
+      <path data-ground-path d="${path}" fill="none" stroke="#092637" stroke-width="3.5" vector-effect="non-scaling-stroke"/>
+      <path data-ground-path d="${path}" fill="none" stroke="#66edee" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
       <g data-ground-samples fill="#66edee"/>
-      <circle data-map-cursor r="4.5" fill="#ff8e35" stroke="white" stroke-width="1.5"/>`;
+      <circle data-map-cursor r="4.5" fill="#ff8e35" stroke="white" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
   }
 
+  function groundViewport(svg,cursors,radius,initial={}) {
+    let previousZoom;
+    return window.ViewGestures.svg(svg,initial,({zoom})=>{
+      if(previousZoom===zoom)return;
+      previousZoom=zoom;
+      cursors.forEach(cursor=>cursor.setAttribute("r",radius/zoom));
+    });
+  }
+
+  // A tiny nonzero circle keeps the marker drawable. Its stroke defines the
+  // visible diameter in screen pixels without resizing every sample on zoom.
+  const sampleMarker='r=".001" stroke-width="3" vector-effect="non-scaling-stroke"';
+
   function createGround(svg, columns, onError, track=null, maxGap=Infinity) {
-    svg.innerHTML = groundMarkup(track||columns);
+    const fullPath=groundPath(track||columns);
+    svg.innerHTML = groundMarkup(track||columns,fullPath);
     const image = svg.querySelector("image");
     image.addEventListener("error", () => {
       image.remove();
       if (onError) onError();
     }, {once:true});
     const cursor = svg.querySelector("[data-map-cursor]");
-    const paths=svg.querySelectorAll("[data-ground-path]"),fullPath=groundPath(track||columns),samples=svg.querySelector("[data-ground-samples]");
-    const viewport = window.ViewGestures.svg(svg,{},({zoom})=>cursor.setAttribute("r",4.5/zoom));
-    let windowKey=null;
+    const paths=svg.querySelectorAll("[data-ground-path]"),samples=svg.querySelector("[data-ground-samples]");
+    const viewport = groundViewport(svg,[cursor],4.5);
+    let windowKey="all";
     return {dispose:viewport.dispose, update(index,range="all",rawWindow=null) {
       const recent=rawWindow?.columns,key=range==="all"?"all":`recent:${rawWindow?.start_index}:${rawWindow?.stop_index}`;
       if(key!==windowKey){
@@ -110,7 +123,7 @@
         paths.forEach(node=>node.setAttribute("d",path));
         samples.innerHTML=range==="recent"&&recent?recent.longitude_deg.map((lon,j)=>{
           const lat=recent.latitude_deg[j];if(!finite(lon)||!finite(lat))return "";
-          const [x,y]=mapPoint(lon,lat);return `<circle cx="${x}" cy="${y}" r="1.6"/>`;
+          const [x,y]=mapPoint(lon,lat);return `<circle cx="${x}" cy="${y}" ${sampleMarker} stroke="#66edee"/>`;
         }).join(""):"";
         windowKey=key;
       }
@@ -136,7 +149,7 @@
     const times=columns.elapsed_s, start=Date.parse(columns.time_utc[0]);
     return [...new Set([times[0],(times[0]+times.at(-1))/2,times.at(-1)])].map(time=>{
       const stamp=new Date(start+(time-times[0])*1000).toISOString(),x=timeX(times,time);
-      return `<text x="${x}" y="204" font-size="9" text-anchor="middle"><tspan x="${x}">${stamp.slice(0,10)}</tspan><tspan x="${x}" dy="11">${stamp.slice(11,19)} UTC</tspan></text>`;
+      return `<text x="${x}" y="204" font-size="9" text-anchor="${x===776?"end":"middle"}"><tspan x="${x}">${stamp.slice(0,10)}</tspan><tspan x="${x}" dy="11">${stamp.slice(11,19)} UTC</tspan></text>`;
     }).join("");
   }
 
@@ -156,16 +169,16 @@
     return [{points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,value:columns[q.key]?.[index],time_utc:columns.time_utc[index]}))}];
   }
   function lineLabel(line,index) {return line.source?`${line.source}/${line.product_id}${line.cadence_seconds?` · ${line.cadence_seconds} s`:""}`:`曲线 ${index+1}`;}
+  const chartHeading=q=>escape(`${q.label} (${q.unit}${q.log?"，log10":""})`);
   function chartMarkup(columns, quantity, series=null) {
     const lines=displayLines(columns,quantity,series);
     const transform=v=>!finite(v)||(quantity.log&&v<=0)?null:quantity.log?Math.log10(v):v;
     const values=lines.flatMap(line=>line.points.map(p=>transform(p.value))).filter(v=>v!==null);
-    const heading=`${quantity.label} (${quantity.unit}${quantity.log?"，log10":""})`;
-    let body=`<text x="74" y="20" font-size="13" fill="#273c54">${escape(heading)}</text>`;
+    let body=`<text data-chart-heading x="74" y="20" font-size="13" fill="#273c54">${chartHeading(quantity)}</text>`;
     if(!values.length)return body+`<text x="74" y="110" fill="#67788c">${quantity.average?"请读取逐圈平均；仅显示完整圈，缺测值不可用":quantity.context?"此时段暂无有效本地观测；请读取/刷新或在数据源管理中同步":"该运行未计算此物理量"}</text>`;
     const low=values.reduce((a,b)=>Math.min(a,b),Infinity),high=values.reduce((a,b)=>Math.max(a,b),-Infinity);
     const y=v=>high===low?105:182-(v-low)/(high-low)*146;
-    for(const value of high===low?[low]:[low,(low+high)/2,high])body+=`<path d="M74,${y(value)}H776" stroke="#dce4ec"/><text x="67" y="${y(value)+4}" text-anchor="end" font-size="10">${value.toPrecision(4)}</text>`;
+    for(const value of high===low?[low]:[low,(low+high)/2,high])body+=`<path d="M74,${y(value)}H776" stroke="#dce4ec" vector-effect="non-scaling-stroke"/><text x="67" y="${y(value)+4}" text-anchor="end" font-size="10">${value.toPrecision(4)}</text>`;
     lines.forEach((line,lineIndex)=>{
       const color=(quantity.comparison&&line.color)||(lines.length>1?colors[lineIndex%colors.length]:quantity.color);
       let path="",connected=false,previous=null;
@@ -175,48 +188,83 @@
         if(point.break_before||(quantity.wrap&&previous!==null&&Math.abs(point.value-previous)>180))connected=false;
         const x=timeX(columns.elapsed_s,point.elapsed_s),py=y(value);
         path+=`${connected?"L":"M"}${x.toFixed(3)},${py.toFixed(3)} `;connected=true;previous=point.value;
-        if(quantity.context||quantity.average||quantity.comparison)body+=`<circle cx="${x.toFixed(3)}" cy="${py.toFixed(3)}" r="1.7" fill="${color}"><title>${escape(`${lineLabel(line,lineIndex)} · ${point.time_utc||point.elapsed_s+" s"} · ${point.value} ${quantity.unit} · ${point.interval||point.quality||""}`)}</title></circle>`;
+        if(quantity.context||quantity.average||quantity.comparison)body+=`<circle cx="${x.toFixed(3)}" cy="${py.toFixed(3)}" ${sampleMarker} stroke="${color}" fill="${color}"><title>${escape(`${lineLabel(line,lineIndex)} · ${point.time_utc||point.elapsed_s+" s"} · ${point.value} ${quantity.unit} · ${point.interval||point.quality||""}`)}</title></circle>`;
       });
-      body+=`<path d="${path}" fill="none" stroke="${color}" stroke-width="1.8" ${lineIndex>=colors.length?'stroke-dasharray="5 3"':""}/>`;
+      body+=`<path d="${path}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke" ${lineIndex>=colors.length?'stroke-dasharray="5 3"':""}/>`;
     });
     body+=timeTicks(columns);
-    return body+'<path data-chart-cursor stroke="#e97928" stroke-dasharray="4 3"/><text data-cursor-value x="776" y="34" font-size="10" text-anchor="end" fill="#50627a"/>';
+    return body+'<path data-chart-cursor stroke="#e97928" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/><text data-cursor-value x="776" y="34" font-size="10" text-anchor="end" fill="#50627a"/>';
   }
 
-  function createCharts(container, columns, selected, onSelect, context=null, averages=null) {
+  function chartPanel(legend,columns,q,series) {
+    const attribute=q.comparison?"data-comparison-chart":"data-orbit-chart";
+    return `<section>${legend}<div class="ground-viewport orbit-chart-viewport">
+      <div class="orbit-chart-info"><strong class="orbit-chart-heading">${chartHeading(q)}</strong><span class="orbit-chart-value"></span></div>
+      <svg ${attribute}="${escape(q.key)}" viewBox="0 0 800 230" role="img" aria-label="${escape(q.label)}${q.comparison?"":"分析曲线"}">${chartMarkup(columns,q,series)}</svg>
+    </div></section>`;
+  }
+
+  function bindChartViews(charts,times,onSelect,saved={}) {
+    const views=charts.map((svg,panelIndex)=>{
+      const cursor=svg.querySelector("[data-chart-cursor]");
+      if(!cursor)return null;
+      const key=svg.dataset.orbitChart||svg.dataset.comparisonChart;
+      const view=window.ViewGestures.svg(svg,{
+        ...saved[key],width:800,height:230,pickOnUnlock:true,
+        onPick(event) {
+          const point=view.local({x:event.clientX,y:event.clientY});
+          const fraction=window.ViewGestures.clamp((point.x-74)/702,0,1);
+          onSelect(nearestIndex(times,times[0]+fraction*(times.at(-1)-times[0])));
+        },
+      });
+      const value=svg.querySelector("[data-cursor-value]");
+      const readout=svg.parentElement.querySelector(".orbit-chart-value");
+      return {key,view,cursor,value,readout,panelIndex};
+    }).filter(Boolean);
+    return {
+      update(index,formatValue) {
+        const path=`M${chartX(times,index)},30V185`;
+        for(const {cursor,value,readout,panelIndex} of views) {
+          cursor.setAttribute("d",path);
+          const text=formatValue(panelIndex);
+          if(readout.textContent!==text)readout.textContent=value.textContent=text;
+        }
+      },
+      snapshot:()=>Object.fromEntries(views.map(({key,view})=>[key,view.snapshot()])),
+      dispose:()=>views.forEach(({view})=>view.dispose()),
+    };
+  }
+
+  function createCharts(container, columns, selected, onSelect, context=null, averages=null, saved={}) {
     const shown=quantities.filter(q=>selected.includes(q.key));
     const panels=shown.map(q=>({q,series:q.average?[{points:(averages?.rows||[]).filter(r=>r.complete).map((r,index,rows)=>({elapsed_s:r.elapsed_s,time_utc:r.time_utc,start_s:r.start_s,end_s:r.end_s,value:r[q.key],break_before:index>0&&Math.abs(r.start_s-rows[index-1].end_s)>1e-6,interval:`第 ${r.orbit} 圈 · ${r.start_utc} → ${r.end_utc}`}))}]:q.context?(context?.series||[]).filter(s=>s.parameter===q.context):null}));
     container.innerHTML=shown.length?panels.map(({q,series})=>{
       const lines=displayLines(columns,q,series);
       const legend=(q.context||q.driver)&&lines.length?`<div class="orbit-chart-legend">${lines.map((line,index)=>`<span style="border-color:${lines.length>1?colors[index%colors.length]:q.color}">${escape(lineLabel(line,index))}${line.original_count?` · 有效 ${line.valid_count}/${line.original_count}`:""}</span>`).join("")}</div>`:"";
-      return `<section>${legend}<svg data-orbit-chart="${q.key}" viewBox="0 0 800 230" role="img" aria-label="${escape(q.label)}分析曲线">${chartMarkup(columns,q,series)}</svg></section>`;
+      return chartPanel(legend,columns,q,series);
     }).join(""):'<p class="hint">请勾选要展示的分析量，可同时选择多个。</p>';
     const charts=Array.from(container.querySelectorAll("[data-orbit-chart]"));
-    charts.forEach(svg=>svg.addEventListener("click",event=>{
-      const bounds=svg.getBoundingClientRect(),fraction=Math.max(0,Math.min(1,((event.clientX-bounds.left)/bounds.width*800-74)/702));
-      const times=columns.elapsed_s;onSelect(nearestIndex(times,times[0]+fraction*(times.at(-1)-times[0])));
-    }));
+    const views=bindChartViews(charts,columns.elapsed_s,onSelect,saved);
     const prepared=panels.map(({q,series})=>displayLines(columns,q,series).map(line=>({...line,times:line.points.map(p=>p.elapsed_s)})));
-    return {update(index){
-      charts.forEach((svg,panelIndex)=>{
-        const cursor=svg.querySelector("[data-chart-cursor]");if(!cursor)return;
-        const x=chartX(columns.elapsed_s,index);cursor.setAttribute("d",`M${x},30V185`);
+    return {...views,update(index){
+      views.update(index,panelIndex=>{
         const q=panels[panelIndex].q;
         if(q.average){
           const time=columns.elapsed_s[index],point=prepared[panelIndex][0]?.points.find(p=>p.start_s<=time&&time<=p.end_s);
-          svg.querySelector("[data-cursor-value]").textContent=point&&finite(point.value)?`${point.value.toPrecision(6)} · 所在完整圈均值`:"此时刻无可用完整圈均值";
+          return point&&finite(point.value)?`${point.value.toPrecision(6)} · 所在完整圈均值`:"此时刻无可用完整圈均值";
         }else if(q.context||q.driver){
           const time=columns.elapsed_s[index];
           const labels=prepared[panelIndex].map((line,lineIndex)=>{
             const at=nearestIndex(line.times,time),point=line.points[at];
             return point&&Math.abs(point.elapsed_s-time)<1e-6&&finite(point.value)?`${lineLabel(line,lineIndex)}: ${point.value.toPrecision(5)} · ${point.quality||""}`:null;
           }).filter(Boolean);
-          svg.querySelector("[data-cursor-value]").textContent=labels.join("；")||(q.context?"此 UTC 无原始观测":"不可用");
+          return labels.join("；")||(q.context?"此 UTC 无原始观测":"不可用");
         }else{
-          const raw=columns[q.key]?.[index];svg.querySelector("[data-cursor-value]").textContent=finite(raw)?raw.toPrecision(5):"不可用";
+          const raw=columns[q.key]?.[index];
+          return finite(raw)?raw.toPrecision(5):"不可用";
         }
       });
     }};
   }
-  window.OrbitPlots = {quantities, displayWindow, createRecentWindowLoader, mapPoint, groundPath, groundBackground, groundMarkup, createGround, chartMarkup, createCharts, nearestIndex, chartX};
+  window.OrbitPlots = {quantities, displayWindow, createRecentWindowLoader, mapPoint, groundPath, groundBackground, groundMarkup, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
 })();

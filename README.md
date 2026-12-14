@@ -105,6 +105,7 @@ uv run --locked pytest -q tests/web  # 只跑浏览器控制台与启动器
 node tests/js/result-selection.cjs  # 结果多选、清空、计数和比较上限
 node tests/js/density-results.cjs  # 四种密度输出、换组、迟到响应及空面板
 node tests/js/view-gestures.cjs  # 滚轮/双指、平移、取消、采样坐标与释放的离线交互检查
+node tests/js/chart-views.cjs  # 密度、扰动与环境图的坐标、悬停、迟到响应和 PNG 范围
 node tests/js/orbit-earth.cjs  # 轨道地球坐标、海岸线与标签的离线几何检查
 node tests/js/orbit-plots.cjs  # 地面底图、跨日界线分段与多分析量 UTC 联动
 node tests/js/orbit-comparison.cjs  # 主要曲线/分组选看、参考残差、来源与独立 UTC 游标
@@ -119,7 +120,7 @@ uv run --locked pre-commit run --all-files
 uv run --locked python -m build --outdir "$(mktemp -d)"
 ```
 
-可选的浏览器检查使用本机 Chrome 和 Node 可加载的 `playwright`（本次核对为 1.62.1）。在已建好 `.venv` 的仓库根执行 `node tests/js/studio-interface.cjs`。脚本自行启动临时合成服务，核对导航、动效、键盘、布局、双模型图面和取样，结束后关闭服务。日常启动无需 Playwright。
+可选的浏览器检查使用支持 WebGL 的本机 Chrome 和 Node 可加载的 `playwright`（本次核对为 1.62.1）。在已建好 `.venv` 的仓库根执行 `node tests/js/studio-interface.cjs`。脚本自行启动临时合成服务，核对导航、动效、键盘、布局、地图取样、双指捏合、并列球面及轨道图的拖动和缩放，结束后关闭服务。日常启动无需 Playwright。
 
 完整测试包含原生内核。请先核实[使用条件](docs/RELEASE_RIGHTS.md)，再在符合条件的环境运行。
 

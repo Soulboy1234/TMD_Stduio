@@ -93,8 +93,9 @@ const api=async(url,payload)=>{
   throw new Error(`Unexpected API ${url}`);
 };
 const errors=[];
+let chartsDisposed=0;
 const context={
-  window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
+  window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){},snapshot(){return {};},dispose(){chartsDisposed++;}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
   document:{createElement:()=>({click(){}}),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
   Blob:class{constructor(parts){this.parts=parts;}},URL:{createObjectURL(blob){downloads.push(JSON.parse(blob.parts[0]));return "blob:fixture";},revokeObjectURL(){}},setTimeout:fn=>fn(),
   clearInterval,btoa:text=>Buffer.from(text,"binary").toString("base64"),api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
@@ -156,7 +157,9 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   assert.equal(el("orbit-cursor").max,2);
   el("orbit-cursor").value="2";el("orbit-cursor").oninput();
   assert.match(el("orbit-sample").textContent,/density_std_kg_m3: 3e-13/);
+  assert.equal(chartsDisposed,0,"the UTC cursor keeps existing chart views");
   await finish({id:"saved",kind:"orbit_run"},"completed",{run_id:"run-500"});
+  assert.equal(chartsDisposed,1,"opening a trajectory disposes old chart gestures");
   assert.deepEqual(displayed.at(-1).density_std_kg_m3,[1e-13,2e-13,3e-13]);
   // Do not publish partial results or apply the last page after a record switch.
   let resolveNext;

@@ -10,17 +10,17 @@ for(const file of ["view-gestures.js","orbit-plots.js","orbit-comparison.js"]){
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
 }
 class Node extends ViewElement {
-  constructor(){super();this.listeners={};this.value="";this.style={};this.nodes=new Map();}
+  constructor(){super();this.listeners={};this.value="";this.nodes=new Map();}
   setAttribute(key,value){this[key]=value;}
   querySelector(selector){if(!this.nodes.has(selector))this.nodes.set(selector,new Node());return this.nodes.get(selector);}
   remove(){this.removed=true;}
-  createSVGPoint(){return {matrixTransform(){return {x:414,y:200};}};}
-  getScreenCTM(){return {inverse(){return {};}};}
 }
 class Chart extends Node {
-  constructor(key){super();this.key=key;this.cursor=new Node();this.valueNode=new Node();}
+  constructor(key){
+    super();this.key=key;this.dataset={comparisonChart:key};this.clientWidth=800;this.clientHeight=230;
+    this.cursor=new Node();this.valueNode=new Node();this.parentElement=new Node();
+  }
   querySelector(selector){return selector==="[data-chart-cursor]"?this.cursor:this.valueNode;}
-  getBoundingClientRect(){return {left:0,width:800};}
 }
 const target={
   set innerHTML(markup){this.markup=markup;this.charts=Array.from(markup.matchAll(/data-comparison-chart="([^"]+)"/g),m=>new Chart(m[1]));},
@@ -75,7 +75,17 @@ target.charts[0].fire("click",{clientX:776});
 assert.ok(container.querySelector("[data-comparison-time]").textContent.includes(c.time_utc[1]));
 assert.ok(target.charts.every(chart=>chart.cursor.d==="M776,30V185"));
 assert.equal(container.querySelector("[data-comparison-cursor]").value,1);
+const zoomed=target.charts[0];
+zoomed.fire("wheel",{clientX:700,clientY:100,deltaY:-Math.log(2)/.002});
+assert.equal(zoomed.viewBox,"350 50 400 115");
+assert.equal(target.charts[1].viewBox,"0 0 800 230");
+controller.update(0);
+zoomed.fire("click",{clientX:220,clientY:120});
+assert.equal(controller.snapshot().index,1,"comparison chart uses the inverse viewport to select UTC");
+assert.equal(zoomed.parentElement.querySelector(".orbit-chart-value").textContent,zoomed.valueNode.textContent,"zoom keeps the comparison readout outside the crop");
 container.inputs.forEach(input=>input.checked=true);container.inputs[0].fire("change");
+assert.ok(zoomed.badge.removed,"changing quantities releases detached charts");
+assert.equal(target.charts.find(chart=>chart.key===zoomed.key).viewBox,"350 50 400 115");
 assert.equal(target.charts.length,evolutionCount);
 assert.ok(target.markup.includes("400000 m")&&target.markup.includes("2025-01-01T00:00:30Z"),"revolution samples retain their own midpoint UTC and intervals");
 assert.ok(target.charts.every(chart=>chart.cursor.d==="M776,30V185"),"quantity changes preserve UTC cursor");
@@ -102,8 +112,23 @@ assert.equal(controller.snapshot().groundZoom,2);assert.deepEqual(Array.from(con
 map=container.querySelector("[data-comparison-ground]");
 controller.update(0);
 map.fire("click");assert.equal(controller.snapshot().index,0,"unlock keeps UTC unchanged");
-map.fire("click",{clientX:100,clientY:100});
+map.fire("click",{clientX:418,clientY:175});
 assert.equal(controller.snapshot().index,1,"map picks the nearest display sample and updates charts");
+const beforeDrag=map.viewBox;
+map.fire("pointerdown",{clientX:418,clientY:175});
+map.fire("pointermove",{clientX:390,clientY:168});
+map.fire("pointerup",{clientX:390,clientY:168});
+map.fire("click",{clientX:390,clientY:168});
+assert.equal(controller.snapshot().index,1,"moving a comparison map does not select a new UTC");
+assert.notEqual(map.viewBox,beforeDrag);
+const panned=map.viewBox;
+controller.update(0);
+assert.equal(map.viewBox,panned,"updating UTC preserves the manual comparison viewport");
+container.querySelector("[data-ground-reset]").fire("click");
+map.fire("pointerdown",{clientX:750,clientY:412});map.fire("pointerup",{clientX:750,clientY:412});
+map.fire("click",{clientX:750,clientY:412});
+assert.equal(controller.snapshot().index,0,"axis labels outside the ground map are not samples");
+assert.ok(!container.markup.includes("放大后跟随 A 游标"));
 map.querySelector("image").fire("error");
 assert.ok(container.querySelector("[data-comparison-map-note]").textContent.includes("保留经纬网"));
 result.reference={kind:"synthetic",source:"<reference>",verification:"user supplied",sha256:"a".repeat(64),samples:2};
@@ -157,6 +182,7 @@ assert.ok(container.querySelector("[data-ground-readout]").textContent.includes(
 controller=context.window.OrbitComparison.render(container,long,{view:controller.snapshot(),active:false,loadRecent});
 assert.equal(controller.snapshot().groundRange,"recent");assert.equal(controller.snapshot().spaceRange,"recent");
 controller.setActive(true);controller.setActive(false);controller.dispose();
+assert.ok(target.charts.every(chart=>chart.badge.removed),"closing a comparison releases every chart");
 assert.deepEqual(active.slice(-3),[false,true,false]);assert.equal(disposed,1);
 let loaded=[],resolvers=new Map(),changes=0;
 const loader=context.window.OrbitPlots.createRecentWindowLoader(i=>new Promise(resolve=>{loaded.push(i);resolvers.set(i,resolve);}),()=>changes++);

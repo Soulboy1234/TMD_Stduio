@@ -732,7 +732,6 @@ button.link:hover:not(:disabled) { text-decoration: underline; text-underline-of
 .perturb-form-actions button.primary { margin-top: 0; padding: 6px 12px; }
 .perturb-form-status { margin-right: auto; font-size: 11px; color: var(--muted); }
 .perturbation .chart-tooltip { max-width: 320px; }
-.perturbation .figure-frame img { cursor: default; }
 
 .table tbody tr:hover { background: var(--surface-2); }
 .table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -1328,6 +1327,28 @@ body.param-dragging * { cursor: grabbing !important; }
 }
 .chart-layer { position: relative; display: block; }
 .chart-layer img { display: block; width: 100%; height: auto; cursor: crosshair; }
+.chart-viewport {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  min-width: 0;
+}
+.chart-viewport:has(> :is(img, canvas)[hidden]) { display: none; }
+.chart-viewport > :is(img, canvas) {
+  width: 100%;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+#perturb-markers span {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 3;
+}
 
 .chart-crosshair {
   position: absolute;
@@ -1655,12 +1676,12 @@ body.param-dragging * { cursor: grabbing !important; }
 
 /* Viewport transforms affect display only; exports retain the full data extent. */
 .interactive-view { cursor: grab; touch-action: none; user-select: none; }
-.interactive-view.view-dragging { cursor: grabbing; }
+:is(.chart-viewport, .ground-viewport) > .interactive-view { cursor: grab; }
+.interactive-view.view-dragging { cursor: grabbing !important; }
 .map-view { width: 100%; min-width: 0; }
 .map-view:has(img[hidden]) { display: none; }
 .map-viewport { overflow: hidden; width: 100%; line-height: 0; }
 .map-viewport img { display: block; width: 100%; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; cursor: grab; }
-.map-viewport img.view-dragging { cursor: grabbing; }
 
 .map-viewport, .ground-viewport { position: relative; }
 .ground-viewport > svg { display: block; }
@@ -1683,6 +1704,23 @@ button.view-lock {
   box-shadow: 0 1px 4px #10284426;
 }
 .interactive-view + .view-lock { border-color: var(--accent); background: var(--accent-soft); }
+.view-lock[data-zoom]:not([data-zoom="100%"])::before {
+  content: attr(data-zoom);
+  white-space: nowrap;
+  width: max-content;
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+  font: 600 11px/1.5 var(--mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: var(--lift);
+  pointer-events: none;
+}
 
 .density-picker { margin-bottom: 12px; }
 .density-picker label { flex: 1 1 260px; min-width: 0; }

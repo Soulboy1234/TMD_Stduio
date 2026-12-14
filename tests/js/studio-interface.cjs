@@ -53,6 +53,162 @@ async function checkOrbit(page) {
   }
 }
 
+// Compare the same data point before and after each gesture, in CSS pixels.
+async function checkViewport(page, surface, {dx=33, dy=-16}={}) {
+  await surface.evaluate(node => node.scrollIntoView({block:"center", behavior:"instant"}));
+  const box = await surface.boundingBox();
+  const x = Math.round(box.x+box.width*.34), y = Math.round(box.y+box.height*.45);
+  const point = await surface.evaluate((node,{x,y}) => {
+    if (node instanceof SVGSVGElement) {
+      const p = new DOMPoint(x,y).matrixTransform(node.getScreenCTM().inverse());
+      return {x:p.x, y:p.y};
+    }
+    const r = node.getBoundingClientRect();
+    return {x:(x-r.x)/r.width, y:(y-r.y)/r.height};
+  }, {x,y});
+  async function check(expectedX, expectedY) {
+    const actual = await surface.evaluate((node,p) => {
+      if (node instanceof SVGSVGElement) {
+        const pt = new DOMPoint(p.x,p.y).matrixTransform(node.getScreenCTM());
+        return [pt.x, pt.y];
+      }
+      const r = node.getBoundingClientRect();
+      return [r.x + r.width*p.x, r.y + r.height*p.y];
+    }, point);
+    assert.ok(Math.hypot(actual[0]-expectedX, actual[1]-expectedY)<.15,
+      `Expected ${expectedX},${expectedY} on ${surface}, got ${actual}`);
+  }
+  const badge = surface.locator("..").locator(".view-lock");
+  assert.equal(await badge.innerText(), "🔒");
+  await page.mouse.click(x,y);
+  assert.equal(await badge.innerText(), "🔓");
+  for (const percent of ["200%", "400%", "800%"]) {
+    await page.mouse.wheel(0,-Math.log(2)/.002);
+    await surface.locator("..").locator(`.view-lock[data-zoom="${percent}"]`).waitFor();
+    await check(x,y);
+  }
+  await page.mouse.down();
+  await page.mouse.move(x+dx, y+dy, {steps:6});
+  assert.equal(await surface.evaluate(el=>getComputedStyle(el).cursor),"grabbing");
+  await check(x+dx,y+dy);
+  await page.mouse.up();
+  return {x:x+dx,y:y+dy,badge};
+}
+
+async function checkMapGestures(page) {
+  const samples = [];
+  const collect = request => {
+    if (new URL(request.url()).pathname === "/api/sample") samples.push(request.postDataJSON());
+  };
+  page.on("request",collect);
+  const surface = page.locator("#map-image");
+  const {x,y,badge} = await checkViewport(page,surface);
+  assert.equal(samples.length,0);
+  const expected = await surface.evaluate((node,{x,y}) => {
+    const {width,height,axes} = S.map.meta, rect = node.getBoundingClientRect();
+    const u = (x-rect.x)/rect.width * width, v = (1-(y-rect.y)/rect.height) * height;
+    const {bbox:[left,bottom,w,h]} = axes.find(({bbox:[a,b,c,d]}) =>
+      u>=a && u<=a+c && v>=b && v<=b+d);
+    return [(u-left)/w*360-180,(v-bottom)/h*180-90];
+  }, {x,y});
+  await page.mouse.click(x,y);
+  await page.locator("#sample-table tbody tr").first().waitFor();
+  assert.equal(samples.length,1, "drag must not eat the next click");
+  assert.ok(Math.abs(samples[0].longitude-expected[0])<1e-4);
+  assert.ok(Math.abs(samples[0].latitude-expected[1])<1e-4);
+  await page.mouse.dblclick(x,y);
+  assert.equal(await badge.getAttribute("data-zoom"),"100%");
+  await page.waitForTimeout(350);
+  assert.equal(samples.length,1,"reset must not trigger another sample");
+  // Real Chromium touch events, starting at the 1× pan limit.
+  const original = await surface.boundingBox();
+  const touch = await page.context().newCDPSession(page);
+  try {
+    const left = {x,y,id:1};
+    for (const [type, distance] of [["touchStart",50],["touchMove",100],["touchEnd",0]]) {
+      await touch.send("Input.dispatchTouchEvent", {type, touchPoints:distance ? [left,{x:x+distance,y,id:2}] : []});
+    }
+    const after = await surface.boundingBox();
+    assert.ok(Math.abs(after.width/original.width-2)<.001);
+    assert.ok(Math.abs(after.x+(x-original.x)*2-x)<.15, "stationary finger drifted");
+    assert.ok(Math.abs(after.y+(y-original.y)*2-y)<.15);
+  } finally {
+    await touch.detach();
+  }
+  await page.keyboard.press("Escape");
+  assert.equal(await badge.innerText(),"🔒");
+  assert.equal(await badge.getAttribute("data-zoom"),"200%");
+  assert.equal(samples.length,1);
+  page.off("request",collect);
+}
+
+async function checkOrbitPlots(page) {
+  await page.click('[data-page="orbit"]');
+  await page.click('[data-orbit-view="ground"]');
+  await page.click("#orbit-preview");
+  await page.locator("#orbit-ground image").waitFor({timeout:30000});
+  const {badge} = await checkViewport(page,page.locator("#orbit-ground"));
+  await page.selectOption("#orbit-ground-range","recent");
+  assert.equal(await badge.getAttribute("data-zoom"),"800%");
+  await page.click('[data-orbit-view="3d"]');
+  const globe = page.locator("#orbit-globe canvas");
+  await globe.click();
+  await page.mouse.wheel(0,-Math.log(2)/.002);
+  await page.locator('#orbit-globe .view-lock[data-zoom="200%"]').waitFor();
+  await page.selectOption("#orbit-frame","GCRS");
+  await page.selectOption("#orbit-range","recent");
+  assert.equal(await page.getAttribute("#orbit-globe .view-lock","data-zoom"),"200%");
+  const [png] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#orbit-view-3d .result-downloads").getByText("下载图片 PNG").click(),
+  ]);
+  assert.equal(await png.failure(),null);
+  assert.equal(png.suggestedFilename(),"orbit-globe.png");
+  await page.click('[data-orbit-view="analysis"]');
+  assert.equal(await page.locator('[data-orbit-chart="density_kg_m3"] + .view-lock').count(),0,
+    "empty preview charts have no gesture controls");
+  const chart = page.locator('#orbit-charts [data-orbit-chart="altitude_m"]');
+  const {x,y} = await checkViewport(page,chart);
+  await page.mouse.click(x,y);
+  await page.waitForFunction(() => Number(document.querySelector("#orbit-cursor").value)>0);
+  await page.mouse.dblclick(x,y);
+  assert.equal(await chart.getAttribute("viewBox"),"0 0 800 230");
+}
+
+async function checkGlobe(page) {
+  await page.selectOption("#map-projection","globe");
+  const first = page.locator("#globe-canvas"), other = page.locator("#globe-canvas-1");
+  await other.waitFor();
+  await page.locator("#globe-loading").waitFor({state:"hidden", timeout:30000});
+  await first.evaluate(node => node.scrollIntoView({block:"center", behavior:"instant"}));
+  const mark = first.locator("..").locator(".globe-label--meridian").filter({hasText:/^0°/});
+  await mark.waitFor();
+  const before = await mark.boundingBox();
+  const x = Math.round(before.x+before.width/2), y = Math.round(before.y+before.height/2);
+  await page.mouse.click(x,y);
+  await page.mouse.wheel(0,-Math.log(2)/.002);
+  await page.locator('#globe-canvas + [data-zoom="200%"]').waitFor();
+  assert.equal(await other.locator("..").locator(".view-lock").getAttribute("data-zoom"),"100%");
+  for (const [button,dx,dy] of [["right",32,12],["left",-16,8]]) {
+    await page.mouse.down({button});
+    await page.mouse.move(x+dx, y+dy, {steps:4});
+    await page.mouse.up({button});
+    await page.waitForFunction(({x,y}) => {
+      const labels = document.querySelectorAll("#globe-stages .globe-label--meridian");
+      const rect = Array.from(labels).find(el=>el.textContent.startsWith("0°")).getBoundingClientRect();
+      return Math.hypot(rect.x+rect.width/2-x, rect.y+rect.height/2-y)<1;
+    },{x:x+dx,y:y+dy});
+  }
+  await page.click("#globe-reset");
+  await page.locator('#globe-canvas + [data-zoom="100%"]').waitFor();
+  await page.setViewportSize({width:390,height:844});
+  const a = await first.boundingBox(), b = await other.boundingBox();
+  assert.ok(b.y >= a.y+a.height && b.width <= 390, "narrow paired globes stack");
+  await page.setViewportSize({width:1440,height:900});
+  await page.selectOption("#map-projection","plate_carree");
+  await page.locator("#map-image").waitFor();
+}
+
 async function checkSimulation(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('[data-page="simulation"]');
@@ -85,9 +241,11 @@ async function checkSimulation(page) {
   await page.click("#start");
   await page.locator("#map-image").waitFor({ timeout: 60000 });
   assert.ok(await page.locator("#open-history").isHidden());
+  await checkMapGestures(page);
   await page.click("#sample-query");
   await page.locator("#sample-table tbody tr").first().waitFor();
   assert.equal(await page.locator("#sample-table tbody tr").count(), 2);
+  await checkGlobe(page);
   await page.click('[data-page="comparison"]');
   await page.locator("#comparison-image").waitFor();
   await page.selectOption("#comparison-view", "diff:absolute");
@@ -98,7 +256,7 @@ async function checkSimulation(page) {
 
 async function verify(browser, url) {
   const page = await browser.newPage({
-    viewport: { width: 1366, height: 840 }, colorScheme: "light", reducedMotion: "no-preference",
+    viewport: { width: 1366, height: 840 }, colorScheme: "light", reducedMotion: "no-preference", hasTouch:true,
   });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -160,6 +318,7 @@ async function verify(browser, url) {
   assert.notEqual(darkText, lightText);
   assert.notEqual(darkBackground, lightBackground);
   await checkSimulation(page);
+  await checkOrbitPlots(page);
   assert.deepEqual(errors, []);
 }
 
@@ -189,7 +348,7 @@ async function run() {
     await browser?.close();
     assert.equal((await stopped)[0], 0, "Synthetic console failed");
   }
-  console.log("Studio navigation, controls, keyboard, responsive layout, appearance, synthetic maps and sampling passed");
+  console.log("Studio navigation, keyboard, layout, synthetic maps, sampling, WebGL globes and orbit gestures passed");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

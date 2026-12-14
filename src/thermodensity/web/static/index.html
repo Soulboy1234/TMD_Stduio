@@ -395,8 +395,8 @@
               <div class="toolbar"><button type="button" data-map-reset="map-image">全球视图</button><span class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
               <div class="map-viewport"><img id="map-image" alt="全球密度图" hidden></div>
             </div>
-            <img id="series-image" alt="密度时间序列" hidden>
-            <img id="section-image" alt="密度时变剖面" hidden>
+            <div class="chart-viewport"><img id="series-image" alt="密度时间序列" hidden></div>
+            <div class="chart-viewport"><img id="section-image" alt="密度时变剖面" hidden></div>
             <div id="globe-view" class="globe-view" hidden>
               <div id="globe-stages" class="globe-stages" data-globe-stages>
                 <figure class="globe-stage" data-globe-stage>
@@ -441,7 +441,11 @@
               </div>
               <div id="perturb-legend" class="perturb-legend"></div>
               <div id="perturb-chart-box" class="perturb-chart-box">
-                <canvas id="perturb-canvas" aria-label="各模型输入空间环境随 UTC 的变化"></canvas>
+                <div class="chart-viewport">
+                  <canvas id="perturb-canvas" aria-label="各模型输入空间环境随 UTC 的变化" hidden></canvas>
+                  <div id="perturb-crosshair" class="chart-crosshair" hidden></div>
+                  <div id="perturb-markers" aria-hidden="true" hidden></div>
+                </div>
                 <div id="perturb-tooltip" class="chart-tooltip" hidden></div>
                 <p id="perturb-empty" class="empty">运行定点时间序列或时变剖面后显示驱动曲线</p>
               </div>
@@ -461,7 +465,7 @@
                 <span id="perturb-result-note" class="hint"></span>
               </div>
               <div class="figure-frame short">
-                <img id="perturb-image" alt="扰动值 Δρ 图">
+                <div class="chart-viewport"><img id="perturb-image" alt="扰动值 Δρ 图"></div>
               </div>
               <p id="perturb-diagnostics" class="diagnostics"></p>
               <div class="table-scroll"><table id="perturb-table" class="table compact"></table></div>
@@ -619,7 +623,7 @@
           </div>
           <p id="comparison-series-note" class="muted"></p>
           <div class="figure-frame">
-            <img id="comparison-series-image" alt="时间序列比较图" hidden>
+            <div class="chart-viewport"><img id="comparison-series-image" alt="时间序列比较图" hidden></div>
             <p id="comparison-series-empty" class="empty">先运行定点时间序列模拟，再选择要比较的结果组</p>
           </div>
           <p id="comparison-series-diagnostics" class="diagnostics"></p>
@@ -662,7 +666,7 @@
           </div>
           <p id="comparison-section-note" class="muted"></p>
           <div class="figure-frame">
-            <img id="comparison-section-image" alt="剖面比较图" hidden>
+            <div class="chart-viewport"><img id="comparison-section-image" alt="剖面比较图" hidden></div>
             <p id="comparison-section-empty" class="empty">先运行时变剖面模拟，再选择要比较的结果组</p>
           </div>
           <p id="comparison-section-diagnostics" class="diagnostics"></p>
@@ -779,8 +783,10 @@
               <span>调整时间区间或参数后点击「查询记录」，每个已选参数单独占一行。</span>
             </div>
             <div id="browse-chart-layer" class="chart-layer" hidden>
-              <img id="browse-image" alt="环境数据时间序列">
-              <div id="browse-crosshair" class="chart-crosshair" hidden></div>
+              <div class="chart-viewport">
+                <img id="browse-image" alt="环境数据时间序列">
+                <div id="browse-crosshair" class="chart-crosshair" hidden></div>
+              </div>
               <div id="browse-tooltip" class="chart-tooltip" hidden></div>
             </div>
           </figure>
