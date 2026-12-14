@@ -1512,3 +1512,7 @@ button.view-lock {
 .density-picker select { width: 100%; min-width: 0; }
 #page-results .panel { margin-top: 14px; }
 #page-results summary { font-size: 15px; }
+
+.result-selection { align-items: center; gap: 8px; margin: 8px 0; }
+.result-selection button { padding: 5px 10px; }
+.result-selection .hint { margin: 0; font-variant-numeric: tabular-nums; }

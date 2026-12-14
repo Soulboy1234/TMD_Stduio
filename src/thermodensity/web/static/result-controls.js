@@ -110,8 +110,24 @@
     const summary=document.createElement("summary");summary.textContent=title;details.append(summary);
     const note=document.createElement("p");note.className="hint";note.textContent=mode==="trash"?"按组号勾选全部模型记录可恢复整组。彻底删除时请分开选择密度或轨道记录。彻底删除不可恢复；共享文件保留至最后引用删除。":"勾选后移入回收站，可恢复；原始文件保留，不清理磁盘。";details.append(note);
     const rows=document.createElement("div");rows.className="result-manager-rows";details.append(rows);
-    const tools=document.createElement("div");tools.className="toolbar";details.append(tools);
-    const m={details,rows,mode,title,revision:0};managers.push(m);
+    const selection=resultSelectionBar(rows,()=>{});
+    rows.before(selection.bar);
+    const tools=document.createElement("div");tools.className="toolbar wrap";details.append(tools);
+    const m={details,rows,mode,title,selection,revision:0};managers.push(m);
+    if(mode==="trash"){
+      for(const [kind,label] of [["model","密度"],["orbit","轨道"]]){
+        const pick=button(`选取${label}（最多 100 条）`,()=>{
+          let remaining=100;
+          for(const box of rows.querySelectorAll("input")){
+            box.checked=box.dataset.kind===kind && remaining>0;
+            if(box.checked)remaining--;
+          }
+          selection.update();
+        });
+        pick.dataset.pick=kind;
+        selection.bar.append(pick);
+      }
+    }
     tools.append(button("刷新列表",()=>refreshManager(m)),button(mode==="trash"?"恢复所选":"删除所选 · 可恢复",()=>mutate(m)));
     if(mode==="trash"){const remove=button("彻底删除所选 · 不可恢复",()=>purge(m));remove.classList.add("danger");tools.append(remove);}
     details.addEventListener("toggle",()=>{if(details.open && details.closest(".page.active"))guarded(()=>refreshManager(m))();});
@@ -146,7 +162,7 @@
       items=libraries.flatMap(l=>l.results.map(r=>({...r,kind:"model",result_id:r.id,label:`${l.kind} · ${r.label} · ${r.id}`})));
     }
     if(root!==S.bootstrap?.data_root||revision!==m.revision)return;
-    const selected=new Set([...m.rows.querySelectorAll("input:checked")].map(b=>b.value));
+    const selected=new Set([...m.rows.querySelectorAll("input:checked")].map(b=>b.dataset.kind+":"+b.value));
     m.rows.replaceChildren();
     m.details.querySelector("summary").textContent=`${m.title}（${items.length}）`;
     for(const item of items){
@@ -157,12 +173,16 @@
       check.value=item.result_id||item.run_id;
       check.dataset.kind=item.kind;
       check.dataset.group=Boolean(item.result_id);
-      check.checked=selected.has(check.value);
+      check.checked=selected.has(item.kind+":"+check.value);
       const suffix=m.mode==="trash"?` · ${item.kind==="orbit"?"轨道":densityLabel(item)} · ${item.run_id} · 删除于 ${item.deleted_at}`:"";
       label.append(check,document.createTextNode(item.label+suffix));
       m.rows.append(label);
     }
     if(!items.length)m.rows.textContent="暂无结果";
+    m.selection.update();
+    for(const pick of m.selection.bar.querySelectorAll("[data-pick]")){
+      pick.disabled=!items.some(item=>item.kind===pick.dataset.pick);
+    }
   }
   async function purge(m){
     const selected=[...m.rows.querySelectorAll("input:checked")];
@@ -180,28 +200,56 @@
     await refresh();toast("所选结果已彻底删除；无法恢复");
     for(const warning of job.result?.warnings||[])toast(warning,true);
   }
+  let mutating=false;
   async function mutate(m){
-    const selected=[...m.rows.querySelectorAll("input:checked")];if(!selected.length)throw new Error("请先勾选结果");
-    if(selected.length>100)throw new Error("每次最多选择 100 条记录");
+    if(mutating)throw new Error("正在处理所选记录，请稍候");
+    const selected=[...m.rows.querySelectorAll("input:checked")];
+    if(!selected.length)throw new Error("请先勾选结果");
+    const restore=m.mode==="trash";
     const root=S.bootstrap?.data_root;
-    for(const kind of ["model","orbit"]){const boxes=selected.filter(b=>b.dataset.kind===kind);if(!boxes.length)continue;
-      const group=boxes[0].dataset.group==="true",payload={kind,[group?"result_ids":"run_ids"]:boxes.map(b=>b.value)};
-      const response=await api(m.mode==="trash"?"/api/results/restore":"/api/results/delete",payload);
-      if(root!==S.bootstrap?.data_root)return;
-      if(kind==="orbit")await window.OrbitUI.resultsChanged(response.run_ids||[]);
+    const orbitIds=[];
+    let completed=0;
+    mutating=true;
+    try{
+      for(const kind of ["model","orbit"]){
+        const boxes=selected.filter(b=>b.dataset.kind===kind);
+        for(let i=0;i<boxes.length;i+=100){
+          if(root!==S.bootstrap?.data_root)return;
+          const batch=boxes.slice(i,i+100);
+          const key=batch[0].dataset.group==="true"?"result_ids":"run_ids";
+          const response=await api(restore?"/api/results/restore":"/api/results/delete",
+            {kind,[key]:batch.map(b=>b.value)});
+          completed+=batch.length;
+          if(kind==="orbit")orbitIds.push(...(response.run_ids||response.restored||[]));
+        }
+      }
+    }catch(error){
+      throw new Error(`已处理 ${completed} / ${selected.length}，${error.message}`);
+    }finally{
+      mutating=false;
+      if(completed && root===S.bootstrap?.data_root){
+        if(orbitIds.length)await window.OrbitUI.resultsChanged(orbitIds);
+        if(selected.some(b=>b.dataset.kind==="model"))await refreshResults();
+        if(S.page==="comparison")await loadComparison();
+        if(S.page==="settings")await loadHistory();
+        await refresh();
+      }
     }
-    if(selected.some(b=>b.dataset.kind==="model"))await refreshResults();
-    if(S.page==="comparison")await loadComparison();if(S.page==="settings")await loadHistory();
-    await refresh();toast(m.mode==="trash"?"已恢复所选结果":"所选结果已移入回收站");
+    toast(restore?"已恢复所选结果":"所选结果已移入回收站");
   }
   async function refresh(){
     const token=++refreshToken;
     mountImages();
     for(const m of managers){
       if(token!==refreshToken)return;
+      if(m.root!==S.bootstrap?.data_root){
+        m.root=S.bootstrap?.data_root;
+        m.rows.replaceChildren();
+        m.selection.update();
+      }
       if(!m.details.open||m.details.closest(".page").id!==`page-${S.page}`)continue;
       try{await refreshManager(m);}
-      catch(error){if(token===refreshToken)m.rows.textContent=error.message;}
+      catch(error){if(token===refreshToken){m.rows.textContent=error.message;m.selection.update();}}
     }
   }
   async function removeOne(orbit){
@@ -217,6 +265,7 @@
     await refresh();
     toast("已移入回收站，可在模拟结果管理中恢复");
   }
+  historyBar.bar.append(button("删除所选 · 可恢复",()=>mutate({rows:$("history-table"),mode:"history"})));
   $("density-delete").onclick=guarded(()=>removeOne(false));
   $("orbit-delete").onclick=guarded(()=>removeOne(true));
   manager($("page-comparison").firstElementChild,"model","选择 / 删除模拟结果组");

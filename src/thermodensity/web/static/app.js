@@ -34,8 +34,6 @@ const S = {
   seriesScale: "log",
   sectionScale: "log10",
   manual: null,
-  historyRuns: [],
-  historySelection: new Set(),
   syncJobs: [],
   syncTable: null,
   syncSelection: null,
@@ -1163,6 +1161,53 @@ async function exportResults() {
 
 /* ------------------------------------------------------------------ history */
 
+// A single bulk change updates dependent controls and plots once per list.
+function resultSelectionBar(container, onChange, limit = Infinity) {
+  const bar = document.createElement("div");
+  bar.className = "toolbar wrap result-selection";
+  const count = document.createElement("span");
+  count.className = "hint";
+  count.setAttribute("aria-live", "polite");
+  const boxes = () => [...container.querySelectorAll('input[type="checkbox"]')];
+  function action(label, checked) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = label;
+    button.onclick = () => {
+      const inputs = boxes();
+      let remaining = limit - inputs.filter(input => input.checked).length;
+      for (const input of inputs) {
+        if (!checked) input.checked = false;
+        else if (!input.checked && remaining > 0) {
+          input.checked = true;
+          remaining--;
+        }
+      }
+      onChange();
+      update();
+    };
+    bar.append(button);
+    return button;
+  }
+  const all = action("全选", true);
+  const clear = action("取消全选", false);
+  bar.append(count);
+  function update() {
+    const inputs = boxes();
+    const total = inputs.length;
+    const n = inputs.filter(input => input.checked).length;
+    count.textContent = `已选 ${n} / ${total}` + (total > limit ? `（最多 ${limit} 组）` : "");
+    all.disabled = n >= Math.min(total, limit);
+    clear.disabled = !n;
+  }
+  container.onchange = update;
+  update();
+  return { bar, update };
+}
+
+let historyBar;
+
 function fillHistoryModels() {
   const select = $("history-model");
   select.innerHTML = '<option value="">全部模型</option>' +
@@ -1175,13 +1220,14 @@ async function loadHistory() {
     const params = new URLSearchParams();
     if ($("history-model").value) params.set("model", $("history-model").value);
     if ($("history-task").value.trim()) params.set("task", $("history-task").value.trim());
+    const root = S.bootstrap.data_root;
     const data = await api(`/api/history?${params.toString()}`);
-    S.historyRuns = data.runs;
-    S.historySelection.clear();
+    if (root !== S.bootstrap.data_root) return;
+
     const body = $("history-table").querySelector("tbody");
     body.innerHTML = data.runs.map((run, index) => `
       <tr data-index="${index}">
-        <td class="pick"><input type="checkbox" data-run="${escapeHtml(run.run_id)}"></td>
+        <td class="pick"><input type="checkbox" data-kind="model" value="${escapeHtml(run.run_id)}" data-run="${escapeHtml(run.run_id)}"></td>
         <td>${escapeHtml(run.model_name)}</td>
         <td>${escapeHtml(run.time_utc)}</td>
         <td>${escapeHtml(run.altitude_km)}</td>
@@ -1190,9 +1236,7 @@ async function loadHistory() {
         <td>${escapeHtml(run.task_id || "")}</td>
         <td>${escapeHtml(run.run_id)}</td>
       </tr>`).join("");
-    body.querySelectorAll("input[data-run]").forEach((box) => {
-      box.addEventListener("change", () => selectHistory(box));
-    });
+    historyBar.update();
     if (!data.runs.length) {
       body.innerHTML = '<tr><td colspan="8">没有符合条件的运行记录</td></tr>';
     }
@@ -1201,37 +1245,19 @@ async function loadHistory() {
   }
 }
 
-function selectHistory(box) {
-  const run = S.historyRuns.find((item) => item.run_id === box.dataset.run);
-  if (box.checked) {
-    if (S.historySelection.size >= 2) {
-      box.checked = false;
-      toast("最多选择两条运行记录", true);
-      return;
-    }
-    const first = [...S.historySelection][0];
-    if (first && first.task_id !== run.task_id) {
-      box.checked = false;
-      toast("请选择同一任务下的两个模型或一条运行", true);
-      return;
-    }
-    S.historySelection.add(run);
-  } else {
-    S.historySelection.delete(run);
-  }
-  for (const row of $("history-table").querySelectorAll("tbody tr")) {
-    const input = row.querySelector("input[data-run]");
-    row.classList.toggle("selected", Boolean(input && input.checked));
+function syncHistorySelection() {
+  for (const input of $("history-table").querySelectorAll("input[data-run]")) {
+    input.closest("tr").classList.toggle("selected", input.checked);
   }
 }
 
 function selectedRunIds() {
-  return [...S.historySelection].map((run) => run.run_id);
+  return [...$("history-table").querySelectorAll("input[data-run]:checked")].map(box => box.value);
 }
 
 async function historyAction(kind) {
   const ids = selectedRunIds();
-  if (!ids.length) { toast("请选择一至两个运行记录", true); return; }
+  if (!ids.length || ids.length > 2) { toast("此操作请选择一至两条运行记录", true); return; }
   try {
     if (kind === "details") {
       const data = await api("/api/history/details", { run_ids: ids });
@@ -2777,12 +2803,26 @@ function fillModelSelect(select, entries, value, placeholder) {
 
 function renderResultPicker(container, entries, state, limit, onChange) {
   container.replaceChildren();
+  const previous = container.previousElementSibling;
+  if (previous?.classList.contains("result-selection")) previous.remove();
   if (!entries.length) {
     const note = document.createElement("p");
     note.className = "empty";
     note.textContent = "当前数据根还没有可用结果，请先运行对应的模拟。";
     container.appendChild(note);
     return;
+  }
+  function syncPicker() {
+    const inputs = [...container.querySelectorAll("input")];
+    const selected = inputs.filter(input => input.checked).map(input => input.value);
+    // Keep the user's A/B ordering when adding the rest of the available groups.
+    const ids = [...new Set([...state.filter(id => selected.includes(id)), ...selected])];
+    state.splice(0, state.length, ...ids);
+    for (const input of inputs) {
+      input.disabled = !input.checked && state.length >= limit;
+      input.closest("label").classList.toggle("selected", input.checked);
+    }
+    onChange();
   }
   for (const entry of entries) {
     const row = document.createElement("label");
@@ -2794,24 +2834,7 @@ function renderResultPicker(container, entries, state, limit, onChange) {
     box.checked = selected;
     box.disabled = !selected && state.length >= limit;
     row.classList.toggle("selected", selected);
-    box.addEventListener("change", () => {
-      const index = state.indexOf(entry.id);
-      if (box.checked && index < 0) {
-        if (state.length >= limit) {
-          box.checked = false;
-          toast(`最多选择 ${limit} 组结果`, true);
-          return;
-        }
-        state.push(entry.id);
-      } else if (!box.checked && index >= 0) {
-        state.splice(index, 1);
-      }
-      for (const other of container.querySelectorAll("input")) {
-        other.disabled = !state.includes(other.value) && state.length >= limit;
-      }
-      row.classList.toggle("selected", state.includes(entry.id));
-      onChange();
-    });
+    box.addEventListener("change", syncPicker);
     const title = document.createElement("b");
     title.textContent = entry.label;
     const models = document.createElement("span");
@@ -2821,6 +2844,7 @@ function renderResultPicker(container, entries, state, limit, onChange) {
     row.append(box, title, models);
     container.appendChild(row);
   }
+  container.before(resultSelectionBar(container, syncPicker, limit).bar);
 }
 
 function formatDeviation(value, { percent = false, signed = false } = {}) {
@@ -3033,7 +3057,8 @@ async function loadComparisonSeriesImage() {
   if (!S.compare.series.length) {
     image.hidden = true;
     empty.hidden = false;
-    $("comparison-series-diagnostics").textContent = "选择至少一组保留的时间序列结果";
+    empty.textContent = "选择至少一组保留的时间序列结果";
+    $("comparison-series-diagnostics").textContent = "";
     renderDeviationAnalysis("comparison-series", null);
     return;
   }
@@ -3071,7 +3096,9 @@ async function loadComparisonSeriesImage() {
 /* 差值视图只在两组同轴结果时可切换；若选择变化使当前视图失效，退回叠加/分面
    视图重试一次，而不是把整块面板留在报错状态。 */
 async function loadSeriesOrSectionImage(config) {
-  const params = new URLSearchParams({ scale: config.scale, results: config.ids.join(",") });
+  const selection = config.ids.join(",");
+  const stale = () => S.compare[config.kind].join(",") !== selection;
+  const params = new URLSearchParams({ scale: config.scale, results: selection });
   if (config.params) {
     for (const [key, value] of Object.entries(config.params())) {
       if (value) params.set(key, value);
@@ -3081,6 +3108,7 @@ async function loadSeriesOrSectionImage(config) {
   if (requested) params.set("view", requested);
   try {
     const data = await api(`/api/${config.kind}?${params.toString()}`);
+    if (stale()) return;
     fillViewSelect(config.select, data.views, data.view || requested);
     config.setView(config.select.value || config.fallback);
     config.image.src = data.image;
@@ -3089,6 +3117,7 @@ async function loadSeriesOrSectionImage(config) {
     config.diagnostics.textContent = (data.diagnostics || []).join("\n");
     if (config.onData) config.onData(data);
   } catch (error) {
+    if (stale()) return;
     if (requested && requested !== config.fallback) {
       config.setView(config.fallback);
       await loadSeriesOrSectionImage(config);
@@ -3183,10 +3212,15 @@ function syncSectionPairSelects() {
 async function loadComparisonSectionImage() {
   const image = $("comparison-section-image");
   const empty = $("comparison-section-empty");
-  if (!S.compare.section.length) {
+  const axes = new Set((S.compare.sectionEntries || [])
+    .filter(entry => S.compare.section.includes(entry.id)).map(entry => entry.axis));
+  if (!S.compare.section.length || axes.size > 1) {
     image.hidden = true;
     empty.hidden = false;
-    $("comparison-section-diagnostics").textContent = "选择至少一组保留的剖面结果";
+    empty.textContent = axes.size > 1
+      ? "所选剖面方向不同，请选择同为纬度剖面或同为经度剖面的结果。"
+      : "选择至少一组保留的剖面结果";
+    $("comparison-section-diagnostics").textContent = "";
     renderDeviationAnalysis("comparison-section", null);
     return;
   }
@@ -3400,6 +3434,10 @@ function bindEvents() {
     Number($("comparison-latitude").value), Number($("comparison-longitude").value), "comparison"));
   $("comparison-image").addEventListener("click", (event) => mapClick(event, "comparison"));
 
+  const historyTable = $("history-table");
+  historyBar = resultSelectionBar(historyTable, syncHistorySelection);
+  historyTable.addEventListener("change", syncHistorySelection);
+  historyTable.closest(".table-scroll").before(historyBar.bar);
   $("history-refresh").addEventListener("click", loadHistory);
   $("history-details").addEventListener("click", () => historyAction("details"));
   $("history-open").addEventListener("click", () => historyAction("open"));
@@ -3492,6 +3530,8 @@ function bindEvents() {
     if (!value || value.trim() === current) return;
     try {
       applyBootstrap(await api("/api/workspace", { data_root: value.trim() }));
+      $("history-table").querySelector("tbody").replaceChildren();
+      historyBar.update();
       S.results = null;
       S.syncOverview = null;
       resetBrowse();
