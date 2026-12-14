@@ -386,8 +386,24 @@ def evolution_comparison(
         warnings.append("A 与 B 为同一条记录；模型间差异为零，可用于单条轨道的参考评估。")
     if any(m["partial"] for m in manifests):
         warnings.append("包含未完成/停止结果，只评估已保存的共同 UTC 区间。")
-    if any(not config["forces"]["drag"] for config in (a_config, b_config)):
-        warnings.append("至少一条记录关闭阻力，未计算沿轨密度。")
+    # Configuration metadata can differ even when neither trajectory
+    # experiences a different density. Require evidence on the common nodes.
+    drag = [config["forces"]["drag"] for config in (a_config, b_config)]
+    density_effect_limit = None
+    if not any(drag):
+        density_effect_limit = "两条记录均关闭阻力，密度背景未参与轨道传播。"
+    elif not all(drag):
+        density_effect_limit = "其中一条记录关闭阻力，未计算沿轨密度，力模型不一致。"
+    elif "environment" in controls:
+        density_difference = columns["density_difference_kg_m3"]
+        different = np.isfinite(density_difference) & (density_difference != 0)
+        response = (a["cd_area_over_mass_m2_kg"] > 0) & (b["cd_area_over_mass_m2_kg"] > 0)
+        if not np.any(different):
+            density_effect_limit = "环境配置不同，但共同样本中未确认沿轨密度差异。"
+        elif not np.any(different & response):
+            density_effect_limit = "密度不同的共同样本未同时具备非零气动响应，不能据此归因。"
+    if density_effect_limit:
+        warnings.append(density_effect_limit)
     if len(common) < 2:
         warnings.append("仅一个共同 UTC 样本，无法反映轨道演化趋势。")
     metrics = {key: statistics(columns[key]) for key in metric_keys}
@@ -446,7 +462,13 @@ def evolution_comparison(
         "maximum_distance_m": metrics["distance_m"]["maximum_absolute"],
         "different_controls": controls,
         "confounding_controls": confounders,
-        "density_only_controls": not confounders and "environment" in controls and a_id != b_id,
+        "density_effect_limit": density_effect_limit,
+        "density_only_controls": (
+            not confounders
+            and "environment" in controls
+            and a_id != b_id
+            and density_effect_limit is None
+        ),
         "partial_inputs": [m["partial"] for m in manifests],
         "metrics": metrics,
         "metric_method": "完整共同 UTC 样本等权统计（非时间加权）：差值 bias=mean(A−B)，"

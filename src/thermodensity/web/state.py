@@ -77,7 +77,7 @@ from thermodensity.visualization.density_map import (
 from thermodensity.visualization.density_section import SectionScale
 from thermodensity.visualization.density_time_series import TimeSeriesScale
 from thermodensity.visualization.perturbation import draw_perturbation_deltas
-from thermodensity.web.jobs import Job
+from thermodensity.web.jobs import BEGIN_PUBLICATION, Job
 from thermodensity.web.library import (
     MAX_COMPARISON_GROUPS,
     MAX_SERIES_CURVES,
@@ -178,6 +178,15 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
     },
 }
 MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
+    "jb2008": {
+        "latitude_convention": {
+            "default": "geodetic",
+            "values": {
+                "geodetic": "直传 WGS84 大地纬度，沿用历史基准。内核标定口径待核实。",
+                "geocentric": "同一 WGS84 位置转地心纬度，高度不变。仅供敏感性分析。",
+            },
+        }
+    },
     "tmd_resnet": {
         "batch_rows": {
             "default_text": (
@@ -449,8 +458,8 @@ class StudioState:
         self._job: Job | None = None
         self._lock = RLock()
         self._shutdown: Any = None
-        self._map_request: GridRequest | None = None
-        self._map_fields: tuple[DensityField, ...] = ()
+        # Only older clients omit the ordered run IDs sent with each rendered view.
+        self._legacy_sample_ids: dict[bool, list[str]] = {}
         self._globe_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
         self.last_output = "grid"
         self._restore_groups()
@@ -579,7 +588,7 @@ class StudioState:
         if job is None or job.id != job_id:
             raise ApiError("找不到该任务", 404)
         if not job.cancel():
-            raise ApiError("任务已结束，无法取消", 409)
+            raise ApiError("任务已进入提交阶段、正在取消或已结束，无法取消", 409)
         return job.view()
 
     def bind_shutdown(self, callback: Any) -> None:
@@ -592,6 +601,8 @@ class StudioState:
     # ---------------------------------------------------------------- library
 
     def _remember(self, kind: ResultKind, outcome: Any) -> None:
+        if kind == "grid":
+            self._legacy_sample_ids.clear()
         group_id = f"{kind}-{uuid4().hex}"
         created = datetime.now(UTC)
         section = None
@@ -664,8 +675,7 @@ class StudioState:
             raise ApiError("所选结果组不存在，请刷新")
         setattr(self, entry.kind, entry.outcome)
         self.last_output = entry.kind
-        self._map_fields = ()
-        self._map_request = None
+        self._legacy_sample_ids.clear()
         self._globe_cache.clear()
         self.perturbations.clear()
         return self.results(entry.kind)
@@ -737,8 +747,7 @@ class StudioState:
                     (k for k in RESULT_KINDS if getattr(self, k) is not None), self.last_output
                 )
             self._globe_cache.clear()
-            self._map_fields = ()
-            self._map_request = None
+            self._legacy_sample_ids.clear()
             self.perturbations.clear()
         return result
 
@@ -1329,7 +1338,10 @@ class StudioState:
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
             ],
             "records": provenance_records(outcome.records),
-            "views": self._views("grid"),
+            "views": self._views(outcome),
+            "result_id": next(
+                (e.result_id for e in self.library.entries("grid") if e.outcome is outcome), None
+            ),
         }
 
     def _series_payload(self) -> dict[str, Any]:
@@ -1481,10 +1493,8 @@ class StudioState:
             )
         return views
 
-    def _views(self, page: str) -> list[dict[str, str]]:
-        outcome = self.grid
-        if outcome is None:
-            return []
+    @staticmethod
+    def _views(outcome: GridOutcome) -> list[dict[str, str]]:
         names = [
             str(field.calculation_metadata.get("model_name", field.model_id))
             for field in outcome.fields
@@ -1498,18 +1508,23 @@ class StudioState:
                 aligned = False
             else:
                 aligned = True
-        if page == "comparison":
-            if not aligned:
-                return []
-            views.append({"key": "both", "label": "并列地图 · 统一色标"})
-            views.extend(
-                {"key": f"diff:{key}", "label": label} for key, label in DIFFERENCE_LABELS.items()
-            )
-            return views
         if aligned:
             views.append({"key": "both", "label": "并列地图 · 统一色标"})
         views.extend({"key": str(index), "label": name} for index, name in enumerate(names))
         return views
+
+    def _grid_outcome(self, result_id: str) -> GridOutcome | None:
+        if not result_id:
+            return self.grid
+        entry = self.library.get(result_id)
+        if entry is None or entry.kind != "grid":
+            raise ApiError("全球结果组不存在或已失效，请刷新结果列表")
+        return cast(GridOutcome, entry.outcome)
+
+    def _sample_ids(self, comparison: bool, fields: Sequence[DensityField]) -> list[str]:
+        ids = [str(field.run_id) for field in fields]
+        self._legacy_sample_ids[comparison] = ids
+        return ids
 
     def map_payload(self, query: dict[str, str]) -> dict[str, Any]:
         page = query.get("page", "grid")
@@ -1526,17 +1541,15 @@ class StudioState:
             request = self._grid_request(fields[0])
             titles, heading = self._comparison_titles(fields)
         else:
-            outcome = self.grid
-            if outcome is None:
+            outcome = self._grid_outcome(query.get("result_id", ""))
+            if outcome is None or not outcome.fields:
                 raise ApiError("运行全球模拟或从历史打开结果，暂无地图")
             fields = outcome.fields
-            views = self._views(page)
-            view = query.get("view") or ("both" if views else "0")
+            view = query.get("view") or self._views(outcome)[0]["key"]
             index = int(view) if view.isdigit() else 0
-            index = max(0, min(index, len(fields) - 1))
+            if index >= len(fields):
+                raise ApiError(f"未知视图 {view}")
             request = outcome.request(index)
-            if view == "both" or view.startswith("diff:"):
-                request = outcome.request(0)
             titles, heading = None, None
         scale = cast(Scale, query.get("scale", "log10"))
         requested_projection = query.get("projection", "plate_carree")
@@ -1569,13 +1582,8 @@ class StudioState:
             payload["diagnostics"].extend(
                 f"{label} 结果组：{entry.label}" for label, entry in zip("AB", entries, strict=True)
             )
-        self._map_request = request
-        shown = fields
-        if view.isdigit() and int(view) < len(fields):
-            shown = (fields[int(view)],)
-        elif view == "both" or view.startswith("diff:"):
-            shown = tuple(fields[:2])
-        self._map_fields = shown
+        shown = fields if view == "both" or view.startswith("diff:") else (fields[int(view)],)
+        payload["sample_run_ids"] = self._sample_ids(comparison, shown)
         return payload
 
     def _cached_globe(self, key: tuple[Any, ...], factory: Any) -> dict[str, Any]:
@@ -1600,20 +1608,20 @@ class StudioState:
             requested = query.get("view") or (views[0]["key"] if views else "0")
             request = self._grid_request(fields[0])
         else:
-            outcome = self.grid
+            outcome = self._grid_outcome(query.get("result_id", ""))
             if outcome is None or not outcome.fields:
                 raise ApiError("运行全球模拟或从历史打开结果，暂无球面视图")
             fields = outcome.fields
             entries = ()
             request = outcome.request(0)
-            offered = [item["key"] for item in self._views(page)]
-            requested = query.get("view") or ("both" if "both" in offered else "0")
+            requested = query.get("view") or self._views(outcome)[0]["key"]
         scale = query.get("scale", "log10")
         if scale not in ("log10", "linear"):
             raise ApiError("球面只支持 log10 或线性密度色标")
         limits = self._limits(query)
         ids = tuple(field.run_id for field in fields)
         cacheable = bool(ids) and all(item is not None for item in ids)
+        shown: tuple[DensityField, ...]
 
         if requested.startswith("diff:"):
             if len(fields) != 2:
@@ -1628,6 +1636,7 @@ class StudioState:
                     f"无法计算球面差值：{error}。请选择 UTC 时刻与几何高度都相同的结果。"
                 ) from error
             difference = differences[DIFFERENCE_KEYS.index(name)]
+            shown = fields
             request = self._grid_request(fields[0])
             key: tuple[Any, ...] = ("difference", name, ids, limits)
             payload = (
@@ -1651,16 +1660,12 @@ class StudioState:
                 else globe_compare_view(request, shown, scale=cast(Scale, scale), limits=limits)
             )
         else:
-            try:
-                index = int(requested)
-            except ValueError:
-                index = 0
-            index = max(0, min(index, len(fields) - 1))
+            if not requested.isdigit() or int(requested) >= len(fields):
+                raise ApiError(f"未知球面视图 {requested}")
+            index = int(requested)
             field = fields[index]
-            if comparison:
-                request = self._grid_request(field)
-            else:
-                request = cast(GridOutcome, self.grid).request(index)
+            shown = (field,)
+            request = self._grid_request(field)
             key = ("density", index, field.run_id, scale, limits)
             payload = (
                 self._cached_globe(
@@ -1670,9 +1675,12 @@ class StudioState:
                 else globe_view(request, field, scale=cast(Scale, scale), limits=limits)
             )
         result = dict(payload)
+        result["sample_run_ids"] = self._sample_ids(comparison, shown)
         if comparison:
             result["selection"] = selection
             result["groups"] = [entry.payload() for entry in entries]
+            if len(shown) == 2 and not self._same_time_altitude(*shown):
+                result["captions"] = [self._field_caption(field) for field in shown]
         return result
 
     @staticmethod
@@ -2682,11 +2690,36 @@ class StudioState:
             return record_for(self.grid, field.run_id) or {}
         return {}
 
+    def _sample_fields(
+        self, payload: Mapping[str, Any], comparison: bool
+    ) -> tuple[DensityField, ...]:
+        if "run_id" in payload or "run_ids" in payload:
+            raise ApiError("请按画面顺序用 sample_run_ids 指定取样运行 ID")
+        if "sample_run_ids" not in payload and comparison not in self._legacy_sample_ids:
+            return self.grid.fields if self.grid else ()
+        ids = payload.get("sample_run_ids", self._legacy_sample_ids.get(comparison))
+        if (
+            not isinstance(ids, list)
+            or not 1 <= len(ids) <= 2
+            or not all(isinstance(key, str) and key for key in ids)
+        ):
+            raise ApiError("请提供当前视图的运行 ID")
+        retained = {
+            field.run_id: field for entry in self.library.entries("grid") for field in entry.fields
+        }
+        if any(key not in retained for key in ids):
+            raise ApiError("取样的运行结果已失效，请刷新视图")
+        fields = tuple(retained[key] for key in ids)
+        if len(fields) == 2:
+            self._require_same_grid(*fields)
+        return fields
+
     def sample(self, payload: dict[str, Any]) -> dict[str, Any]:
-        fields = self._map_fields or (self.grid.fields if self.grid else ())
+        comparison = payload.get("page") == "comparison"
+        fields = self._sample_fields(payload, comparison)
         if not fields:
             raise ApiError("暂无全球结果可采样")
-        request = self._map_request or self._grid_request(fields[0])
+        request = self._grid_request(fields[0])
         try:
             latitude = float(payload["latitude"])
             longitude = float(payload["longitude"])
@@ -2697,8 +2730,7 @@ class StudioState:
             raise ApiError("经纬度超出范围")
         row, column = index
         moments = [cast(datetime, field.time_utc.flat[0]) for field in fields]
-        multiple_times = len(set(moments)) > 1
-        comparison = str(payload.get("page") or "") == "comparison"
+        mixed = len(fields) == 2 and not self._same_time_altitude(*fields)
         reference = fields[1] if comparison and len(fields) == 2 else None
         aligned = reference is not None and self._aligned(fields)
         reference_density = (
@@ -2709,8 +2741,8 @@ class StudioState:
             record = self._record_for_field(field)
             sources = sorted({trace.data_source for trace in field.driver_metadata})
             name = str(field.calculation_metadata.get("model_name", field.model_id))
-            if multiple_times:
-                name = f"{name} · {moment:%m-%d %H:%M}Z"
+            if mixed:
+                name = f"{name} · {moment.isoformat()} · {float(field.altitude_km.flat[0]):g} km"
             density = float(np.asarray(field.density_kg_m3)[index])
             driver = (
                 f"{record.get('driver_mode')} / {record.get('provider_id')} / {', '.join(sources)}"
@@ -2729,7 +2761,11 @@ class StudioState:
                 rows.append([name, f"{density:.12e}", driver])
         latitude_text = f"{request.grid.latitude[row]:g}"
         longitude_text = f"{request.grid.longitude[column]:g}"
-        tail = " · 多组结果时刻不同，逐行标注各自 UTC" if multiple_times else ""
+        tail = (
+            " · 逐行标注各自 UTC 与高度"
+            if mixed
+            else f" · {request.time_utc.isoformat()} · {request.altitude_km:g} km"
+        )
         if comparison:
             if reference is None:
                 tail += " · 选择结果 B 后可计算偏差"
@@ -2745,16 +2781,16 @@ class StudioState:
         return {
             "message": (
                 f"采样纬度 {latitude_text}°，经度 {longitude_text}°"
-                f" · 行 {row}，列 {column}（从 0 开始） · {request.time_utc.isoformat()}"
-                f" · {request.altitude_km:g} km{tail}"
+                f" · 行 {row}，列 {column}（从 0 开始）{tail}"
             ),
             "rows": rows,
+            "sample_run_ids": [field.run_id for field in fields],
             "row": row,
             "column": column,
         }
 
     def start_export(self, payload: dict[str, Any]) -> dict[str, Any]:
-        outcome = self.grid
+        outcome = self._grid_outcome(str(payload.get("result_id", "")))
         if outcome is None or not outcome.fields:
             raise ApiError("暂无可导出的全球结果")
         directory = self._export_directory(payload, "grid")
@@ -2772,14 +2808,17 @@ class StudioState:
                 raise ApiError("手动色标需填写有限上下限，且下限小于上限") from error
         workspace = self.workspace
 
-        def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
-            path = workspace.export.export(
-                outcome.fields,
-                directory,
-                scale=scale,
-                projection=projection,
-                color_limits=color_limits,
-            )
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            with operation_context(report, cancelled):
+                path = workspace.export.export(
+                    outcome.fields,
+                    directory,
+                    scale=scale,
+                    projection=projection,
+                    color_limits=color_limits,
+                    progress=report,
+                    before_publish=lambda: report(BEGIN_PUBLICATION),
+                )
             summary = path / "summary.json"
             count = 0
             if summary.is_file():
@@ -2857,6 +2896,7 @@ class StudioState:
         workspace = self.workspace
 
         def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
+            self._legacy_sample_ids.clear()
             groups = workspace.history.groups(1, ids[0])
             if groups and (groups[0]["kind"] != "grid" or groups[0]["ids"] == list(ids)):
                 entry = self._load_group(groups[0])
@@ -3405,8 +3445,7 @@ class StudioState:
             self.last_output = "grid"
             self._restore_groups()
             self.browse_result = None
-            self._map_request = None
-            self._map_fields = ()
+            self._legacy_sample_ids.clear()
             self._globe_cache.clear()
         try:
             previous.close()

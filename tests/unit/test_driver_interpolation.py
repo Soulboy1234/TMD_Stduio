@@ -210,8 +210,9 @@ def _fake_database():
 
 
 class FakeReader:
-    def __init__(self, values):
+    def __init__(self, values, *, filled=False):
         self.values = values
+        self.filled = filled
 
     def read(self, product, parameter, times, unit, *, synchronize):
         wanted = set(times)
@@ -219,7 +220,16 @@ class FakeReader:
         assert not missing, f"{parameter} missing {sorted(missing)[:3]}"
         return IndexedValues(
             {tag: self.values[parameter][tag] for tag in wanted},
-            (SourceRecord("gfz", product.product_id),),
+            (
+                SourceRecord(
+                    "gfz",
+                    product.product_id,
+                    source_time_tags=tuple(sorted(wanted)),
+                    observation_revision_ids=tuple(range(len(wanted))),
+                    quality_flags=("interpolated",) if self.filled else ("valid",),
+                    interpolation_status="filled" if self.filled else "none",
+                ),
+            ),
         )
 
 
@@ -239,7 +249,29 @@ def test_database_provider_blends_daily_and_three_hour_samples():
     bins = ap_bins(time)
     expected = history_columns([0.5 * (ap_3h[tag] + ap_3h[tag + BIN]) for tag in bins])
     assert tuple(drivers.values["ap_history"]) == pytest.approx(expected)
-    assert "linear time interpolation" in drivers.provenance[0].method
+    assert len(drivers.provenance) == 4
+    for trace in drivers.provenance:
+        assert trace.method.startswith(
+            "linear time interpolation between the two bracketing samples;"
+        )
+        assert trace.sources[0].interpolation_status == "time_linear"
+    assert [len(t.sources[0].source_time_tags) for t in drivers.provenance] == [2, 82, 2, 21]
+    assert "81 contiguous" in drivers.provenance[1].method
+
+
+def test_time_interpolation_retains_upstream_gap_filling_for_quality_policy():
+    flux, ap_daily, ap_3h = _fake_database()
+    reader = FakeReader({"F10.7": flux, "Ap": ap_daily, "ap": ap_3h}, filled=True)
+    provider = NrlmsisDatabaseProvider(reader)
+    meta = Nrlmsis21().get_metadata()
+    r = request(model="nrlmsis21", driver_mode="database", driver_interpolation="linear")
+    for trace in provider.resolve(r, meta).provenance:
+        source = trace.sources[0]
+        assert source.interpolation_status == "time_linear"
+        assert "interpolated" in source.quality_conditions()
+    resolver = DriverResolver({("nrlmsis21", DriverMode.DATABASE): provider})
+    with pytest.raises(DriverError, match="interpolated"):
+        resolver.resolve(meta, r)
 
 
 def test_database_provider_keeps_the_published_samples_by_default():
@@ -253,7 +285,66 @@ def test_database_provider_keeps_the_published_samples_by_default():
 
     assert float(drivers.values["F10.7"]) == pytest.approx(190)
     assert float(drivers.values["Ap"]) == pytest.approx(50.5)
+    assert all(t.sources[0].interpolation_status == "none" for t in drivers.provenance)
     assert drivers.provenance[0].method is None
     assert drivers.provenance[-1].method == (
         "four 3 h bins then arithmetic means of 12–33 h and 36–57 h"
     )
+
+
+@pytest.mark.parametrize("activity", ["daily", "storm_interp"])
+@pytest.mark.parametrize(
+    "hour,minute,tail",
+    [
+        (0, 0, "absent"),
+        (12, 0, "absent"),
+        (23, 59, "absent"),
+        (21, 0, "bad_ap1"),
+        (23, 59, "bad_ap1"),
+        (23, 59, "valid"),
+    ],
+)
+def test_automatic_rejects_clipped_file_end_but_keeps_zero_weight_boundary(
+    tmp_path, monkeypatch, activity, hour, minute, tail
+):
+    from thermodensity.models.drivers.nrlmsis_automatic import NrlmsisAutomaticProvider
+
+    # A flat series cannot reveal the package's hold-last-value by numeric checks.
+    fields = ["DATE", "F10.7_DATA_TYPE", "F10.7_OBS", "F10.7_OBS_CENTER81", "AP_AVG"]
+    fields += [f"AP{i}" for i in range(1, 9)]
+    cache = tmp_path / "synthetic.csv"
+    day = datetime(2025, 1, 1, tzinfo=UTC)
+    rows = [
+        f"{(day - timedelta(days=k)).date()},OBS,120,120,5" + ",5" * 8 for k in reversed(range(81))
+    ]
+    if tail != "absent":
+        first_bin = "" if tail == "bad_ap1" else "5"
+        rows.append(f"2025-01-02,OBS,120,120,5,{first_bin}" + ",5" * 7)
+    cache.write_text("\n".join([",".join(fields), *rows]))
+    monkeypatch.setenv("PYMSIS_SPACE_WEATHER_FILE", str(cache))
+    monkeypatch.setattr(
+        "thermodensity.models.drivers.nrlmsis_automatic.utils.get_f107_ap",
+        lambda dates, interpolate: (np.array([120.0]), np.array([120.0]), np.full((1, 7), 5.0)),
+    )
+    r = request(
+        model="nrlmsis21",
+        time=day.replace(hour=hour, minute=minute),
+        driver_interpolation="linear",
+        model_options={"geomagnetic_activity": activity},
+    )
+    provider = NrlmsisAutomaticProvider()
+    metadata_ = Nrlmsis21().get_metadata()
+    needs_day = bool(hour or minute)
+    needs_bin = activity == "storm_interp" and (hour, minute) == (23, 59)
+    if (tail == "absent" and needs_day) or (tail == "bad_ap1" and needs_bin):
+        with pytest.raises(DriverError, match="successor"):
+            provider.resolve(r, metadata_)
+        return
+    result = provider.resolve(r, metadata_)
+    tags = {p.parameter: p.sources[0].source_time_tags for p in result.provenance}
+    tomorrow = day + timedelta(days=1)
+    assert tags["Ap"] == ((day, tomorrow) if needs_day else (day,))
+    assert max(tags["F10.7_81d"]) == (tomorrow if needs_day else day)
+    assert max(tags["F10.7"]) == (day if needs_day else day - timedelta(days=1))
+    if activity == "storm_interp":
+        assert max(tags["ap_history"]) == (tomorrow if needs_bin else day.replace(hour=hour))

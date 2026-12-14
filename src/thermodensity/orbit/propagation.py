@@ -18,18 +18,20 @@ from thermodensity.orbit.constants import EARTH_RADIUS_M, MU
 from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.events import safe_endpoint
 from thermodensity.orbit.forces import drag, gravity, j2
-from thermodensity.orbit.frames import geodetic, rotation_state
+from thermodensity.orbit.frames import geodetic, rotation, rotation_state
 from thermodensity.orbit.schemas import OrbitSimulationRequest
 from thermodensity.orbit.spacecraft import SpacecraftProvider
 from thermodensity.orbit.state import initial_gcrs
-from thermodensity.orbit.time_system import OrbitClock
+from thermodensity.orbit.time_system import OrbitClock, utc
 
 Point = dict[str, Any]
 Sink = Callable[[list[Point]], None]
 
 
 class Boundary(Exception):
-    pass
+    def __init__(self, time: float, reason: str) -> None:
+        super().__init__(reason)
+        self.time = time
 
 
 class Cancelled(Exception):
@@ -44,6 +46,31 @@ class PropagationResult:
     diagnostics: dict[str, Any]
 
 
+def output_schedule(
+    request: OrbitSimulationRequest,
+    spacecraft: SpacecraftProvider,
+    environment: PreparedEnvironment,
+) -> tuple[set[float], list[float]]:
+    """Merge regular and forcing samples on the UTC microsecond lattice.
+
+    Both callers have already validated a continuous, leap-free simulation window.
+    Use identical keys for budget, segment boundaries and mandatory output labels.
+    """
+    start, end = utc(request.initial_state.epoch), utc(request.end)
+    us = timedelta(microseconds=1)
+    duration_us = (end - start) // us
+    interval_us = round(min(request.output_step_s, duration_us / 1e6) * 1_000_000)
+    boundaries = {
+        (stamp - start) // us
+        for stamp in (*spacecraft.breakpoints(start, end), *environment.breakpoints(start, end))
+        if start < stamp < end
+    }
+    targets = boundaries | set(range(0, duration_us, interval_us)) | {duration_us}
+    if len(targets) > 300001:
+        raise ValueError("output: input boundaries exceed the 300001-point budget")
+    return {t / 1e6 for t in boundaries}, [t / 1e6 for t in sorted(targets)]
+
+
 class OrbitPropagator:
     def propagate(
         self,
@@ -54,20 +81,14 @@ class OrbitPropagator:
         sink: Sink,
     ) -> PropagationResult:
         clock = OrbitClock(request.initial_state.epoch)
-        end = clock.validate_window(request.end)
+        clock.validate_window(request.end)
         eop = request.eop.provider()
         # Derivative stencil needs data outside the simulation interval.
-        eop.at(clock.epoch - timedelta(seconds=0.5))
-        eop.at(request.end + timedelta(seconds=0.5))
+        eop.check_stencil(clock.epoch, request.end)
         spacecraft = SpacecraftProvider(request.spacecraft, clock.epoch, request.end)
         sample_stage = getattr(environment, "sample_stage", environment.sample)
-        forcing_breaks = {
-            clock.seconds(x)
-            for x in (
-                *spacecraft.breakpoints(clock.epoch, request.end),
-                *environment.breakpoints(clock.epoch, request.end),
-            )
-        }
+        forcing_breaks, targets = output_schedule(request, spacecraft, environment)
+        end = targets[-1]
         y = np.concatenate((initial_gcrs(request.initial_state, eop), np.zeros(4)))
         initial_elements = state_to_elements(y[:6])
         lower = max(request.stop_altitude_km * 1000, environment.altitude_range_m[0])
@@ -113,7 +134,7 @@ class OrbitPropagator:
             if not np.all(np.isfinite(state)):
                 raise ValueError(f"non-finite state at {stamp}")
             if height < lower or height > upper:
-                raise Boundary("lower_altitude" if height < lower else "model_upper_altitude")
+                raise Boundary(time, "lower_altitude" if height < lower else "model_upper_altitude")
             body = spacecraft.parameters_at(input_stamp)
             relative_fixed = fixed_velocity if request.forces.corotation else r @ state[3:6]
             density_std = None
@@ -189,7 +210,7 @@ class OrbitPropagator:
 
         def output(time: float, state: FloatArray) -> None:
             nonlocal last_output, energy_drift, h_drift, last_point
-            if abs(time - last_output) < 1e-7:
+            if round(time * 1e6) == round(last_output * 1e6):
                 return
             point = context(time, state)
             elements = state_to_elements(state[:6])
@@ -228,11 +249,6 @@ class OrbitPropagator:
                 pending.clear()
 
         breaks = sorted(forcing_breaks) + [end]
-        # Preserve discontinuities as scientific output, in addition to the regular output axis.
-        targets = sorted(set(np.arange(0, end, request.output_step_s).tolist() + breaks))
-        if len(targets) > 300001:
-            raise ValueError("output: input boundaries exceed the 300001-point budget")
-        cursor = 0
         status, reason = "completed", "end_time"
         atol = (
             [request.integration.position_atol_m] * 3
@@ -244,7 +260,7 @@ class OrbitPropagator:
             cursor = 1
             for segment_end in breaks:
                 segment_stamp = clock.at(segment_end)
-                step = request.integration.max_step_s
+                first_step: float | None = None
                 solver: Any = None
                 while t < segment_end - 1e-9:
                     if cancel_event.is_set():
@@ -256,7 +272,8 @@ class OrbitPropagator:
                                 t,
                                 y,
                                 segment_end,
-                                max_step=step,
+                                max_step=request.integration.max_step_s,
+                                first_step=first_step,
                                 rtol=request.integration.rtol,
                                 atol=atol,
                             )
@@ -266,16 +283,31 @@ class OrbitPropagator:
                         dense = solver.dense_output()
                     except Boundary as boundary:
                         retries += 1
-                        step = min(
-                            step / 2, max((solver.h_abs if solver is not None else step) / 2, 1e-6)
-                        )
+                        # SciPy's initial Euler probe can exceed max_step. Restart with
+                        # an explicit first step bounded by the *actual* rejected stage,
+                        # including errors in the dense-output stages.
+                        dt = boundary.time - t
+                        if dt <= 0 or t + dt / 2 == t:
+                            raise ValueError(
+                                f"cannot resolve {boundary} near {t:g} s"
+                            ) from boundary
+                        if solver is not None and dt < 1e-3:
+                            # A rejected RK stage is not an accepted trajectory.
+                            # Independently check a second-order local prediction with
+                            # acceleration from the safe side only (no model extrapolation).
+                            acceleration = rhs(t, y)[3:6]
+                            trial = y[:3] + dt * (y[3:6] + 0.5 * dt * acceleration)
+                            predicted = geodetic(rotation(clock.at(boundary.time), eop) @ trial)[2]
+                            if predicted < lower or predicted > upper:
+                                status = "stopped"
+                                reason = (
+                                    "lower_altitude"
+                                    if predicted < lower
+                                    else "model_upper_altitude"
+                                ) + "; last safe state, local crossing estimate <0.001 s"
+                                break
+                        first_step = min(dt / 2, request.integration.max_step_s, segment_end - t)
                         solver = None
-                        if step < 1e-3:
-                            status, reason = (
-                                "stopped",
-                                str(boundary) + "; last safe state, time bracket <0.001 s",
-                            )
-                            break
                         continue
                     old_t, old_y = t, y
                     t, crossing_reason = safe_endpoint(

@@ -188,3 +188,45 @@ def test_the_flat_map_and_export_reject_the_globe_projection(
     )
     assert status == 400
     assert "不支持导出" in body["error"]
+
+
+def test_click_bounds_match_encoded_pixels(
+    console_factory: Callable[..., Console], monkeypatch
+) -> None:
+    """Measure the map's actual transform during the final Agg draw, not a prior layout."""
+    from io import BytesIO
+
+    import pytest
+    from cartopy.mpl.geoaxes import GeoAxes
+    from PIL import Image
+
+    from thermodensity.web import render
+
+    console = console_factory()
+    _finished_grid(console)
+    original = render.draw_map
+    drawn = []
+
+    def track(*args, **kwargs):
+        figure, warnings = original(*args, **kwargs)
+        figure.set_dpi(72)
+
+        def on_draw(event):
+            drawn.append(
+                [ax.transData.transform((65, -5)) for ax in figure.axes if isinstance(ax, GeoAxes)]
+            )
+
+        figure.canvas.mpl_connect("draw_event", on_draw)
+        return figure, warnings
+
+    monkeypatch.setattr(render, "draw_map", track)
+    for view in ("0", "both", "diff:absolute"):
+        status, data = console.client.get(f"/api/map?page=comparison&view={view}")
+        assert status == 200
+        png = base64.b64decode(data["image"].split(",")[1])
+        assert Image.open(BytesIO(png)).size == (data["width"], data["height"])
+        assert len(data["axes"]) == (2 if view == "both" else 1)
+        for (px, py), axis in zip(drawn[-1], data["axes"], strict=True):
+            x, y, w, h = axis["bbox"]
+            assert (px - x) * 360 / w - 180 == pytest.approx(65, abs=0.01)
+            assert (py - y) * 180 / h - 90 == pytest.approx(-5, abs=0.01)

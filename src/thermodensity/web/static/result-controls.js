@@ -16,6 +16,10 @@
     const comparison=Boolean(target.closest("#page-comparison")),kind=comparison?S.compare.kind:S.results?.kind;
     if(!kind)throw new Error("尚无模拟结果");
     const payload={kind};
+    if(kind==="grid"){
+      if(!(comparison?S.compare:S.map).meta)throw new Error("请先加载当前结果的地图");
+      if(!comparison)payload.result_ids=[S.densityId];
+    }
     if(comparison){
       const c=S.compare, pair=selectedPair(kind).filter(Boolean);
       payload.result_ids=kind==="grid"?[...new Set(pair.map(ref=>ref.split(":")[0]))]:[...c[kind]];
@@ -32,6 +36,10 @@
     if(!target.getClientRects().length||target.closest("[hidden]")||!target.getBoundingClientRect().width)throw new Error("请先展示这张图");
     const loading=target.closest(".globe-view")?.querySelector("[data-globe-loading]");
     if(loading&&!loading.hidden)throw new Error("球面图片正在生成，请稍后下载");
+    const grid=target.closest("#page-comparison") ? (S.compare.kind==="grid"?S.compare:null)
+      : (target.closest("#page-simulation")&&S.results?.kind==="grid"?S.map:null);
+    const shown=grid?.meta;
+    if(grid&&!shown)throw new Error("请先加载当前结果的地图");
     let source,temporary=null;
     if(target.tagName==="IMG") {if(!target.src)throw new Error("尚无图片");source=await loadImage(target.src);}
     else if(target.tagName.toLowerCase()==="svg"){
@@ -45,6 +53,7 @@
       temporary=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)],{type:"image/svg+xml"}));
       try{source=await loadImage(temporary);}finally{URL.revokeObjectURL(temporary);}
     } else {target.dispatchEvent(new Event("thermodensity-capture"));source=target;}
+    if(grid&&shown!==grid.meta)throw new Error("地图已切换，请重新下载");
     const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
     if(!w||!h)throw new Error("尚无图片");
     const orbitLegend=target.closest("#orbit-charts section")?.querySelectorAll(".orbit-chart-legend span")||[];

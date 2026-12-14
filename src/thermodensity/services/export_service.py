@@ -15,6 +15,7 @@ import numpy as np
 from thermodensity.compute.comparison import compare_fields
 from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.operation import checkpoint
 from thermodensity.core.result import encode_json, result_hash
 from thermodensity.core.schemas import DensityField
 from thermodensity.core.workspace_lock import database_root, workspace_lock
@@ -104,8 +105,10 @@ class GridExportService:
         projection: Projection = "plate_carree",
         color_limits: ColorLimits | None = None,
         progress: Callable[[str], None] | None = None,
+        before_publish: Callable[[], None] | None = None,
     ) -> Path:
-        with workspace_lock(database_root(self.history.database_path)):
+        with workspace_lock(database_root(self.history.database_path), waiting=checkpoint):
+            checkpoint()
             if not fields or len({field.model_id for field in fields}) != len(fields):
                 raise ValueError("Export requires at least one distinct grid model")
             jobs = [self._checked_run(field) for field in fields]
@@ -140,6 +143,7 @@ class GridExportService:
                     *,
                     name: str | None = None,
                 ) -> None:
+                    checkpoint()
                     checksum = file_sha256(path)
                     name = name or path.name
                     artifact = RunArtifact(bundle / name, format_name, checksum)
@@ -162,8 +166,11 @@ class GridExportService:
                     nc, csv, parquet, png = (
                         payload / f"{name}.{ext}" for ext in ("nc", "csv", "parquet", "png")
                     )
+                    checkpoint()
                     write_netcdf(nc, request, field, metadata)
+                    checkpoint()
                     write_table(csv, parquet, request, field, metadata)
+                    checkpoint()
                     warnings.update(
                         write_png(
                             png,
@@ -239,6 +246,9 @@ class GridExportService:
                 register(path, "json", fields, name="summary.json")
                 if progress:
                     progress("发布导出目录并登记 SHA-256")
+                checkpoint()
+                if before_publish is not None:
+                    before_publish()
                 payload.rename(bundle)
                 try:
                     self.history.add_artifacts(artifacts)

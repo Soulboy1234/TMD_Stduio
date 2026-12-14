@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import asdict, replace
-from datetime import UTC, timedelta
+from datetime import UTC
 from hashlib import sha256 as content_hash
 from importlib.metadata import version
 from pathlib import Path
@@ -23,7 +23,7 @@ from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
 from thermodensity.orbit.naming import storage_name
 from thermodensity.orbit.presets import PRESETS, height_elements, preset
-from thermodensity.orbit.propagation import OrbitPropagator
+from thermodensity.orbit.propagation import OrbitPropagator, output_schedule
 from thermodensity.orbit.schemas import (
     EnvironmentConfig,
     EopConfig,
@@ -48,6 +48,15 @@ def code_fingerprint() -> str:
         digest.update(str(path.relative_to(root)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()
+
+
+def _runtime_versions() -> dict[str, str]:
+    return {name: version(name) for name in ("thermodensity-studio", "numpy", "scipy", "pyerfa")}
+
+
+def _leap_seconds() -> list[list[float]]:
+    # Compare the same JSON shape used by saved manifests, including leap table updates.
+    return [list(entry) for entry in erfa.leap_seconds.get().tolist()]
 
 
 class OrbitService:
@@ -228,8 +237,7 @@ class OrbitService:
         clock = OrbitClock(request.initial_state.epoch)
         duration = clock.validate_window(request.end)
         eop = request.eop.provider()
-        eop.at(clock.epoch - timedelta(seconds=0.5))
-        eop.at(request.end + timedelta(seconds=0.5))
+        eop.check_stencil(clock.epoch, request.end)
         spacecraft = SpacecraftProvider(request.spacecraft, clock.epoch, request.end)
         environment = (
             self.models.prepare_orbit_evaluator(
@@ -284,18 +292,8 @@ class OrbitService:
                     warnings.append(
                         f"{name} 最大序列间隔 {max(gaps):g} s；按用户选择的插值策略使用"
                     )
-        boundaries = {
-            clock.seconds(t)
-            for t in (
-                *spacecraft.breakpoints(clock.epoch, request.end),
-                *environment.breakpoints(clock.epoch, request.end),
-            )
-        }
-        estimated = len(
-            set(np.arange(0, duration, request.output_step_s).tolist()) | boundaries | {duration}
-        )
-        if estimated > 300001:
-            raise ValueError("output: input boundaries exceed the 300001-point budget")
+        _, targets = output_schedule(request, spacecraft, environment)
+        estimated = len(targets)
         return {
             "allowed": True,
             "end_utc": request.end.isoformat(),
@@ -356,12 +354,17 @@ class OrbitService:
         if not payload.get("name") or not str(payload["name"]).strip():
             payload = {**payload, "name": self.store.repository.next_name(created_at)}
         request = OrbitSimulationRequest.model_validate(payload)
+        if frozen_run_id is not None:
+            # Python callers may reuse or modify a previously issued payload.
+            expected = OrbitSimulationRequest.model_validate(self.rerun_payload(frozen_run_id))
+            if request != expected:
+                raise ValueError("frozen rerun: inputs changed; copy as a new scenario")
         report("轨道预检与冻结输入")
         preflight, environment = self.prepare(request, cancelled)
-        if frozen_run_id is not None and "sampling" in environment.provenance:
+        if frozen_run_id is not None:
             path = self.store.directory(frozen_run_id) / "environment_snapshot.json"
             saved = json.loads(path.read_text(encoding="utf-8"))
-            if saved.get("sampling") != environment.provenance["sampling"]:
+            if saved.get("sampling") != environment.provenance.get("sampling"):
                 raise ValueError(
                     "frozen rerun: sampling or backend differs; copy as a new scenario"
                 )
@@ -415,13 +418,11 @@ class OrbitService:
             "warnings": preflight["warnings"],
             "diagnostics": result.diagnostics,
             "constants": {"mu_m3_s2": MU, "earth_radius_m": EARTH_RADIUS_M, "j2": J2},
-            "versions": {
-                name: version(name) for name in ("thermodensity-studio", "numpy", "scipy", "pyerfa")
-            },
+            "versions": _runtime_versions(),
             "code_revision": _git_commit(),
             "code_sha256": code_fingerprint(),
             "time_data": {
-                "leap_seconds": erfa.leap_seconds.get().tolist(),
+                "leap_seconds": _leap_seconds(),
                 "eop": request.eop.model_dump(mode="json"),
             },
             "assumptions": [
@@ -440,15 +441,47 @@ class OrbitService:
 
     def rerun_payload(self, run_id: str) -> dict[str, Any]:
         manifest = self.store.manifest(run_id)
-        if manifest["code_revision"] != _git_commit() or manifest["versions"]["scipy"] != version(
-            "scipy"
+        time_data = manifest.get("time_data")
+        if (
+            not {
+                "request.json",
+                "environment_snapshot.json",
+                "spacecraft_snapshot.json",
+                "eop_snapshot.json",
+                "trajectory.nc",
+            }
+            <= manifest["sha256"].keys()
+            or not manifest.get("code_revision")
+            or manifest["code_revision"] != _git_commit()
+            or manifest.get("code_sha256") != code_fingerprint()
+            or manifest.get("versions") != _runtime_versions()
+            or not isinstance(time_data, dict)
+            or time_data.get("leap_seconds") != _leap_seconds()
         ):
             raise ValueError(
-                "frozen rerun: software version differs; copy request as a new scenario instead"
+                "frozen rerun: 代码指纹、修订、依赖版本或闰秒表不一致或缺失，请复制为新情景"
             )
-        payload = self.request_snapshot(run_id)
+        payload = self._read_request(run_id, manifest["name"])
+        request = OrbitSimulationRequest.model_validate(payload)
+        config = request.environment
+        if request.forces.drag and config.kind == "model":
+            assert config.model is not None
+            meta = self.models.registry.get(config.model).get_metadata()
+            saved = json.loads(
+                (self.store.directory(run_id) / "environment_snapshot.json").read_text("utf-8")
+            )
+            identity = saved.get("metadata")
+            keys = ("model_id", "model_version", "package_name", "package_version")
+            options = dict(meta.orbit_model_options) | dict(config.model_options)
+            if (
+                not isinstance(identity, dict)
+                or any(key not in identity or identity[key] != getattr(meta, key) for key in keys)
+                or saved.get("effective_model_options") != options
+            ):
+                raise ValueError("frozen rerun: 模型、后端版本或选项已变化，请复制为新情景")
         payload["parent_run_id"] = run_id
-        payload["name"] += " · 冻结重跑"
+        suffix = " · 冻结重跑"
+        payload["name"] = payload["name"][: 200 - len(suffix)] + suffix
         return dict(payload)
 
     def history(self, limit: int = 100, offset: int = 0) -> dict[str, Any]:
@@ -524,11 +557,13 @@ class OrbitService:
         return request.model_dump(mode="json")
 
     def request_snapshot(self, run_id: str) -> dict[str, Any]:
-        manifest = self.store.manifest(run_id)
+        return self._read_request(run_id, self.store.manifest(run_id)["name"])
+
+    def _read_request(self, run_id: str, name: str) -> dict[str, Any]:
         payload = dict(
             json.loads((self.store.directory(run_id) / "request.json").read_text("utf-8"))
         )
-        payload["name"] = manifest["name"]
+        payload["name"] = name
         return payload
 
     def rename(self, run_id: str, name: str) -> dict[str, Any]:

@@ -50,7 +50,14 @@ def encode(request: SimulationRequest, drivers: ModelDrivers) -> NDArray[np.floa
     for values, period in (
         (ut, 24),
         (doy, 365.25),
-        (request.longitude_deg.ravel(), 360),
+        # Longitude is undefined at a geographic pole. Keep the supplied axis
+        # for reporting and only canonicalize the network's exact pole features.
+        (
+            np.where(
+                np.abs(request.latitude_deg.ravel()) == 90, 0.0, request.longitude_deg.ravel()
+            ),
+            360,
+        ),
         (request.latitude_deg.ravel(), 360),
     ):
         angle = (values / period) * 2 * np.pi

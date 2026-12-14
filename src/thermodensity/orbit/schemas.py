@@ -3,12 +3,22 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    field_validator,
+    model_validator,
+)
 
 from thermodensity.core.schemas import ProvenanceStatus, SourceRecord
 from thermodensity.orbit.frames import EarthOrientation
 from thermodensity.orbit.naming import simulation_name
 from thermodensity.orbit.time_system import OrbitClock, utc
+
+OrbitTimestamp = Annotated[datetime, BeforeValidator(utc)]
 
 
 class FrozenInput(BaseModel):
@@ -17,7 +27,7 @@ class FrozenInput(BaseModel):
 
 class InitialState(FrozenInput):
     mode: Literal["elements", "cartesian", "geographic"]
-    epoch: datetime
+    epoch: OrbitTimestamp
     frame: Literal["GCRS", "ITRS"] = "GCRS"
     a_km: FiniteFloat | None = None
     e: FiniteFloat | None = None
@@ -66,7 +76,7 @@ class InitialState(FrozenInput):
 class EopConfig(FrozenInput):
     mode: Literal["iers", "simplified_zero"]
     source: str = Field(min_length=1, max_length=2000)
-    samples: tuple[tuple[datetime, FiniteFloat, FiniteFloat, FiniteFloat], ...] = ()
+    samples: tuple[tuple[OrbitTimestamp, FiniteFloat, FiniteFloat, FiniteFloat], ...] = ()
     predicted: bool = False
 
     def provider(self) -> EarthOrientation:
@@ -78,7 +88,7 @@ class Parameter(FrozenInput):
     unit: str
     value: FiniteFloat | None = None
     interpolation: Literal["step", "linear"] = "step"
-    samples: tuple[tuple[datetime, FiniteFloat], ...] = ()
+    samples: tuple[tuple[OrbitTimestamp, FiniteFloat], ...] = ()
     source: str = Field(min_length=1, max_length=2000)
     file_sha256: str | None = None
 
@@ -127,9 +137,9 @@ class EnvironmentConfig(FrozenInput):
     snapshot: tuple[DriverSnapshot, ...] = ()
     snapshot_provider: str | None = None
     snapshot_status: ProvenanceStatus = ProvenanceStatus.PARTIAL
-    issued_at: datetime | None = None
-    valid_start: datetime
-    valid_end: datetime
+    issued_at: OrbitTimestamp | None = None
+    valid_start: OrbitTimestamp
+    valid_end: OrbitTimestamp
 
     @model_validator(mode="after")
     def check_environment(self) -> "EnvironmentConfig":
@@ -191,7 +201,7 @@ class OrbitSimulationRequest(FrozenInput):
     eop: EopConfig
     forces: Forces = Forces()
     integration: Integration = Integration()
-    end: datetime
+    end: OrbitTimestamp
     output_step_s: Annotated[FiniteFloat, Field(ge=1e-6, multiple_of=1e-6)] = 60
     stop_altitude_km: Annotated[FiniteFloat, Field(ge=0)] = 120
 
@@ -203,7 +213,10 @@ class OrbitSimulationRequest(FrozenInput):
     @model_validator(mode="after")
     def check_window(self) -> "OrbitSimulationRequest":
         duration = OrbitClock(self.initial_state.epoch).validate_window(self.end)
-        if duration > 180 * 86400 or duration / self.output_step_s > 300000:
+        if duration > 180 * 86400 or (
+            self.output_step_s < duration
+            and round(duration * 1e6) > 300000 * round(self.output_step_s * 1e6)
+        ):
             raise ValueError("output: maximum 180 days and 300001 output points")
         if self.forces.drag and not (
             utc(self.environment.valid_start) <= utc(self.initial_state.epoch)

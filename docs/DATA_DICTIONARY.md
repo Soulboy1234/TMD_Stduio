@@ -32,6 +32,10 @@ OMNIWeb文本的发布精度原样保留，不宣称不同接口的二进制结�
 不会每次重试坏掉的HAPI连接。真实填充值保留missing；TMD六组IMF/太阳风的历史有效分钟均值
 使用显式筛选统计，其它完整覆盖要求不变，见[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
 
+TMD 自动补齐可能通过一次响应修订多个同一分钟的观测量。若准备驱动期间有观测入库，
+包括线性补缺的端点，程序会在同一数据根的锁内停止下载，按最终覆盖重读全部字段，
+重新计算各窗口及来源。首轮计算和库未变化时重跑应使用相同的值、修订 ID 及文件哈希。
+
 ## 覆盖图与有效覆盖
 
 数据同步页的按日覆盖图统计每产品已存时间标签，不按各参数有效值计数；
@@ -75,7 +79,7 @@ OMNI 高分辨率产品（1 分钟或 5 分钟）用于环境过程展示与研�
 
 NASA 小时数据中的 Kp、ap、F10.7 保持源文件的小时记录分辨率。按 3 小时取地磁 ap 用 GFZ `ap` 产品，按日 Ap 用 GFZ `Ap` 产品。NASA 小时及日 F10.7 的调整约定见 OMNI 数据说明。Kyoto 小时 AE 的 HAPI 目录覆盖 1957-07 至 1988-01，其他时期应查询实际可用产品的覆盖。
 
-- NASA 产品元数据的 `/info` 与数据一同快照保存。每日产品列号 50 对应调整 F10.7。引用及产品说明见 [OMNIWeb / SPDF](https://omniweb.gsfc.nasa.gov/)、[旧规范的 OMNI 数据说明入口](https://omniweb.gsfc.nasa.gov/omniweb/html/ow_data.html)、[OMNI 小时及日数据](https://omniweb.gsfc.nasa.gov/html/ow_data.html)、[OMNI 高分辨率](https://omniweb.gsfc.nasa.gov/ow_min.html)、[CDAWeb HAPI](https://cdaweb.gsfc.nasa.gov/hapi)。
+- NASA HAPI 产品元数据的 `/info` 与数据一同快照保存。OMNIWeb 日表请求变量 50，对应调整至 1 AU 的 F10.7，单位 sfu。2026-12-14 复核的 [NASA 单日清单](https://omniweb.gsfc.nasa.gov/cgi/nx1.cgi?activity=retrieve&res=daily&spacecraft=omni2_daily&start_date=20250101&end_date=20250101&vars=50) 标为 `f10.7_index`。解析只接收一个 `omni2_daily` 日表，唯一选中字段为该名称或兼容名称 `Solar index F10.7`。产品、字段、列序不符或 UTC 日标签重复时拒绝入库。保留原文与转换说明，`999.9` 为填充值。引用及产品说明见 [OMNIWeb / SPDF](https://omniweb.gsfc.nasa.gov/)、[旧规范的 OMNI 数据说明入口](https://omniweb.gsfc.nasa.gov/omniweb/html/ow_data.html)、[OMNI 小时及日数据](https://omniweb.gsfc.nasa.gov/html/ow_data.html)、[OMNI 高分辨率](https://omniweb.gsfc.nasa.gov/ow_min.html)、[CDAWeb HAPI](https://cdaweb.gsfc.nasa.gov/hapi)。
 - GFZ API 数据为 CC BY 4.0。引用 GFZ Potsdam、具体产品和下载日期。Kp 系列引用 DOI 10.5880/Kp.0001。[API 说明](https://kp.gfz.de/en/data) · [DOI](https://doi.org/10.5880/Kp.0001)
 - Kyoto 的数据许可、引用和时间覆盖随 `/info` 保存。服务发布的版本代码 `Mm` 中，主版本 0 为实时或快速发布，1 为临时，2 为最终，次版本是该级别的转换批次。Dst DOI 10.17593/14515-74000，ASY/SYM DOI 10.14989/267216，AE 的引用按对应产品 `/info`。[Kyoto HAPI](https://wdc.kugi.kyoto-u.ac.jp/hapi/) · [HAPI 目录](https://wdc.kugi.kyoto-u.ac.jp/hapi/catalog) · [数据政策](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html)
 - SET 的 F10.7、S10.7、M10.7、Y10.7 及各自 81 日均值须独立管理，须核对官方文件更新、覆盖和权利。禁止用 F10.7 人工构造 S10.7、M10.7 或 Y10.7。SET 文件的公开 HTTPS 快照已用部分内容验证。太阳文件首部标出发行版与 `Ssrc` 规则，代码分别保留。SET 数据引用及再分发条件仍待确认，快照接口默认不在在线补齐目录。[NASA CCMC JB2008](https://ccmc.gsfc.nasa.gov/models/JB2008~2008/) · [SET 太阳指数](https://sol.spacenvironment.net/JB2008/indices/SOLFSMY.TXT) · [SET dTc](https://sol.spacenvironment.net/JB2008/indices/DTCFILE.TXT)
@@ -105,6 +109,8 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 2. 查询本地观测与覆盖，按产品及参数识别缺口和需要刷新的近期 provisional/quicklook 区间。覆盖 Repository 对齐原生采样、按参数记录有效和缺失状态。项目同步合并待取区间并按产品请求上限分块。离线模式只查覆盖。
 3. 受控下载并校验 HTTP 状态、大小、格式及时间范围。现有 Provider 在请求窗口可一并获取同产品的其他字段。原始响应以临时文件和原子改名存档，未通过校验的响应可关联任务错误。解析统一 UTC，按源规则将填充值转为 NULL/NaN 并记录质量。
 4. 校验后事务入库，关联原始响应、观测修订与任务，更新覆盖和下载日志。完成后重新验证实际驱动覆盖与质量，缺失时报告参数和 UTC 区间并阻止模型计算。
+
+Database 的来源字段 `refresh_status` 区分本次取样的检查状态。关闭同步、没有同步服务或只在本地寻找插值端点时记为 `not_checked`，不触发联网。经覆盖检查且无需刷新或刷新成功的观测记为 `fresh`。刷新后仍过期的观测记为 `stale_after_refresh`，同时保留 `stale` 质量标志。上次成功见到的时间单独记录为 `last_success_at_utc`。
 
 历史 definitive 数据默认不频繁重取。对近期非最终观测可按配置判断有效期，自动补齐只取缺失或需要刷新的区间。手动更新可请求指定的整段。每次下载保留原文件或可追溯快照。同一产品的相同响应共享归档内容，分别登记下载任务。新修订可以成为当前值，旧值及版本、处理级别、时间和来源继续保存。网络失败时保留已有数据并报告原因，任务可在 GUI 选择重试。若在线刷新后所需样本仍过期，来源对象须携带刷新错误、受影响 UTC 窗口和最近成功时间；默认质量策略拒绝本次模型调用，只有显式 `allow_stale` 才允许继续并保留警告。项目 HTTP 请求受超时、响应体大小、最小请求间隔、最大尝试次数和指数退避限制。 [配置字段](../src/thermodensity/core/config.py) · [操作指南](USER_GUIDE.md#本地数据中心)
 
@@ -204,7 +210,8 @@ DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分�
 
 - `task_id` 连接同一次多模型请求，每个模型有自己的 `run_id`。状态包括 `success`、`cache_hit`、`cancelled`、`failed`。命中行的 `cached_from_run_id` 指向计算并保存缓存的运行。
 - `input_hash` 覆盖完整请求，包括分块大小。缓存键包括实际驱动与来源、修订、质量、时空/网格和模型选项等计算输入。分块大小只影响执行划分，可跨分块大小命中同一缓存。驱动时间插值只在取值为 `linear` 时进入缓存键，默认 `step` 沿用原键，避免为既有缓存制造无意义的新条目。
-- `model_runs.request` 的 `driver_interpolation` 记录本次取值，缺省视为 `step`，旧记录不含该字段时按 `step` 读取。启用线性时，各驱动来源的 `interpolation_status` 为 `time_linear`。
+- `model_runs.request` 的 `driver_interpolation` 记录本次取值，缺省视为 `step`，旧记录不含该字段时按 `step` 读取。NRLMSIS Database 启用 `linear` 时，F10.7、81 日均值、日 Ap 及启用的 3 小时 ap 历史均标记 `interpolation_status=time_linear`，并保留原始 `quality_flags`。两端的日均值分别按完整的 81 日居中窗口计算。阶梯取样保留原始的 `none` 或 `filled` 状态。
+- NRLMSIS Automatic 线性取样只对非零权重的后继节点要求有效值。缺少后继节点时拒绝计算，即使上游返回的数值恰好等于前一个样本。使用已发布的中心均值时，来源时间标签仅列出 CSV 中存在的日记录，贡献样本质量仍为部分可追溯。
 - `result_hash` 是按变量名称排序，对变量名、形状及小端 float64 数组按 C 顺序计算的 SHA-256。时空和来源通过请求另行核对。 `output_sha256` 是 `output_path` 的 NPZ 缓存文件 SHA-256。 `model_run_artifacts` 各行保存实际 NetCDF、CSV、Parquet、PNG 或 JSON 文件路径和文件 SHA-256。
 - 运行元数据包括软件与模型包版本、Git commit、计算源码 SHA-256、关键数值依赖版本、引用和许可状态。网格缓存由内容及其原始成功记录共同确认。损坏文件会重算，旧记录保留当时的校验和。
 - NetCDF 至少使用 `(time, altitude, latitude, longitude)`，当前 schema 为 1.0，时间编码为自 UTC 1970-01-01 起的整数微秒。包括 `density`（`kg m-3`）、模型支持的 `temperature`（K）和组分数密度（`m-3`），以及 `model_id`、`model_version`、`grid_resolution`、`input_quality` 和 `source_metadata`。全局元数据须含软件名称及版本、模型代码和包版本、UTC、高度、坐标定义、数据来源、实际驱动及时标、运行耗时、创建时刻、引用和结果 schema 版本。当前实现用文件属性及全局 `run_metadata` JSON 表达，来源与输入另存于 `source_metadata`。 [NetCDF 实现](../src/thermodensity/export/netcdf.py)

@@ -6,6 +6,7 @@ from hashlib import sha256
 from typing import Any
 
 from thermodensity.models.base import ModelMetadata
+from thermodensity.models.tmd_resnet.screening import check_manual_fill
 from thermodensity.orbit.schemas import Parameter
 from thermodensity.orbit.spacecraft import UNITS
 
@@ -116,6 +117,8 @@ def import_environment_csv(
             requirement = requirements[columns[heading][0]]
             if not requirement.minimum <= value <= requirement.maximum:
                 raise ValueError(f"environment CSV row {line}, {heading}: outside model range")
+            if metadata.model_id == "tmd_resnet":
+                check_manual_fill(requirement.name, value)
             if requirement.name == "dTc" and (value != int(value) or interpolation != "step"):
                 raise ValueError("environment CSV: Manual dTc requires integer K and step sampling")
             series.append([row["time_utc"], value])

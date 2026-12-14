@@ -1,6 +1,7 @@
 """Read the shared CLI and desktop manual driver document."""
 
 import json
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -27,6 +28,12 @@ def load_manual_drivers(path: Path) -> dict[str, dict[str, ManualValue]]:
                 raise ValueError(f"{model}/{name} 必须包含 values、unit、time_tags")
             if not isinstance(entry["unit"], str):
                 raise ValueError(f"{model}/{name} 的 unit 必须是字符串")
-            result[name] = ManualValue(entry["values"], entry["unit"], entry["time_tags"], source)
+            origin = source
+            if model == "tmd_resnet" and "hypothetical" in entry:
+                if not isinstance(entry["hypothetical"], bool):
+                    raise ValueError(f"{model}/{name} hypothetical 必须为布尔值")
+                if entry["hypothetical"]:
+                    origin = replace(source, product_id="hypothetical")
+            result[name] = ManualValue(entry["values"], entry["unit"], entry["time_tags"], origin)
         drivers[model] = result
     return drivers

@@ -55,7 +55,12 @@ for(const panel of context.window.OrbitComparison.panels(result)){
   for(const [key] of panel.curves)c[key]=[1,2];
   if(panel.curves.length===1)result.metrics[panel.key]={valid_samples:2,bias:1.5,rmse:Math.sqrt(2.5),maximum_absolute:2,final:2};
 }
+const disabled="两条记录均关闭阻力，密度背景未参与轨道传播。";
+context.window.OrbitComparison.render(container,{...result,density_only_controls:false,density_effect_limit:disabled,warnings:[disabled]});
+assert.ok(container.markup.includes(disabled)&&!container.markup.includes("可比较所选密度背景"));
+assert.ok(!container.markup.includes("所选记录的密度背景相同"));
 let controller=context.window.OrbitComparison.render(container,result);
+assert.ok(container.markup.includes("可比较所选密度背景"));
 assert.equal(target.charts.length,3,"show only the principal evolution curves by default");
 const evolutionCount=context.window.OrbitComparison.panels(result).length;
 assert.equal(container.inputs.length,evolutionCount,"all catalog overlays, differences and circle means remain selectable");

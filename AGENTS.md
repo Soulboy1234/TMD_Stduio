@@ -55,7 +55,7 @@ ThermoDensity Studio 是本地优先的热层中性大气质量密度模拟与�
 | --- | --- | --- |
 | 模型与驱动 | [统一模型接口](docs/ARCHITECTURE.md#统一模型接口与注册表)、[模式与解析](docs/ARCHITECTURE.md#驱动模式与解析)、[JB2008 时标与 dTc](docs/MODEL_VALIDATION.md#jb2008-驱动)、[NRLMSIS 驱动](docs/MODEL_VALIDATION.md#nrlmsis-21-驱动) 或 [DTM 验证](docs/MODEL_VALIDATION.md#dtm-验证) | [驱动模式测试](docs/ACCEPTANCE.md#驱动模式测试)、[模型回归](docs/ACCEPTANCE.md#模型回归测试) |
 | 数据同步与数据库 | [产品与字段](docs/DATA_DICTIONARY.md#产品采样与来源)、[历史同步](docs/DATA_DICTIONARY.md#历史同步与覆盖)、[DuckDB 结构](docs/DATA_DICTIONARY.md#duckdb-结构) | [单元及集成测试](docs/ACCEPTANCE.md#单元测试)、[数据库迁移测试](tests/integration/test_database.py) |
-| 界面、网格、比较与导出 | 按需读[全球网格](docs/REQUIREMENTS.md#全球网格)、[浏览器页面](docs/REQUIREMENTS.md#浏览器页面)、[多模型对比公式](docs/REQUIREMENTS.md#多模型对比)、[地图](docs/REQUIREMENTS.md#地图)或[科学文件](docs/DATA_DICTIONARY.md#全球网格与科学文件) | [界面测试](docs/ACCEPTANCE.md#界面测试)、[网格与导出证据](docs/ACCEPTANCE.md#phase-3-全球网格与导出) |
+| 界面、网格、比较与导出 | 按需读[全球网格](docs/REQUIREMENTS.md#全球网格)、[浏览器页面](docs/REQUIREMENTS.md#浏览器页面)、[多模型比较公式](docs/REQUIREMENTS.md#多模型比较)、[地图](docs/REQUIREMENTS.md#地图)或[科学文件](docs/DATA_DICTIONARY.md#全球网格与科学文件) | [界面测试](docs/ACCEPTANCE.md#界面测试)、[网格与导出证据](docs/ACCEPTANCE.md#phase-3-全球网格与导出) |
 | 测试与发布 | [测试策略](docs/ACCEPTANCE.md#测试策略)、[MVP 清单](docs/ACCEPTANCE.md#mvp-验收清单)、[正式标签条件](docs/ACCEPTANCE.md#正式发布门槛)、[发布权利](docs/RELEASE_RIGHTS.md#权利与分发要求) | [检查命令](README.md#测试与构建)、[实测证据](docs/ACCEPTANCE.md#实测证据) |
 | 纯文档 | 下方维护约定、[README 文档入口](README.md#文档)及受影响主题 | 检查相对链接、标题锚点、文字引用、`git diff --check`，记录适用的离线质量检查 |
 

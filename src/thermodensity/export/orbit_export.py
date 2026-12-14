@@ -38,6 +38,19 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
             with h5netcdf.File(directory / "trajectory.nc", "r") as data:
                 count = int(data.attrs["valid_count"])
                 keys = list(data.variables)
+                # Keep immutable historical NC attributes intact when re-exporting.
+                # Include both base variable names and every actual CSV heading.
+                units = {
+                    key: str(data.variables[key].attrs.get("units", unit(key))) for key in keys
+                }
+                units.update(
+                    {
+                        f"{key}_{axis}": units[key]
+                        for key in keys
+                        if key in VECTOR_KEYS
+                        for axis in "xyz"
+                    }
+                )
                 headings = [
                     f"{key}_{axis}" if key in VECTOR_KEYS else key
                     for key in keys
@@ -75,7 +88,15 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
                 archive.writestr(
                     "trajectory.csv.metadata.json",
                     json.dumps(
-                        {"units": {key: unit(key) for key in keys}, "manifest": manifest},
+                        {
+                            "units": units,
+                            "time_utc": {
+                                "format": "ISO 8601",
+                                "scale": "UTC",
+                                "precision": "microsecond",
+                            },
+                            "manifest": manifest,
+                        },
                         ensure_ascii=False,
                     ),
                 )

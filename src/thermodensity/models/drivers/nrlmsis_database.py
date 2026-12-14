@@ -160,17 +160,22 @@ class NrlmsisDatabaseProvider:
 
         methods = {
             "F10.7_81d": "arithmetic mean of 81 contiguous daily GFZ Fobs samples",
-            "ap_history": (
-                "four 3 h bins then arithmetic means of 12–33 h and 36–57 h"
-                if not linear
-                else "linear time interpolation of the 3 h bins, then the same two means"
-            ),
+            "ap_history": "four 3 h bins then arithmetic means of 12–33 h and 36–57 h",
         }
         if linear:
-            methods["F10.7"] = (
-                "linear time interpolation between the two bracketing daily Fobs samples"
-            )
-            methods["Ap"] = "linear time interpolation between the two bracketing daily Ap samples"
+            methods["F10.7"] = "previous-day GFZ Fobs"
+            methods["Ap"] = "daily GFZ Ap"
+            methods["ap_history"] = "blend each 3 h bin before the 12–33 h and 36–57 h means"
+            methods = {
+                name: f"linear time interpolation between the two bracketing samples; {text}"
+                for name, text in methods.items()
+            }
+            # Preserve upstream flags, including any gap filling, independently of
+            # the time interpolation applied here to the selected model inputs.
+            sources = {
+                name: tuple(replace(s, interpolation_status="time_linear") for s in records)
+                for name, records in sources.items()
+            }
 
         return resolve_timed(
             request,

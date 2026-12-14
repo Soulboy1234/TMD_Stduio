@@ -47,7 +47,9 @@ class SyntheticRuntime:
         )
 
 
-def seed(root, *, missing=None, missing_parameter=None, symh_now=None):
+def seed(
+    root, *, missing=None, missing_parameter=None, symh_now=None, level=ProcessingLevel.DEFINITIVE
+):
     repo = ObservationRepository(root / "db/thermodensity.duckdb")
     minute = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
     for product, start, count, step, parameters in (
@@ -72,7 +74,7 @@ def seed(root, *, missing=None, missing_parameter=None, symh_now=None):
                         "sfu" if step == DAY else "synthetic raw unit",
                         "synthetic test data",
                         Quality.VALID,
-                        ProcessingLevel.DEFINITIVE,
+                        level,
                     )
                 )
         artifact = store_raw(
@@ -299,5 +301,69 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
             service_orbit.store.read(second["run_id"])["columns"]["position_gcrs_m"],
             columns["position_gcrs_m"],
         )
+    finally:
+        models.close()
+
+
+@pytest.mark.parametrize(
+    "missing, symh",
+    [("AE", -220), ("SYM-H", -220), ("AE", 99999), ("AE", VALUES["SYM-H"])],
+)
+def test_filling_later_field_refreshes_earlier_field_in_same_snapshot(
+    tmp_path, monkeypatch, missing, symh
+):
+    import httpx
+
+    if missing == "SYM-H":
+        monkeypatch.setattr(
+            "thermodensity.models.drivers.tmd_resnet.PARAMETERS",
+            dict(reversed(PARAMETERS.items())),
+        )
+    seed(tmp_path, missing=(missing, STAMP), level=ProcessingLevel.UNKNOWN)
+    calls = []
+    real_client = httpx.Client
+
+    def api(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/info"):
+            return httpx.Response(
+                200,
+                json={
+                    "status": {"code": 1200},
+                    "startDate": STAMP.isoformat(),
+                    "stopDate": (STAMP + MINUTE).isoformat(),
+                    "parameters": [{"name": "Time", "type": "isotime"}]
+                    + [
+                        {"name": name, "type": "double", "fill": "99999", "units": "nT"}
+                        for name in ("AE_INDEX", "SYM_H")
+                    ],
+                },
+            )
+        assert request.url.params["time.min"] == "2025-01-01T00:00:00Z"
+        return httpx.Response(200, text=f"2025-01-01T00:00:00Z,235,{symh}\n")
+
+    monkeypatch.setattr(
+        "thermodensity.models.drivers.tmd_resnet.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(api), **kwargs),
+    )
+    models = service(tmp_path)
+    try:
+        if symh == 99999:
+            # The newer product withdrew an earlier field. Do not fall back
+            # silently to an old valid observation or start another download.
+            with pytest.raises(DriverError, match="missing 1 SYM-H"):
+                models.calculate(**(point() | {"synchronize": True}))
+            assert len(calls) == 2
+            return
+        traces = []
+        for _ in range(2):
+            field = models.calculate(**(point() | {"synchronize": True}))
+            row = models.history.get(field.run_id)
+            current = {p["parameter"]: p for p in row["inputs"] if p["parameter"] in ("ae", "symh")}
+            assert current["ae"]["actual_driver_values"][0] == 235
+            assert current["symh"]["actual_driver_values"][0] == symh
+            traces.append({k: v["source_records"] for k, v in current.items()})
+        assert traces[0] == traces[1]
+        assert len(calls) == 2
     finally:
         models.close()

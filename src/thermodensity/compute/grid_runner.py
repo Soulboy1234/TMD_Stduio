@@ -91,5 +91,11 @@ def run_grid(
         for name, value in values.items():
             outputs[name].ravel()[start:stop] = value
         after_block(stop)
+    if getattr(adapter, "single_valued_poles", False):
+        # GlobalGrid always spans ±90° at one UTC, altitude and set of drivers.
+        # A row may span several independently sampled blocks.
+        for array in outputs.values():
+            array[0, :] = array[0, 0]
+            array[-1, :] = array[-1, 0]
     field = assemble_field(request, version, outputs, drivers)
     return replace(field, calculation_metadata=last_part.calculation_metadata)

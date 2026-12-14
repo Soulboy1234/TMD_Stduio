@@ -144,11 +144,11 @@
       const m=result.metrics[key];
       return `<tr><th scope="row">${escape(title)} (${unit})</th><td>${m.valid_samples}</td><td>${format(m.bias)}</td><td>${format(m.rmse)}</td><td>${format(m.maximum_absolute)}</td><td>${format(m.final)}</td></tr>`;
     }).join("");
-    const attribution=single?"单条模拟相对参考评估；残差不能直接认定为密度模型误差。":result.confounding_controls.length?
+    const attribution=single?"单条模拟相对参考评估；残差不能直接认定为密度模型误差。":result.density_effect_limit?result.density_effect_limit:result.confounding_controls.length?
       "控制条件存在差异，不能将轨道差异单独归因于密度模型。":result.density_only_controls?
       "非环境控制条件一致，可比较所选密度背景对轨道演化的影响。":"所选记录的密度背景相同，不能据此区分密度模型。";
     const card=(label,value,unit)=>`<div class="orbit-comparison-kpi"><span>${escape(label)}</span><strong>${format(value)} <small>${escape(unit)}</small></strong></div>`;
-    const warnings=result.warnings.filter(w=>!single||!w.startsWith("A 与 B 为同一条记录"));
+    const warnings=result.warnings.filter(w=>w!==attribution&&(!single||!w.startsWith("A 与 B 为同一条记录")));
     const kpis=ref?(single?["a"]:["a","b"]).map(label=>card(`${label.toUpperCase()} − 参考 · 位置距离 RMSE`,result.metrics[`${label}_reference_distance_m`].rmse,"m")).join(""):
       card("最大空间分离",result.metrics.distance_m.maximum_absolute,"m")+card("共同终点高度差 A − B",result.metrics.difference_altitude_m.final,"m");
     const defaults=ref?["reference_distance_m","reference_altitude_m"]:["altitude_m","difference_altitude_m","distance_m"];

@@ -128,8 +128,8 @@
     }
     el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"驱动在积分前冻结；沿轨原生验证仍待补齐"}\n${(m.warnings||[]).join("；")}`:"恒密度为合成假设，不代表真实热层观测或预报。";
     const options=new Map([...Object.entries(m?.orbit_model_options||{}),...(O.draft.environment.model_options||[])]);
-    const optionNames={geomagnetic_activity:"地磁活动",mc_samples:"Dropout 采样次数",mc_seed:"随机种子",current_gap:"分钟缺测处理（Database）"};
-    el("model-options").innerHTML=Object.entries(m?.model_options||{}).filter(([key])=>key!=="time_sampling" && !(key==="current_gap" && O.draft.environment.driver_mode==="manual")).map(([key,values])=>`<label>${optionNames[key]||escapeHtml(key)}<select data-orbit-model-option="${escapeHtml(key)}">${values.map(value=>`<option value="${escapeHtml(value)}" ${(options.get(key)||"storm")===value?"selected":""} ${value==="storm_interp"&&O.draft.environment.driver_mode==="manual"?"disabled":""}>${escapeHtml(({linear:"双侧观测线性补缺",error:"遇缺测报错",daily:"daily · 日 Ap",storm:"storm · 暴时 ap 历史（磁暴推荐）",storm_interp:"storm_interp · 暴时历史线性过渡"})[value]||value)}</option>`).join("")}</select></label>`).join("");
+    const optionNames={latitude_convention:"内核纬度",geomagnetic_activity:"地磁活动",mc_samples:"Dropout 采样次数",mc_seed:"随机种子",current_gap:"分钟缺测处理（Database）"};
+    el("model-options").innerHTML=Object.entries(m?.model_options||{}).filter(([key])=>key!=="time_sampling" && !(key==="current_gap" && O.draft.environment.driver_mode==="manual")).map(([key,values])=>`<label>${optionNames[key]||escapeHtml(key)}<select data-orbit-model-option="${escapeHtml(key)}">${values.map(value=>`<option value="${escapeHtml(value)}" ${(options.get(key)||"storm")===value?"selected":""} ${value==="storm_interp"&&O.draft.environment.driver_mode==="manual"?"disabled":""}>${escapeHtml(({geodetic:"大地纬度",geocentric:"地心纬度（敏感性分析）",linear:"双侧观测线性补缺",error:"遇缺测报错",daily:"daily · 日 Ap",storm:"storm · 暴时 ap 历史（磁暴推荐）",storm_interp:"storm_interp · 暴时历史线性过渡"})[value]||value)}</option>`).join("")}</select></label>`).join("");
   }
   function syncRecordPickers() {
     document.querySelectorAll("[data-orbit-run]").forEach(select=>{select.value=O.run||"";});

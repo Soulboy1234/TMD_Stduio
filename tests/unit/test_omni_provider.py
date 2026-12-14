@@ -84,3 +84,36 @@ def test_omni_daily_f107_range_and_fill() -> None:
         ("F10.7", 100.5, Quality.VALID),
         ("F10.7", None, Quality.FILL_VALUE),
     ]
+
+
+def test_omni_daily_validates_product_field_and_unique_labels() -> None:
+    import pytest
+
+    from thermodensity.core.exceptions import DataFormatError
+    from thermodensity.data.providers.base import Payload
+    from thermodensity.data.providers.omni_daily import parse_daily
+
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    window = TimeWindow(start, start + timedelta(days=1))
+    # Synthetic rows with the selected-parameter name used by NASA's daily listing.
+    body = (
+        "Listing for omni2_daily data from 20250101 to 20250101\n"
+        "<pre>Selected parameters:\n  1 f10.7_index\nYEAR DOY HR 1\n2025 1 0 75\n</pre>"
+    )
+
+    def parse(text):
+        return parse_daily(Payload("data", "https://example.invalid", text.encode(), {}), window)
+
+    assert parse(body)[0].value == 75
+    for wrong in (
+        body.replace("f10.7_index", "Sunspot Number"),
+        body.replace("omni2_daily", "omni2"),
+        body[body.index("<pre>") :],
+        body + body[body.index("<pre>") :],
+        body.replace("1 f10.7_index", ""),
+        body.replace("1 f10.7_index", "1 f10.7_index\n2 Sunspot Number"),
+        body.replace("2025 1 0 75", "2025 1 0 75\n2025 1 0 77"),
+        body + body,
+    ):
+        with pytest.raises(DataFormatError):
+            parse(wrong)

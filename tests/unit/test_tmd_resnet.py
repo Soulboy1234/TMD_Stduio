@@ -388,3 +388,92 @@ def test_orbit_binds_masks_once_per_task(monkeypatch):
             predict(point), (point[0, 0] + masks[0][:, 0]).astype(float) / 1e12
         )
     assert uploads[7:] == [(30, 67)] * 2
+
+
+class RowRuntime(SyntheticRuntime):
+    """Make accidental resampling of a pole observable in both moments."""
+
+    def native_samples(self, features, members, seed, *, batch_rows):
+        return super().native_samples(features, members, seed, batch_rows=batch_rows) * (
+            np.arange(len(features)) + seed + 1
+        )
+
+
+def test_exact_poles_share_features_and_statistics_only_for_identical_inputs():
+    req, _, drivers, _ = scenario(
+        [90, 90, -90, -90, 89.9999, 89.9999, 90],
+        [155, -8, 75, 120, 50, 75, -8],
+        [400] * 6 + [401],
+    )
+    x = encode(req, drivers)
+    np.testing.assert_array_equal(x[:4, 4:6], [[0, 1]] * 4)
+    assert not np.array_equal(x[4], x[5])
+    field = TmdResNet(RowRuntime()).calculate(req, drivers)
+    for result in field_outputs(field).values():
+        assert result[0] == result[1] != result[2] == result[3]
+        assert result[4] != result[5] and result[6] != result[1]
+    assert field.request.longitude_deg[0] == 155
+    assert "pole_policy" in field.calculation_metadata
+
+
+def test_global_poles_share_one_draw_across_block_boundaries():
+    from thermodensity.compute.grid_runner import run_grid
+    from thermodensity.core.grid import GlobalGrid
+
+    req, _, drivers, _ = scenario()
+    grid = GridRequest(
+        "tmd_resnet", req.time_utc.item(), 400, GlobalGrid(5), driver_mode="manual", chunk_size=31
+    )
+    field = run_grid(grid, TmdResNet(RowRuntime()), drivers)
+    for result in field_outputs(field).values():
+        assert np.ptp(result[0]) == np.ptp(result[-1]) == 0
+        assert np.ptp(result[1]) > 0 and result[0, 0] != result[-1, 0]
+
+
+@pytest.mark.parametrize(
+    ("name", "marker"), [("f107", 999.9), ("f107a", 999.9), ("sw_n", 999.99), ("sw_t", 9999999.0)]
+)
+def test_manual_fill_codes_include_float32_and_each_history_column(name, marker):
+    req, adapter, _, manual = scenario()
+    for sentinel in [marker, float(np.float32(marker)), marker - 0.01]:
+        value = sentinel if name.startswith("f") else [2.0] * 4 + [sentinel, 2.0, 2.0]
+        manual[name] = replace(manual[name], values=value)
+        if sentinel == marker - 0.01:
+            DriverResolver({}).resolve(adapter.get_metadata(), req, manual)
+        else:
+            with pytest.raises(DriverError, match=name):
+                DriverResolver({}).resolve(adapter.get_metadata(), req, manual)
+
+
+def test_explicit_hypothesis_is_recorded_and_warned(tmp_path):
+    import json
+
+    data = json.loads(
+        (Path(__file__).parents[2] / "docs/examples/tmd_resnet_manual.json").read_text()
+    )
+    data["tmd_resnet"]["f107"].update(values=999.9, hypothetical=True)
+    path = tmp_path / "manual.json"
+    path.write_text(json.dumps(data))
+    req, adapter, _, _ = scenario()
+    manual = load_manual_drivers(path)["tmd_resnet"]
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), req, manual)
+    assert manual["f107"].source.product_id == "hypothetical"
+    assert manual["f107"].source.file_hash
+    assert any("f107" in w and "假设" in w for w in adapter.validate_inputs(req, drivers).warnings)
+    data["tmd_resnet"]["f107"]["hypothetical"] = "false"
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="hypothetical"):
+        load_manual_drivers(path)
+
+
+def test_orbit_csv_rejects_marker_before_interpolation():
+    from thermodensity.services.orbit_inputs import import_environment_csv
+
+    data = (Path(__file__).parents[2] / "docs/examples/tmd_resnet_orbit_synthetic.csv").read_bytes()
+    with pytest.raises(ValueError, match="sw_n"):
+        import_environment_csv(
+            data.replace(b"7.24", b"999.99", 1),
+            TmdResNet(SyntheticRuntime()).get_metadata(),
+            "linear",
+            "test",
+        )

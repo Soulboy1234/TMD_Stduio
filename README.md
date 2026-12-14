@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v4.1.0 本地开发基线**，轨道模拟现支持实验性 TMD_ResNetModel，可保存沿轨密度均值和标准差，并优化了单轨推理性能，见[更新日志](CHANGELOG.md)。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。三个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
+ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v4.2.0 本地开发基线**（本地快照 `4.2`）。本版增加结果分组恢复与批量管理，修复驱动校验、地图取样和长时段轨道显示问题，见[更新日志](CHANGELOG.md)。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。三个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
 
 另有正在实施的「轨道模拟」开发增量：三种初值、离线耦合传播、单页展示、比较、历史和科学导出。当前完整 v3 尚未验收，支持范围见 [轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量) 与 [阶段证据](docs/ORBIT_VALIDATION.md)。
 
@@ -150,9 +150,9 @@ TMD Database 的IMF/太阳风当前缺测或历史空窗默认用双侧有效 OM
 
 ## 文档
 
-- [v4 TMD 接入计划](docs/DEVELOPMENT_PLAN/V4.md) · [v4.1.0 本地验收](docs/ACCEPTANCE.md#410-本地开发基线)
+- [v4 TMD 接入计划](docs/DEVELOPMENT_PLAN/V4.md) · [v4.2.0 本地验收](docs/ACCEPTANCE.md#420-本地开发基线)
 
-- [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN.md) · [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md)
+- [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN/V3.md) · [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md)
 - [用户指南](docs/USER_GUIDE.md) · [架构](docs/ARCHITECTURE.md) · [数据字典](docs/DATA_DICTIONARY.md)
 - [模型驱动与验证](docs/MODEL_VALIDATION.md) · [发布权利](docs/RELEASE_RIGHTS.md)
 - [代理指引](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [测试、验收与发布门槛](docs/ACCEPTANCE.md)

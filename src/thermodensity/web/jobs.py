@@ -29,6 +29,7 @@ STAGES = {
     "cancelled": "已取消",
 }
 LOG_LIMIT = 400
+BEGIN_PUBLICATION = object()
 
 Operation = Callable[[Callable[[object], None], Event], dict[str, Any]]
 
@@ -97,6 +98,13 @@ class Job:
         self._append(self.message)
 
     def report(self, event: object) -> None:
+        if event is BEGIN_PUBLICATION:
+            # Publication and cancellation race under exactly one lock.
+            with self._lock:
+                if self._cancelling:
+                    raise SimulationCancelled("导出已取消")
+                self.stage = "committing"
+            return
         if isinstance(event, SimulationTask):
             with self._lock:
                 self._task = event
@@ -121,7 +129,7 @@ class Job:
 
     def cancel(self) -> bool:
         with self._lock:
-            if self.status != "running" or self._cancelling:
+            if self.status != "running" or self._cancelling or self.stage == "committing":
                 return False
             self._cancelling = True
             self.message = "正在取消，等待当前步骤结束"

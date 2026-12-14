@@ -27,6 +27,10 @@ MJD_EPOCH = datetime(1858, 11, 17, tzinfo=UTC)
 _EPOCH_MIN = datetime(1950, 1, 1, tzinfo=UTC)
 _EPOCH_MAX = datetime(2051, 1, 1, tzinfo=UTC)
 _IMPORT_LOCK = Lock()
+LATITUDE_CONVENTIONS = ("geodetic", "geocentric")
+LATITUDE_WARNING = (
+    "JB2008 内核纬度标定口径待核实。默认直传 WGS84 大地纬度，地心纬度仅供敏感性分析。"
+)
 
 
 def _lag(stamp: datetime, days: int) -> tuple[datetime, ...]:
@@ -118,6 +122,9 @@ class Jb2008:
             package_version=version("pyatmos"),
             native_automatic_supported=True,
             driver_provider="SET snapshots / DuckDB SET observations / manual",
+            model_options={"latitude_convention": LATITUDE_CONVENTIONS},
+            orbit_model_options={"latitude_convention": LATITUDE_CONVENTIONS[0]},
+            orbit_warnings=(LATITUDE_WARNING,),
             orbit_supported=True,
             orbit_disabled_reason="",
             orbit_driver_cadence_s=3600,
@@ -142,7 +149,12 @@ class Jb2008:
             return ValidationReport(
                 ("Manual JB2008 dTc must be an integer K; check the selected source hour",)
             )
-        return ValidationReport()
+        if (
+            request.model_options.get("latitude_convention", LATITUDE_CONVENTIONS[0])
+            not in LATITUDE_CONVENTIONS
+        ):
+            return ValidationReport(("JB2008: unsupported latitude_convention",))
+        return ValidationReport(warnings=(LATITUDE_WARNING,))
 
     def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
         times = cast(list[datetime], request.time_utc.ravel().tolist())
@@ -151,6 +163,14 @@ class Jb2008:
         latitudes = np.deg2rad(request.latitude_deg.ravel())
         longitudes = np.deg2rad(request.longitude_deg.ravel())
         altitudes = request.altitude_km.ravel()
+        convention = request.model_options.get("latitude_convention", LATITUDE_CONVENTIONS[0])
+        if convention == "geocentric":
+            # Same physical point on the WGS84 normal. Only the angle changes:
+            # the kernel height remains the original ellipsoidal height in km.
+            xyz = erfa.gd2gc(1, longitudes, latitudes, altitudes * 1000.0)
+            latitudes = np.arctan2(xyz[:, 2], np.hypot(xyz[:, 0], xyz[:, 1]))
+        elif convention != "geodetic":
+            raise ModelError("JB2008: unsupported latitude_convention")
         output = np.empty((len(times), 3), dtype=float)
         kernel = _load_kernel()
         for start in range(0, len(times), request.chunk_size):
@@ -173,6 +193,8 @@ class Jb2008:
                 "backend": "pyatmos JB2008 numerical kernel",
                 "solar_geometry": "Almanac C24 mean equator of date; ERFA GMST82, UTC as UT1",
                 "coordinate_system": "WGS84 geodetic latitude/longitude, geometric altitude km",
+                "kernel_latitude": convention,
+                "kernel_altitude": "WGS84 ellipsoidal height km",
                 "erfa_version": version("pyerfa"),
             },
         )

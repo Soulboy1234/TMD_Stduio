@@ -33,6 +33,8 @@ VECTOR_KEYS = {
 
 
 def unit(key: str) -> str:
+    if key == "time_utc":
+        return "UTC"
     for suffix, label in [
         ("_kg_m3", "kg m-3"),
         ("_m2_kg", "m2 kg-1"),
@@ -42,6 +44,7 @@ def unit(key: str) -> str:
         ("_m2", "m2"),
         ("_kg", "kg"),
         ("_deg", "degree"),
+        ("_rad", "rad"),
         ("_m", "m"),
         ("_s", "s"),
         ("_n", "N"),
@@ -94,7 +97,7 @@ class OrbitWriter:
                         else {"fillvalue": float("nan"), "compression": "gzip"}
                     ),
                 )
-                variable.attrs["units"] = "UTC" if key == "time_utc" else unit(key)
+                variable.attrs["units"] = unit(key)
                 if key in VECTOR_KEYS:
                     variable.attrs["frame"] = "ITRS" if "itrs" in key else "GCRS"
         end = self.count + len(points)

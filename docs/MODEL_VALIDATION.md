@@ -9,6 +9,18 @@
 这是按论文训练覆盖限制的首轮入口，不能据此声称已验证全部空间/驱动分布。
 Database 的离线构建和真实权重对照已通过；Automatic、真实观测科学基准与完整轨道传播仍未验收。
 
+**地理极点。** 网络将经度和纬度分开编码。纬度恰为 ±90° 时以经度 0° 构造网络输入，
+保留原网格和请求经度。一个请求中同一 UTC、同一极点且网络输入相同的重复位置，
+共用首组 Dropout 样本的均值与总体标准差。全球网格跨块也遵循此约定。
+历史元数据以 `pole_policy=exact_pole_lon_0_first_sample_v1` 标记。轨道仍按固定掩码求值。
+这一约定只消除极点经度标签造成的伪差，近极区响应与原网络相同，连续性及物理精度待验证。
+
+**手工缺测码。** Manual 逐项检查 F10.7 与均值的 999.9、太阳风数密度的 999.99、
+温度的 9999999，以及 OMNI 其余太阳风与 IMF 缺测码，包括精确的 float32 表示。
+轨道 CSV 在插值前拒绝，人工历史序列检查全部原始分量。JSON 对单个参数设置
+`"hypothetical": true` 或手工轨道明确选择假设情景时，允许范围内的同码假设值，
+保留声明、来源和告警。相邻真实极值不按近似相等剔除。上游原始数据的质量筛选规则不变。
+
 **资产与运行时。** 原始代码副本和完整 HDF5 均在
 [`models/tmd_resnet/`](../src/thermodensity/models/tmd_resnet/README.md) 内，运行时从不回读
 工作区根的研究目录。权重 SHA-256 为
@@ -167,6 +179,13 @@ pymsis 0.13.0 在 macOS arm64 使用 CPython 3.11 wheel，包含原生 Fortran �
 
 ## JB2008
 
+入口始终是 WGS84 大地纬度、经度和椭球高。`latitude_convention=geodetic` 沿用既有
+基准，纬度直接转弧度。`geocentric` 仅用于敏感性分析，经 ERFA 的 WGS84 转换得到
+同一点的地固坐标，取 `atan2(z, hypot(x, y))`，两种传参均保留原高度 km。
+点和网格记录 `kernel_latitude`、`kernel_altitude`，沿轨保存实际选项并告警。
+现有 [官方内核对照](ACCEPTANCE.md#400-官方内核对照复核) 中固定入核角度与地理输入
+是不同基准。标定口径待核实，保留原始数值门槛。
+
 JB2008 接入须用固定 UTC、经纬度、高度及驱动，对照独立参考验证数值核。pyatmos 1.2.7 为 Python 3.11 可用的 MIT 分发包，核心使用 Numba/llvmlite JIT，无独立 Fortran 编译要求。在 macOS arm64 实测，使用 pyerfa 进行离线 GMST82 换算。上游 `jb2008(t, location, swdata)` 返回 `ATMOS.rho`（kg/m³）和 `ATMOS.T`（K），内部查表缺少日期缺口校验，且有与 SET 年积日约定不同的零基偏移。本实现直接调用固定版本的数值核，显式提供 1 基年积日及同一参考系的太阳和站点角度，并以 UTC 近似 UT1。pyatmos 导入还依赖从 setuptools 81 移除的 `pkg_resources`，运行环境约束为 setuptools 80.x。
 
 独立的 Orekit JB2008Test 的 `LegacyInputParams` 提供未取整的固定输入。回归使用该用例相对容差 2×10⁻⁵，覆盖低、中、高 dTc（3、118、327 K）及南北半球。SET 2023-091 验证文件的 `F8.0` 头字段会将真实太阳驱动舍入至整 sfu。另对 250/550 km 网格点计算打印精度 ±0.5 sfu 的角点敏感性范围，核对 SET 报告密度和局地温度。该对比与精确点回归分别记录。 [Orekit 源](https://github.com/CS-SI/Orekit/blob/bdf730121dae7f63db84bcbe6d9bf342d18d7a20/src/test/java/org/orekit/models/earth/atmosphere/JB2008Test.java) · [SET 验证文件](https://sol.spacenvironment.net/JB2008/downloadables/jb2008validate.zip)
@@ -247,8 +266,12 @@ Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geom
 
 | 取值 | 语义 | 记录 |
 | --- | --- | --- |
-| `step`（默认） | 每个已发布样本保持到下一个边界。日值在 00 UTC 跳变，3 h ap 在档边界跳变 | `interpolation_status` 为 `unknown`，`method` 写明非插值取样 |
+| `step`（默认） | 每个已发布样本保持到下一个边界。日值在 00 UTC 跳变，3 h ap 在档边界跳变 | Database 保留来源的 `none` 或 `filled`，Automatic 保存原始质量或替换状态，方法标记阶梯取样 |
 | `linear` | 在相邻两个已发布样本之间按请求时刻的进度求值 | `interpolation_status` 为 `time_linear`，`method` 以 `linear time interpolation between the two bracketing samples;` 开头 |
+
+Automatic 在右端权重大于零时必须有下一日或下一档样本，文件末端不得用最后一个值代替右端。
+Database 线性结果在历史和导出标记 `time_linear`，保留端点、修订和来源质量标志。
+Automatic 如遇上游插值或射电暴替换，保留其专用标志。未做刷新检查时记录 `not_checked`。
 
 线性的定义对每个驱动统一：设 `f` 为请求时刻在所属日或 3 h 档内的进度，`v(t) = v_lower + f · (v_upper − v_lower)`。`ap_history` 的六个分量按同一规则各自在「当前档」与「下一档」之间求值，因此第 2–4 列（3/6/9 h 前）等于把 `v(t − 3h)`、`v(t − 6h)`、`v(t − 9h)` 代入同一连续函数，第 5–6 列（12–33 h、36–57 h 平均）因均值是线性运算而等价于先混合再平均。Automatic 由 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=True)` 给出，应用再用本地 CSV 行独立复算三个日值与六个历史列，逐项核对。
 

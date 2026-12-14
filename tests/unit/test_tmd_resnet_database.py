@@ -41,6 +41,8 @@ def value(parameter, time):
 
 
 class Reader:
+    has_updates = False
+
     def __init__(self, *, invalid=None, quality="valid"):
         self.calls = []
         self.invalid = invalid

@@ -72,7 +72,14 @@ class TmdResNetDatabaseProvider:
     def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> ResolvedDrivers:
         if request.synchronize:
             with self.reader.session() as reader:
-                return self._resolve(request, metadata, reader)
+                drivers = self._resolve(request, metadata, reader)
+                if not reader.has_updates:
+                    return drivers
+                # OMNI refreshes entire rows. Filling a later parameter (or a
+                # neighbor used for interpolation) can revise earlier inputs.
+                # Rebuild both values and evidence from the final locked state.
+                del drivers
+                return self._resolve(request, metadata, reader.snapshot())
         return self._resolve(request, metadata, self.reader)
 
     def _resolve(

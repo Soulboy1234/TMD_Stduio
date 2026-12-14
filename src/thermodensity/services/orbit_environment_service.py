@@ -18,6 +18,7 @@ from thermodensity.core.schemas import (
 from thermodensity.models.base import ModelDrivers, ModelStatus, ResolvedDrivers, validate_altitude
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.tmd_resnet.adapter import TmdOrbitSampler, TmdResNet
+from thermodensity.models.tmd_resnet.screening import check_manual_fill
 from thermodensity.orbit.atmosphere import (
     AtmosphereSample,
     ConstantEnvironment,
@@ -102,6 +103,7 @@ class PreparedModelEnvironment:
         self._last_driver_key: tuple[object, ...] | None = None
         self._last_drivers: ResolvedDrivers | None = None
         self._breakpoints: set[datetime] = set()
+        manual_warnings: list[str] = []
         for name, parts in self.fields.items():
             spec = requirements[name]
             if len(parts) != spec.width:
@@ -112,6 +114,12 @@ class PreparedModelEnvironment:
                 values = [part.value] if part.mode == "constant" else [v for _, v in part.samples]
                 if any(v is None or not spec.minimum <= v <= spec.maximum for v in values):
                     raise ValueError(f"environment.drivers.{name}: outside model range")
+                if config.driver_mode == "manual" and metadata.model_id == "tmd_resnet":
+                    warning = check_manual_fill(
+                        name, values, hypothetical=config.scenario == "hypothetical"
+                    )
+                    if warning:
+                        manual_warnings.append(warning)
                 sample(part, window[0])
                 sample(part, window[1])
                 self._breakpoints.update(
@@ -162,7 +170,11 @@ class PreparedModelEnvironment:
             if self.tmd and stamp == window[0]:
                 self.tmd.calculate(request, prepared.drivers)
                 self.provenance["sampling"] = self.tmd.metadata
-                self.provenance["warnings"] = metadata.orbit_warnings + prepared.report.warnings
+                self.provenance["warnings"] = tuple(
+                    dict.fromkeys(
+                        metadata.orbit_warnings + prepared.report.warnings + tuple(manual_warnings)
+                    )
+                )
                 # Screening evidence describes the entire frozen period. Keep it in
                 # the snapshot and avoid decoding all minutes on every solver stage.
                 self._snapshot = {

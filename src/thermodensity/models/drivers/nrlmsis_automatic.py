@@ -79,28 +79,22 @@ def _identity(path: Path) -> tuple[int, int, int]:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def effective_flux(rows: Mapping[datetime, dict[str, str]], tag: datetime) -> float:
-    """Published F10.7 for one day, including the documented radio-burst replacement."""
-    observed = float(rows[tag]["F10.7_OBS"])
-    if not np.isfinite(observed) or observed <= 0:
-        raise DriverError(f"Rejected native F10.7 substitution on {tag.date()}: no observed flux")
-    if observed > 400:
-        return float(rows[tag]["F10.7_OBS_CENTER81"])
-    return observed
-
-
-def ap_value(rows: Mapping[datetime, dict[str, str]], tag: datetime) -> float:
-    """Published 3 h ap index covering the interval that starts at ``tag``."""
-    return float(rows[midnight(tag)][f"AP{tag.hour // 3 + 1}"])
-
-
-def next_ap_value(rows: Mapping[datetime, dict[str, str]], tag: datetime) -> float:
-    """ap index of the following 3 h bin, held at the end of the published file."""
-    successor = tag + BIN
-    row = rows.get(midnight(successor))
-    if row is None:
-        return ap_value(rows, tag)
-    return float(row[f"AP{successor.hour // 3 + 1}"])
+def _successor(
+    rows: Mapping[datetime, dict[str, str]],
+    tag: datetime,
+    field: str,
+    *,
+    minimum: int = 0,
+    maximum: float = 400,
+) -> float:
+    """Require a real right endpoint whenever its interpolation weight is nonzero."""
+    try:
+        value = float(rows[midnight(tag)][field])
+    except (KeyError, ValueError, TypeError) as error:
+        raise DriverError(f"Missing native {field} successor at {tag.isoformat()}") from error
+    if not np.isfinite(value) or not minimum <= value <= maximum:
+        raise DriverError(f"Invalid native {field} successor at {tag.isoformat()}")
+    return value
 
 
 class NrlmsisAutomaticProvider:
@@ -216,16 +210,31 @@ class NrlmsisAutomaticProvider:
             tags["Ap"].add(day)
             if blended is not None:
                 fraction = day_fraction(time)
-                tomorrow = rows.get(day + DAY, rows[day])
-                expected_linear = (
-                    blend(
-                        effective_flux(rows, previous),
-                        effective_flux(rows, previous + DAY),
-                        fraction,
-                    ),
-                    blend(centered, float(tomorrow["F10.7_OBS_CENTER81"]), fraction),
-                    blend(daily_ap, float(tomorrow["AP_AVG"]), fraction),
-                )
+                expected_linear = (driver_flux, centered, daily_ap)
+                if fraction:
+                    # pymsis may clip at the end of SW-All.csv. Even matching
+                    # numeric output is insufficient evidence of both nodes.
+                    if not (
+                        1 <= driver_flux <= 400 and 1 <= centered <= 400 and 0 <= daily_ap <= 400
+                    ):
+                        raise DriverError(f"Invalid native daily samples at {day.isoformat()}")
+                    next_flux_tag = previous + DAY
+                    next_flux = _successor(
+                        rows, next_flux_tag, "F10.7_OBS", minimum=1, maximum=np.inf
+                    )
+                    if next_flux > 400:
+                        next_flux = _successor(rows, next_flux_tag, "F10.7_OBS_CENTER81", minimum=1)
+                        substituted.add(next_flux_tag)
+                    next_center = _successor(rows, day + DAY, "F10.7_OBS_CENTER81", minimum=1)
+                    next_ap = _successor(rows, day + DAY, "AP_AVG")
+                    expected_linear = (
+                        blend(driver_flux, next_flux, fraction),
+                        blend(centered, next_center, fraction),
+                        blend(daily_ap, next_ap, fraction),
+                    )
+                    tags["F10.7"].add(next_flux_tag)
+                    tags["F10.7_81d"].update(flux_window(day + DAY))
+                    tags["Ap"].add(day + DAY)
                 actual_linear = (blended[0][index], blended[1][index], blended[2][index, 0])
                 if not np.allclose(actual_linear, expected_linear, rtol=0, atol=BLEND_TOLERANCE):
                     raise DriverError(
@@ -234,15 +243,19 @@ class NrlmsisAutomaticProvider:
                 samples["F10.7"][time] = float(blended[0][index])
                 samples["F10.7_81d"][time] = float(blended[1][index])
                 samples["Ap"][time] = float(blended[2][index, 0])
-                tags["F10.7"].update((previous, previous + DAY))
-                tags["F10.7_81d"].update(flux_window(day + DAY))
-                tags["Ap"].update((day, day + DAY))
                 if storm:
                     step = bin_fraction(time)
                     bins = ap_bins(time)
-                    expected_history = history_columns(
-                        [blend(ap_value(rows, tag), next_ap_value(rows, tag), step) for tag in bins]
-                    )
+                    expected_history = historical
+                    if step:
+                        following = [tag + BIN for tag in bins]
+                        expected_history = history_columns(
+                            [
+                                blend(value, _successor(rows, tag, f"AP{tag.hour // 3 + 1}"), step)
+                                for value, tag in zip(history, following, strict=True)
+                            ]
+                        )
+                        tags["ap_history"].update(following)
                     if not np.allclose(
                         blended[2][index, 1:], expected_history, rtol=0, atol=BLEND_TOLERANCE
                     ):
@@ -253,7 +266,9 @@ class NrlmsisAutomaticProvider:
                     samples["ap_history"][time] = tuple(
                         float(value) for value in blended[2][index, 1:]
                     )
-                    tags["ap_history"].update(tag + BIN for tag in bins)
+        # A published centered mean does not imply that all its contributing
+        # daily rows are present in this CSV. Report only observed source tags.
+        tags["F10.7_81d"].intersection_update(rows)
         sources = {}
         for name, stamps in tags.items():
             codes = {rows.get(midnight(tag), {}).get("F10.7_DATA_TYPE") for tag in stamps}

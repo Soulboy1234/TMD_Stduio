@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from thermodensity.core.exceptions import DriverError
 from thermodensity.core.schemas import SourceRecord
 from thermodensity.data.types import EPOCH
 from thermodensity.models.base import ResolvedDrivers
@@ -29,6 +30,23 @@ FILL_VALUES = {
     "sw_v": 99999.9,
     "sw_t": 9999999.0,
 }
+
+
+MANUAL_FILL_VALUES = {**FILL_VALUES, "f107": 999.9, "f107a": 999.9}
+
+
+def check_manual_fill(name: str, values: object, *, hypothetical: bool = False) -> str | None:
+    """Inspect supplied components before interpolation. Never clip nearby extremes."""
+    marker = MANUAL_FILL_VALUES.get(name)
+    if marker is None:
+        return None
+    data = np.asarray(values, dtype=np.float64)
+    if not np.any((data == marker) | (data == float(np.float32(marker)))):
+        return None
+    message = f"TMD {name} 与 OMNI 缺测码 {marker} 相同"
+    if not hypothetical:
+        raise DriverError(message + "，请核对原始数据或明确标记为假设值")
+    return message + "，仅按明确声明的假设值计算"
 
 
 @dataclass(frozen=True)

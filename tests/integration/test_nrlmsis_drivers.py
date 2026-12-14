@@ -136,7 +136,23 @@ def test_automatic_network_failure_stays_closed(monkeypatch, tmp_path):
     assert not cache.exists()
 
 
-def test_automatic_accepts_only_the_published_radio_burst_replacement(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "kernel", ["synthetic", pytest.param("native", marks=pytest.mark.native_model)]
+)
+def test_automatic_accepts_only_the_published_radio_burst_replacement(
+    monkeypatch, tmp_path, kernel
+):
+    if kernel == "synthetic":
+        # Exercise the installed CSV reader and real driver checks up to the
+        # numerical kernel. The native case runs with the same assertions.
+        def fake_msis(dates, *args, **kwargs):
+            np.testing.assert_array_equal(kwargs["f107s"], [160])
+            output = np.ones((len(dates), len(pymsis.Variable)))
+            output[:, pymsis.Variable.MASS_DENSITY] = 1e-12
+            output[:, pymsis.Variable.TEMPERATURE] = 1000
+            return output
+
+        monkeypatch.setattr(pymsis, "calculate", fake_msis)
     cache = native_cache(monkeypatch, tmp_path)
     cache.write_bytes(celestrak_csv(bad_flux=True))
     service = ModelService.from_config(data_root=tmp_path / "data")
@@ -286,7 +302,10 @@ def test_explicit_model_option_selects_daily_ap(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("refresh_result", ["http_503", "empty_200"])
-def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_result):
+@pytest.mark.parametrize("interpolation", ["step", "linear"])
+def test_database_refresh_must_not_silently_use_stale_samples(
+    tmp_path, refresh_result, interpolation
+):
     stamp = parse_utc("2025-01-01T12:00:00Z")
     clock = [stamp]
     phase = ["seed"]
@@ -351,6 +370,12 @@ def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_
     assert len({tag for source in average_flux.sources for tag in source.source_time_tags}) == 81
     assert "F10.7 驱动：临时" not in initial.quality_warnings()
     assert "F10.7_81d 驱动：临时" in initial.quality_warnings()
+    assert all(
+        source.refresh_status == "fresh" for trace in initial.provenance for source in trace.sources
+    )
+    if interpolation == "linear":
+        # Seed the extra right endpoints before simulating a refresh outage.
+        resolver.resolve(metadata, sampling(driver_interpolation="linear"))
     phase[0] = "refresh"
     clock[0] += timedelta(days=2)
     with pytest.raises(DriverError, match=r"stale F10.7.*2025-01-01.*刷新错误"):
@@ -377,6 +402,12 @@ def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_
         for source in trace.sources
     )
 
+    assert all(
+        source.refresh_status == "not_checked"
+        for trace in offline.provenance
+        for source in trace.sources
+    )
+
     class SyntheticNrlmsis:
         def get_metadata(self):
             return metadata
@@ -399,6 +430,7 @@ def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_
         400,
         GlobalGrid(5),
         driver_mode="database",
+        driver_interpolation=interpolation,
         quality_policy=QualityPolicy(allow_stale=True),
         model_options={"geomagnetic_activity": "daily"},
     )
@@ -423,6 +455,12 @@ def test_database_refresh_must_not_silently_use_stale_samples(tmp_path, refresh_
         if "stale" in source["quality_flags"]
     ]
     assert exported_sources and all(source["affected_time_windows"] for source in exported_sources)
+    assert all(s["refresh_status"] == "stale_after_refresh" for s in exported_sources)
+    expected_status = "time_linear" if interpolation == "linear" else "none"
+    for items in (record["inputs"], exported):
+        assert {s["interpolation_status"] for item in items for s in item["source_records"]} == {
+            expected_status
+        }
 
 
 def varying_ap_csv():

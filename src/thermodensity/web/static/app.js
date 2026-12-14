@@ -6,6 +6,7 @@ const S = {
   bootstrap: null,
   results: null,
   job: null,
+  cancelRequestedId: null,
   page: "simulation",
   settingsTab: "overview",
   map: { scale: "log10", projection: "plate_carree", limits: null, view: "", meta: null },
@@ -249,11 +250,11 @@ function renderModelRows() {
       const field = document.createElement("div");
       field.className = "model-field";
       const label = document.createElement("label");
-      label.textContent = ({geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样", batch_rows: "推理批量上限（行）"})[name] || name;
+      label.textContent = ({latitude_convention: "内核纬度", geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样", batch_rows: "推理批量上限（行）"})[name] || name;
       const combo = document.createElement("select");
       combo.dataset.option = name;
       combo.innerHTML = '<option value="">模型默认</option>' +
-        values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(name === "time_sampling" ? ({strict: "严格整秒", previous_second: "使用当前整秒（时间差小于 1 秒）"})[value] || value : value)}</option>`).join("");
+        values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(name === "latitude_convention" ? ({geodetic: "大地纬度", geocentric: "地心纬度（敏感性分析）"})[value] || value : name === "time_sampling" ? ({strict: "严格整秒", previous_second: "使用当前整秒（时间差小于 1 秒）"})[value] || value : value)}</option>`).join("");
       if (prior) {
         const value = prior.options[name];
         if (value && [...combo.options].some((item) => item.value === value)) combo.value = value;
@@ -506,8 +507,10 @@ function updateBusy() {
   }
   $("output").disabled = running;
   updateDensityButtons();
-  $("cancel").disabled = !running;
-  $("cancel").textContent = running ? "取消当前任务" : "取消当前任务";
+  const committing = running && S.job.stage === "committing";
+  const cancelling = running && S.cancelRequestedId === S.job.id;
+  $("cancel").disabled = !running || committing || cancelling;
+  $("cancel").textContent = committing ? "正在提交，无法取消" : cancelling ? "正在取消…" : "取消当前任务";
   for (const button of document.querySelectorAll("#perturb-forms button")) {
     button.disabled = running;
   }
@@ -541,7 +544,27 @@ function renderJob(job) {
   updateBusy();
 }
 
+async function cancelCurrentJob() {
+  const job = S.job;
+  if (job?.status !== "running" || job.stage === "committing" || S.cancelRequestedId === job.id) return;
+  S.cancelRequestedId = job.id;
+  updateBusy();
+  try {
+    const response = await api("/api/job/cancel", { id: job.id });
+    // Polling owns terminal states. Never replace a newer poll or a different job.
+    if (S.job !== job || response.status !== "running") return;
+    S.job = response;
+    renderJob(response);
+  } catch (error) {
+    if (S.job?.id !== job.id || S.job.status !== "running") return;
+    S.cancelRequestedId = null;
+    updateBusy();
+    toast(error.message, true);
+  }
+}
+
 async function trackJob(job) {
+  if (job.kind === "export") $("export-status").textContent = "";
   S.job = job;
   renderJob(job);
   schedulePoll(job.id);
@@ -555,19 +578,40 @@ function schedulePoll(id) {
 async function pollJob(id) {
   try {
     const data = await api(`/api/job?id=${encodeURIComponent(id)}`);
-    if (!data.job) { toast("找不到任务状态", true); return; }
+    if (S.job?.id !== id) return;
+    if (!data.job) {
+      // A different tab may have replaced this job before our final poll.
+      const exporting = S.job.kind === "export";
+      const message = exporting
+        ? "无法确认原导出任务的状态，请检查导出目录"
+        : "无法确认原任务的状态，请检查运行记录";
+      if (exporting) $("export-status").textContent = message;
+      S.job = null;
+      S.cancelRequestedId = null;
+      $("progress-bar").classList.remove("indeterminate");
+      $("progress-bar").style.width = "0";
+      updateBusy();
+      status(message);
+      toast(message, true);
+      return;
+    }
     S.job = data.job;
     renderJob(data.job);
     if (data.job.status === "running") { schedulePoll(id); return; }
     await afterJob(data.job);
     await window.OrbitUI?.resumeAnalysis();
   } catch (error) {
+    if (S.job?.id !== id) return;
     toast(error.message, true);
     updateBusy();
   }
 }
 
 async function afterJob(job) {
+  if (S.cancelRequestedId === job.id) S.cancelRequestedId = null;
+  if (job.kind === "export" && job.status !== "completed") {
+    $("export-status").textContent = job.status === "cancelled" ? "导出已取消" : "导出失败";
+  }
   window.ResultControls?.refresh();
   if (job.kind.startsWith("orbit_")) {
     await window.OrbitUI?.afterJob(job);
@@ -671,7 +715,7 @@ async function refreshResults(page = "", requestedId = "") {
     if (group) {
       picker.value = group.id;
       let result = current;
-      if (!current?.kind || group.id !== library.current_id) {
+      if (!current?.kind || group.id !== (current.result_id || library.current_id)) {
         // Serialize changes to the server's active group even when output changes rapidly.
         await pendingSelection;
         if (revision !== densityRevision) return;
@@ -739,7 +783,7 @@ function renderSimulation() {
   $("section-image").hidden = !section;
   $("empty-figure").hidden = Boolean(grid || series || section);
   if (!grid) {
-    mapToken += 1;
+    if (S.page === "simulation") mapToken += 1;
     hideGlobe("simulation");
   }
   $("export-status").textContent = "";
@@ -802,72 +846,77 @@ function fillViewSelect(select, views, preferred) {
 async function loadMap(page) {
   const isComparison = page === "comparison";
   const config = isComparison ? S.compare : S.map;
-  const panelName = isComparison ? "comparison" : "simulation";
   const select = isComparison ? $("comparison-view") : $("view-select");
   if (select.value) config.view = select.value;
   const token = ++mapToken;
+  clearGridView(isComparison);
+  const empty = isComparison ? $("comparison-empty") : $("empty-figure");
+  empty.hidden = true;
+  const diagnostics = isComparison ? $("comparison-diagnostics") : $("map-diagnostics");
+  if (isComparison && !config.a) {
+    hideGlobe(page);
+    empty.hidden = false;
+    diagnostics.textContent = "请先选择结果 A";
+    return;
+  }
   if (config.projection === "globe") {
-    if (isComparison) {
-      $("comparison-image").hidden = true;
-      $("comparison-empty").hidden = true;
-    } else {
-      $("map-image").hidden = true;
-      $("empty-figure").hidden = true;
-      $("map-diagnostics").textContent =
-        "球面视图：拖动旋转，经纬网标注为地方平太阳时；不支持点击采样，导出前请切换到平面投影。";
-    }
-    const panel = globePanel(panelName);
+    diagnostics.textContent =
+      "拖动可旋转球面，经纬网标注为地方平太阳时。请通过经纬度输入采样，导出前请切回平面投影。";
+    const panel = globePanel(page);
     panel.root.hidden = false;
     await loadGlobe(panel, token);
     return;
   }
-  hideGlobe(panelName);
-  const params = new URLSearchParams({
-    page,
-    view: config.view || "",
-    scale: config.scale,
-    projection: config.projection,
-  });
-  if (config.limits) {
-    params.set("min", String(config.limits[0]));
-    params.set("max", String(config.limits[1]));
-  }
+  hideGlobe(page);
+  const params = gridViewParams(page, config);
+  params.set("projection", config.projection);
   try {
     const data = await api(`/api/map?${params.toString()}`);
     if (token !== mapToken) return;
-    if (isComparison) {
-      $("comparison-image").src = data.image;
-      $("comparison-image").hidden = false;
-      $("comparison-empty").hidden = true;
-      $("comparison-diagnostics").textContent = data.diagnostics.join("\n");
-      S.compare.meta = data;
-    } else {
-      $("map-image").src = data.image;
-      $("map-image").hidden = false;
-      $("empty-figure").hidden = true;
-      $("map-diagnostics").textContent = data.diagnostics.join("\n");
-      S.map.meta = data;
-      if (data.axes && data.axes.length && !$("sample-latitude").value) {
-        const box = data.axes[0].bbox;
-        const center = sampleCenter(box, data);
-        if (center) {
-          $("sample-latitude").value = center[0].toFixed(4);
-          $("sample-longitude").value = center[1].toFixed(4);
-        }
+    const image = isComparison ? $("comparison-image") : $("map-image");
+    image.src = data.image;
+    await image.decode?.();
+    if (token !== mapToken) return;
+    image.hidden = false;
+    diagnostics.textContent = data.diagnostics.join("\n");
+    config.meta = data;
+    if (!isComparison && data.axes?.length && !$("sample-latitude").value) {
+      const center = sampleCenter(data.axes[0].bbox, data);
+      if (center) {
+        $("sample-latitude").value = center[0].toFixed(4);
+        $("sample-longitude").value = center[1].toFixed(4);
       }
     }
   } catch (error) {
     if (token !== mapToken) return;
-    if (isComparison) {
-      $("comparison-image").hidden = true;
-      $("comparison-empty").hidden = false;
-      $("comparison-diagnostics").textContent = error.message;
-    } else {
-      $("map-image").hidden = true;
-      $("empty-figure").hidden = false;
-      $("map-diagnostics").textContent = error.message;
-    }
+    empty.hidden = false;
+    diagnostics.textContent = error.message;
   }
+}
+
+function clearGridView(isComparison) {
+  const config = isComparison ? S.compare : S.map;
+  config.meta = null;
+  config.sampleToken = 0;
+  $(isComparison ? "comparison-image" : "map-image").hidden = true;
+  $(isComparison ? "comparison-table" : "sample-table").hidden = true;
+  $(isComparison ? "comparison-sample-message" : "sample-message").textContent = "";
+}
+
+// Identical selection for /map and /globe, including a non-default A/B order.
+function gridViewParams(page, config) {
+  const params = new URLSearchParams({ page, view: config.view || "", scale: config.scale });
+  if (page === "comparison") {
+    if (config.a) params.set("a", config.a);
+    if (config.b) params.set("b", config.b);
+  } else if (S.densityId) {
+    params.set("result_id", S.densityId);
+  }
+  if (config.limits) {
+    params.set("min", String(config.limits[0]));
+    params.set("max", String(config.limits[1]));
+  }
+  return params;
 }
 
 function sampleCenter(box, meta) {
@@ -1001,7 +1050,7 @@ function renderGlobeMeta(panel, data) {
     .map((tick) => `<span>${escapeHtml(tick)}</span>`).join("");
   panel.legendLabel.textContent = data.label;
   const textures = data.textures || [];
-  const lines = [
+  const lines = data.captions ? [...data.captions] : [
     `${textures.map((item) => item.model).join(" · ")} · 几何高度 ${data.altitude_km} km · ${data.time_utc}`,
   ];
   if (data.difference && data.difference.formula) {
@@ -1011,7 +1060,7 @@ function renderGlobeMeta(panel, data) {
     lines.push(`经纬网每 ${data.meridian_step_deg}° · ${data.local_time_note}`);
   }
   if (textures.length > 1) {
-    lines.push("两个球面各自独立旋转，共用同一色标与同一套经纬网标注。");
+    lines.push("两个球面各自独立旋转，共用同一色标。地方平太阳时按各自的 UTC 计算。");
   }
   if (data.warnings && data.warnings.length) lines.push(...data.warnings);
   panel.note.textContent = lines.join("\n");
@@ -1026,18 +1075,7 @@ async function loadGlobe(panel, token) {
   panel.loading.textContent = "正在生成球面纹理…";
   panel.note.textContent = "";
   try {
-    const params = new URLSearchParams({
-      page: isComparison ? "comparison" : "simulation",
-      view: config.view || "",
-      scale: config.scale,
-    });
-    if (isComparison) {
-      if (S.compare.a) params.set("a", S.compare.a);
-      if (S.compare.b) params.set("b", S.compare.b);
-    } else if (config.limits) {
-      params.set("min", String(config.limits[0]));
-      params.set("max", String(config.limits[1]));
-    }
+    const params = gridViewParams(panel.name, config);
     const data = await api(`/api/globe?${params.toString()}`);
     if (token !== mapToken) return;
     const textures = (data.textures && data.textures.length)
@@ -1049,7 +1087,9 @@ async function loadGlobe(panel, token) {
     if (token !== mapToken) return;
     let ready = 0;
     textures.forEach((item, index) => {
-      if (panel.captions[index]) panel.captions[index].textContent = item.model || "";
+      if (panel.captions[index]) {
+        panel.captions[index].textContent = data.captions?.[index] || item.model || "";
+      }
       if (!panel.controllers[index]) {
         try {
           panel.controllers[index] = Globe3D.create(panel.canvases[index], { initialLongitude: 0 });
@@ -1058,12 +1098,15 @@ async function loadGlobe(panel, token) {
         }
       }
       const controller = panel.controllers[index];
-      controller.setAnnotations(data);
+      controller.setAnnotations(item.annotations || data);
       controller.setTexture(
         item.texture,
         () => {
           ready += 1;
-          if (token === mapToken && ready === textures.length) panel.loading.hidden = true;
+          if (token === mapToken && ready === textures.length) {
+            panel.loading.hidden = true;
+            config.meta = data;
+          }
         },
         () => {
           if (token === mapToken) {
@@ -1094,22 +1137,30 @@ async function samplePoint(latitude, longitude, page) {
     toast("请输入有效纬度和经度", true);
     return;
   }
-  const revision = densityRevision;
+  const isComparison = page === "comparison";
+  const config = isComparison ? S.compare : S.map;
+  const shown = config.meta;
+  if (!shown?.sample_run_ids?.length) {
+    toast("请先加载要取样的视图", true);
+    return;
+  }
+  const token = ++config.sampleToken;
+  const current = () => config.meta === shown && token === config.sampleToken;
+  const table = isComparison ? $("comparison-table") : $("sample-table");
+  const message = isComparison ? $("comparison-sample-message") : $("sample-message");
+  table.hidden = true;
+  message.textContent = "";
   try {
-    const isComparison = page === "comparison";
-    const body = isComparison
-      ? { latitude, longitude, page: "comparison" }
-      : { latitude, longitude };
-    const data = await api("/api/sample", body);
-    if (revision !== densityRevision && !isComparison) return;
-    const message = isComparison ? $("comparison-sample-message") : $("sample-message");
-    const table = isComparison ? $("comparison-table") : $("sample-table");
+    const data = await api("/api/sample", {
+      latitude, longitude, page, sample_run_ids: shown.sample_run_ids,
+    });
+    if (!current()) return;
     message.textContent = data.message;
     table.querySelector("tbody").innerHTML = data.rows.map((row) =>
       `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
     table.hidden = false;
   } catch (error) {
-    toast(error.message, true);
+    if (current()) toast(error.message, true);
   }
 }
 
@@ -1149,6 +1200,7 @@ async function exportResults() {
   try {
     const limits = S.map.limits;
     const job = await api("/api/export", {
+      result_id: S.densityId,
       scale: S.map.scale,
       projection: S.map.projection,
       limits,
@@ -2721,6 +2773,7 @@ async function retrySelectedJob() {
 /* ---------------------------------------------------------------- navigation */
 
 function showPage(page) {
+  if (S.page !== page) mapToken += 1;
   S.page = page;
   window.ResultControls?.refresh();
   window.OrbitUI?.show(page);
@@ -2762,6 +2815,7 @@ function showSettingsTab(tab) {
 
 async function loadComparison() {
   const kind = S.compare.kind;
+  if (kind !== "grid") mapToken += 1;
   $("comparison-grid-pane").hidden = kind !== "grid";
   $("comparison-series-pane").hidden = kind !== "series";
   $("comparison-section-pane").hidden = kind !== "section";
@@ -2913,22 +2967,37 @@ function renderDeviationAnalysis(prefix, analysis) {
 }
 
 async function loadComparisonGrid() {
+  const token = ++mapToken;
+  // Until the selection resolves, fold view/scale changes into this request.
+  S.comparison = null;
+  clearGridView(true);
+  hideGlobe("comparison");
+  renderComparisonAnalysis(null);
   const library = await api("/api/library?kind=grid");
+  if (token !== mapToken) return;
   const entries = library.results || [];
   const references = new Set(
     entries.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
   );
-  /* A retained group disappears when a newer run pushes it out of the window;
-     drop only those references, never the user's still valid choices. */
-  if (S.compare.a && !references.has(S.compare.a)) S.compare.a = "";
-  if (S.compare.b && !references.has(S.compare.b)) S.compare.b = "";
   $("comparison-retention").textContent = library.note;
+  // Never turn a stale pair into an implicit request for the newest group.
+  const expired = ["a", "b"].filter(key => S.compare[key] && !references.has(S.compare[key]));
+  if (expired.length) {
+    for (const key of expired) S.compare[key] = "";
+    fillResultSelect($("comparison-a"), entries, S.compare.a);
+    fillResultSelect($("comparison-b"), entries, S.compare.b);
+    fillViewSelect($("comparison-view"), []);
+    $("comparison-empty").hidden = false;
+    $("comparison-diagnostics").textContent = `结果 ${expired.join("、").toUpperCase()} 已失效，请重新选择`;
+    return;
+  }
 
   const params = new URLSearchParams({ page: "comparison" });
   if (S.compare.a) params.set("a", S.compare.a);
   if (S.compare.b) params.set("b", S.compare.b);
   try {
     const data = await api(`/api/results?${params.toString()}`);
+    if (token !== mapToken) return;
     S.comparison = data;
     S.compare.a = (data.selection && data.selection.a) || "";
     S.compare.b = (data.selection && data.selection.b) || "";
@@ -2949,6 +3018,7 @@ async function loadComparisonGrid() {
     $("comparison-empty").hidden = true;
     await loadMap("comparison");
   } catch (error) {
+    if (token !== mapToken) return;
     $("comparison-diagnostics").textContent = error.message;
     renderComparisonAnalysis(null);
     mapToken += 1;
@@ -3281,10 +3351,7 @@ function bindEvents() {
   $("density-group").addEventListener("change", updateDensityButtons);
   $("density-switch").addEventListener("click", () => refreshResults("", $("density-group").value));
   $("start").addEventListener("click", startSimulation);
-  $("cancel").addEventListener("click", async () => {
-    if (!S.job || S.job.status !== "running") return;
-    try { renderJob(await api("/api/job/cancel", { id: S.job.id })); } catch (error) { toast(error.message, true); }
-  });
+  $("cancel").addEventListener("click", cancelCurrentJob);
   $("manual-file").addEventListener("change", async (event) => {
     const file = event.target.files[0];
     if (!file) { S.manual = null; $("manual-name").textContent = "未选择驱动文件"; return; }
@@ -3360,17 +3427,23 @@ function bindEvents() {
     loadComparison();
   });
   $("comparison-swap").addEventListener("click", () => {
+    if (!S.compare.a || !S.compare.b) {
+      toast("交换需要同时选定 A、B 两个模型", true);
+      return;
+    }
     [S.compare.a, S.compare.b] = [S.compare.b, S.compare.a];
+    $("comparison-a").value = S.compare.a;
+    $("comparison-b").value = S.compare.b;
     loadComparison();
   });
   $("comparison-view").addEventListener("change", () => {
     S.compare.view = $("comparison-view").value;
-    loadMap("comparison");
+    if (S.comparison?.views?.length) loadMap("comparison");
   });
   $("comparison-apply").addEventListener("click", () => {
     S.compare.scale = $("comparison-scale").value;
     S.compare.projection = $("comparison-projection").value;
-    loadMap("comparison");
+    if (S.comparison?.views?.length) loadMap("comparison");
   });
   $("comparison-series-scale").addEventListener("change", () => {
     S.compare.seriesScale = $("comparison-series-scale").value;

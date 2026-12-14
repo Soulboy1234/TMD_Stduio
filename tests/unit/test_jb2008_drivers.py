@@ -121,3 +121,49 @@ def test_database_dtc_rounds_adjacent_source_hours_across_year() -> None:
     )
     assert resolved.values["dTc"].item() == 13
     assert resolved.provenance[-1].time_tags.item() == request.time_utc.item()
+
+
+@pytest.mark.parametrize("convention", [None, "geodetic", "geocentric"])
+def test_kernel_latitude_at_the_same_wgs84_locations(monkeypatch, convention):
+    """Capture the contract without running the unverified numerical backend."""
+    import numpy as np
+
+    from thermodensity.models import jb2008
+
+    lat = np.array([45, -35, 0, -90, 90, 45])
+    km = np.array([300, 550, 110, 400, 400, 2500])
+    request = SimulationRequest(
+        model="jb2008",
+        time="2024-02-29T23:58:00Z",
+        altitude_km=km,
+        latitude=lat,
+        longitude=[33, -90, 45, 10, 80, -120],
+        driver_mode="manual",
+        model_options={} if convention is None else {"latitude_convention": convention},
+    )
+    manual = {r.name: ManualValue(100, r.unit, r.expected_tags(request)) for r in JB_REQUIREMENTS}
+    adapter = Jb2008()
+    drivers = DriverResolver({}).resolve(adapter.get_metadata(), request, manual)
+    captured = []
+
+    def kernel(mjd, year_day, sun, location, *args):
+        captured.append(location)
+        return [900, 800], 1e-12
+
+    monkeypatch.setattr(jb2008, "_load_kernel", lambda: kernel)
+    report = adapter.validate_inputs(request, drivers)
+    assert report.allowed and any("纬度" in s for s in report.warnings)
+    field = adapter.calculate(request, drivers)
+    actual = np.rad2deg(np.asarray(captured)[:, 1])
+    if convention == "geocentric":
+        # Independent meridional section of the WGS84 ellipsoid in km.
+        phi = np.deg2rad(lat)
+        e2 = 1 - (1 - 1 / 298.257223563) ** 2
+        n = 6378.137 / np.sqrt(1 - e2 * np.sin(phi) ** 2)
+        expected = np.rad2deg(np.arctan2((n * (1 - e2) + km) * np.sin(phi), (n + km) * np.cos(phi)))
+        np.testing.assert_allclose(actual[:2], [44.816234746, -34.833741261], rtol=0, atol=1e-9)
+    else:
+        expected = lat
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
+    np.testing.assert_array_equal(np.asarray(captured)[:, 2], km)
+    assert field.calculation_metadata["kernel_latitude"] == (convention or "geodetic")

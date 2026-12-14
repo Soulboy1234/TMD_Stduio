@@ -123,6 +123,21 @@ def test_manual_orbit_csv_and_custom_ensemble(tmp_path, orbit_request, monkeypat
         start = orbit_request.initial_state.epoch
         env = models.prepare_orbit_evaluator(config, (start, orbit_request.end))
         assert env.provenance["sampling"]["mc_seed"] == 42
+        assert env.provenance["sampling"]["pole_policy"] == "exact_pole_lon_0_first_sample_v1"
+        # Check a marker on an interior knot not visited by any preparation probe.
+        raw = config.model_dump(mode="json")
+        number_density = dict(raw["drivers"])["sw_n"][3]
+        number_density["samples"].insert(1, [(start + timedelta(seconds=5)).isoformat(), 999.99])
+        raw["scenario"] = "historical"
+        with pytest.raises(ValueError, match="sw_n"):
+            models.prepare_orbit_evaluator(
+                EnvironmentConfig.model_validate(raw), (start, orbit_request.end)
+            )
+        raw["scenario"] = "hypothetical"
+        hypothetical = models.prepare_orbit_evaluator(
+            EnvironmentConfig.model_validate(raw), (start, orbit_request.end)
+        )
+        assert any("sw_n" in w and "假设" in w for w in hypothetical.provenance["warnings"])
         point = env.sample(start, 0, 0, 400000)
         for offset in (0, 15.125, 0.25):
             stamp = start + timedelta(seconds=offset)

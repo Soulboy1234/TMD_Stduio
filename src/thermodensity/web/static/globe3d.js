@@ -150,6 +150,7 @@
     let lastFrame = 0;
     let disposed = false;
     let texture = null;
+    let textureRevision = 0;
 
     function fitCamera() {
       const width = Math.max(1, stage.clientWidth);
@@ -367,10 +368,11 @@
     }
 
     function setTexture(url, onReady, onError) {
+      const revision = ++textureRevision;
       new THREE.TextureLoader().load(
         url,
         (loaded) => {
-          if (disposed) {
+          if (disposed || revision !== textureRevision) {
             loaded.dispose();
             return;
           }
@@ -391,7 +393,7 @@
         },
         undefined,
         (error) => {
-          if (onError) onError(error);
+          if (!disposed && revision === textureRevision && onError) onError(error);
         },
       );
     }

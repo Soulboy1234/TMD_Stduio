@@ -14,6 +14,7 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DriverError
 from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.core.schemas import SourceRecord
+from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.coverage import CoverageState, merge_windows
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.repositories.observations import ObservationRepository
@@ -57,15 +58,29 @@ class DatabaseDriverReader:
     ) -> None:
         self.data = data
         self.synchronize = synchronize
+        self.has_updates = False
+        self._mode = SyncMode.ONLINE
+        self._session_errors: dict[tuple[Product, str, datetime], str] | None = None
+
+    def snapshot(self) -> "DatabaseDriverReader":
+        """Recheck final coverage inside the session, without any further downloads."""
+        frozen = DatabaseDriverReader(self.data, self.synchronize)
+        frozen._mode = SyncMode.OFFLINE
+        frozen._session_errors = self._session_errors
+        return frozen
 
     @contextmanager
     def session(self) -> Iterator["DatabaseDriverReader"]:
         """Share the client/provider route for one model's complete driver snapshot."""
-        if self.synchronize is None:
-            yield self
-        else:
-            with self.synchronize() as sync:
-                yield DatabaseDriverReader(self.data, lambda: nullcontext(sync))
+        root = database_root(self.data.repository.database_path)
+        with workspace_lock(root, waiting=checkpoint):
+            if self.synchronize is None:
+                yield self
+            else:
+                with self.synchronize() as sync:
+                    reader = DatabaseDriverReader(self.data, lambda: nullcontext(sync))
+                    reader._session_errors = {}
+                    yield reader
 
     def read(
         self,
@@ -83,7 +98,8 @@ class DatabaseDriverReader:
         expected = set(times)
         windows = merge_windows(TimeWindow(time, time + product.step) for time in expected)
         present: set[datetime] = set()
-        if retain_invalid and synchronize:
+        checked = synchronize and self.synchronize is not None
+        if retain_invalid and checked:
             # Archived bad values are observations to screen, not transport gaps.
             # A genuinely absent timestamp must still be downloaded or reported.
             for window in windows:
@@ -119,8 +135,10 @@ class DatabaseDriverReader:
                     )
                 for index, window in enumerate(sync_windows):
                     report = sync.synchronize(
-                        product, window, parameters=(parameter,), mode=SyncMode.ONLINE
+                        product, window, parameters=(parameter,), mode=self._mode
                     )
+                    if self._session_errors is not None:
+                        self.has_updates |= any(job.rows for job in report.jobs)
                     failures.extend(job.error for job in report.jobs if job.error)
                     affected = tuple(
                         span.window
@@ -154,6 +172,14 @@ class DatabaseDriverReader:
                                         )
                                         refresh_issues[stamp] = (label, failures[-1])
                         break
+        if self._session_errors is not None:
+            # Retain original errors only for samples still stale after all writes.
+            for stamp, (label, error) in refresh_issues.items():
+                issue_key = (product, parameter, stamp)
+                if self._mode == SyncMode.ONLINE:
+                    self._session_errors[issue_key] = error
+                elif issue_key in self._session_errors:
+                    refresh_issues[stamp] = (label, self._session_errors[issue_key])
         values: dict[datetime, float] = {}
         grouped: dict[
             tuple[str, str, str | None, str, str],
@@ -198,6 +224,7 @@ class DatabaseDriverReader:
                 f"Database {product.source}/{product.product_id}: missing {len(missing)} "
                 f"{parameter} sample(s) UTC {hints}{detail}"
             )
+        refresh_status = "fresh" if checked else "not_checked"
         sources = []
         for (url, path, release, digest, flags), rows in grouped.items():
             issues = {refresh_issues[time] for time, _, _ in rows if time in refresh_issues}
@@ -217,7 +244,7 @@ class DatabaseDriverReader:
                     else "unknown",
                     tuple(time for time, _, _ in rows),
                     tuple(revision for _, revision, _ in rows),
-                    "stale_after_refresh" if issues else "fresh",
+                    "stale_after_refresh" if issues else refresh_status,
                     "; ".join(sorted({error for _, error in issues})) or None,
                     tuple(sorted({window for window, _ in issues})),
                     max(seen for _, _, seen in rows),

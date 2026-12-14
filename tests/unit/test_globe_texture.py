@@ -2,12 +2,18 @@
 
 import base64
 from datetime import UTC, datetime
+from io import BytesIO
+from pathlib import Path
 
+import cartopy
 import numpy as np
 import pytest
+import shapefile
+from PIL import Image
 
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.schemas import DensityField
+from thermodensity.visualization.density_map import COASTLINE_WARNING
 from thermodensity.visualization.globe import render_texture
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -32,7 +38,22 @@ def _request_and_field() -> tuple[GridRequest, DensityField]:
     return request, field
 
 
-def test_texture_is_two_to_one_and_has_no_margin() -> None:
+@pytest.fixture
+def coast_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # Exercise the real local reader independently of the developer's Cartopy cache.
+    for key in ("data_dir", "pre_existing_data_dir", "repo_data_dir"):
+        monkeypatch.setitem(cartopy.config, key, tmp_path)
+    return tmp_path
+
+
+def test_texture_is_two_to_one_and_has_no_margin(coast_root: Path) -> None:
+    path = coast_root / "shapefiles/natural_earth/physical/ne_110m_coastline.shp"
+    path.parent.mkdir(parents=True)
+    with shapefile.Writer(str(path), shapeType=shapefile.POLYLINE) as writer:
+        writer.field("source", "C")
+        writer.line([[(10, 25), (30, 45)]])
+        writer.record("Synthetic coastline")
+
     request, field = _request_and_field()
 
     texture = render_texture(request, field, width=256, height=128)
@@ -41,6 +62,14 @@ def test_texture_is_two_to_one_and_has_no_margin() -> None:
     assert (texture.width, texture.height) == (256, 128)
     assert texture.vmin < texture.vmax
     assert texture.warnings == ()
+    assert Image.open(BytesIO(texture.png)).size == (256, 128)
+
+
+def test_missing_coastline_preserves_texture_and_reports_fallback(coast_root: Path) -> None:
+    request, field = _request_and_field()
+    texture = render_texture(request, field, width=256, height=128)
+    assert texture.warnings == (COASTLINE_WARNING,)
+    assert Image.open(BytesIO(texture.png)).size == (256, 128)
 
 
 def test_texture_rejects_non_two_to_one_sizes() -> None:
@@ -71,8 +100,6 @@ def test_longitude_seam_is_continuous() -> None:
     )
 
     texture = render_texture(request, field, width=512, height=256)
-
-    from io import BytesIO
 
     from matplotlib import image as mpimg
 

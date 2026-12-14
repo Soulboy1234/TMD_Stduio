@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
+from struct import unpack_from
 from typing import Any, cast
 
 import matplotlib.dates as mdates
@@ -100,15 +101,14 @@ LOCAL_TIME_NOTE = (
 def png_data_url(figure: Figure) -> tuple[str, int, int]:
     buffer = BytesIO()
     figure.savefig(buffer, format="png", dpi=PNG_DPI)
-    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-    width = round(figure.get_figwidth() * PNG_DPI)
-    height = round(figure.get_figheight() * PNG_DPI)
+    png = buffer.getvalue()
+    encoded = base64.b64encode(png).decode("ascii")
+    # Read actual pixel dimensions from PNG IHDR (Agg can truncate fractional sizes).
+    width, height = unpack_from(">II", png, 16)
     return f"data:image/png;base64,{encoded}", width, height
 
 
 def _map_axes(figure: Figure) -> list[dict[str, Any]]:
-    FigureCanvasAgg(figure)
-    figure.canvas.draw()
     boxes = []
     for axis in figure.axes:
         if not isinstance(axis, GeoAxes):
@@ -214,8 +214,19 @@ def map_view(
         diagnostics.extend(_stats(field) for field in shown)
     if warnings:
         diagnostics.extend(warnings)
-    axes = _map_axes(figure)
-    image, width, height = png_data_url(figure)
+    # savefig recomputes constrained layout at PNG_DPI. Only its last draw has
+    # the exact pixel bounds for the image on which the user clicks.
+    canvas = FigureCanvasAgg(figure)
+    axes: list[dict[str, Any]] = []
+
+    def capture_axes(_event: Any) -> None:
+        axes[:] = _map_axes(figure)
+
+    connection = canvas.mpl_connect("draw_event", capture_axes)
+    try:
+        image, width, height = png_data_url(figure)
+    finally:
+        canvas.mpl_disconnect(connection)
     return {
         "image": image,
         "width": width,
@@ -264,8 +275,7 @@ def local_mean_solar_time(utc: datetime, longitude: float) -> dict[str, Any]:
     }
 
 
-def _globe_annotations(request: GridRequest) -> dict[str, Any]:
-    moment = request.time_utc
+def _globe_annotations(moment: datetime) -> dict[str, Any]:
     return {
         "meridians": [local_mean_solar_time(moment, item) for item in MERIDIANS],
         "parallels": list(PARALLELS),
@@ -333,7 +343,7 @@ def _globe_payload(
         "time_utc": request.time_utc.isoformat().replace("+00:00", "Z"),
         "altitude_km": float(request.altitude_km),
         "warnings": [],
-        **_globe_annotations(request),
+        **_globe_annotations(request.time_utc),
     }
 
 
@@ -415,6 +425,8 @@ def globe_compare_view(
         label=label,
         kind="density",
     )
+    for item, field in zip(payload["textures"], fields, strict=True):
+        item["annotations"] = _globe_annotations(cast(datetime, field.time_utc.flat[0]))
     payload["warnings"] = sorted(set(warnings))
     return payload
 

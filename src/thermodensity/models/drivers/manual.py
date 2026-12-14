@@ -19,6 +19,7 @@ from thermodensity.core.schemas import (
     utc_array,
 )
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
+from thermodensity.models.tmd_resnet.screening import check_manual_fill
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,15 @@ class ManualDriverProvider:
                 raise DriverError(f"Manual {name} time tags disagree with the model time window")
             shape = request.shape + ((requirement.width,) if requirement.width > 1 else ())
             values = np.array(value.values, dtype=float, copy=True)
+            if metadata.model_id == "tmd_resnet":
+                check_manual_fill(
+                    name,
+                    values,
+                    hypothetical=(
+                        value.source.data_source == "user"
+                        and value.source.product_id == "hypothetical"
+                    ),
+                )
             if requirement.width > 1 and (
                 values.ndim == 0 or values.shape[-1] != requirement.width
             ):

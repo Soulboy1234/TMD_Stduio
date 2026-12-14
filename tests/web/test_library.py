@@ -447,3 +447,67 @@ def test_upgrade_recovers_grid_groups(console_factory: Callable[..., Console]) -
     reopened = console_factory(console.state.settings)
     groups = library(reopened)["results"]
     assert len(groups) == 1 and groups[0]["models"] == expected["models"]
+
+
+@pytest.mark.parametrize("hour", (12, 13))
+def test_sampling_binds_to_displayed_runs_and_rejects_expired_results(
+    console_factory: Callable[..., Console],
+    hour: int,
+) -> None:
+    console = console_factory()
+    client = console.client
+    run(console, grid_payload())
+    first = library(console)["results"][0]
+    run(console, grid_payload(altitude_km=500, time=f"2025-01-01T{hour}:00:00Z"))
+    second = library(console)["results"][0]
+    status, flat = client.get(f"/api/map?page=simulation&result_id={first['id']}&view=0")
+    assert status == 200
+    status, globe = client.get(f"/api/globe?page=simulation&result_id={second['id']}&view=1")
+    assert status == 200
+    point = {"latitude": 0, "longitude": 30, "page": "simulation"}
+    # Legacy calls follow the latest view, including the globe.
+    assert client.post("/api/sample", point)[1]["rows"][0][0] == "second"
+    # A delayed query in the flat tab must still resolve its own earlier image.
+    for view, model, height in ((flat, "first", "400 km"), (globe, "second", "500 km")):
+        assert len(view["sample_run_ids"]) == 1
+        status, sample = client.post(
+            "/api/sample", {**point, "sample_run_ids": view["sample_run_ids"]}
+        )
+        assert status == 200
+        assert sample["sample_run_ids"] == view["sample_run_ids"]
+        assert [row[0] for row in sample["rows"]] == [model]
+        assert height in sample["message"]
+
+    pair = f"a={ref(second, 'second')}&b={ref(second, 'first')}"
+    status, diff = client.get(f"/api/globe?page=comparison&view=diff:absolute&{pair}")
+    assert status == 200
+    mixed_pair = f"a={ref(first, 'first')}&b={ref(second, 'first')}"
+    status, mixed = client.get(f"/api/map?page=comparison&view=both&{mixed_pair}")
+    assert status == 200
+    status, spheres = client.get(f"/api/globe?page=comparison&view=both&{mixed_pair}")
+    assert status == 200
+    assert "400 km" in spheres["captions"][0] and "500 km" in spheres["captions"][1]
+    assert [t["annotations"]["meridians"][5]["time"] for t in spheres["textures"]] == [
+        "12:00",
+        f"{hour}:00",
+    ]
+    point["page"] = "comparison"
+    for view in (mixed, diff):
+        status, sample = client.post(
+            "/api/sample", {**point, "sample_run_ids": view["sample_run_ids"]}
+        )
+        assert status == 200
+        if view is mixed:
+            assert "400 km" in sample["rows"][0][0]
+            assert "500 km" in sample["rows"][1][0]
+            assert "未对齐" in sample["message"]
+        else:
+            assert [row[0] for row in sample["rows"]] == ["second", "first"]
+            assert sample["rows"][0][2] == "+1.000000e-15"
+    assert client.post("/api/results/delete", {"result_ids": [first["id"]]})[0] == 200
+    for ids in (mixed["sample_run_ids"], flat["sample_run_ids"], [], None, ["unknown"]):
+        assert client.post("/api/sample", {**point, "sample_run_ids": ids})[0] == 400
+    assert client.post("/api/sample", {**point, "run_id": flat["sample_run_ids"][0]})[0] == 400
+    for route in ("map", "globe"):
+        assert client.get(f"/api/{route}?page=simulation&result_id={first['id']}&view=1")[0] == 400
+        assert client.get(f"/api/{route}?page=comparison&view=both&{mixed_pair}")[0] == 400

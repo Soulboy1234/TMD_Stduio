@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from math import cos, sin
 
 import erfa
@@ -10,6 +10,14 @@ import numpy as np
 
 from thermodensity.core.schemas import FloatArray
 from thermodensity.orbit.time_system import utc, utc_jd
+
+
+def _delta_at(stamp: datetime) -> float:
+    """TAI minus UTC at a representable UTC instant, in seconds."""
+    day_fraction = (
+        stamp.hour * 3600 + stamp.minute * 60 + stamp.second + stamp.microsecond / 1e6
+    ) / 86400
+    return float(erfa.dat(stamp.year, stamp.month, stamp.day, day_fraction))
 
 
 @dataclass(frozen=True)
@@ -20,7 +28,8 @@ class EarthOrientation:
     source: str
     samples: tuple[tuple[datetime, float, float, float], ...] = ()
     predicted: bool = False
-    _epochs: tuple[datetime, ...] = field(init=False, repr=False)
+    _tai: tuple[float, ...] = field(init=False, repr=False)
+    _offsets: tuple[float, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.mode not in {"iers", "simplified_zero"} or not self.source.strip():
@@ -38,37 +47,66 @@ class EarthOrientation:
         if any(a[0] >= b[0] for a, b in zip(rows, rows[1:], strict=False)):
             raise ValueError("eop: UTC samples must be strictly increasing")
         object.__setattr__(self, "samples", rows)
-        object.__setattr__(self, "_epochs", tuple(row[0] for row in rows))
+        offsets = tuple(_delta_at(row[0]) for row in rows)
+        object.__setattr__(self, "_offsets", offsets)
+        object.__setattr__(
+            self,
+            "_tai",
+            tuple(
+                (row[0] - rows[0][0]).total_seconds() + (offset - offsets[0])
+                for row, offset in zip(rows, offsets, strict=True)
+            ),
+        )
 
     def at(self, stamp: datetime) -> tuple[float, float, float]:
+        """Return DUT1 in seconds and polar motion in radians."""
+        return self._offset_at(utc(stamp), 0.0)
+
+    def check_stencil(self, start: datetime, end: datetime) -> None:
+        self._offset_at(utc(start), -0.5)
+        self._offset_at(utc(end), 0.5)
+
+    def _offset_at(self, stamp: datetime, seconds: float) -> tuple[float, float, float]:
+        """Interpolate UT1-TAI at a physical offset from stamp, referred to stamp's UTC."""
         if self.mode == "simplified_zero":
             return 0.0, 0.0, 0.0
-        if not self.samples[0][0] <= stamp <= self.samples[-1][0]:
-            raise ValueError(f"eop: missing coverage at {stamp.isoformat()}")
-        index = min(max(bisect_right(self._epochs, stamp) - 1, 0), len(self._epochs) - 2)
+        delta_at = _delta_at(stamp)
+        t = (stamp - self.samples[0][0]).total_seconds() + (delta_at - self._offsets[0]) + seconds
+        if not 0 <= t <= self._tai[-1]:
+            raise ValueError(f"eop: missing coverage at {stamp.isoformat()} offset {seconds:g} s")
+        index = min(bisect_right(self._tai, t) - 1, len(self.samples) - 2)
         left, right = self.samples[index : index + 2]
-        f = (stamp - left[0]) / (right[0] - left[0])
-        values = np.array(left[1:]) + f * (np.array(right[1:]) - left[1:])
+        f = (t - self._tai[index]) / (self._tai[index + 1] - self._tai[index])
+        # Remove each knot's TAI−UTC jump before interpolation. Group the integer offsets
+        # to preserve precision in DUT1, typically a small fraction of a second.
+        d0 = left[1] + (delta_at - self._offsets[index])
+        d1 = right[1] + (delta_at - self._offsets[index + 1])
         return (
-            float(values[0]),
-            float(np.deg2rad(values[1] / 3600)),
-            float(np.deg2rad(values[2] / 3600)),
+            d0 + f * (d1 - d0),
+            float(np.deg2rad((left[2] + f * (right[2] - left[2])) / 3600)),
+            float(np.deg2rad((left[3] + f * (right[3] - left[3])) / 3600)),
         )
 
 
-def rotation(stamp: datetime, eop: EarthOrientation) -> FloatArray:
+def rotation(stamp: datetime, eop: EarthOrientation, *, offset_s: float = 0.0) -> FloatArray:
+    """Rotation at a physical offset, including stencils inside the UTC leap second."""
+    stamp = utc(stamp)
     u, v = utc_jd(stamp)
     tt1, tt2 = erfa.taitt(*erfa.utctai(u, v))
-    dut1, xp, yp = eop.at(stamp)
+    dut1, xp, yp = eop._offset_at(stamp, offset_s)
     ut1, ut2 = erfa.utcut1(u, v, dut1)
-    return np.asarray(erfa.c2t06a(tt1, tt2, ut1, ut2, xp, yp), dtype=float)
+    # Both continuous scales advance in SI seconds. UT1−TAI variation over the
+    # offset is already in dut1. The simplified zero model holds it locally fixed.
+    offset_days = offset_s / 86400
+    return np.asarray(
+        erfa.c2t06a(tt1, tt2 + offset_days, ut1, ut2 + offset_days, xp, yp), dtype=float
+    )
 
 
 def rotation_state(stamp: datetime, eop: EarthOrientation) -> tuple[FloatArray, FloatArray]:
     """Centred 0.5 s derivative. Coverage must include this half-second padding."""
-    half = timedelta(seconds=0.5)
     matrix = rotation(stamp, eop)
-    derivative = rotation(stamp + half, eop) - rotation(stamp - half, eop)
+    derivative = rotation(stamp, eop, offset_s=0.5) - rotation(stamp, eop, offset_s=-0.5)
     return matrix, derivative
 
 

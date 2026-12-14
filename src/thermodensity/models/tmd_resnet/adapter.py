@@ -30,9 +30,11 @@ from thermodensity.models.tmd_resnet.runtime import (
     make_masks,
     summarize,
 )
-from thermodensity.models.tmd_resnet.screening import screening_summaries
+from thermodensity.models.tmd_resnet.screening import check_manual_fill, screening_summaries
 
 VERSION = "SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50"
+POLE_POLICY = "exact_pole_lon_0_first_sample_v1"
+POLE_WARNING = "正南北极按经度 0° 编码，同一极点复用首组统计量。近极区仍对经度敏感，适用性待验证。"
 REQUIREMENTS = (
     DriverRequirement(
         "f107", "sfu", "UTC 当日 F10.7；Database=OMNI 1 AU adjusted", solar_tags, 1e-10, 1000
@@ -63,6 +65,8 @@ REQUIREMENTS = (
 
 
 class TmdResNet:
+    single_valued_poles = True
+
     def __init__(self, runtime: Runtime | None = None) -> None:
         self.runtime = runtime or Runtime()
 
@@ -96,6 +100,7 @@ class TmdResNet:
             orbit_driver_cadence_s=60,
             orbit_model_options={"mc_samples": "30", "mc_seed": "0", "current_gap": "linear"},
             orbit_warnings=(
+                POLE_WARNING,
                 "研究试验，仅限椭球高 300–460 km。沿轨固定 Dropout 掩码，"
                 "均值用于阻力，标准差仅表示密度采样离散度。",
                 "Database 需要 OMNI 分钟历史及居中 81 日 F10.7。独立科学基准和多种子轨道收敛待核。",
@@ -117,8 +122,27 @@ class TmdResNet:
         except (KeyError, ValueError, FloatingPointError) as error:
             errors.append(str(error))
         warnings: tuple[str, ...] = (
+            POLE_WARNING,
             "研究试验：300–460 km；标准差为 MC Dropout 总体标准差，非观测误差或置信区间",
         )
+        if request.driver_mode == DriverMode.MANUAL:
+            # Recheck at the adapter boundary, including already resolved inputs.
+            assumed = {
+                trace.parameter
+                for trace in drivers.provenance
+                if trace.sources
+                and all(
+                    s.data_source == "user" and s.product_id == "hypothetical"
+                    for s in trace.sources
+                )
+            }
+            for name, values in drivers.values.items():
+                try:
+                    warning = check_manual_fill(name, values, hypothetical=name in assumed)
+                    if warning:
+                        warnings += (warning,)
+                except ValueError as error:
+                    errors.append(str(error))
         if request.driver_mode == DriverMode.DATABASE:
             warnings += ("太阳驱动使用 OMNI 1 AU 调整 F10.7；原训练太阳文本来源仍待独立核验",)
         for parameter, stats in screening_summaries(drivers).items():
@@ -170,6 +194,13 @@ class TmdResNet:
                 features[start:stop], members, seed + point_offset + start, batch_rows=rows
             )
             mean[start:stop], std[start:stop] = summarize(samples)
+        # Independent Dropout draws are not distinct longitudes at a pole.
+        # Retain the RNG schedule for every other sample, including near the poles.
+        first: dict[tuple[object, bytes], int] = {}
+        for i in np.flatnonzero(np.abs(request.latitude_deg.ravel()) == 90):
+            key = (request.time_utc.ravel()[i], features[i].tobytes())
+            j = first.setdefault(key, int(i))
+            mean[i], std[i] = mean[j], std[j]
         return DensityField(
             request,
             VERSION,
@@ -177,6 +208,7 @@ class TmdResNet:
             density_std_kg_m3=std.reshape(request.shape),
             calculation_metadata={
                 "weights_sha256": WEIGHT_SHA256,
+                "pole_policy": POLE_POLICY,
                 "runtime": self.runtime.version,
                 "mc_samples": members,
                 "mc_seed": seed,
@@ -206,6 +238,7 @@ class TmdOrbitSampler:
         return {
             "weights_sha256": WEIGHT_SHA256,
             "runtime": self.runtime.version,
+            "pole_policy": POLE_POLICY,
             "numpy": np.__version__,
             "mc_samples": self.members,
             "mc_seed": self.seed,

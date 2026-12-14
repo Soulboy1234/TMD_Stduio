@@ -1,6 +1,7 @@
 """Two-part Julian dates and continuous TAI seconds, with no network access."""
 
 import calendar
+import re
 import warnings
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,6 +11,11 @@ import erfa
 
 
 def utc(value: str | datetime) -> datetime:
+    """Validate before datetime or Pydantic can truncate or infer Unix time."""
+    if not isinstance(value, (str, datetime)):
+        raise ValueError("epoch: require ISO 8601 UTC or datetime")
+    if isinstance(value, str) and re.search(r"[.,][0-9]{7}", value):
+        raise ValueError("UTC: maximum precision is one microsecond (6 fractional digits)")
     try:
         stamp = (
             datetime.fromisoformat(value.replace("Z", "+00:00"))
