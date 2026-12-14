@@ -4,6 +4,7 @@ import importlib.util
 import json
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -21,6 +22,7 @@ WEIGHT_NAME = (
     "TMDResNetModel_SYMH_AE_IMF_noDaily_Use_SYMH_AE_IMF_noDaily_data_lr3_2023-08-29-19-50.hdf5"
 )
 WEIGHT_SHA256 = "885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d"
+OrbitPredictor = Callable[[NDArray[np.float32]], NDArray[np.float64]]
 WIDTHS = (512, 1024, 2048, 1024, 512, 256, 128)
 # Legacy Keras native Dropout uses a process RNG. Own the whole seeded sequence.
 _NATIVE_LOCK = RLock()
@@ -58,6 +60,7 @@ class Runtime:
         self.network: Any = None
         self.tf: Any = None
         self.controlled: Any = None
+        self._device: str | None = None
         self.version = "not loaded"
 
     def availability(self) -> str | None:
@@ -134,6 +137,7 @@ class Runtime:
                     if isinstance(layer, keras.layers.Dense)
                 )
                 probe = tf.matmul(tf.zeros([1, 67], dtype=tf.float32), kernel)
+                self._device = probe.device
                 device = probe.device.split("/device:")[-1]
                 if sys.platform == "darwin" and device.startswith("GPU"):
                     # Metal 1.2 repeats seeded Dropout masks across graph-mode predict calls.
@@ -186,6 +190,23 @@ class Runtime:
                     f"TMD 推理内存不足（每批上限 {batch_rows} 行），请降低批量行数后重试。"
                 ) from error
             return values.reshape(len(features), members).T.astype(np.float64) / 1e12
+
+    def bind_orbit(self, masks: tuple[NDArray[np.float32], ...]) -> OrbitPredictor:
+        """Share the traced network, but keep each run's masks on its compute device."""
+        self.load()
+        count = len(masks[0])
+        forward = self.controlled.get_concrete_function()
+        with self.tf.device(self._device):
+            tensors = tuple(self.tf.constant(mask) for mask in masks)
+
+        def predict(features: NDArray[np.float32]) -> NDArray[np.float64]:
+            if features.shape != (1, 67):
+                raise ValueError("Orbit member sampling requires one [1,67] point")
+            batch = self.tf.constant(np.repeat(features, count, axis=0))
+            result = forward(batch, tensors).numpy()
+            return np.asarray(result[:, 0], dtype=np.float64) / 1e12
+
+        return predict
 
     def member_samples(self, features: Any, masks: Any, *, serial: bool = False) -> Any:
         """One point, task-owned frozen masks; exact same graph and masks in either path."""

@@ -360,3 +360,31 @@ def test_manual_wind_speed_must_be_positive_in_every_window():
     drivers = DriverResolver({}).resolve(adapter.get_metadata(), req, {**manual, "sw_v": wind})
     with pytest.raises(ModelError, match="sw_v"):
         adapter.calculate(req, drivers)
+
+
+def test_orbit_binds_masks_once_per_task(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    runtime = Runtime()
+    monkeypatch.setattr(runtime, "load", lambda: None)
+    uploads = []
+
+    def constant(value):
+        uploads.append(value.shape)
+        return value.copy()
+
+    def graph(x, masks):
+        return SimpleNamespace(numpy=lambda: x[:, :1] + masks[0][:, :1])
+
+    runtime.tf = SimpleNamespace(constant=constant, device=lambda _: nullcontext())
+    runtime.controlled = SimpleNamespace(get_concrete_function=lambda: graph)
+    x = np.ones((1, 67), dtype=np.float32)
+    masks = make_masks(30, 42)
+    predict = runtime.bind_orbit(masks)
+    assert uploads == [v.shape for v in masks]
+    for point in (x, x * 2):
+        np.testing.assert_array_equal(
+            predict(point), (point[0, 0] + masks[0][:, 0]).astype(float) / 1e12
+        )
+    assert uploads[7:] == [(30, 67)] * 2

@@ -10,7 +10,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from thermodensity.core.schemas import SimulationRequest
-from thermodensity.models.base import ResolvedDrivers
+from thermodensity.models.base import ModelDrivers
 
 HISTORY_NAMES = ("symh", "ae", "bx", "by", "bz", "sw_n", "sw_v", "sw_t")
 WINDOW_HOURS = ((0, 3), (3, 6), (6, 9), (9, 12), (12, 33), (33, 57))
@@ -33,7 +33,7 @@ def solar_tags(time: datetime) -> tuple[datetime, ...]:
     return (time.replace(hour=0, minute=0, second=0, microsecond=0),)
 
 
-def encode(request: SimulationRequest, drivers: ResolvedDrivers) -> NDArray[np.float32]:
+def encode(request: SimulationRequest, drivers: ModelDrivers) -> NDArray[np.float32]:
     for name, value in drivers.values.items():
         values = np.asarray(value)
         shape = request.shape + ((7,) if name in HISTORY_NAMES else ())

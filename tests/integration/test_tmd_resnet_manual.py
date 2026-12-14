@@ -1,10 +1,13 @@
 """Synthetic optional-backend integration; no TensorFlow or weight reads."""
 
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from thermodensity.core.config import AppSettings
+from thermodensity.core.exceptions import ModelError
 from thermodensity.core.grid import GridRequest
 from thermodensity.models.registry import ModelRegistry
 from thermodensity.models.tmd_resnet import TmdResNet
@@ -23,6 +26,9 @@ class SyntheticRuntime:
 
     def availability(self):
         return None
+
+    def bind_orbit(self, masks):
+        return lambda features: self.member_samples(features, masks)
 
     def native_samples(self, features, members, seed, *, batch_rows):
         self.limits.append(batch_rows)
@@ -90,7 +96,10 @@ def test_manual_orbit_csv_and_custom_ensemble(tmp_path, orbit_request, monkeypat
     service = OrbitService(models, tmp_path)
     csv = Path(__file__).parents[2] / "docs/examples/tmd_resnet_orbit_synthetic.csv"
 
+    inputs = []
+
     def members(features, masks):
+        inputs.append(features.copy())
         assert features.shape == (1, 67) and len(masks[0]) == 10
         return np.linspace(1e-12, 3e-12, 10)
 
@@ -115,6 +124,18 @@ def test_manual_orbit_csv_and_custom_ensemble(tmp_path, orbit_request, monkeypat
         env = models.prepare_orbit_evaluator(config, (start, orbit_request.end))
         assert env.provenance["sampling"]["mc_seed"] == 42
         point = env.sample(start, 0, 0, 400000)
+        for offset in (0, 15.125, 0.25):
+            stamp = start + timedelta(seconds=offset)
+            full = env.sample(stamp, -12, 179, 420000)
+            stage = env.sample_stage(stamp, -12, 179, 420000)
+            np.testing.assert_array_equal(inputs[-1], inputs[-2])
+            assert stage.density_kg_m3 == full.density_kg_m3
+            assert stage.drivers == "{}" and full.drivers != "{}"
+        assert not np.array_equal(inputs[-1], inputs[-3])
+        with pytest.raises(ModelError, match="300"):
+            env.sample_stage(start, 0, 0, 299999)
+        with pytest.raises(ValueError, match="coverage"):
+            env.sample_stage(start - timedelta(seconds=1), 0, 0, 420000)
         np.testing.assert_allclose(point.density_kg_m3, 2e-12)
         np.testing.assert_allclose(point.density_std_kg_m3, np.std(np.linspace(1e-12, 3e-12, 10)))
     finally:

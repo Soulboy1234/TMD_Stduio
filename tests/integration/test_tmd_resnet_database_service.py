@@ -38,6 +38,9 @@ class SyntheticRuntime:
     def availability(self):
         return None
 
+    def bind_orbit(self, masks):
+        return lambda features: self.member_samples(features, masks)
+
     def native_samples(self, features, members, seed, *, batch_rows):
         return np.broadcast_to(
             np.linspace(1e-12, 3e-12, members)[:, None], (members, len(features))
@@ -234,11 +237,13 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
     seed(tmp_path, symh_now=-186)
     models = service(tmp_path)
     masks_seen = []
+    features_seen = []
 
     def members(features, masks):
         assert features.shape == (1, 67)
         assert len(masks) == 7 and len(masks[0]) == 30
         masks_seen.append(masks)
+        features_seen.append(features.copy())
         return np.linspace(1e-12, 3e-12, len(masks[0]))
 
     monkeypatch.setattr(
@@ -261,6 +266,12 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
         run = service_orbit.run(payload, Event(), lambda _: None)
         assert run["manifest"]["status"] == "completed"
         assert len(masks_seen) > 3 and all(x is masks_seen[0] for x in masks_seen)
+        # SYM-H window 0–3 h advances immediately after the exact minute.
+        # Check the actual features fed to internal stages as well as saved points.
+        assert len(features_seen) == run["manifest"]["diagnostics"]["model_calls"] + 1
+        for row in features_seen:
+            mean = -6 if row[0, 0] == 0 else -7
+            assert row[0, 12] == np.float32(mean / 500)
         columns = service_orbit.store.read(run["run_id"])["columns"]
         np.testing.assert_allclose(columns["density_kg_m3"], 2e-12)
         np.testing.assert_allclose(

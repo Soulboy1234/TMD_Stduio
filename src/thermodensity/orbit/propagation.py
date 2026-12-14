@@ -60,6 +60,7 @@ class OrbitPropagator:
         eop.at(clock.epoch - timedelta(seconds=0.5))
         eop.at(request.end + timedelta(seconds=0.5))
         spacecraft = SpacecraftProvider(request.spacecraft, clock.epoch, request.end)
+        sample_stage = getattr(environment, "sample_stage", environment.sample)
         forcing_breaks = {
             clock.seconds(x)
             for x in (
@@ -119,7 +120,8 @@ class OrbitPropagator:
             density, driver_values = 0.0, "{}"
             ad = np.zeros(3)
             if request.forces.drag:
-                air = environment.sample(input_stamp, lat, lon, height)
+                evaluate = sample_stage if left_limit else environment.sample
+                air = evaluate(input_stamp, lat, lon, height)
                 calls += 1
                 density_std = air.density_std_kg_m3
                 density, driver_values = air.density_kg_m3, air.drivers

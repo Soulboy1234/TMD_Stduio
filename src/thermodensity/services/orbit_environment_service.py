@@ -15,7 +15,7 @@ from thermodensity.core.schemas import (
     SimulationRequest,
     SourceRecord,
 )
-from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
+from thermodensity.models.base import ModelDrivers, ModelStatus, ResolvedDrivers, validate_altitude
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.tmd_resnet.adapter import TmdOrbitSampler, TmdResNet
 from thermodensity.orbit.atmosphere import (
@@ -97,6 +97,8 @@ class PreparedModelEnvironment:
         self._samplers = {
             key: tuple(ParameterSampler(p) for p in parts) for key, parts in self.fields.items()
         }
+        self._stage_key: tuple[tuple[float, ...], ...] | None = None
+        self._stage_values: ModelDrivers | None = None
         self._last_driver_key: tuple[object, ...] | None = None
         self._last_drivers: ResolvedDrivers | None = None
         self._breakpoints: set[datetime] = set()
@@ -245,10 +247,10 @@ class PreparedModelEnvironment:
             }
         )
 
-    def _prepare(
+    def _request(
         self, stamp: datetime, latitude: float, longitude: float, altitude_m: float
-    ) -> tuple[SimulationRequest, "PreparedModel"]:
-        request = SimulationRequest(
+    ) -> SimulationRequest:
+        return SimulationRequest(
             model=self.metadata.model_id,
             time=stamp,
             altitude_km=altitude_m / 1000,
@@ -260,6 +262,11 @@ class PreparedModelEnvironment:
             model_options=self.model_options,
             quality_policy=self.quality_policy,
         )
+
+    def _prepare(
+        self, stamp: datetime, latitude: float, longitude: float, altitude_m: float
+    ) -> tuple[SimulationRequest, "PreparedModel"]:
+        request = self._request(stamp, latitude, longitude, altitude_m)
         manual = {}
         driver_key: list[object] = []
         for name in self.fields:
@@ -331,6 +338,29 @@ class PreparedModelEnvironment:
         report = self.models.validate_resolved(self.adapter, request, drivers)
         prepared = PreparedModel(self.adapter, drivers, report)
         return request, prepared
+
+    def sample_stage(
+        self, epoch: datetime, latitude_deg: float, longitude_deg: float, altitude_m: float
+    ) -> AtmosphereSample:
+        """DOP853 trials need density only. Saved samples always rebuild full UTC evidence."""
+        if not self.tmd:
+            return self.sample(epoch, latitude_deg, longitude_deg, altitude_m)
+        if not self.config.valid_start <= epoch <= self.config.valid_end:
+            raise ValueError(f"environment: no frozen coverage at {epoch.isoformat()}")
+        # TMD's 58 model-facing values have already been lagged and averaged.
+        # Reuse only validated numeric inputs, never timestamps, provenance or density.
+        key = tuple(tuple(s.at(epoch) for s in group) for group in self._samplers.values())
+        if self._stage_values is None or self._stage_key != key:
+            request, prepared = self._prepare(epoch, latitude_deg, longitude_deg, altitude_m)
+            self._stage_values = ModelDrivers(prepared.drivers.values)
+            self._stage_key = key
+        else:
+            request = self._request(epoch, latitude_deg, longitude_deg, altitude_m)
+            geometry = validate_altitude(request, self.metadata)
+            if not geometry.allowed:
+                raise ModelError("; ".join(geometry.errors))
+        field = self.tmd.calculate(request, self._stage_values)
+        return AtmosphereSample(float(np.asarray(field.density_kg_m3)))
 
     def sample(
         self, epoch: datetime, latitude_deg: float, longitude_deg: float, altitude_m: float

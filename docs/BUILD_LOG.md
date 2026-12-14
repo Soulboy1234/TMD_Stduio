@@ -1,5 +1,15 @@
 # 开发日志
 
+## 2026-12-14 · 沿轨 ResNet 推理性能
+
+分支 `codex/resnet-orbit-performance`，基线 `0313296`。保留原有计划文件移动。
+分析积分器调用与 TensorFlow 开销，改为每个任务绑定一次设备掩码和前向函数。
+内部试步只复用精确相同的驱动数值，输出点保留完整证据。未修改积分设置、随机策略或权重。
+隔离目录和真实权重的[性能对照](ACCEPTANCE.md#resnet-沿轨推理性能)显示耗时中位数减少约 43%。
+`pytest -q tests/orbit tests/web/test_orbit*.py tests/unit/test_tmd*.py tests/integration/test_tmd*.py`
+共 228 通过、0 失败。Ruff 检查和格式、mypy、Git 差异空白检查通过。
+复核未决问题，科学验证、许可和跨设备性能边界不变。
+
 ## 2026-12-14 · ResNet 轨道模拟
 
 分支 `codex/resnet-orbit`，基线 `8116ef2`。仅修改当前源码库，保留工作区原有计划文件移动。

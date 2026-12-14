@@ -9,6 +9,7 @@ from thermodensity.core.exceptions import ModelError
 from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
 from thermodensity.models.base import (
     DriverRequirement,
+    ModelDrivers,
     ModelMetadata,
     ModelStatus,
     ResolvedDrivers,
@@ -24,6 +25,7 @@ from thermodensity.models.tmd_resnet.features import (
 )
 from thermodensity.models.tmd_resnet.runtime import (
     WEIGHT_SHA256,
+    OrbitPredictor,
     Runtime,
     make_masks,
     summarize,
@@ -197,7 +199,7 @@ class TmdOrbitSampler:
         self.runtime = runtime
         self.members = int(options["mc_samples"])
         self.seed = int(options["mc_seed"])
-        self.masks = make_masks(self.members, self.seed)
+        self._predict: OrbitPredictor | None = None
 
     @property
     def metadata(self) -> dict[str, object]:
@@ -212,7 +214,9 @@ class TmdOrbitSampler:
             "std_ddof": 0,
         }
 
-    def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
-        samples = self.runtime.member_samples(encode(request, drivers), self.masks)
+    def calculate(self, request: SimulationRequest, drivers: ModelDrivers) -> DensityField:
+        if self._predict is None:
+            self._predict = self.runtime.bind_orbit(make_masks(self.members, self.seed))
+        samples = self._predict(encode(request, drivers))
         mean, std = summarize(samples)
         return DensityField(request, VERSION, mean, density_std_kg_m3=std)

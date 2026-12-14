@@ -246,7 +246,11 @@ def main() -> None:
             "native_batch": partial(runtime.native_samples, features, members, 0),
             "controlled_serial": partial(runtime.member_samples, features, fixed, serial=True),
             "controlled_batch": partial(runtime.member_samples, features, fixed),
+            "orbit_resident_batch": partial(runtime.bind_orbit(fixed), features),
         }
+        np.testing.assert_array_equal(
+            functions["orbit_resident_batch"](), functions["controlled_batch"]()
+        )
         for call in functions.values():
             call()
         times: dict[str, list[float]] = {name: [] for name in functions}
