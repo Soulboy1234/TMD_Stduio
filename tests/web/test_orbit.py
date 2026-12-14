@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from urllib.request import urlopen
 
+import pytest
 from conftest import wait_job
 from PIL import Image
 
@@ -330,6 +331,88 @@ def test_average_http_recompute_option_reaches_service(console_factory, monkeypa
         results.append(completed["result"])
     assert flags == [False, True]
     assert results[0] == results[1]
+
+
+@pytest.mark.parametrize("step", [60, 30])
+def test_resnet_display_preserves_dense_minute_boundaries_across_pages(console_factory, step):
+    """Synthetic saved samples model ResNet's minute cadence without running a kernel."""
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from thermodensity.services.orbit_store import OrbitWriter, write_json
+
+    console = console_factory()
+    run_id = str(uuid4())
+    directory = console.state.workspace.orbit.store.directory(run_id)
+    directory.mkdir(parents=True)
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    duration = 10001 * 60
+    peak = duration - 30  # Off the minute grid and on the second display page.
+    path = directory / "trajectory.nc"
+    writer = OrbitWriter(path, start.isoformat())
+    try:
+        writer.append(
+            [
+                {
+                    "time_utc": (start + timedelta(seconds=t)).isoformat(),
+                    "elapsed_s": t,
+                    "longitude_deg": 0,
+                    "latitude_deg": 0,
+                    "input_boundary": int(0 < t < duration and t % 60 == 0),
+                    "altitude_m": 400000,
+                    "density_kg_m3": 8e-12 if t == peak else 4e-12,
+                    "density_std_kg_m3": 1e-13,
+                    "drag_acceleration_m_s2": 1e-6,
+                    "semimajor_axis_m": 6778137,
+                    "cd_area_over_mass_m2_kg": 0.044,
+                }
+                for t in range(0, duration + 1, step)
+            ]
+        )
+    finally:
+        writer.close()
+    write_json(
+        directory / "manifest.json",
+        {
+            "run_id": run_id,
+            "name": "synthetic minute boundaries",
+            "model": "tmd_resnet",
+            "status": "completed",
+            "partial": False,
+            "epoch": start.isoformat(),
+            "actual_end": (start + timedelta(seconds=duration)).isoformat(),
+            "created_at": start.isoformat(),
+            "sha256": {path.name: sha256(path.read_bytes()).hexdigest()},
+        },
+    )
+    get = console.client.get
+    url = f"/api/orbit/trajectory?run_id={run_id}"
+    code, error = get(url + "&budget=3000")
+    assert code == 400 and "input boundaries" in error["error"]
+    assert get(url + "&budget=10001")[0] == 400
+
+    if step == 60:
+        # Five days fit in one response, even with every minute required.
+        code, view = get(url + "&budget=auto&end_s=432000")
+        assert code == 200, view
+        assert view["columns"]["elapsed_s"] == list(range(0, 432001, 60))
+        assert view["ground_track"]["source_count"] == 7201
+        assert view["next_offset"] is None
+
+    code, first = get(url + "&budget=auto")
+    assert code == 200 and first["next_offset"] == 10000
+    assert first["ground_track"]["source_count"] == duration // step + 1
+    code, last = get(url + f"&budget=auto&offset={first['next_offset']}")
+    assert code == 200 and last["next_offset"] is None
+    assert last["ground_track"] is None
+    times = first["columns"]["elapsed_s"] + last["columns"]["elapsed_s"]
+    assert times == sorted(set(times))
+    assert [t for t in times if t % 60 == 0] == list(range(0, duration + 1, 60))
+    assert len(times) == (10002 if step == 60 else 13002)
+    assert last["columns"]["input_boundary"][-1] == 0
+    assert last["columns"]["density_std_kg_m3"][-1] == 1e-13
+    if step == 30:
+        assert last["columns"]["density_kg_m3"][last["columns"]["elapsed_s"].index(peak)] == 8e-12
 
 
 def test_recent_raw_window_bypasses_single_track_display_decimation(console_factory):

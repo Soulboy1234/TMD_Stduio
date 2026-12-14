@@ -332,12 +332,20 @@
   async function open(runId) {
     if(!runId) throw new Error("请先选择历史运行");
     const generation=O.generation, sequence=++O.sequence;
-    const data=await api(`/api/orbit/trajectory?run_id=${encodeURIComponent(runId)}&budget=3000`);
-    if(generation!==O.generation||sequence!==O.sequence) return;
+    const current=()=>generation===O.generation&&sequence===O.sequence;
+    const url=`/api/orbit/trajectory?run_id=${encodeURIComponent(runId)}&budget=auto`;
+    const data=await api(url);
+    if(!current())return;
+    while(data.next_offset!=null){
+      const page=await api(`${url}&offset=${data.next_offset}`);
+      if(!current())return;
+      for(const [key,values] of Object.entries(page.columns))data.columns[key].push(...values);
+      data.next_offset=page.next_offset;
+    }
     dispose(); O.groundView?.controller.dispose(); O.groundView=null; O.run=runId; O.data=data; O.context=null;O.averages=null;O.averagesPending=null;O.averagesQueued=null;el("averages-status").textContent="";O.analysisView=null;el("context-status").textContent="尚未读取本地环境观测；勾选环境分析量后读取，或点击刷新。"; el("cursor").max=Math.max(0,data.columns.elapsed_s.length-1); el("cursor").value=0;
     const m=data.manifest;el("history").value=runId;syncRecordPickers();savedName();
     el("revolution").innerHTML='<option value="0">起点</option>'+(m.diagnostics.orbit_statistics||[]).map((r,i)=>`<option value="${r.end_s}">${i+1}${r.complete?"":" · 不完整圈"}</option>`).join("");
-    el("run-info").textContent=`已保存结果：${m.storage_name||m.name} · ${m.status}${m.partial?" · 部分结果":""}\n${m.scenario} · ${m.model} · ${m.epoch} → ${m.actual_end}\n${m.termination_reason}\n${m.warnings.join("；")}\n${data.display_sampling} · ${data.total} 个原始点`;
+    el("run-info").textContent=`已保存结果：${m.storage_name||m.name} · ${m.status}${m.partial?" · 部分结果":""}\n${m.scenario} · ${m.model} · ${m.epoch} → ${m.actual_end}\n${m.termination_reason}\n${m.warnings.join("；")}\n${data.display_sampling} · 显示 ${data.columns.elapsed_s.length} / ${data.total} 个原始点`;
     el("log").textContent=JSON.stringify(m.diagnostics,null,2); render();
     if([...el("quantities").querySelectorAll("input:checked")].some(i=>window.OrbitPlots.quantities.find(q=>q.key===i.value)?.average))await loadAverages();
   }

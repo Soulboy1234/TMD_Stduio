@@ -3,7 +3,7 @@
 import json
 from hashlib import file_digest
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import h5netcdf
@@ -112,6 +112,60 @@ class OrbitWriter:
 
     def close(self) -> None:
         self.file.close()
+
+
+def _display_indices(
+    data: h5netcdf.File,
+    selected: np.ndarray[Any, Any],
+    count: int,
+    budget: int | Literal["auto"],
+) -> np.ndarray[Any, Any]:
+    """Select over the full time window, independent of HTTP page boundaries."""
+    target = 3000 if budget == "auto" else budget
+    if len(selected) <= target:
+        return selected
+
+    mandatory = {int(selected[0]), int(selected[-1])}
+    if "input_boundary" in data.variables:
+        flags = np.asarray(data.variables["input_boundary"][:count])
+        mandatory.update(int(i) for i in selected[flags[selected] > 0])
+    if budget == "auto" and len(mandatory) >= target:
+        # Dense minute boundaries can exhaust the whole display budget.
+        # Keep room for extrema between them, or show all samples if they fit.
+        target += len(mandatory)
+        if len(selected) <= target:
+            return selected
+    elif len(mandatory) > target:
+        raise ValueError(
+            "orbit: point budget cannot preserve input boundaries; request a smaller time window"
+        )
+
+    chosen = set(mandatory)
+    fields = (
+        "altitude_m",
+        "density_kg_m3",
+        "drag_acceleration_m_s2",
+        "semimajor_axis_m",
+        "cd_area_over_mass_m2_kg",
+    )
+    bins = (target - len(mandatory)) // (2 * len(fields))
+    for key in fields:
+        values = np.asarray(data.variables[key][:count])
+        for group in np.array_split(selected, bins) if bins else ():
+            valid = group[np.isfinite(values[group])]
+            if valid.size:
+                chosen.add(int(valid[np.argmin(values[valid])]))
+                chosen.add(int(valid[np.argmax(values[valid])]))
+    remaining = target - len(chosen)
+    if remaining:
+        candidates = [int(i) for i in selected if int(i) not in chosen]
+        chosen.update(
+            candidates[i]
+            for i in np.unique(
+                np.linspace(0, len(candidates) - 1, min(remaining, len(candidates)), dtype=int)
+            )
+        )
+    return np.array(sorted(chosen))
 
 
 class OrbitStore:
@@ -227,7 +281,7 @@ class OrbitStore:
         *,
         offset: int = 0,
         limit: int = 1000,
-        budget: int | None = None,
+        budget: int | Literal["auto"] | None = None,
         start_s: float | None = None,
         end_s: float | None = None,
         recent_at_s: float | None = None,
@@ -236,7 +290,7 @@ class OrbitStore:
         if (
             offset < 0
             or not 1 <= limit <= 10000
-            or (budget is not None and not 2 <= budget <= 10000)
+            or (isinstance(budget, int) and not 2 <= budget <= 10000)
         ):
             raise ValueError("orbit: invalid pagination or point budget")
         with h5netcdf.File(self.directory(run_id) / "trajectory.nc", "r") as data:
@@ -248,7 +302,7 @@ class OrbitStore:
                 (times >= (start_s if start_s is not None else -np.inf))
                 & (times <= (end_s if end_s is not None else np.inf))
             )
-            recent = None
+            page: dict[str, int | None] = {}
             if recent_at_s is not None:
                 if (
                     budget is not None
@@ -263,9 +317,9 @@ class OrbitStore:
                 start = max(0, stop - 100)
                 eligible = np.arange(start, stop)
                 offset, limit = 0, 100
-                recent = {"start_index": start, "stop_index": stop, "cursor_index": at - start}
+                page = {"start_index": start, "stop_index": stop, "cursor_index": at - start}
             ground = None
-            if budget is not None:
+            if budget is not None and (budget != "auto" or offset == 0):
                 period_s = manifest.get("diagnostics", {}).get("initial_period_s")
                 ground = ground_track(
                     np.asarray(data.variables["longitude_deg"][:count])[eligible],
@@ -273,46 +327,19 @@ class OrbitStore:
                     times[eligible],
                     max_gap_s=float(period_s) / 30 if period_s else None,
                 )
-            selected = eligible[offset : offset + limit] if budget is None else eligible
-            if budget is not None and len(selected) > budget:
-                # Reserve true endpoints and forcing discontinuities before per-bin extrema.
-                mandatory = {int(selected[0]), int(selected[-1])}
-                if "input_boundary" in data.variables:
-                    flags = np.asarray(data.variables["input_boundary"][:count])
-                    mandatory.update(int(i) for i in selected[flags[selected] > 0])
-                if len(mandatory) > budget:
-                    raise ValueError(
-                        "orbit: point budget cannot preserve input boundaries; "
-                        "request a smaller time window"
-                    )
-                chosen = set(mandatory)
-                fields = (
-                    "altitude_m",
-                    "density_kg_m3",
-                    "drag_acceleration_m_s2",
-                    "semimajor_axis_m",
-                    "cd_area_over_mass_m2_kg",
+            selected = eligible
+            sampling = "raw scientific samples"
+            if budget is not None:
+                selected = _display_indices(data, eligible, count, budget)
+                sampling = (
+                    "全部原始样本，未抽稀"
+                    if len(selected) == len(eligible)
+                    else "显示抽稀：保留端点、输入边界及分箱极值；原始样本，不插值"
                 )
-                bins = (budget - len(mandatory)) // (2 * len(fields))
-                for key in fields:
-                    values = np.asarray(data.variables[key][:count])
-                    for group in np.array_split(selected, bins) if bins else ():
-                        valid = group[np.isfinite(values[group])]
-                        if valid.size:
-                            chosen.add(int(valid[np.argmin(values[valid])]))
-                            chosen.add(int(valid[np.argmax(values[valid])]))
-                remaining = budget - len(chosen)
-                if remaining:
-                    candidates = [int(i) for i in selected if int(i) not in chosen]
-                    chosen.update(
-                        candidates[i]
-                        for i in np.unique(
-                            np.linspace(
-                                0, len(candidates) - 1, min(remaining, len(candidates)), dtype=int
-                            )
-                        )
-                    )
-                selected = np.array(sorted(chosen))
+            if budget == "auto":
+                page["next_offset"] = offset + limit if offset + limit < len(selected) else None
+            if budget is None or budget == "auto":
+                selected = selected[offset : offset + limit]
             columns = {}
             for key, variable in data.variables.items():
                 values = np.asarray(variable[selected])
@@ -326,9 +353,7 @@ class OrbitStore:
             "total": count,
             "offset": offset,
             "columns": columns,
-            **(recent or {}),
+            **page,
             "ground_track": ground,
-            "display_sampling": "显示抽稀：保留端点、输入边界及分箱极值；原始样本，不插值"
-            if budget
-            else "raw scientific samples",
+            "display_sampling": sampling,
         }

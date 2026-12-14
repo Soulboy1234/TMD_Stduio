@@ -2,7 +2,7 @@
 
 import base64
 import copy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from thermodensity.orbit.time_system import duration_end, utc
 from thermodensity.services.orbit_inputs import import_spacecraft_csv
@@ -31,11 +31,15 @@ def get(state: "StudioState", path: str, query: dict[str, str]) -> dict[str, Any
     if path in {"results", "trajectory", "series", "sample"}:
         if path == "sample" and "at_s" in query:
             return service.sample_at(query["run_id"], float(query["at_s"]))
+        budget: int | Literal["auto"] | None = None
+        if "budget" in query:
+            raw = query["budget"]
+            budget = "auto" if path == "trajectory" and raw == "auto" else int(raw)
         return service.results(
             query["run_id"],
             offset=int(query.get("offset", 0)),
-            limit=int(query.get("limit", 1000)),
-            budget=int(query["budget"]) if "budget" in query else None,
+            limit=int(query.get("limit", 10000 if budget == "auto" else 1000)),
+            budget=budget,
             start_s=float(query["start_s"]) if "start_s" in query else None,
             end_s=float(query["end_s"]) if "end_s" in query else None,
         )

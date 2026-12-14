@@ -37,8 +37,22 @@ const api=async(url,payload)=>{
     return {runs:runs.slice(offset,offset+500),next_name:"Run502"};
   }
   if(url.startsWith("/api/orbit/trajectory")){
-    const id=new URL(url,"http://localhost").searchParams.get("run_id");
+    const params=new URL(url,"http://localhost").searchParams,id=params.get("run_id");
     if(pending.has(id))return pending.get(id).promise;
+    if(id==="run-500"){
+      const page=trajectory(id);
+      page.total=3;
+      if(!params.has("offset")){
+        page.columns.density_std_kg_m3=[1e-13,2e-13];
+        page.next_offset=2;
+      }else{
+        assert.equal(params.get("offset"),"2");
+        if(pending.has("next-page"))return pending.get("next-page").promise;
+        page.columns={elapsed_s:[120],time_utc:["2025-01-01T00:02:00Z"],altitude_m:[399998],density_std_kg_m3:[3e-13]};
+        page.next_offset=null;
+      }
+      return page;
+    }
     return trajectory(id);
   }
   if(url==="/api/orbit/options")return {models:[{id:"tmd_resnet",name:"ResNet",enabled:true,altitude_range_km:[300,460],supported_driver_modes:["manual","database"],orbit_model_options:{mc_samples:"30",mc_seed:"0"},model_options:{mc_samples:["10","30","60"]}}],next_name:"Run502"};
@@ -97,6 +111,26 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   pickers[2].value="run-500";await pickers[2].onchange();
   assert.ok(pickers.every(p=>p.value==="run-500"));
   assert.ok(el("orbit-run-info").textContent.includes("run-500"));
+  assert.ok(calls.some(url=>url.includes("run_id=run-500&budget=auto")));
+  assert.deepEqual(displayed.at(-1).elapsed_s,[0,60,120]);
+  assert.equal(el("orbit-cursor").max,2);
+  el("orbit-cursor").value="2";el("orbit-cursor").oninput();
+  assert.match(el("orbit-sample").textContent,/density_std_kg_m3: 3e-13/);
+  await finish({id:"saved",kind:"orbit_run"},"completed",{run_id:"run-500"});
+  assert.deepEqual(displayed.at(-1).density_std_kg_m3,[1e-13,2e-13,3e-13]);
+  // Do not publish partial results or apply the last page after a record switch.
+  let resolveNext;
+  pending.set("next-page",{promise:new Promise(resolve=>resolveNext=resolve)});
+  const previous=displayed.length;
+  pickers[0].value="run-500";const loading=pickers[0].onchange();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(calls.at(-1),/offset=2$/);
+  assert.equal(displayed.length,previous);
+  pickers[1].value="run-1";await pickers[1].onchange();
+  resolveNext(trajectory("run-500"));await loading;
+  pending.delete("next-page");
+  assert.equal(displayed.length,previous+1);
+  assert.ok(pickers.every(p=>p.value==="run-1"));
   // A slower old response cannot replace the latest requested record.
   let resolveOld;
   pending.set("run-0",{promise:new Promise(resolve=>resolveOld=resolve)});
@@ -234,5 +268,5 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   await finish(oldAuxiliary,"completed",{run_id:"no-drag"});assert.equal(calls.length,openCalls,"old auxiliary cannot open records in a new workspace");
   assert.ok(pickers.every(p=>p.disabled&&p.options.length===0));
   assert.equal(el("orbit-comparison-download").disabled,true);
-  console.log("12 check groups passed: comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
+  console.log("13 check groups passed: comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
 })().catch(error=>{console.error(error);process.exitCode=1;});
