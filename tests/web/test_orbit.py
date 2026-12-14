@@ -26,7 +26,11 @@ def test_orbit_offline_geography_assets(console_factory):
     status, _, page = console.client.get_raw("/")
     assert status == 200
     assert page.index("/static/orbit-earth.js") < page.index("/static/orbit.js")
-    assert page.index("/static/orbit-plots.js") < page.index("/static/orbit.js")
+    assert (
+        page.index("/static/orbit-plots.js")
+        < page.index("/static/orbit-results.js")
+        < page.index("/static/orbit.js")
+    )
     assert page.index("/static/orbit-comparison.js") < page.index("/static/orbit.js")
     assert page.index("/static/orbit-comparison-3d.js") < page.index("/static/orbit-comparison.js")
     assert page.count("<select data-orbit-run") == 3
@@ -41,6 +45,8 @@ def test_orbit_offline_geography_assets(console_factory):
     assert status == 200 and "OrbitEarth" in script
     status, _, script = console.client.get_raw("/static/orbit-plots.js")
     assert status == 200 and "createCharts" in script and "groundMarkup" in script
+    status, _, script = console.client.get_raw("/static/orbit-results.js")
+    assert status == 200 and "OrbitResults" in script
     status, _, script = console.client.get_raw("/static/orbit-comparison.js")
     assert status == 200 and "OrbitComparison" in script
     status, _, script = console.client.get_raw("/static/orbit-comparison-3d.js")

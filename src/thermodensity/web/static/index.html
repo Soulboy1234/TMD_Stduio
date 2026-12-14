@@ -179,10 +179,15 @@
           <pre id="orbit-preflight" class="code small">请检查初值与输入覆盖。</pre>
         </form>
         <div class="orbit-results panel" id="orbit-results" tabindex="-1">
-          <p id="orbit-run-info" class="hint">尚无轨道结果。配置草稿与已保存结果分别显示。</p>
           <div class="toolbar" role="tablist" aria-label="轨道结果视图">
             <button type="button" data-orbit-view="3d">三维轨迹</button><button type="button" data-orbit-view="ground">地面轨迹</button><button type="button" data-orbit-view="analysis">轨道分析</button><button type="button" data-orbit-view="compare">轨道演化比较</button><button type="button" data-orbit-view="data">数据与历史</button>
           </div>
+          <div id="orbit-run-info" role="status"></div>
+          <details id="orbit-run-details" class="orbit-disclosure" hidden>
+            <summary>运行说明与数据质量<span id="orbit-note-count"></span></summary>
+            <div id="orbit-run-content" tabindex="0" role="region" aria-label="运行说明与数据质量"></div>
+          </details>
+          <p id="orbit-error" role="alert"></p>
           <div id="orbit-empty" class="orbit-empty">
             <strong>选择轨道结果或预览一圈轨迹</strong>
             <p>在「初始轨道」中点「一圈二体预览」查看合成轨迹，或在下方打开已保存的模拟结果。</p>
@@ -295,9 +300,17 @@
             <pre id="orbit-table" class="code small"></pre>
           </div>
           <div id="orbit-player" class="orbit-player toolbar"><button id="orbit-play" type="button">播放</button><label>倍速 <select id="orbit-speed"><option>1</option><option selected>10</option><option>100</option></select></label><label>圈界 <select id="orbit-revolution"><option value="0">起点</option></select></label><input id="orbit-cursor" type="range" min="0" max="0" value="0" aria-label="轨道 UTC 游标"></div>
-          <pre id="orbit-sample" class="code small"></pre>
           <p id="orbit-track-window-status" class="hint" role="status"></p>
-          <pre id="orbit-log" class="code small"></pre>
+          <details id="orbit-sample-details" class="orbit-disclosure" hidden>
+            <summary>当前时刻的物理量 <span id="orbit-sample-time"></span></summary>
+            <dl id="orbit-sample"></dl>
+          </details>
+          <details id="orbit-diagnostics-details" class="orbit-disclosure" hidden>
+            <summary>计算诊断</summary>
+            <p id="orbit-diagnostics-summary"></p>
+            <p class="hint">下方是求解器保存的原始记录，用于排查计算问题和核对圈界。轨道随时间的变化可在「轨道分析」中查看。</p>
+            <pre id="orbit-diagnostics" class="code small" tabindex="0" aria-label="原始计算诊断 JSON"></pre>
+          </details>
         </div>
       </div>
     </section>
@@ -1105,6 +1118,7 @@
 <script src="/static/orbit-plots.js"></script>
 <script src="/static/orbit-comparison-3d.js"></script>
 <script src="/static/orbit-comparison.js"></script>
+<script src="/static/orbit-results.js"></script>
 <script src="/static/orbit.js"></script>
 <script src="/static/result-controls.js"></script>
 </body>

@@ -75,8 +75,13 @@
     const readout=chart?.querySelector(".orbit-chart-value")?.textContent;
     const orbitLegend=Array.from(chart?.querySelectorAll(".orbit-chart-legend span") || [],
       item => ({text:item.textContent, color:getComputedStyle(item).borderLeftColor}));
-    const orbitNote=target.closest("#page-orbit")?
-      $("orbit-run-info").textContent+" · "+$("orbit-frame-note").textContent+" · NASA/GSFC Blue Marble 静态底图 / Natural Earth 海岸线（含地图时）。图片按显示采样；数值分析请下载完整数据。":"";
+    const orbitNote = target.closest("#page-orbit") ? [
+      "假想卫星科研模拟", $("orbit-run-info").innerText.replace(/\n+/g, " · "),
+      target.closest("#orbit-globe") ? $("orbit-frame-note").textContent : "",
+      target.id === "orbit-ground" ? "WGS84 经纬度 · Plate Carrée" : "",
+      chart ? "" : "NASA/GSFC Blue Marble 静态底图 / Natural Earth 海岸线",
+      "图片按显示采样，完整数据与模型限制见导出文件。",
+    ].filter(Boolean).join(" · ") : "";
     if(target.tagName==="IMG") {
       const src=target.src;
       if(!src)throw new Error("尚无图片");
@@ -115,7 +120,7 @@
       }
       return y;
     }
-    canvas.height=chart?wrapText(ctx,orbitNote.slice(0,650),12,caption(true),canvas.width-24,true):h+330;
+    canvas.height=orbitNote?wrapText(ctx,orbitNote.slice(0,650),12,caption(true),canvas.width-24,true):h+330;
     ctx.fillStyle=style?.backgroundColor || "#f6f9fc";ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.drawImage(source,x*w,yTop*h,spanX*w,spanY*h,0,0,w,h);
     if(target.tagName==="CANVAS"){

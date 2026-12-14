@@ -21,7 +21,8 @@ class Element {
     return event;
   }
   querySelectorAll(){return this.checkedInputs||[];}
-  replaceChildren(){this.markup="";this.options=[];this.value="";this.textContent="";}
+  replaceChildren(...nodes){this.markup="";this.options=[];this.value="";this.textContent=nodes.map(n=>n.textContent).join(" ");}
+  click(){}
   insertAdjacentHTML(){}
 }
 const elements=new Map();
@@ -46,6 +47,10 @@ function assertSelected(index) {
   });
 }
 let runs=Array.from({length:501},(_,i)=>({run_id:`run-${i}`,name:`Synthetic ${i}`}));
+for (const i of [2,3]) {
+  Object.assign(runs[i], {name:"同名合成记录", status:"completed", model_name:"恒定密度",
+    epoch:`2025-01-01T0${i}:00:00Z`, actual_end:"2025-01-01T04:00:00Z"});
+}
 let downloads=[],comparisonError=null;
 let calls=[],pending=new Map(),displayed=[],jobNumber=0,submissions=[],comparisons=[],auxiliaries=[],cancelled=[];
 function trajectory(id){return {columns:{elapsed_s:[0,60],time_utc:["2025-01-01T00:00:00Z","2025-01-01T00:01:00Z"],altitude_m:[400000,399999]},manifest:{name:id,diagnostics:{},warnings:[]}};}
@@ -96,11 +101,16 @@ const errors=[];
 let chartsDisposed=0;
 const context={
   window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){},snapshot(){return {};},dispose(){chartsDisposed++;}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
-  document:{createElement:()=>({click(){}}),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
+  document:{createElement:()=>new Element(),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
   Blob:class{constructor(parts){this.parts=parts;}},URL:{createObjectURL(blob){downloads.push(JSON.parse(blob.parts[0]));return "blob:fixture";},revokeObjectURL(){}},setTimeout:fn=>fn(),
   clearInterval,btoa:text=>Buffer.from(text,"binary").toString("base64"),api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
 };
-vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static/orbit.js"),"utf8"),context);
+const loadScript=file=>vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
+const createCharts=context.window.OrbitPlots.createCharts;
+loadScript("orbit-plots.js");
+context.window.OrbitPlots.createCharts=createCharts;
+loadScript("orbit-results.js");
+loadScript("orbit.js");
 (async()=>{
   const ui=context.window.OrbitUI;
   async function finish(job,status="completed",result={},error=""){
@@ -112,6 +122,8 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   assertSelected(0);
   assert.equal(el("orbit-empty").hidden,false);
   assert.equal(el("orbit-player").hidden,true);
+  const disclosures=["run","sample","diagnostics"].map(id=>el(`orbit-${id}-details`));
+  assert.ok(disclosures.every(panel=>panel.hidden));
   assert.equal(el("orbit-export").disabled,true);
   const beforeNavigation=calls.length;
   let index=0;
@@ -143,6 +155,8 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   await el("orbit-density-mode").fire("change");
   assert.ok(calls.includes("/api/orbit/history?limit=500&offset=500"));
   assert.ok(pickers.every(p=>p.options.length===502),"all pages can select records beyond the first history page");
+  assert.match(pickers[0].markup,/同名合成记录[^<]*02:00:00[^<]*run-2</);
+  assert.match(pickers[0].markup,/同名合成记录[^<]*03:00:00[^<]*run-3</);
   assert.equal(el("orbit-compare-b").value,"run-1","comparison defaults to distinct runs");
   tabs[2].onclick();
   assertSelected(2);
@@ -156,7 +170,14 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   assert.deepEqual(displayed.at(-1).elapsed_s,[0,60,120]);
   assert.equal(el("orbit-cursor").max,2);
   el("orbit-cursor").value="2";el("orbit-cursor").oninput();
-  assert.match(el("orbit-sample").textContent,/density_std_kg_m3: 3e-13/);
+  assert.match(el("orbit-sample-time").textContent,/00:02:00/);
+  el("orbit-sample-details").open=true;
+  el("orbit-sample-details").ontoggle();
+  assert.match(el("orbit-sample").textContent,/ResNet 密度标准差.*3e-13 kg\/m³/);
+  assert.match(el("orbit-sample").textContent,/椭球高.*399998 m/);
+  assert.match(el("orbit-sample").textContent,/不可用/);
+  el("orbit-cursor").value="1";el("orbit-cursor").oninput();
+  assert.match(el("orbit-sample").textContent,/2e-13 kg\/m³/);
   assert.equal(chartsDisposed,0,"the UTC cursor keeps existing chart views");
   await finish({id:"saved",kind:"orbit_run"},"completed",{run_id:"run-500"});
   assert.equal(chartsDisposed,1,"opening a trajectory disposes old chart gestures");
@@ -185,7 +206,7 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   tabs[3].onclick();
   assertSelected(3);
   assert.equal(el("orbit-copy").hidden,true);assert.equal(el("orbit-export").hidden,true);
-  assert.equal(el("orbit-player").hidden,true);assert.equal(el("orbit-sample").hidden,true);
+  assert.equal(el("orbit-player").hidden,true);assert.ok(disclosures.every(panel=>panel.hidden));
   assert.equal(el("orbit-compare").disabled,false);
   el("orbit-compare-b").value=el("orbit-compare-a").value;await el("orbit-compare-b").fire("change");
   assert.equal(el("orbit-compare").disabled,true,"evolution requires two distinct saved records");
@@ -266,6 +287,66 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   const displayedBeforeDelete=displayed.length;await finish(deletedTask,"completed",pair);
   assert.equal(displayed.length,displayedBeforeDelete);assert.equal(el("orbit-comparison-download").disabled,true);
   runs.push({run_id:"run-1",name:"Synthetic 1"},{run_id:"run-500",name:"Synthetic 500"});await ui.resultList();
+  // Saved metadata belongs to the selected run, never to the draft or latest job log.
+  const synthetic=trajectory("run-1"),summary=el("orbit-run-info"),details=el("orbit-run-content");
+  Object.assign(synthetic.manifest,{
+    name:"合成示例",storage_name:"Synthetic_run_filename",model:"tmd_resnet",model_name:"TMD_ResNetModel",
+    status:"completed",scenario:"historical",termination_reason:"end_time",
+    epoch:synthetic.columns.time_utc[0],actual_end:"2025-01-01T00:01:00.000001+00:00",
+    diagnostics:{model_calls:4321,accepted_steps:20,orbit_statistics:[{end_s:60,complete:false}]},
+    warnings:["bx：双侧观测线性补缺，当前分钟123个。影响模拟 UTC 00:01:00.000001",
+      "bx：已从1分钟样本剔除100个异常点；历史窗口最低原始有效比例0.0%","bx 驱动：插值","其他说明 <合成>"],
+  });
+  synthetic.total=7201;
+  synthetic.display_sampling="显示抽稀：保留端点";
+  pending.set("run-1",{promise:Promise.resolve(synthetic)});
+  const reload=async()=>{pickers[2].value="run-1";await pickers[2].onchange();};
+  await reload();
+  assert.ok(disclosures.every(panel=>!panel.hidden&&!panel.open));
+  for(const label of ["已完成","历史回算","合成示例","UTC","00:01:00.000001","插值补齐","剔除","不含补缺误差","抽稀"])assert.ok(summary.textContent.includes(label),label);
+  assert.doesNotMatch(summary.textContent,/Synthetic_run_filename|end_time|123个|completed|historical/);
+  for(const note of [...synthetic.manifest.warnings,synthetic.manifest.storage_name,synthetic.display_sampling,"7201"])assert.ok(details.textContent.includes(note),note);
+  assert.equal(el("orbit-diagnostics").textContent,"");
+  disclosures[2].open=true;disclosures[2].ontoggle();
+  await ui.afterJob({kind:"orbit_export",status:"completed",result:{run_id:"run-1",download_url:"/synthetic.zip"},log:["another job"]});
+  assert.deepEqual(JSON.parse(el("orbit-diagnostics").textContent),synthetic.manifest.diagnostics);
+  synthetic.manifest.warnings=["ap_history 驱动：插值、预报","EOP 包含预报值"];
+  await reload();
+  assert.match(summary.textContent,/插值、预报/);
+  assert.doesNotMatch(summary.textContent,/补缺|补齐/);
+  assert.equal(el("orbit-diagnostics").textContent,"");
+  synthetic.manifest.warnings=["Manual 值须已按模型时标准备，不补缺或外推","输出间隔每圈少于 30 点，轨迹连线和分析曲线可能混叠"];
+  Object.assign(synthetic.manifest,{model_name:"未计算密度",partial:true});
+  for(const [state,reason,label] of [
+    ["stopped","lower_altitude; last safe state",/高度下限/],
+    ["stopped","model_upper_altitude; local crossing estimate",/高度上限/],
+    ["cancelled","user_cancelled; partial accepted trajectory",/已取消/],
+    ["failed","Synthetic error <fixture>",/失败.*Synthetic error/],
+  ]){
+    Object.assign(synthetic.manifest,{status:state,termination_reason:reason});
+    await reload();
+    assert.match(summary.textContent,/部分结果/);
+    assert.match(summary.textContent,label);
+    assert.match(summary.textContent,/未计算密度/);
+    assert.match(summary.textContent,/混叠/);
+    assert.doesNotMatch(summary.textContent,/补缺|已完成/);
+    assert.ok(details.textContent.includes(reason));
+  }
+  pending.delete("run-1");
+  const assumptions="合成二体预览，关闭 J2 和阻力";
+  await finish({kind:"orbit_preview"},"completed",{columns:trajectory("preview").columns,assumptions});
+  assert.equal(summary.textContent,assumptions);
+  assert.ok(disclosures[0].hidden&&!disclosures[1].hidden&&disclosures[2].hidden);
+  assert.equal(details.textContent,"");
+  assert.equal(el("orbit-diagnostics").textContent,"");
+  assert.equal(el("orbit-revolution").options.length,1);
+  ui.downloadData();
+  assert.equal(downloads.at(-1).assumptions,assumptions);
+  await finish({kind:"orbit_preview"},"completed",{columns:synthetic.columns,assumptions,status:"cancelled"});
+  assert.match(summary.textContent,/已取消.*部分预览/);
+  ui.downloadData();
+  assert.equal(downloads.at(-1).assumptions,assumptions);
+  assert.equal(downloads.at(-1).status,"cancelled");
   // Busy jobs queue automatic mean loading; switching records must not lose the new request.
   context.window.OrbitPlots.quantities=[{key:"mean_altitude_m",average:true}];
   el("orbit-quantities").checkedInputs=[{value:"mean_altitude_m"}];
@@ -320,5 +401,5 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   await finish(oldAuxiliary,"completed",{run_id:"no-drag"});assert.equal(calls.length,openCalls,"old auxiliary cannot open records in a new workspace");
   assert.ok(pickers.every(p=>p.disabled&&p.options.length===0));
   assert.equal(el("orbit-comparison-download").disabled,true);
-  console.log("15 check groups passed: keyboard navigation and tab semantics; empty views and control availability; comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
+  console.log("18 check groups passed: keyboard navigation and tab semantics; empty views and control availability; comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle; run summary and diagnostics; partial results and sampling; preview reset and export");
 })().catch(error=>{console.error(error);process.exitCode=1;});

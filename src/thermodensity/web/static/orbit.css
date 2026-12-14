@@ -29,11 +29,68 @@
 #orbit-config { width: 100%; font: 12px/1.5 var(--mono); margin-top: 8px; }
 #orbit-form .hint, .orbit-results { overflow-wrap: anywhere; }
 #orbit-form .hint:empty, .orbit-results .hint:empty { display: none; }
-#orbit-driver-summary, #orbit-run-info, #orbit-context-status, #orbit-averages-status {
+#orbit-driver-summary, #orbit-context-status, #orbit-averages-status {
   white-space: pre-line;
   font-variant-numeric: tabular-nums;
 }
-#orbit-sample, #orbit-table, #orbit-preflight { white-space: pre-wrap; max-height: 300px; overflow: auto; }
+#orbit-table, #orbit-preflight { white-space: pre-wrap; max-height: 300px; overflow: auto; }
+
+/* Keep the view switcher and the trajectory in reach even with lengthy driver notes. */
+/* The sliding selection can retain its desktop width until the next resize callback. */
+.orbit-results > [role=tablist] { overflow: clip; overflow-clip-margin: 6px; }
+#orbit-run-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13px;
+}
+#orbit-run-info:not([data-state]) { margin-bottom: 10px; color: var(--muted); }
+#orbit-run-info:empty, #orbit-error:empty { display: none; }
+.orbit-run-name { font-size: 15px; font-weight: 600; }
+.orbit-state {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+#orbit-run-info[data-state=completed] .orbit-state { color: var(--ok); background: var(--ok-soft); }
+#orbit-run-info[data-state=partial] .orbit-state { color: var(--danger); background: var(--danger-soft); }
+.orbit-interval, .orbit-stop-reason { flex-basis: 100%; }
+.orbit-interval, .orbit-disclosure summary span { color: var(--muted); font-size: 12px; font-weight: 400; }
+.orbit-stop-reason, #orbit-error { color: var(--danger); }
+#orbit-error { max-height: 9em; overflow: auto; white-space: pre-line; }
+.orbit-quality-note {
+  border-left: 3px solid #b77a25;
+  padding-left: 7px;
+}
+.orbit-disclosure { margin: 0; font-size: 13px; }
+.orbit-disclosure > summary { padding: 8px 0; font-size: 13px; font-weight: 600; }
+.orbit-disclosure + .orbit-disclosure { border-top: 1px solid var(--line); }
+#orbit-run-details { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+#orbit-run-content {
+  max-height: min(45vh, 440px);
+  overflow: auto;
+  padding: 2px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--control-radius);
+  background: var(--surface-2);
+  line-height: 1.65;
+}
+#orbit-run-content h4 { margin: 9px 0 4px; }
+#orbit-run-content details { margin: 0; }
+#orbit-run-content summary { font-size: 13px; padding: 5px 0; }
+#orbit-run-content ul { margin: 0 0 10px; padding-left: 18px; }
+#orbit-run-content li { margin-bottom: 6px; }
+#orbit-sample {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+  margin: 4px 0 14px;
+}
+#orbit-sample dt { color: var(--muted); font-size: 12px; }
+#orbit-sample dd { margin: 2px 0 0; }
 
 /* Record selection stays reachable even before a trajectory has been opened. */
 .orbit-results { min-width: 0; }
@@ -42,7 +99,6 @@
 #orbit-empty:not([hidden]) ~ :is(#orbit-view-3d, #orbit-view-ground) > :not(.orbit-record-picker) {
   display: none;
 }
-#orbit-run-info { margin: 0 0 14px; }
 .orbit-view .toolbar:not(.orbit-compare-modes), .orbit-player { flex-wrap: wrap; }
 .orbit-record-picker label { flex: 1 1 180px; min-width: 0; }
 .orbit-record-picker select, .orbit-comparison-inputs select, #orbit-history {

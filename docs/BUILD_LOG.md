@@ -1,5 +1,25 @@
 # 开发日志
 
+## 2026-12-14 轨道结果摘要与按需查看
+
+从干净的 `feat/ui-contextual-help-and-driver-defaults`（`3e326e6`）建立 `fix/ui-orbit-result-summary`。原页面将存储名、状态、时段、结束代码、整组告警和采样拼成一个段落。底部的两段原始字段分别来自游标处的轨道样本和本次积分诊断，后续任务日志还会覆盖诊断。
+
+### 调研和修正计划
+
+2026-12-14 参考 [GOV.UK Design System 的 Details 指南](https://design-system.service.gov.uk/components/details/)（在线版，[Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)）和 [HTML 交互元素规范](https://html.spec.whatwg.org/multipage/interactive-elements.html#the-details-element)（Living Standard，2026-12-13，[文档 CC BY 4.0](https://html.spec.whatwg.org/multipage/acknowledgements.html#ipr)）。保留影响结果判断的关键信息。沿用本页的原生折叠控件，便于键盘和触屏查看。未引入第三方代码或素材。
+
+1. 核对 [OrbitService](../src/thermodensity/services/orbit_service.py) 和[轨道驱动契约](ORBIT_DYNAMICS.md#卫星和环境)。先用 [Chrome 回归](../tests/js/studio-interface.cjs) 复现长告警占满结果栏，再用 [JS 用例](../tests/js/orbit-ui.cjs) 检查状态、分页、缺失值和切换。
+2. 在 `index.html` 和 `orbit.css` 将视图切换放在摘要上方。[orbit-results.js](../src/thermodensity/web/static/orbit-results.js) 用已保存字段生成中文摘要，按参数保留原文和微秒 UTC。历史清单只有告警文本，摘要只识别已有明确措辞，其余逐条保留在说明中。各参数影响的时刻可能重叠，不累加。交互见[如何读单轨结果](USER_GUIDE.md#如何读单轨结果)。
+3. 在 `orbit.js` 统一清理已保存结果及预览的旧读数。展开时才生成物理量列表或原始诊断 JSON。预览导出保留原假设和状态。`result-controls.js` 按可见摘要生成轨道图注。未修改模型、驱动、历史存储或完整科学文件。
+
+### 验证
+
+macOS arm64、Python 3.11.18、Node 26.13.0、Playwright 1.62.1 和 Chrome。使用隔离临时数据根、离线合成轨迹和模拟告警。未打开用户原始数据或调用真实驱动。
+
+- 用 7,201 个合成点和 27 条说明做前后对照。在 1440 × 950 视窗，地面图上缘距结果面板顶部从约 705 降至 345 CSS 像素。390 × 900 下从约 1,352 降至 442 像素。另查 320 像素窄屏、浅深色、键盘逐项展开和 PNG 图注。修复切到窄屏时选项卡高亮短暂撑宽页面，复测通过。
+- `uv run --locked python -m pytest -q -p no:cacheprovider -m "not native_model"` 684 通过，0 失败，28 项原生测试未选。更新脚本加载次序断言后复测 `tests/web tests/unit/test_document_links.py`，135 通过，0 失败。前端脚本语法及 [README](../README.md#测试与构建) 的 10 个 JS 入口通过，含单轨 18 组和 Chrome 回归。Three.js 原有传统脚本弃用提示仍在。`verify_web_console.py --clean` 12 项通过，0 失败。
+- `uv lock --check --offline`、`uv pip check`、`pre-commit run --all-files` 三个钩子和 `git diff --check` 通过。临时目录内 `python -m build --no-isolation` 成功，wheel 内 22 个静态文件与源码逐字节相同。复核[未决问题](OPEN_ISSUES.md)，现有科学验证、分发及跨平台事项未变。
+
 ## 2026-12-14 驱动策略默认全选与按需说明
 
 从干净的 `fix/empty-start-and-figure-colors`（`26a4ec9`）建立 `feat/ui-contextual-help-and-driver-defaults`。仅在 `app/` 工作。目标是缩短表单、保留关键信息，同时让触屏和键盘用户也能发现说明。

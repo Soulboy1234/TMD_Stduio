@@ -184,6 +184,50 @@ async function checkOrbitPlots(page) {
   assert.equal(await chart.getAttribute("viewBox"),"0 0 800 230");
 }
 
+async function checkOrbitResultDetails(page) {
+  // Run a short synthetic orbit. Only the browser receives the simulated driver warnings.
+  const warnings = ["bx", "by", "bz", "sw_n", "sw_v", "sw_t"].flatMap(key => [
+    `${key}：双侧观测线性补缺，当前分钟1个，空历史窗口1个。影响模拟 UTC 2025-01-01T00:01:00.000001+00:00。补缺误差不包含在Dropout标准差中`,
+    `${key}：已从1分钟样本剔除2个异常点；历史窗口最低原始有效比例0.0%`,
+  ]);
+  await page.route(`${new URL(page.url()).origin}/api/orbit/trajectory?**`, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.manifest.warnings.push(...warnings);
+    await route.fulfill({ response, json });
+  }, { times: 1 });
+  await page.fill("#orbit-name", "合成轨道测试");
+  await page.fill("#orbit-epoch", "2025-01-01T00:00:00Z");
+  await page.fill("#orbit-end", "2025-01-01T00:10:00Z");
+  await page.click("#orbit-run");
+  const info = page.locator("#orbit-run-info").filter({ hasText: "合成轨道测试" });
+  await info.waitFor({ timeout: 30000 });
+  const overview = await info.innerText();
+  for (const word of ["已完成", "UTC", "补缺"]) assert.ok(overview.includes(word), overview);
+  assert.doesNotMatch(overview, /end_time|空历史窗口|最低原始有效比例/);
+
+  const panels = [["run", /00:01:00\.000001/], ["sample", /椭球高/], ["diagnostics", /模型调用/]];
+  for (const [id, content] of panels) {
+    const details = page.locator(`#orbit-${id}-details`);
+    assert.ok(await details.isVisible(), id);
+    assert.equal(await details.evaluate(el => el.open), false, id);
+    await details.locator(":scope > summary").press("Enter");
+    assert.equal(await details.evaluate(el => el.open), true, id);
+    if (id === "run") {
+      const parameters = details.locator("details > summary").filter({hasText:/行星际磁场|太阳风/});
+      assert.equal(await parameters.count(), 6);
+      await parameters.first().press("Enter");
+    }
+    // Sample values and diagnostics are populated on the native toggle event.
+    await details.getByText(content).first().waitFor();
+    assert.match(await details.innerText(), content);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkPage(page, "orbit");
+  await page.click('[data-orbit-view="compare"]');
+  for (const [id] of panels) assert.ok(await page.isHidden(`#orbit-${id}-details`), id);
+}
+
 async function checkFigureBackground(page, globe) {
   const frame = page.locator(globe ? "#globe-stages .globe-stage" : "#simulation-results > .figure-frame").first();
   for (const colorScheme of ["light", "dark"]) {
@@ -494,6 +538,7 @@ async function verify(browser, url) {
   assert.notEqual(darkBackground, lightBackground);
   await checkSimulation(page);
   await checkOrbitPlots(page);
+  await checkOrbitResultDetails(page);
   assert.deepEqual(errors, []);
 }
 
@@ -523,7 +568,7 @@ async function run() {
     await browser?.close();
     assert.equal((await stopped)[0], 0, "Synthetic console failed");
   }
-  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, sampling, WebGL globes, PNG backgrounds and orbit gestures passed");
+  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, sampling, WebGL globes, PNG backgrounds, orbit gestures and result details passed");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });
