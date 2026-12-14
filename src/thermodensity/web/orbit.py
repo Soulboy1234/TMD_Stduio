@@ -18,6 +18,7 @@ def get(state: "StudioState", path: str, query: dict[str, str]) -> dict[str, Any
         for model in result["models"]:
             if model["id"] in state.preferences.disabled("models"):
                 model.update(enabled=False, disabled_reason="用户已停用该模型")
+        result["models"].sort(key=lambda model: not model["enabled"])
         return result
     if path == "history":
         return service.history(int(query.get("limit", 100)), int(query.get("offset", 0)))

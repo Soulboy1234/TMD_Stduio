@@ -1,22 +1,29 @@
-"""Open persisted grid outputs and reconstruct requests without invoking providers."""
+"""Open persisted density outputs and reconstruct requests without invoking providers."""
 
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from thermodensity.compute.cache import GridCache
+from thermodensity.compute.grid_runner import assemble_field
 from thermodensity.core.grid import GlobalGrid, GridRequest
+from thermodensity.core.result import field_outputs, result_hash
 from thermodensity.core.schemas import (
     DensityField,
     DriverInterpolation,
     DriverMode,
     DriverProvenance,
+    DriverTrace,
     ProvenanceStatus,
     QualityPolicy,
+    SimulationRequest,
     SourceRecord,
     utc_array,
 )
@@ -24,7 +31,7 @@ from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.core.workspace_paths import WorkspacePaths
 from thermodensity.data.repositories.model_runs import ModelRunRepository
 from thermodensity.data.types import parse_utc
-from thermodensity.models.base import ResolvedDrivers
+from thermodensity.models.base import ResolvedDrivers, driver_traces
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.services.manual_drivers import load_manual_drivers
 
@@ -46,7 +53,7 @@ def _source_record(source: dict[str, Any]) -> SourceRecord:
 def request_from_run(run: dict[str, Any]) -> GridRequest:
     data = run["request"]
     if not data or "grid" not in data:
-        raise ValueError("此记录是旧版点运行，没有可打开或重跑的全球网格")
+        raise ValueError("此记录没有可用的网格文件。旧版时序或剖面未保存数值，请查看运行详情。")
     grid = GlobalGrid(data["grid"]["resolution_deg"])
     if grid.description() != data["grid"]:
         raise ValueError("历史网格定义与当前支持的网格不一致")
@@ -61,6 +68,29 @@ def request_from_run(run: dict[str, Any]) -> GridRequest:
         synchronize=data["synchronize"],
         chunk_size=data["chunk_size"],
         model_options=data["model_options"],
+    )
+
+
+def _drivers(run: dict[str, Any]) -> ResolvedDrivers:
+    sources = tuple(
+        DriverProvenance(
+            item["parameter"],
+            item["unit"],
+            utc_array(item["driver_time_tags"]),
+            tuple(_source_record(source) for source in item["source_records"]),
+            item["method"],
+        )
+        for item in run["inputs"]
+    )
+    return ResolvedDrivers(
+        {
+            item["parameter"]: np.asarray(item["actual_driver_values"], dtype=float)
+            for item in run["inputs"]
+        },
+        DriverMode(run["driver_mode"]),
+        run["provider_id"],
+        sources,
+        ProvenanceStatus(run["provenance_status"]),
     )
 
 
@@ -80,6 +110,63 @@ class HistoryService:
             raise ValueError(f"找不到运行 {run_id}")
         return row
 
+    def save_group(
+        self,
+        kind: str,
+        group_id: str,
+        created_at: datetime,
+        fields: Sequence[DensityField],
+        section: dict[str, Any] | None,
+    ) -> None:
+        rows = []
+        for position, field in enumerate(fields):
+            outputs = None
+            if kind != "grid":
+                stream = BytesIO()
+                np.savez_compressed(stream, **field_outputs(field))
+                outputs = stream.getvalue()
+            rows.append(
+                (
+                    field.run_id,
+                    group_id,
+                    kind,
+                    created_at,
+                    position,
+                    json.dumps(section) if section else None,
+                    outputs,
+                )
+            )
+        self.repository.save_group(rows)
+
+    def groups(self, limit: int, run_id: str | None = None) -> list[dict[str, Any]]:
+        return self.repository.result_groups(limit, run_id)
+
+    def open_samples(self, run: dict[str, Any]) -> tuple[DensityField, tuple[DriverTrace, ...]]:
+        data = run["request"]
+        run_id = str(run["run_id"])
+        request = SimulationRequest(
+            model=data["model"],
+            time=data["time_utc"],
+            altitude_km=data["altitude_km"],
+            latitude=data["latitude_deg"],
+            longitude=data["longitude_deg"],
+            driver_mode=data["driver_mode"],
+            quality_policy=QualityPolicy(**data["quality_policy"]),
+            driver_interpolation=data["driver_interpolation"],
+            synchronize=data["synchronize"],
+            chunk_size=data["chunk_size"],
+            model_options=data["model_options"],
+        )
+        drivers = _drivers(run)
+        with np.load(BytesIO(self.repository.stored_outputs(run_id)), allow_pickle=False) as arrays:
+            field = assemble_field(request, run["model_version"], dict(arrays), drivers)
+        if result_hash(field) != run["result_hash"]:
+            raise ValueError(f"运行 {run_id} 数值校验失败")
+        return (
+            replace(field, run_id=run_id, calculation_metadata=run["calculation_metadata"]),
+            driver_traces(request.model, request, drivers),
+        )
+
     def open_result(self, run_id: str) -> DensityField:
         with workspace_lock(database_root(self.repository.database_path)):
             run = self.details(run_id)
@@ -96,26 +183,7 @@ class HistoryService:
                 )
             if not path.is_file():
                 raise ValueError(f"结果缓存缺失或已移动，请恢复到 {path} 或重新运行")
-            sources = tuple(
-                DriverProvenance(
-                    item["parameter"],
-                    item["unit"],
-                    utc_array(item["driver_time_tags"]),
-                    tuple(_source_record(source) for source in item["source_records"]),
-                    item["method"],
-                )
-                for item in run["inputs"]
-            )
-            drivers = ResolvedDrivers(
-                {
-                    item["parameter"]: np.asarray(item["actual_driver_values"], dtype=float)
-                    for item in run["inputs"]
-                },
-                DriverMode(request.driver_mode),
-                run["provider_id"],
-                sources,
-                ProvenanceStatus(run["provenance_status"]),
-            )
+            drivers = _drivers(run)
             entry = self.cache.load(
                 key,
                 request,

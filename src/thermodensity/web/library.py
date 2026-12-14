@@ -1,14 +1,4 @@
-"""Session retention of finished simulations so results stay comparable.
-
-The console keeps the most recent groups of each output kind in memory. A
-group is one task's completed fields: a global grid with one or more models,
-a fixed-point time series, or a time–coordinate section. Comparison pages
-read these groups instead of silently falling back to the newest one.
-
-Retention is deliberately session-scoped: the persisted DuckDB run history
-stays the long-term record, while these groups keep the arrays needed to
-redraw and compare without reopening NPZ artifacts.
-"""
+"""Bounded comparison window over persisted simulation groups."""
 
 from __future__ import annotations
 
@@ -71,21 +61,29 @@ class ResultLibrary:
         self._entries: dict[str, list[ResultEntry]] = {kind: [] for kind in RESULT_KINDS}
         self._removed: list[ResultEntry] = []
 
-    def add(self, kind: ResultKind, outcome: Any) -> ResultEntry:
+    def add(
+        self,
+        kind: ResultKind,
+        outcome: Any,
+        *,
+        result_id: str | None = None,
+        created_at: datetime | None = None,
+    ) -> ResultEntry:
         if kind not in RESULT_KINDS:
             raise ValueError(f"未知结果类型 {kind}")
         label, short_label, summary = describe(kind, outcome)
         entry = ResultEntry(
-            result_id=f"{kind}-{uuid4().hex[:10]}",
+            result_id=result_id or f"{kind}-{uuid4().hex}",
             kind=kind,
             outcome=outcome,
-            created_at=datetime.now(UTC),
+            created_at=created_at or datetime.now(UTC),
             label=label,
             short_label=short_label,
             figure_label=figure_label(kind, outcome),
             summary=summary,
         )
         bucket = self._entries[kind]
+        bucket[:] = [item for item in bucket if item.result_id != entry.result_id]
         bucket.insert(0, entry)
         del bucket[self.retention :]
         return entry

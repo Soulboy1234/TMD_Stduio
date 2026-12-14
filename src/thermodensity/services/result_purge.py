@@ -200,6 +200,9 @@ class ResultPurger:
                             connection.execute("DELETE FROM orbit_runs WHERE run_id=?", [run_id])
                         else:
                             connection.execute(
+                                "DELETE FROM density_results WHERE run_id=?", [run_id]
+                            )
+                            connection.execute(
                                 "DELETE FROM model_run_inputs WHERE run_id=?", [run_id]
                             )
                             connection.execute(

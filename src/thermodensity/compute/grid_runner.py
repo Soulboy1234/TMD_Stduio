@@ -8,12 +8,12 @@ import numpy as np
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.grid import GridRequest
 from thermodensity.core.result import field_outputs
-from thermodensity.core.schemas import DensityField, FloatArray
+from thermodensity.core.schemas import DensityField, FloatArray, SimulationRequest
 from thermodensity.models.base import DensityModel, ResolvedDrivers
 
 
 def assemble_field(
-    request: GridRequest,
+    request: GridRequest | SimulationRequest,
     model_version: str,
     outputs: Mapping[str, FloatArray],
     drivers: ResolvedDrivers,
@@ -21,7 +21,7 @@ def assemble_field(
     for array in outputs.values():
         array.setflags(write=False)
     return DensityField(
-        request.field_request(),
+        request.field_request() if isinstance(request, GridRequest) else request,
         model_version,
         outputs["density"],
         outputs.get("temperature"),

@@ -261,3 +261,27 @@ MIGRATIONS += (
     INSERT INTO orbit_run_creations SELECT run_id, created_at FROM orbit_runs;
     """,
 )
+
+MIGRATIONS += (
+    """
+    CREATE TABLE density_results (
+        run_id UUID PRIMARY KEY,
+        group_id VARCHAR NOT NULL,
+        kind VARCHAR NOT NULL CHECK(kind IN ('grid','series','section')),
+        created_at TIMESTAMPTZ NOT NULL,
+        ordinal INTEGER NOT NULL,
+        section_info JSON,
+        outputs BLOB
+    );
+    INSERT INTO density_results
+    SELECT run_id, 'grid-' || replace(coalesce(task_id, run_id)::VARCHAR, '-', ''), 'grid',
+           max(started_at_utc) OVER (PARTITION BY coalesce(task_id, run_id)),
+           row_number() OVER (PARTITION BY coalesce(task_id, run_id)
+                              ORDER BY started_at_utc, run_id), NULL, NULL
+    FROM model_runs
+    WHERE grid_resolution_deg IS NOT NULL AND status IN ('success','cache_hit')
+      AND output_path IS NOT NULL AND started_at_utc IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM result_purges p
+                      WHERE p.kind='model' AND p.run_id=model_runs.run_id);
+    """,
+)

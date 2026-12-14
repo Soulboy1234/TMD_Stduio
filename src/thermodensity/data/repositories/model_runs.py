@@ -357,3 +357,37 @@ class ModelRunRepository:
                     item[key] = json.loads(item[key])
         record["inputs"] = inputs
         return record
+
+    def save_group(self, rows: list[tuple[Any, ...]]) -> None:
+        with transaction(self.database_path) as connection:
+            connection.executemany("INSERT INTO density_results VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+
+    def result_groups(self, limit: int, run_id: str | None = None) -> list[dict[str, Any]]:
+        with connect(self.database_path) as connection:
+            query = connection.execute(
+                """
+                SELECT group_id, d.kind, created_at, any_value(section_info) AS section_info,
+                       list(d.run_id::VARCHAR ORDER BY ordinal) AS ids
+                FROM density_results d
+                LEFT JOIN result_trash t ON t.kind='model' AND t.run_id=d.run_id
+                WHERE (? IS NULL OR group_id IN
+                       (SELECT group_id FROM density_results WHERE run_id=?))
+                GROUP BY group_id, d.kind, created_at
+                HAVING count(t.run_id)=0
+                QUALIFY row_number() OVER (PARTITION BY d.kind
+                                           ORDER BY created_at DESC, group_id) <= ?
+                ORDER BY created_at DESC, group_id
+            """,
+                [run_id, run_id, limit],
+            )
+            columns = [c[0] for c in query.description]
+            return [dict(zip(columns, row, strict=True)) for row in query.fetchall()]
+
+    def stored_outputs(self, run_id: str) -> bytes:
+        with connect(self.database_path) as connection:
+            row = connection.execute(
+                "SELECT outputs FROM density_results WHERE run_id=?", [run_id]
+            ).fetchone()
+            if not row or row[0] is None:
+                raise ValueError("未保存此运行的数值结果")
+            return bytes(row[0])

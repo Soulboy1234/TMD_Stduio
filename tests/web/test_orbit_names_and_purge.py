@@ -281,6 +281,7 @@ def test_schema_seven_upgrade_keeps_old_results_and_trash(console_factory):
     lifecycle.trash("orbit", [run_id])
     database = console.state.settings.database_path
     with transaction(database) as connection:
+        connection.execute("DROP TABLE density_results")
         connection.execute("DROP TABLE result_purges")
         connection.execute("DROP TABLE orbit_run_creations")
         connection.execute("DELETE FROM schema_migrations WHERE version>=8")

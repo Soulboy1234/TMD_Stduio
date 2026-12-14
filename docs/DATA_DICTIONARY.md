@@ -129,6 +129,7 @@ OMNI HAPI 以响应元数据中的数字填充值为准，按数值比较保留�
 | `result_trash` | schema v7；`kind` 为 model/orbit、原始 `run_id`、`deleted_at` UTC，联合主键；只控制列表可见性，恢复移除标记，保留原科学文件及关联 |
 | `orbit_run_creations` | schema v9；`run_id` UUID 主键、`created_at` UTC；最小创建台账，按本地日统计默认名序号，改名/恢复不重复计数，彻底删除仍保留 |
 | `result_purges` | schema v8；`kind`、`run_id`、`purged_at` UTC，联合主键；彻底删除的最小墓碑，禁止恢复；不用于推断运行的原创建日期 |
+| `density_results` | v10 起按运行 ID 保存组 ID、类型、创建时间、模型次序和剖面参数。时序及剖面数值为压缩 NPZ 二进制，网格复用已有缓存。迁移时仅按任务归组有输出路径的成功网格。 |
 | `model_runs`、`model_run_inputs` | 模型名称、版本、UTC、高度、网格分辨率、输入哈希、耗时、状态、输出路径、实际驱动及证据，详见 [模型运行追溯](#模型运行追溯) |
 | `app_settings` | 设置逻辑记录应可保存界面、数据更新、默认网格及路径。现有表预留 `key`、JSON `value` 及 `updated_at_utc`，界面实际偏好由用户级 `preferences.json` 管理，运行配置由环境和配置对象管理 |
 
@@ -145,7 +146,7 @@ DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和
 
 ### 时变剖面运行
 
-`SectionTimeSeriesRequest` 的一次运行保存为普通广播请求，不进入全球网格缓存。`model_runs.request` 含完整 `(time, latitude)` 或 `(time, longitude)` 坐标、固定经度或纬度、高度、驱动模式、质量策略和模型选项；`grid_resolution_deg`、`cache_key` 与输出路径为空。`model_run_inputs` 按广播形状保存每个时刻实际使用的驱动值，时标仍为模型声明的原始 UTC 标签。`result_hash` 记录密度数组，便于核对同条件重算；剖面没有 NetCDF、CSV、Parquet 或 PNG 导出，需要长期保存时按同一请求重新运行或另行导出。
+`SectionTimeSeriesRequest` 的一次运行保存为普通广播请求，不进入全球网格缓存。`model_runs.request` 含完整 `(time, latitude)` 或 `(time, longitude)` 坐标、固定经度或纬度、高度、驱动模式、质量策略和模型选项；`grid_resolution_deg`、`cache_key` 与输出路径为空。`model_run_inputs` 按广播形状保存每个时刻实际使用的驱动值，时标仍为模型声明的原始 UTC 标签。恢复时使用 `result_hash` 校验所有数值输出，驱动曲线来自运行时存储的实际输入。
 
 ### 平静参考运行
 

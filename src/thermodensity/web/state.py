@@ -453,12 +453,23 @@ class StudioState:
         self._map_fields: tuple[DensityField, ...] = ()
         self._globe_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
         self.last_output = "grid"
+        self._restore_groups()
 
     # ---------------------------------------------------------------- metadata
 
+    def _ordered_models(self) -> list[ModelMetadata]:
+        disabled = self.preferences.disabled("models")
+        return sorted(
+            self.workspace.simulation.models.registry.metadata(),
+            key=lambda m: (
+                m.status not in RUNNABLE or m.model_id in disabled,
+                m.status not in RUNNABLE,
+            ),
+        )
+
     def bootstrap(self) -> dict[str, Any]:
         workspace = self.workspace
-        metadata = workspace.simulation.models.registry.metadata()
+        metadata = self._ordered_models()
         disabled_models = self.preferences.disabled("models")
         disabled_sources = self.preferences.disabled("sources")
         return {
@@ -581,11 +592,47 @@ class StudioState:
     # ---------------------------------------------------------------- library
 
     def _remember(self, kind: ResultKind, outcome: Any) -> None:
-        """Keep the finished group available for later comparison."""
-        try:
-            self.library.add(kind, outcome)
-        except ValueError:
-            logger.exception("Failed to retain the finished %s result", kind)
+        group_id = f"{kind}-{uuid4().hex}"
+        created = datetime.now(UTC)
+        section = None
+        if isinstance(outcome, SectionOutcome):
+            section = dict(
+                axis=outcome.axis, fixed=outcome.fixed, resolution_deg=outcome.resolution_deg
+            )
+        self.workspace.history.save_group(kind, group_id, created, outcome.fields, section)
+        self.library.add(kind, outcome, result_id=group_id, created_at=created)
+
+    def _load_group(self, group: dict[str, Any]) -> ResultEntry:
+        history = self.workspace.history
+        ids = group["ids"]
+        records = tuple(history.details(key) for key in ids)
+        kind = group["kind"]
+        outcome: GridOutcome | SeriesOutcome | SectionOutcome
+        if kind == "grid":
+            outcome = GridOutcome(tuple(history.open_result(key) for key in ids), records)
+        else:
+            samples = [history.open_samples(record) for record in records]
+            fields = tuple(field for field, _ in samples)
+            traces = tuple(trace for _, curves in samples for trace in curves)
+            if kind == "series":
+                outcome = SeriesOutcome(fields, records, traces)
+            else:
+                outcome = SectionOutcome(
+                    fields, records, drivers=traces, **json.loads(group["section_info"])
+                )
+        return self.library.add(
+            kind, outcome, result_id=group["group_id"], created_at=group["created_at"]
+        )
+
+    def _restore_groups(self) -> None:
+        for group in reversed(self.workspace.history.groups(self.library.retention)):
+            try:
+                entry = self._load_group(group)
+            except Exception:
+                logger.exception("无法恢复密度结果组 %s", group["group_id"])
+                continue
+            setattr(self, entry.kind, entry.outcome)
+            self.last_output = entry.kind
 
     def library_payload(self, kind: str) -> dict[str, Any]:
         if kind not in RESULT_KINDS:
@@ -596,7 +643,7 @@ class StudioState:
             "retention": self.library.retention,
             "results": [entry.payload() for entry in entries],
             "note": (
-                f"本次会话按类型保留最近 {self.library.retention} 组结果；"
+                f"重启后按类型恢复最近 {self.library.retention} 组结果；"
                 "长期记录仍见 Studio设置 → 运行历史。"
             ),
             "limits": {
@@ -653,6 +700,14 @@ class StudioState:
                     if item["kind"] == "model"
                 }
                 self.library.restore_runs(set(ids), deleted)
+                for group in self.workspace.history.groups(self.library.retention):
+                    if set(ids).intersection(group["ids"]) and not self.library.get(
+                        group["group_id"]
+                    ):
+                        try:
+                            self._load_group(group)
+                        except Exception:
+                            logger.exception("无法恢复密度结果组 %s", group["group_id"])
             else:
                 self.library.remove_runs(set(ids))
             for attr in ("grid", "series", "section"):
@@ -2735,7 +2790,7 @@ class StudioState:
         runs = self.workspace.history.list_runs(
             model=query.get("model") or None, task=query.get("task") or None
         )
-        metadata = self.workspace.simulation.models.registry.metadata()
+        metadata = self._ordered_models()
         return {
             "runs": [
                 {key: run[key] for key in (*HISTORY_COLUMNS, "started_at_utc")} for run in runs
@@ -2772,15 +2827,19 @@ class StudioState:
         workspace = self.workspace
 
         def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
-            fields = tuple(workspace.history.open_result(run_id) for run_id in ids)
-            records = tuple(workspace.history.details(run_id) for run_id in ids)
-            self.grid = GridOutcome(fields, records)
-            self._remember("grid", self.grid)
-            self.series = None
-            self.section = None
+            groups = workspace.history.groups(1, ids[0])
+            if groups and (groups[0]["kind"] != "grid" or groups[0]["ids"] == list(ids)):
+                entry = self._load_group(groups[0])
+                setattr(self, entry.kind, entry.outcome)
+                self.last_output = entry.kind
+            else:
+                fields = tuple(workspace.history.open_result(run_id) for run_id in ids)
+                records = tuple(workspace.history.details(run_id) for run_id in ids)
+                self.grid = GridOutcome(fields, records)
+                self.library.add("grid", self.grid)
+                self.last_output = "grid"
             self.perturbations.clear()
-            self.last_output = "grid"
-            return self._grid_payload()
+            return self.results(self.last_output)
 
         return self._start("open", operation).view()
 
@@ -2869,7 +2928,7 @@ class StudioState:
                 f"{failed.finished_at_utc} · {failed.source}/{failed.product_id}"
                 f" · {failed.error_message}"
             )
-        metadata = workspace.simulation.models.registry.metadata()
+        metadata = self._ordered_models()
         return {
             "message": message,
             "stored": _rows(
@@ -3313,6 +3372,8 @@ class StudioState:
             self.perturbations.clear()
             self.perturbation_store = PerturbationStore(self.settings.data_root / "perturbations")
             self.library.clear()
+            self.last_output = "grid"
+            self._restore_groups()
             self.browse_result = None
             self._map_request = None
             self._map_fields = ()

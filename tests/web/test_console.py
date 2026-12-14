@@ -1420,7 +1420,11 @@ def test_settings_data_root_and_pinned_environment(
     status, bootstrap = console.client.get("/api/bootstrap")
     assert bootstrap["models"][0]["enabled"] is True
     status, updated = console.client.post("/api/settings", {"model": "first", "enabled": False})
-    assert status == 200 and updated["models"][0]["enabled"] is False
+    assert status == 200
+    assert [(m["id"], m["enabled"]) for m in updated["models"]] == [
+        ("second", True),
+        ("first", False),
+    ]
     status, body = console.client.post(
         "/api/simulation", grid_payload(models=[{"model": "first", "mode": "automatic"}])
     )

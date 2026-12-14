@@ -342,13 +342,18 @@ def test_library_is_cleared_with_the_data_root(
 ) -> None:
     console = console_factory()
     run(console, grid_payload(models=[{"model": "first", "mode": "database", "options": {}}]))
-    assert library(console)["results"]
+    original = library(console)["results"]
+    assert original
+    root = console.state.settings.data_root
 
     status, _bootstrap = console.client.post(
         "/api/workspace", {"data_root": str(tmp_path / "another-root")}
     )
     assert status == 200
     assert library(console)["results"] == []
+    status, bootstrap = console.client.post("/api/workspace", {"data_root": str(root)})
+    assert status == 200 and bootstrap["log_dir"] == str(root / "logs")
+    assert library(console)["results"] == original
 
 
 def test_globe_marks_each_density_sphere_with_its_own_model(
@@ -366,3 +371,79 @@ def test_globe_marks_each_density_sphere_with_its_own_model(
     assert difference["kind"] == "difference"
     assert len(difference["textures"]) == 1
     assert difference["difference"]["formula"] == "A − B"
+
+
+def test_reopen_density_groups(console_factory: Callable[..., Console]) -> None:
+    first = console_factory()
+    run(first, grid_payload())
+    run(
+        first,
+        grid_payload(
+            output="time_series",
+            series={
+                "end": "2025-01-01T15:00:00Z",
+                "step_hours": 1,
+                "latitude": 10,
+                "longitude": 20,
+            },
+        ),
+    )
+    run(
+        first,
+        grid_payload(
+            output="latitude_time",
+            section={
+                "end": "2025-01-01T15:00:00Z",
+                "step_hours": 1,
+                "fixed": 120,
+                "resolution_deg": 5,
+            },
+        ),
+    )
+    reopened = console_factory(first.state.settings)
+    for kind in ("grid", "series", "section"):
+        assert library(reopened, kind)["results"] == library(first, kind)["results"]
+        original = first.state.library.entries(kind)[0].outcome
+        restored = reopened.state.library.entries(kind)[0].outcome
+        for a, b in zip(original.fields, restored.fields, strict=True):
+            assert (a.density_kg_m3 == b.density_kg_m3).all()
+        if kind != "grid":
+            assert restored.drivers
+            assert (original.drivers[0].values == restored.drivers[0].values).all()
+    assert reopened.state.last_output == "section"
+    key = library(first, "series")["results"][0]["models"][0]["run_id"]
+    status, job = reopened.client.post("/api/history/open", {"run_ids": [key]})
+    assert status == 202
+    assert wait_job(reopened.client, job["id"])["result"]["kind"] == "series"
+
+
+def test_enabled_models_first(console_factory: Callable[..., Console]) -> None:
+    console = console_factory()
+    console.state.preferences.set_enabled("models", "first", False)
+    assert [m["id"] for m in console.state.bootstrap()["models"]] == ["second", "first"]
+
+
+def test_trash_and_restore_after_restart(console_factory: Callable[..., Console]) -> None:
+    first = console_factory()
+    run(first, grid_payload())
+    entry = library(first)["results"][0]
+    ids = [model["run_id"] for model in entry["models"]]
+    assert first.client.post("/api/results/delete", {"result_ids": [entry["id"]]})[0] == 200
+    reopened = console_factory(first.state.settings)
+    assert not library(reopened)["results"]
+    assert reopened.client.post("/api/results/restore", {"kind": "model", "run_ids": ids})[0] == 200
+    assert library(reopened)["results"] == [entry]
+
+
+def test_upgrade_recovers_grid_groups(console_factory: Callable[..., Console]) -> None:
+    from thermodensity.data.database.schema import transaction
+
+    console = console_factory()
+    run(console, grid_payload())
+    expected = library(console)["results"][0]
+    with transaction(console.state.settings.database_path) as connection:
+        connection.execute("DROP TABLE density_results")
+        connection.execute("DELETE FROM schema_migrations WHERE version=10")
+    reopened = console_factory(console.state.settings)
+    groups = library(reopened)["results"]
+    assert len(groups) == 1 and groups[0]["models"] == expected["models"]

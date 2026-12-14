@@ -202,7 +202,6 @@ function renderModelRows() {
   const models = S.bootstrap.models.filter((model) => model.runnable && model.enabled);
   if (!models.length) {
     container.innerHTML = '<p class="hint">在模型管理中启用一个可运行模型</p>';
-    return;
   }
   models.forEach((model, index) => {
     const prior = previous.find((item) => item.model === model.id);
@@ -300,11 +299,22 @@ function renderModelRows() {
     syncModeHelp();
     showConfig();
   });
+  for (const model of S.bootstrap.models.filter((item) => !item.enabled)) {
+    const row = document.createElement("div");
+    row.className = "model-row unavailable";
+    row.innerHTML = `
+      <label class="model-head">
+        <input type="checkbox" disabled>
+        <span class="model-name">${escapeHtml(model.name)}</span>
+        <span class="meta">${model.runnable ? "已停用" : "暂不可用"}</span>
+      </label>`;
+    container.appendChild(row);
+  }
   updateManualVisibility();
 }
 
 function readSimulationModels() {
-  const rows = [...document.querySelectorAll("#model-rows .model-row")];
+  const rows = [...document.querySelectorAll("#model-rows .model-row:not(.unavailable)")];
   return rows.map((row) => {
     const check = row.querySelector("[data-model]");
     const mode = row.querySelector("[data-mode]");
@@ -585,7 +595,8 @@ async function afterJob(job) {
   if (kind === "result_purge") { await window.ResultControls.afterPurge(job); return; }
   if (kind === "result_download") { window.ResultControls.downloadURL(job.result.download_url,"simulation-results.zip"); return; }
   if (["grid", "series", "section", "open", "rerun"].includes(kind)) {
-    await refreshResults(["series", "section"].includes(kind) ? kind : "grid");
+    await refreshResults(job.result?.kind || "grid");
+    if (kind === "open" && S.page === "settings") showPage("simulation");
   } else if (kind === "perturbation") {
     renderPerturbResult(job.result || null);
   } else if (kind === "export") {
@@ -2660,7 +2671,7 @@ function fillModelSelect(select, entries, value, placeholder) {
   select.replaceChildren();
   const fallback = document.createElement("option");
   fallback.value = "";
-  fallback.textContent = entries.length ? placeholder : "（本次会话没有保留的结果）";
+  fallback.textContent = entries.length ? placeholder : "（当前数据根没有已保存的结果）";
   select.appendChild(fallback);
   for (const entry of entries) {
     const group = document.createElement("optgroup");
@@ -2682,7 +2693,7 @@ function renderResultPicker(container, entries, state, limit, onChange) {
   if (!entries.length) {
     const note = document.createElement("p");
     note.className = "empty";
-    note.textContent = "本次会话还没有保留的结果组；先运行一次对应的模拟，结果会按类型保留最近若干组。";
+    note.textContent = "当前数据根还没有可用结果，请先运行对应的模拟。";
     container.appendChild(note);
     return;
   }
@@ -3396,6 +3407,7 @@ function bindEvents() {
       S.syncOverview = null;
       resetBrowse();
       renderSimulation();
+      await refreshResults();
       toast("已切换数据根");
     } catch (error) {
       toast(error.message, true);
