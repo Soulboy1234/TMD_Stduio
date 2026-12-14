@@ -1,5 +1,19 @@
 # 开发日志
 
+## 2026-12-14 · ResNet 轨道模拟
+
+分支 `codex/resnet-orbit`，基线 `8116ef2`。仅修改当前源码库，保留工作区原有计划文件移动。
+在本机后端与权重可用时开放实验性 TMD_ResNetModel。按运行冻结七层掩码，支持 Database 分钟窗口和
+Manual 序列，记录后端与采样签名，保存和展示密度标准差。见[验收](ACCEPTANCE.md#resnet-沿轨传播)。
+另用[示例 CSV](examples/tmd_resnet_orbit_synthetic.csv)和 28.5° 模板初值，在隔离目录做 95 分钟真实权重传播，
+预检通过，运行及冻结重跑分别耗时 8.69 s、8.83 s，五项保存量逐点一致。全部驱动为合成测试输入。
+
+- 先复现入口禁用。项目虚拟环境 `python -m pytest -q -m "not native_model"` 596 通过，27 未选。
+- 加入 CSV 用例和冻结后端变更保护后，`pytest -q tests/orbit tests/web/test_orbit*.py tests/unit/test_tmd*.py tests/integration/test_tmd*.py` 227 通过，0 失败。
+- 图表数量断言随新增标准差更新，并检查旧记录缺值与新曲线。Node 运行 `tests/js/orbit*.cjs` 五个脚本通过。
+- `ruff check .`、`ruff format --check .`、`mypy src/thermodensity scripts` 和 Git 差异空白检查通过。
+- 保持 experimental。多种子收敛、独立科学验证和分发许可见[未决问题](OPEN_ISSUES.md)。
+
 ## 2026-12-14 · 4.0.0 许可与独立对照
 
 分支 `codex/tmd-long-gaps`，基线 `e11aa88`。复核[使用条件](RELEASE_RIGHTS.md#2026-12-14-官方内核复核)并按[对照验收](ACCEPTANCE.md#400-官方内核对照复核)完成隔离测试。

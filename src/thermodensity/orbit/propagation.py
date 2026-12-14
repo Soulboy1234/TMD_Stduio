@@ -115,11 +115,13 @@ class OrbitPropagator:
                 raise Boundary("lower_altitude" if height < lower else "model_upper_altitude")
             body = spacecraft.parameters_at(input_stamp)
             relative_fixed = fixed_velocity if request.forces.corotation else r @ state[3:6]
+            density_std = None
             density, driver_values = 0.0, "{}"
             ad = np.zeros(3)
             if request.forces.drag:
                 air = environment.sample(input_stamp, lat, lon, height)
                 calls += 1
+                density_std = air.density_std_kg_m3
                 density, driver_values = air.density_kg_m3, air.drivers
                 if not np.isfinite(density) or density < 0:
                     raise ValueError(f"invalid density at {stamp}: {density}")
@@ -141,6 +143,7 @@ class OrbitPropagator:
                 "latitude_deg": lat,
                 "altitude_m": height,
                 "density_kg_m3": density if request.forces.drag else None,
+                **({"density_std_kg_m3": density_std} if density_std is not None else {}),
                 "relative_speed_m_s": float(np.linalg.norm(relative_fixed)),
                 **asdict(body),
                 "gravity_m_s2": ag,

@@ -114,7 +114,10 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
     elif path == "rerun":
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:
-            return service.run(service.rerun_payload(str(frozen["run_id"])), cancelled, report)
+            run_id = str(frozen["run_id"])
+            return service.run(
+                service.rerun_payload(run_id), cancelled, report, frozen_run_id=run_id
+            )
     else:
         raise ValueError("unknown orbit endpoint")
     return state._start(f"orbit_{path}", operation).view()

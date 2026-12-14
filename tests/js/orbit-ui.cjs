@@ -41,7 +41,7 @@ const api=async(url,payload)=>{
     if(pending.has(id))return pending.get(id).promise;
     return trajectory(id);
   }
-  if(url==="/api/orbit/options")return {models:[],next_name:"Run502"};
+  if(url==="/api/orbit/options")return {models:[{id:"tmd_resnet",name:"ResNet",enabled:true,altitude_range_km:[300,460],supported_driver_modes:["manual","database"],orbit_model_options:{mc_samples:"30",mc_seed:"0"},model_options:{mc_samples:["10","30","60"]}}],next_name:"Run502"};
   if(url==="/api/orbit/averages"){
     const job={id:`averages-${++jobNumber}`,kind:"orbit_averages",status:"running"};
     submissions.push({job,payload});return job;
@@ -73,6 +73,16 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
     const final={...job,status,result,error};context.S.job=final;ui.jobProgress(final);await ui.afterJob(final);
   }
   await ui.show("orbit");
+  el("orbit-period-source").options=[{value:"database"},{value:"automatic"}];
+  el("orbit-period-source").value="automatic";
+  el("orbit-density-mode").value="model";
+  await el("orbit-density-mode").fire("change");
+  assert.equal(el("orbit-stop").value,300);
+  assert.equal(el("orbit-period-source").value,"database");
+  assert.equal(el("orbit-period-source").options[1].disabled,true);
+  assert.match(el("orbit-model-options").markup,/value="30" selected/);
+  el("orbit-density-mode").value="constant";
+  await el("orbit-density-mode").fire("change");
   assert.ok(calls.includes("/api/orbit/history?limit=500&offset=500"));
   assert.ok(pickers.every(p=>p.options.length===502),"all pages can select records beyond the first history page");
   assert.equal(el("orbit-compare-b").value,"run-1","comparison defaults to distinct runs");

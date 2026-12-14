@@ -78,3 +78,44 @@ def test_manual_service_history_and_stochastic_cache_policy(tmp_path, monkeypatc
         assert {item["parameter"] for item in a["inputs"]} == set(manual["tmd_resnet"])
     finally:
         models.close()
+
+
+def test_manual_orbit_csv_and_custom_ensemble(tmp_path, orbit_request, monkeypatch):
+    from thermodensity.orbit.schemas import EnvironmentConfig
+    from thermodensity.services.orbit_service import OrbitService
+
+    runtime = SyntheticRuntime()
+    models = ModelService.from_settings(AppSettings(data_root=tmp_path))
+    models.registry = ModelRegistry([TmdResNet(runtime)])
+    service = OrbitService(models, tmp_path)
+    csv = Path(__file__).parents[2] / "docs/examples/tmd_resnet_orbit_synthetic.csv"
+
+    def members(features, masks):
+        assert features.shape == (1, 67) and len(masks[0]) == 10
+        return np.linspace(1e-12, 3e-12, 10)
+
+    monkeypatch.setattr(runtime, "member_samples", members, raising=False)
+    try:
+        option = service.options()["models"][0]
+        assert option["enabled"] and "batch_rows" not in option["model_options"]
+        assert option["supported_driver_modes"] == ["database", "manual"]
+        config = EnvironmentConfig.model_validate(
+            {
+                **orbit_request.environment.model_dump(),
+                "kind": "model",
+                "model": "tmd_resnet",
+                "density_kg_m3": None,
+                "model_options": [("mc_samples", "10"), ("mc_seed", "42")],
+                **service.environment_input(
+                    {"model": "tmd_resnet", "source": "synthetic CSV"}, csv.read_bytes()
+                ),
+            }
+        )
+        start = orbit_request.initial_state.epoch
+        env = models.prepare_orbit_evaluator(config, (start, orbit_request.end))
+        assert env.provenance["sampling"]["mc_seed"] == 42
+        point = env.sample(start, 0, 0, 400000)
+        np.testing.assert_allclose(point.density_kg_m3, 2e-12)
+        np.testing.assert_allclose(point.density_std_kg_m3, np.std(np.linspace(1e-12, 3e-12, 10)))
+    finally:
+        models.close()

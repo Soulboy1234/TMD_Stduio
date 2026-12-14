@@ -44,7 +44,7 @@ class SyntheticRuntime:
         )
 
 
-def seed(root, *, missing=None, missing_parameter=None):
+def seed(root, *, missing=None, missing_parameter=None, symh_now=None):
     repo = ObservationRepository(root / "db/thermodensity.duckdb")
     minute = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
     for product, start, count, step, parameters in (
@@ -58,6 +58,8 @@ def seed(root, *, missing=None, missing_parameter=None):
             for name, value in parameters.items():
                 if name == missing_parameter or (name, tag) == missing:
                     continue
+                if name == "SYM-H" and tag == STAMP and symh_now is not None:
+                    value = symh_now
                 rows.append(
                     Observation(
                         tag,
@@ -220,5 +222,71 @@ def test_cli_omitted_mode_uses_database(tmp_path, monkeypatch, capsys):
     try:
         assert simulation_cli.main() == 0
         assert "task_id" in json.loads(capsys.readouterr().out)
+    finally:
+        models.close()
+
+
+def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
+    import json
+
+    from thermodensity.services.orbit_service import OrbitService
+
+    seed(tmp_path, symh_now=-186)
+    models = service(tmp_path)
+    masks_seen = []
+
+    def members(features, masks):
+        assert features.shape == (1, 67)
+        assert len(masks) == 7 and len(masks[0]) == 30
+        masks_seen.append(masks)
+        return np.linspace(1e-12, 3e-12, len(masks[0]))
+
+    monkeypatch.setattr(
+        models.registry.get("tmd_resnet").runtime, "member_samples", members, raising=False
+    )
+    try:
+        service_orbit = OrbitService(models, tmp_path)
+        payload = orbit_request.model_dump(mode="json")
+        payload.update(end="2025-01-01T00:00:30Z", stop_altitude_km=300, output_step_s=15)
+        payload["forces"]["drag"] = True
+        payload["environment"] = dict(
+            kind="model",
+            model="tmd_resnet",
+            driver_mode="database",
+            scenario="historical",
+            source="synthetic offline",
+            valid_start=STAMP.isoformat(),
+            valid_end=payload["end"],
+        )
+        run = service_orbit.run(payload, Event(), lambda _: None)
+        assert run["manifest"]["status"] == "completed"
+        assert len(masks_seen) > 3 and all(x is masks_seen[0] for x in masks_seen)
+        columns = service_orbit.store.read(run["run_id"])["columns"]
+        np.testing.assert_allclose(columns["density_kg_m3"], 2e-12)
+        np.testing.assert_allclose(
+            columns["density_std_kg_m3"], np.std(np.linspace(1e-12, 3e-12, 30))
+        )
+        assert min(columns["drag_acceleration_m_s2"]) > 0
+        histories = [json.loads(row)["symh"]["value"] for row in columns["drivers_json"]]
+        assert [v[:2] for v in histories] == [[-186, -6], [-186, -7], [-186, -7]]
+        snapshot = json.loads(
+            (service_orbit.store.directory(run["run_id"]) / "environment_snapshot.json").read_text()
+        )
+        assert snapshot["sampling"]["mc_seed"] == 0
+        assert snapshot["sampling"]["runtime"] == SyntheticRuntime.version
+        replay = service_orbit.rerun_payload(run["run_id"])
+        monkeypatch.setattr(
+            models, "resolve_drivers", lambda *a, **kw: pytest.fail("reread database")
+        )
+        second = service_orbit.run(replay, Event(), lambda _: None, frozen_run_id=run["run_id"])
+        monkeypatch.setattr(models.registry.get("tmd_resnet").runtime, "version", "changed")
+        with pytest.raises(ValueError, match="sampling or backend"):
+            service_orbit.run(replay, Event(), lambda _: None, frozen_run_id=run["run_id"])
+        assert masks_seen[-1] is not masks_seen[0]
+        np.testing.assert_array_equal(masks_seen[-1][0], masks_seen[0][0])
+        np.testing.assert_array_equal(
+            service_orbit.store.read(second["run_id"])["columns"]["position_gcrs_m"],
+            columns["position_gcrs_m"],
+        )
     finally:
         models.close()

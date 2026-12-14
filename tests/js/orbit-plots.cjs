@@ -33,7 +33,12 @@ assert.ok(!rho.includes("NaN") && !rho.includes("Infinity"));
 assert.ok(plots.chartMarkup(data,plots.quantities.find(q=>q.key==="drag_work_j_kg")).includes("未计算"));
 const constant = plots.chartMarkup({...data,altitude_m:[4,4,4,4]},altitude);
 assert.ok(constant.includes("74.000,105.000") && !constant.includes("NaN"));
-assert.equal(plots.quantities.length,29);
+assert.equal(plots.quantities.length,30);
+const sigma=plots.quantities.find(q=>q.key==="density_std_kg_m3");
+assert.equal(sigma.unit,"kg/m³");
+assert.ok(plots.chartMarkup(data,sigma).includes("未计算"));
+const spread=plots.chartMarkup({...data,density_std_kg_m3:[0,1e-13,2e-13,3e-13]},sigma);
+assert.ok(spread.includes("M74.000,182.000") && spread.includes("3.000e-13"));
 assert.ok(plots.quantities.filter(q=>q.checked).length>1);
 
 class SVG {

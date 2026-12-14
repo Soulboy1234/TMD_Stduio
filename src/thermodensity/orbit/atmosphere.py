@@ -9,6 +9,7 @@ from typing import Protocol
 class AtmosphereSample:
     density_kg_m3: float
     drivers: str = "{}"  # canonical JSON of actual model inputs and quality/source references
+    density_std_kg_m3: float | None = None
 
 
 class PreparedEnvironment(Protocol):

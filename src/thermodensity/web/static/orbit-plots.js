@@ -6,6 +6,7 @@
     {key:"mean_altitude_drop_m",label:"逐圈平均高度下降值",unit:"m",color:"#7162ae",average:true},
     {key:"mean_density_kg_m3",label:"逐圈平均密度",unit:"kg/m³",color:"#237fae",log:true,average:true},
     {key:"density_kg_m3", label:"沿轨密度", unit:"kg/m³", log:true, color:"#237fae", checked:true},
+    {key:"density_std_kg_m3", label:"ResNet 密度标准差", unit:"kg/m³", color:"#7162ae"},
     {key:"altitude_m", label:"椭球高", unit:"m", color:"#24866d", checked:true},
     {key:"longitude_deg", label:"卫星经度 · 东经为正", unit:"°", color:"#b66c28", wrap:true},
     {key:"latitude_deg", label:"卫星纬度 · 北纬为正", unit:"°", color:"#7162ae"},

@@ -118,7 +118,7 @@ def test_height_and_mode_guards_and_scalar_output():
     assert not adapter.validate_inputs(other, drivers).allowed
     with pytest.raises(ModelError, match="300"):
         adapter.calculate(other, drivers)
-    assert adapter.get_metadata().orbit_supported is False
+    assert adapter.get_metadata().orbit_supported is True
     assert {x.value for x in adapter.get_metadata().supported_driver_modes} == {
         "database",
         "manual",
@@ -205,6 +205,7 @@ def test_local_weight_and_backend_diagnostics(tmp_path, monkeypatch):
     assert runtime.path.parent.name == "weights"
     assert runtime.path.parent.parent.name == "tmd_resnet"
     runtime.path = tmp_path / "absent.hdf5"
+    assert not TmdResNet(runtime).get_metadata().orbit_supported
     with pytest.raises(ModelError, match="Missing model-local"):
         runtime.load()
     runtime.path.write_bytes(b"corrupt synthetic artifact")

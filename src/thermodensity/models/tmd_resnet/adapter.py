@@ -25,6 +25,7 @@ from thermodensity.models.tmd_resnet.features import (
 from thermodensity.models.tmd_resnet.runtime import (
     WEIGHT_SHA256,
     Runtime,
+    make_masks,
     summarize,
 )
 from thermodensity.models.tmd_resnet.screening import screening_summaries
@@ -88,7 +89,15 @@ class TmdResNet:
                 "mc_seed": ("0", "1", "42", "2026"),
                 "current_gap": ("linear", "error"),
             },
-            orbit_disabled_reason="单点批量基准可用；完整轨道传播与多种子收敛尚未验收",
+            orbit_supported=reason is None,
+            orbit_disabled_reason=reason or "",
+            orbit_driver_cadence_s=60,
+            orbit_model_options={"mc_samples": "30", "mc_seed": "0", "current_gap": "linear"},
+            orbit_warnings=(
+                "研究试验，仅限椭球高 300–460 km。沿轨固定 Dropout 掩码，"
+                "均值用于阻力，标准差仅表示密度采样离散度。",
+                "Database 需要 OMNI 分钟历史及居中 81 日 F10.7。独立科学基准和多种子轨道收敛待核。",
+            ),
         )
 
     def validate_inputs(
@@ -179,3 +188,31 @@ class TmdResNet:
                 "minute_screening": screening_summaries(drivers),
             },
         )
+
+
+class TmdOrbitSampler:
+    """A single realization of the ensemble mean field for one propagation."""
+
+    def __init__(self, runtime: Runtime, options: Mapping[str, str]) -> None:
+        self.runtime = runtime
+        self.members = int(options["mc_samples"])
+        self.seed = int(options["mc_seed"])
+        self.masks = make_masks(self.members, self.seed)
+
+    @property
+    def metadata(self) -> dict[str, object]:
+        return {
+            "weights_sha256": WEIGHT_SHA256,
+            "runtime": self.runtime.version,
+            "numpy": np.__version__,
+            "mc_samples": self.members,
+            "mc_seed": self.seed,
+            "sampling_strategy": "frozen_layer_member_pcg64_v1",
+            "feature_algorithm": "author_noDaily_67_v1",
+            "std_ddof": 0,
+        }
+
+    def calculate(self, request: SimulationRequest, drivers: ResolvedDrivers) -> DensityField:
+        samples = self.runtime.member_samples(encode(request, drivers), self.masks)
+        mean, std = summarize(samples)
+        return DensityField(request, VERSION, mean, density_std_kg_m3=std)

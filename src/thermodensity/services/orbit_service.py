@@ -75,7 +75,10 @@ class OrbitService:
                     "enabled": m.orbit_supported,
                     "disabled_reason": m.orbit_disabled_reason,
                     "altitude_range_km": m.valid_altitude_range,
-                    "model_options": dict(m.model_options),
+                    "supported_driver_modes": sorted(m.supported_driver_modes),
+                    "model_options": {
+                        k: v for k, v in m.model_options.items() if k != "batch_rows"
+                    },
                     "orbit_model_options": dict(m.orbit_model_options),
                     "warnings": m.orbit_warnings,
                     "drivers": [
@@ -342,7 +345,12 @@ class OrbitService:
         }
 
     def run(
-        self, payload: dict[str, Any], cancelled: Event, report: Callable[[object], None]
+        self,
+        payload: dict[str, Any],
+        cancelled: Event,
+        report: Callable[[object], None],
+        *,
+        frozen_run_id: str | None = None,
     ) -> dict[str, Any]:
         created_at = self.store.repository.local_now()
         if not payload.get("name") or not str(payload["name"]).strip():
@@ -350,6 +358,13 @@ class OrbitService:
         request = OrbitSimulationRequest.model_validate(payload)
         report("轨道预检与冻结输入")
         preflight, environment = self.prepare(request, cancelled)
+        if frozen_run_id is not None and "sampling" in environment.provenance:
+            path = self.store.directory(frozen_run_id) / "environment_snapshot.json"
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved.get("sampling") != environment.provenance["sampling"]:
+                raise ValueError(
+                    "frozen rerun: sampling or backend differs; copy as a new scenario"
+                )
         if request.forces.drag and request.environment.kind == "model":
             request = request.model_copy(
                 update={

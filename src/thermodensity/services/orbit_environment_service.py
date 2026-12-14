@@ -17,6 +17,7 @@ from thermodensity.core.schemas import (
 )
 from thermodensity.models.base import ModelStatus, ResolvedDrivers, validate_altitude
 from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.tmd_resnet.adapter import TmdOrbitSampler, TmdResNet
 from thermodensity.orbit.atmosphere import (
     AtmosphereSample,
     ConstantEnvironment,
@@ -65,6 +66,12 @@ class PreparedModelEnvironment:
             raise ValueError("environment.driver_mode: unsupported by selected model")
         if self.driver_interpolation not in metadata.driver_interpolations:
             raise ValueError("environment: unsupported driver interpolation")
+        self.tmd: TmdOrbitSampler | None = None
+        if isinstance(self.adapter, TmdResNet):
+            if "batch_rows" in self.model_options:
+                raise ValueError("environment.model_options: batch_rows is a grid option")
+            config = config.model_copy(update={"model_options": tuple(self.model_options.items())})
+            self.tmd = TmdOrbitSampler(self.adapter.runtime, self.model_options)
         if config.driver_mode != "manual" and not config.snapshot:
             config = self._freeze(config, window)
         self.config = config
@@ -105,7 +112,13 @@ class PreparedModelEnvironment:
                     raise ValueError(f"environment.drivers.{name}: outside model range")
                 sample(part, window[0])
                 sample(part, window[1])
-                self._breakpoints.update(utc(t) for t, _ in part.samples)
+                self._breakpoints.update(
+                    utc(t)
+                    for t, _ in part.samples
+                    if not self.tmd
+                    or config.driver_mode == "manual"
+                    or not (t.second or t.microsecond)
+                )
                 if config.driver_mode != "manual":
                     expected = (
                         "linear"
@@ -143,7 +156,17 @@ class PreparedModelEnvironment:
         }
         probe = min(timedelta(microseconds=123456), (window[1] - window[0]) / 2)
         for stamp in (window[0], window[0] + probe, window[1]):
-            self._prepare(stamp, 0, 0, sum(self.altitude_range_m) / 2)
+            request, prepared = self._prepare(stamp, 0, 0, sum(self.altitude_range_m) / 2)
+            if self.tmd and stamp == window[0]:
+                self.tmd.calculate(request, prepared.drivers)
+                self.provenance["sampling"] = self.tmd.metadata
+                self.provenance["warnings"] = metadata.orbit_warnings + prepared.report.warnings
+                # Screening evidence describes the entire frozen period. Keep it in
+                # the snapshot and avoid decoding all minutes on every solver stage.
+                self._snapshot = {
+                    name: trace.model_copy(update={"method": None})
+                    for name, trace in self._snapshot.items()
+                }
 
     def _freeze(
         self, config: EnvironmentConfig, window: tuple[datetime, datetime]
@@ -160,6 +183,18 @@ class PreparedModelEnvironment:
         times = [start]
         while times[-1] < window[1]:
             times.append(times[-1] + step)
+        if self.tmd:
+            # Current uses floor(t), but [t-h,t) starts/stops at ceil(t) on minute
+            # labels. Preserve both sides without requiring data past the run.
+            times = sorted(
+                {window[0], window[1]}
+                | {
+                    node
+                    for minute in times
+                    for node in (minute, minute + timedelta(microseconds=1))
+                    if window[0] <= node <= window[1]
+                }
+            )
         request = SimulationRequest(
             model=self.metadata.model_id,
             time=times,
@@ -303,7 +338,8 @@ class PreparedModelEnvironment:
         if not self.config.valid_start <= epoch <= self.config.valid_end:
             raise ValueError(f"environment: no frozen coverage at {epoch.isoformat()}")
         request, prepared = self._prepare(epoch, latitude_deg, longitude_deg, altitude_m)
-        field = prepared.adapter.calculate(request, prepared.drivers)
+        evaluator = self.tmd or prepared.adapter
+        field = evaluator.calculate(request, prepared.drivers)
         if field.request is not request or field.model_version != self.metadata.model_version:
             raise ValueError("environment: adapter returned inconsistent request or version")
         density = float(np.asarray(field.density_kg_m3))
@@ -321,7 +357,11 @@ class PreparedModelEnvironment:
             }
         if "model_time" in field.calculation_metadata:
             traces["_model_evaluation"] = field.calculation_metadata["model_time"]
-        return AtmosphereSample(density, json.dumps(traces, sort_keys=True))
+        return AtmosphereSample(
+            density,
+            json.dumps(traces, sort_keys=True),
+            None if field.density_std_kg_m3 is None else float(np.asarray(field.density_std_kg_m3)),
+        )
 
     def breakpoints(self, start: datetime, end: datetime) -> tuple[datetime, ...]:
         return tuple(sorted(t for t in self._breakpoints if start < t < end))

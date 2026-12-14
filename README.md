@@ -43,7 +43,7 @@ IMF和太阳风历史均值只用OMNI原生1分钟数据，先剔除填充值、
 可在密度模拟 Manual 模式导入，对应 UTC 2008-08-08 12:00、400 km。
 本轮统计与导出包含标准差，页面密度图默认显示均值。完整说明见
 [模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。本地权重不在 Git/发行包中，
-其它安装需要用户按 `assets.json` 提供该权重；模型维持 experimental，轨道传播暂不开放。
+其它安装需要用户按 `assets.json` 提供该权重；模型维持 experimental。轨道模拟已支持 Database 和 Manual，见[试跑方法](docs/USER_GUIDE.md#轨道模拟开发增量)。
 
 ### 一键启动与关闭
 

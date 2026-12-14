@@ -121,9 +121,13 @@
   function modelInfo() {
     const id=O.draft.environment.model, m=(O.options?.models||[]).find(x=>x.id===id);
     el("density-label").hidden=O.draft.environment.kind!=="constant";
+    for (const option of el("period-source").options) {
+      option.disabled=!!m?.supported_driver_modes && !m.supported_driver_modes.includes(option.value);
+    }
     el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"驱动在积分前冻结；沿轨原生验证仍待补齐"}\n${(m.warnings||[]).join("；")}`:"恒密度为合成假设，不代表真实热层观测或预报。";
-    const options=new Map(O.draft.environment.model_options||[]);
-    el("model-options").innerHTML=Object.entries(m?.model_options||{}).filter(([key])=>key!=="time_sampling").map(([key,values])=>`<label>${key==="geomagnetic_activity"?"地磁活动":escapeHtml(key)}<select data-orbit-model-option="${escapeHtml(key)}">${values.map(value=>`<option value="${escapeHtml(value)}" ${(options.get(key)||"storm")===value?"selected":""} ${value==="storm_interp"&&O.draft.environment.driver_mode==="manual"?"disabled":""}>${escapeHtml(({daily:"daily · 日 Ap",storm:"storm · 暴时 ap 历史（磁暴推荐）",storm_interp:"storm_interp · 暴时历史线性过渡"})[value]||value)}</option>`).join("")}</select></label>`).join("");
+    const options=new Map([...Object.entries(m?.orbit_model_options||{}),...(O.draft.environment.model_options||[])]);
+    const optionNames={geomagnetic_activity:"地磁活动",mc_samples:"Dropout 采样次数",mc_seed:"随机种子",current_gap:"分钟缺测处理（Database）"};
+    el("model-options").innerHTML=Object.entries(m?.model_options||{}).filter(([key])=>key!=="time_sampling" && !(key==="current_gap" && O.draft.environment.driver_mode==="manual")).map(([key,values])=>`<label>${optionNames[key]||escapeHtml(key)}<select data-orbit-model-option="${escapeHtml(key)}">${values.map(value=>`<option value="${escapeHtml(value)}" ${(options.get(key)||"storm")===value?"selected":""} ${value==="storm_interp"&&O.draft.environment.driver_mode==="manual"?"disabled":""}>${escapeHtml(({linear:"双侧观测线性补缺",error:"遇缺测报错",daily:"daily · 日 Ap",storm:"storm · 暴时 ap 历史（磁暴推荐）",storm_interp:"storm_interp · 暴时历史线性过渡"})[value]||value)}</option>`).join("")}</select></label>`).join("");
   }
   function syncRecordPickers() {
     document.querySelectorAll("[data-orbit-run]").forEach(select=>{select.value=O.run||"";});
@@ -348,7 +352,7 @@
   }
   function sample() {
     if(!O.data) return; if(!((O.view==="3d"&&el("range").value==="recent")||(O.view==="ground"&&el("ground-range").value==="recent")))el("track-window-status").textContent="";const c=O.data.columns, index=Number(el("cursor").value);
-    const keys=["time_utc","longitude_deg","latitude_deg","altitude_m","density_kg_m3","drag_acceleration_m_s2","semimajor_axis_m","drag_semimajor_change_m","relative_speed_m_s","area_m2","cd_area_over_mass_m2_kg"];
+    const keys=["time_utc","longitude_deg","latitude_deg","altitude_m","density_kg_m3",...(c.density_std_kg_m3?["density_std_kg_m3"]:[]),"drag_acceleration_m_s2","semimajor_axis_m","drag_semimajor_change_m","relative_speed_m_s","area_m2","cd_area_over_mass_m2_kg"];
     el("sample").textContent=keys.map(key=>`${key}: ${c[key]?.[index]??"不可用"}`).join("\n");
     if(O.globe) updateGlobe(); if(O.view==="ground") ground(); if(O.view==="analysis") chart();
   }
@@ -505,8 +509,13 @@
       } else {
         const id=el("model").value||O.options?.models.find(m=>m.enabled)?.id;
         if(!id)throw new Error("当前没有可用的沿轨密度模型");
-        const mode=el("driver-input").value==="manual"?"manual":el("period-source").value;
-        O.draft.environment={kind:"model",model:id,driver_mode:mode,scenario:mode==="manual"?"hypothetical":"historical",source:mode==="manual"?"用户上传的模型时标输入":"对应时段的模型驱动与来源",valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end,drivers:[],model_options:id==="nrlmsis21"?[["geomagnetic_activity","storm"]]:[]};
+        const model=O.options.models.find(m=>m.id===id);
+        const period=el("period-source").value;
+        const mode=el("driver-input").value==="manual"?"manual":
+          model?.supported_driver_modes && !model.supported_driver_modes.includes(period)?"database":period;
+        const lower=model?.altitude_range_km?.[0];
+        if(id==="tmd_resnet" && O.draft.stop_altitude_km<lower) O.draft.stop_altitude_km=lower;
+        O.draft.environment={kind:"model",model:id,driver_mode:mode,scenario:mode==="manual"?"hypothetical":"historical",source:mode==="manual"?"用户上传的模型时标输入":"对应时段的模型驱动与来源",valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end,drivers:[],model_options:id==="nrlmsis21"?[["geomagnetic_activity","storm"]]:Object.entries(model?.orbit_model_options||{})};
       }
       fill();
     }
