@@ -366,6 +366,11 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
   outline-offset: 1px;
   border-color: var(--accent);
 }
+input[aria-invalid="true"] {
+  border-color: var(--danger);
+  outline-color: var(--danger);
+  background-color: var(--danger-soft);
+}
 input[type="checkbox"] { accent-color: var(--primary); width: 15px; height: 15px; }
 
 fieldset {

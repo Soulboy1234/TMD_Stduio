@@ -1,5 +1,15 @@
 # 开发日志
 
+## 2026-12-14 审计整改 F02 坐标输入与第一阶段验收
+
+承接 F01 的 `5d0783c`，在同一分支完成第二项 P1。原版 Chrome 逐键输入纬度 `35e`、经度 `120e` 时，浏览器标记 `badInput` 但返回空字符串，分别捕获错误的纬度 0°、经度 0° 请求。接口另能把布尔值和缺失的剖面固定坐标当成数字。先复现再修复，保留[定点时序的可选坐标](REQUIREMENTS.md#密度模拟)和合法零值。
+
+- [浏览器](../src/thermodensity/web/static/app.js)先判断输入完整性，再区分留空与数值，保留用户精度。计算、Manual 预览、剖面和两页取样复用校验。设置刷新和地图重绘保留草稿。窄屏复核发现错误提示会在修正后遮住计算按钮，先补重试用例，再让对应提示随编辑消失。[HTTP 入口](../src/thermodensity/web/state.py)先校验坐标，再存上传文件和创建任务。
+- [Chrome 回归](../tests/js/studio-interface.cjs)逐键检查无效输入，不发请求、不新增历史，保留上一组结果。5 组合法时序各 2 个时刻，逐值回读零度、负数、边界、高精度和留空默认值。另查 1366、390、320 像素宽度，出错字段有焦点，修正后可直接重试。在旧代码创建 3 条合成时序，关闭服务后用新代码打开并绘图，比较完整历史及驱动详情，4 次非法请求前后均一致。旧版已存零值无法推断输入意图，未自动修订。
+- 在 `e51ad09` 源码副本和修复版上运行同一批专项测试。命令为 `pytest -q -m "not native_model" tests/orbit/test_environment_drivers.py tests/orbit/test_msis_time_sampling.py tests/web/test_orbit.py tests/web/test_console.py -k "forecast or coordinates or zero_coordinate"`。旧版 28 失败、6 通过，修复后 34 通过（F01 26 项、F02 8 项）。
+- `pytest -q -m "not native_model" --cov=thermodensity --cov-report=term-missing` 共 716 通过，0 失败，28 项原生测试未选，Python 语句覆盖率 91%。最后调整提示后复跑 `tests/web/test_console.py tests/web/test_library.py tests/unit/test_document_links.py`，70 通过。[README](../README.md#测试与构建)的 10 个 JS 入口通过，含 Chrome 158 和 Playwright 1.62.1。Three.js 传统脚本原有弃用提示仍在。`verify_web_console.py --clean` 12 项通过。
+- `uv lock --check --offline`、`uv pip check`、Ruff、格式、mypy、`pre-commit run --all-files` 和 `git diff --check` 通过。临时目录中 `python -m build --no-isolation` 成功，sdist 与 wheel 的源码、类型标记和静态资源合计 167 个文件均与工作树一致，其中静态文件 22 个。未调整版本、依赖或模型状态。原生模型使用条件及跨平台实测仍见[待核查事项](OPEN_ISSUES.md)。
+
 ## 2026-12-14 审计整改 F01 轨道预报输入
 
 从干净的 `fix/ui-orbit-result-summary`（`e51ad09`）建 `fix/phase1-forecast-and-coordinates`，保留当前控制台基线。第一阶段限定 F01、F02，先在旧代码复现两项问题，再分别修复、回归和提交。使用 macOS arm64、Python 3.11.18、锁定依赖、隔离临时数据根和离线合成输入。未读取用户工作区数据或运行真实模型。

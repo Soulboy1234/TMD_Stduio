@@ -9,7 +9,7 @@ const S = {
   cancelRequestedId: null,
   page: "simulation",
   settingsTab: "overview",
-  map: { scale: "log10", projection: "plate_carree", limits: null, view: "", meta: null },
+  map: { scale: "log10", projection: "plate_carree", limits: null, view: "", meta: null, sampleInitialized: false },
   globe: { panels: {}, runtime: null },
   compare: {
     scale: "log10",
@@ -151,6 +151,7 @@ async function boot() {
 }
 
 function applyBootstrap(data) {
+  const firstLoad = !S.bootstrap;
   S.bootstrap = data;
   window.OrbitUI?.workspace(data);
   window.ResultControls?.refresh();
@@ -170,10 +171,13 @@ function applyBootstrap(data) {
   }
   if (!$("altitude").value) $("altitude").value = defaults.altitude_km;
   if (!$("series-step").value) $("series-step").value = defaults.series_step_hours;
-  if (!$("latitude").value) $("latitude").value = defaults.latitude;
-  if (!$("longitude").value) $("longitude").value = defaults.longitude;
-  if (!$("section-latitude").value) $("section-latitude").value = defaults.latitude;
-  if (!$("section-longitude").value) $("section-longitude").value = defaults.longitude;
+  if (firstLoad) {
+    for (const axis of ["latitude", "longitude"]) {
+      for (const input of [$(axis), $("section-" + axis)]) {
+        if (!input.validity.badInput && !input.value) input.value = defaults[axis];
+      }
+    }
+  }
   renderModelRows();
   renderModelList();
   fillProducts();
@@ -450,7 +454,7 @@ function updateOutputVisibility() {
     : "在指定的 UTC 时刻计算全球网格。";
   $("time-hint").textContent = timing + "当天观测可能不全。如需完整观测，请选更早的日期。";
   if (series) {
-    $("space-hint").textContent = "用 WGS84 地理纬度、经度和几何高度指定固定位置，逐时刻计算该点的密度。";
+    $("space-hint").textContent = "用 WGS84 地理纬度、经度和几何高度指定固定位置。纬度或经度留空时，该项取 0°。";
   } else if (latitudeTime) {
     $("space-hint").textContent = "每个时刻沿固定经度计算一条纬度剖面，格点按所选分辨率覆盖 −90° 至 +90°。";
   } else if (longitudeTime) {
@@ -465,6 +469,25 @@ function updateOutputVisibility() {
 function updateManualVisibility() {
   const manual = readSimulationModels().some((item) => item.checked && item.mode === "manual");
   $("manual-box").hidden = !manual;
+}
+
+function coordinateError(input) {
+  const axis = input.id.endsWith("latitude") ? "纬度" : "经度";
+  const label = input.id.startsWith("section-") ? "固定" + axis : axis;
+  return `请输入有效的${label}（${input.min}° 至 ${input.max}°）`;
+}
+
+function coordinateValue(id) {
+  const input = $(id);
+  // A partial exponent (35e) has value "" even while the user can see it.
+  // The spinner step is not a precision limit on a valid decimal coordinate.
+  const { badInput, rangeUnderflow, rangeOverflow } = input.validity;
+  if (!badInput && !input.required && input.value === "") return 0;
+  const value = input.valueAsNumber;
+  if (!badInput && Number.isFinite(value) && !rangeUnderflow && !rangeOverflow) return value;
+  input.setAttribute("aria-invalid", "true");
+  input.focus();
+  throw new Error(coordinateError(input));
 }
 
 function simulationPayload() {
@@ -489,13 +512,11 @@ function simulationPayload() {
     payload.series = {
       end: $("series-end").value.trim(),
       step_hours: Number($("series-step").value),
-      latitude: Number($("latitude").value),
-      longitude: Number($("longitude").value),
+      latitude: coordinateValue("latitude"),
+      longitude: coordinateValue("longitude"),
     };
   } else if (output === "latitude_time" || output === "longitude_time") {
-    const fixed = output === "latitude_time"
-      ? numberOrNull($("section-longitude").value)
-      : numberOrNull($("section-latitude").value);
+    const fixed = coordinateValue(output === "latitude_time" ? "section-longitude" : "section-latitude");
     payload.section = {
       end: $("series-end").value.trim(),
       step_hours: Number($("series-step").value),
@@ -511,9 +532,6 @@ async function startSimulation() {
     const payload = simulationPayload();
     if (!payload.models.length) throw new Error("请选择至少一个模型");
     if (!payload.time) throw new Error("请填写 UTC 时刻");
-    if (payload.section && payload.section.fixed === null) {
-      throw new Error(payload.output === "latitude_time" ? "请填写固定经度" : "请填写固定纬度");
-    }
     const job = await api("/api/simulation", payload);
     trackJob(job);
   } catch (error) {
@@ -926,9 +944,12 @@ async function loadMap(page) {
     image.hidden = false;
     diagnostics.textContent = data.diagnostics.join("\n");
     setGridMeta(isComparison, data);
-    if (!isComparison && data.axes?.length && !$("sample-latitude").value) {
+    // Repainting a map must not replace a partially typed coordinate with its centre.
+    if (!isComparison && data.axes?.length && !S.map.sampleInitialized) {
+      S.map.sampleInitialized = true;
       const center = sampleCenter(data.axes[0].bbox, data);
-      if (center) {
+      if (center && [$("sample-latitude"), $("sample-longitude")].every(input =>
+        !input.validity.badInput && !input.value)) {
         $("sample-latitude").value = center[0].toFixed(4);
         $("sample-longitude").value = center[1].toFixed(4);
       }
@@ -1187,6 +1208,15 @@ function hideGlobe(name) {
   panel.note.textContent = "";
 }
 
+function sampleCoordinates(page) {
+  const prefix = page === "comparison" ? "comparison" : "sample";
+  try {
+    samplePoint(coordinateValue(prefix + "-latitude"), coordinateValue(prefix + "-longitude"), page);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
 async function samplePoint(latitude, longitude, page) {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     toast("请输入有效纬度和经度", true);
@@ -1237,12 +1267,11 @@ function mapClick(event, page) {
   if (!box) return;
   const longitude = Math.max(-180, Math.min(180, -180 + ((x - box.bbox[0]) / box.bbox[2]) * 360));
   const latitude = Math.max(-90, Math.min(90, -90 + ((y - box.bbox[1]) / box.bbox[3]) * 180));
-  if (isComparison) {
-    $("comparison-latitude").value = latitude.toFixed(4);
-    $("comparison-longitude").value = longitude.toFixed(4);
-  } else {
-    $("sample-latitude").value = latitude.toFixed(4);
-    $("sample-longitude").value = longitude.toFixed(4);
+  const prefix = isComparison ? "comparison" : "sample";
+  for (const [axis, value] of [["latitude", latitude], ["longitude", longitude]]) {
+    const input = $(prefix + "-" + axis);
+    input.value = value.toFixed(4);
+    input.ariaInvalid = null;
   }
   samplePoint(latitude, longitude, page);
 }
@@ -3478,6 +3507,14 @@ function bindChartViews() {
 }
 
 function bindEvents() {
+  for (const input of document.querySelectorAll('input[id$="latitude"], input[id$="longitude"]')) {
+    input.addEventListener("input", () => {
+      if (!input.hasAttribute("aria-invalid")) return;
+      input.removeAttribute("aria-invalid");
+      // On narrow screens a stale error can cover the submit button.
+      if ($("toast").textContent === coordinateError(input)) $("toast").hidden = true;
+    });
+  }
   for (const button of document.querySelectorAll("#nav button")) {
     button.addEventListener("click", () => showPage(button.dataset.page));
   }
@@ -3553,8 +3590,7 @@ function bindEvents() {
     S.map.view = $("view-select").value;
     loadMap("simulation");
   });
-  $("sample-query").addEventListener("click", () => samplePoint(
-    Number($("sample-latitude").value), Number($("sample-longitude").value), "simulation"));
+  $("sample-query").addEventListener("click", () => sampleCoordinates("simulation"));
   bindChartViews();
   /* 球面的「复位视角」由各球面面板自己绑定，两个球一起回到初始朝向。 */
   $("export").addEventListener("click", exportResults);
@@ -3649,8 +3685,7 @@ function bindEvents() {
     S.compare.sectionView = $("comparison-section-view").value;
     loadComparisonSectionImage();
   });
-  $("comparison-sample").addEventListener("click", () => samplePoint(
-    Number($("comparison-latitude").value), Number($("comparison-longitude").value), "comparison"));
+  $("comparison-sample").addEventListener("click", () => sampleCoordinates("comparison"));
 
   const historyTable = $("history-table");
   historyBar = resultSelectionBar(historyTable, syncHistorySelection);

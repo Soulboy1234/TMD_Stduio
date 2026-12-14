@@ -229,6 +229,121 @@ def test_time_series_runs_and_renders(console_factory: Callable[..., Console]) -
     assert results["kind"] == "series"
 
 
+@pytest.mark.parametrize(
+    ("output", "key", "label", "limit"),
+    [
+        ("time_series", "latitude", "纬度", 90),
+        ("time_series", "longitude", "经度", 180),
+        ("latitude_time", "fixed", "固定经度", 180),
+        ("longitude_time", "fixed", "固定纬度", 90),
+    ],
+)
+def test_invalid_coordinates_never_start_jobs_or_manual_preview(
+    console_factory: Callable[..., Console], output: str, key: str, label: str, limit: int
+) -> None:
+    console = console_factory()
+    payload = grid_payload(output=output)
+    params = {"end": "2025-01-01T13:00:00Z", "step_hours": 1}
+    payload["series" if output == "time_series" else "section"] = params
+    if key == "fixed":
+        status, body = console.client.post("/api/simulation", payload)
+        assert status == 400 and label in body["error"]
+    for value in (
+        False,
+        True,
+        None,
+        "",
+        " ",
+        "35e",
+        "3_5",
+        "NaN",
+        "inf",
+        -limit - 1,
+        limit + 1,
+        10**400,
+    ):
+        params[key] = value
+        status, body = console.client.post("/api/simulation", payload)
+        assert status == 400 and label in body["error"], (value, status, body)
+    params[key] = "35e"
+    payload.update(
+        models=[{"model": "first", "mode": "manual"}],
+        manual={"filename": "unused.json", "content": "{}"},
+    )
+    for endpoint in ("/api/manual/preview", "/api/simulation"):
+        status, body = console.client.post(endpoint, payload)
+        assert status == 400 and label in body["error"]
+    assert not list((console.state.settings.data_root / "raw" / "manual").glob("*unused.json"))
+    assert console.state.job_view() is None
+    assert console.client.get("/api/history")[1]["runs"] == []
+
+
+def test_series_coordinates_round_trip_with_optional_defaults(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    for coordinates in (
+        {},
+        {"longitude": -75},
+        {"latitude": 35},
+        {"latitude": 0, "longitude": -180},
+        {"latitude": -90, "longitude": 0},
+        {"latitude": 90, "longitude": 180},
+        {"latitude": "31.230456", "longitude": -121.473712},
+    ):
+        payload = grid_payload(
+            models=[{"model": "first", "mode": "database"}],
+            output="time_series",
+            series={"end": "2025-01-01T13:00:00Z", **coordinates},
+        )
+        status, job = console.client.post("/api/simulation", payload)
+        assert status == 202, job
+        finished = wait_job(console.client, job["id"])
+        assert finished["status"] == "completed", finished
+        run_id = finished["result"]["fields"][0]["run_id"]
+        status, saved = console.client.post("/api/history/details", {"run_ids": [run_id]})
+        assert status == 200
+        request = saved["details"][0]["request"]
+        for key in ("latitude", "longitude"):
+            assert request[key + "_deg"] == [float(coordinates.get(key, 0))] * 2
+
+
+@pytest.mark.parametrize("output", ["latitude_time", "longitude_time"])
+def test_section_accepts_explicit_zero_coordinate(
+    console_factory: Callable[..., Console], output: str
+) -> None:
+    console = console_factory()
+    payload = grid_payload(
+        models=[{"model": "first", "mode": "database"}],
+        output=output,
+        section={"end": "2025-01-01T13:00:00Z", "fixed": 0, "resolution_deg": 5},
+    )
+    status, job = console.client.post("/api/simulation", payload)
+    assert status == 202, job
+    finished = wait_job(console.client, job["id"])
+    assert finished["status"] == "completed", finished
+    assert finished["result"]["fixed"] == 0
+
+
+def test_map_sampling_requires_explicit_coordinates(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    run_and_retain(console, grid_payload())
+    for page in ("grid", "comparison"):
+        payload = {"page": page, "latitude": 0, "longitude": 0}
+        for key, label in (("latitude", "纬度"), ("longitude", "经度")):
+            for value in (None, "", False, "120e", "NaN", -181):
+                status, body = console.client.post("/api/sample", {**payload, key: value})
+                assert status == 400 and label in body["error"]
+            status, body = console.client.post(
+                "/api/sample", {k: v for k, v in payload.items() if k != key}
+            )
+            assert status == 400 and label in body["error"]
+        status, body = console.client.post("/api/sample", payload)
+        assert status == 200 and (body["row"], body["column"]) == (18, 36)
+
+
 def test_section_views_run_and_render(console_factory: Callable[..., Console]) -> None:
     console = console_factory()
     payload = grid_payload(

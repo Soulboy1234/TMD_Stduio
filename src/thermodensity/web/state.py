@@ -277,6 +277,22 @@ class ApiError(Exception):
         self.status = status
 
 
+def _coordinate(value: object, label: str, limit: int) -> float:
+    """Accept JSON numbers and decimal text, never boolean or null coercion."""
+    message = f"请输入有效的{label}（−{limit}° 至 {limit}°）"
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise ApiError(message)
+    if isinstance(value, str) and "_" in value:
+        raise ApiError(message)
+    try:
+        degrees = float(value)
+    except (ValueError, OverflowError) as error:
+        raise ApiError(message) from error
+    if not -limit <= degrees <= limit:
+        raise ApiError(message)
+    return degrees
+
+
 @dataclass(frozen=True)
 class GridOutcome:
     fields: tuple[DensityField, ...]
@@ -1114,9 +1130,17 @@ class StudioState:
             raise ApiError("同一模型只能选择一次")
         return selected
 
-    def _manual_path(self, payload: dict[str, Any]) -> Path | None:
+    def _manual_path(
+        self,
+        payload: dict[str, Any],
+        requests: Sequence[GridRequest | PointTimeSeriesRequest | SectionTimeSeriesRequest],
+    ) -> Path | None:
+        """Persist an upload only after validating the simulation coordinates."""
         manual = payload.get("manual")
         if not isinstance(manual, dict):
+            count = sum(item.driver_mode == DriverMode.MANUAL for item in requests)
+            if count:
+                raise ApiError(f"{count} 个模型使用 Manual 模式，需要导入驱动 JSON")
             return None
         content = manual.get("content")
         if not isinstance(content, str) or not content.strip():
@@ -1130,12 +1154,12 @@ class StudioState:
         path.write_text(content, encoding="utf-8")
         return path
 
-    def _grid_requests(self, payload: dict[str, Any], path: Path | None) -> list[GridRequest]:
+    def _grid_requests(self, payload: dict[str, Any]) -> list[GridRequest]:
         time = parse_utc(str(payload.get("time", "")))
         resolution = int(payload.get("resolution_deg", 2))
         policy = self._quality(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
-        requests = [
+        return [
             GridRequest(
                 model,
                 time,
@@ -1149,15 +1173,8 @@ class StudioState:
             )
             for model, mode, options, altitude, interpolation in self._selected_models(payload)
         ]
-        if (manual := [item for item in requests if item.driver_mode == DriverMode.MANUAL]) and (
-            path is None
-        ):
-            raise ApiError(f"{len(manual)} 个模型使用 Manual 模式，需要导入驱动 JSON")
-        return requests
 
-    def _series_requests(
-        self, payload: dict[str, Any], path: Path | None
-    ) -> list[PointTimeSeriesRequest]:
+    def _series_requests(self, payload: dict[str, Any]) -> list[PointTimeSeriesRequest]:
         series = payload.get("series")
         if not isinstance(series, dict):
             raise ApiError("缺少时间序列参数")
@@ -1167,8 +1184,8 @@ class StudioState:
         except ValueError as error:
             raise ApiError(str(error)) from error
         start = parse_utc(str(payload.get("time", "")))
-        latitude = float(series.get("latitude", 0.0))
-        longitude = float(series.get("longitude", 0.0))
+        latitude = _coordinate(series.get("latitude", 0.0), "纬度", 90)
+        longitude = _coordinate(series.get("longitude", 0.0), "经度", 180)
         policy = self._quality(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = []
@@ -1192,14 +1209,10 @@ class StudioState:
                 )
             except ValueError as error:
                 raise ApiError(f"{model}: {error}") from error
-        if (manual := [item for item in requests if item.driver_mode == DriverMode.MANUAL]) and (
-            path is None
-        ):
-            raise ApiError(f"{len(manual)} 个模型使用 Manual 模式，需要导入驱动 JSON")
         return requests
 
     def _section_requests(
-        self, payload: dict[str, Any], path: Path | None, output: str
+        self, payload: dict[str, Any], output: str
     ) -> list[SectionTimeSeriesRequest]:
         section = payload.get("section")
         if not isinstance(section, dict):
@@ -1207,12 +1220,16 @@ class StudioState:
         try:
             end = parse_utc(str(section.get("end", "")))
             step = timedelta(hours=float(section.get("step_hours", 1)))
-            fixed = float(section.get("fixed", 0.0))
             resolution = int(section.get("resolution_deg", 2))
         except (TypeError, ValueError) as error:
             raise ApiError(f"时变剖面参数无效：{error}") from error
         start = parse_utc(str(payload.get("time", "")))
         axis: SectionAxis = "latitude" if output == "latitude_time" else "longitude"
+        fixed = (
+            _coordinate(section.get("fixed"), "固定经度", 180)
+            if axis == "latitude"
+            else _coordinate(section.get("fixed"), "固定纬度", 90)
+        )
         policy = self._quality(payload)
         allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
         requests = []
@@ -1237,39 +1254,37 @@ class StudioState:
                 )
             except ValueError as error:
                 raise ApiError(f"{model}: {error}") from error
-        if (manual := [item for item in requests if item.driver_mode == DriverMode.MANUAL]) and (
-            path is None
-        ):
-            raise ApiError(f"{len(manual)} 个模型使用 Manual 模式，需要导入驱动 JSON")
         return requests
 
     # ------------------------------------------------------------- simulation
 
     def start_simulation(self, payload: dict[str, Any]) -> dict[str, Any]:
         output = str(payload.get("output", "global_grid"))
-        path = self._manual_path(payload)
         if output == "time_series":
-            series = self._series_requests(payload, path)
+            series = self._series_requests(payload)
+            path = self._manual_path(payload, series)
             job = self._start("series", self._series_operation(series, path))
         elif output in {"latitude_time", "longitude_time"}:
-            section = self._section_requests(payload, path, output)
+            section = self._section_requests(payload, output)
+            path = self._manual_path(payload, section)
             job = self._start("section", self._section_operation(section, path))
         else:
-            grid = self._grid_requests(payload, path)
+            grid = self._grid_requests(payload)
+            path = self._manual_path(payload, grid)
             job = self._start("grid", self._grid_operation(grid, path))
         return job.view()
 
     def preview_manual(self, payload: dict[str, Any]) -> dict[str, Any]:
-        path = self._manual_path(payload)
-        if path is None:
+        if not isinstance(payload.get("manual"), dict):
             raise ApiError("请先选择驱动 JSON")
         output = str(payload.get("output", "global_grid"))
         if output == "time_series":
-            requests: list[Any] = self._series_requests(payload, path)
+            requests: list[Any] = self._series_requests(payload)
         elif output in {"latitude_time", "longitude_time"}:
-            requests = self._section_requests(payload, path, output)
+            requests = self._section_requests(payload, output)
         else:
-            requests = self._grid_requests(payload, path)
+            requests = self._grid_requests(payload)
+        path = self._manual_path(payload, requests)
         manual, preview = prepare_manual(self.workspace.simulation.models, requests, path)
         return {"models": sorted(manual), "preview": preview}
 
@@ -2775,11 +2790,8 @@ class StudioState:
         if not fields:
             raise ApiError("暂无全球结果可采样")
         request = self._grid_request(fields[0])
-        try:
-            latitude = float(payload["latitude"])
-            longitude = float(payload["longitude"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise ApiError("请输入有效纬度和经度") from error
+        latitude = _coordinate(payload.get("latitude"), "纬度", 90)
+        longitude = _coordinate(payload.get("longitude"), "经度", 180)
         index = nearest_grid_point(request.grid, latitude, longitude)
         if index is None:
             raise ApiError("经纬度超出范围")

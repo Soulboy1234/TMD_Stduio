@@ -371,6 +371,130 @@ async function checkDriverHelp(page) {
   await mode.selectOption(original);
 }
 
+// In Chromium a partially typed exponent looks empty to JS, but is not an
+// omitted optional coordinate. Setting .value directly cannot reproduce this.
+async function rejectCoordinate(page, id, value, button = "#start") {
+  const input = page.locator("#" + id);
+  await input.fill("");
+  await input.pressSequentially(value);
+  if (value.endsWith("e")) {
+    assert.ok(await input.evaluate(el => el.validity.badInput && el.value === ""), id);
+  }
+  const posts = [];
+  const collect = request => {
+    const { pathname } = new URL(request.url());
+    if (["/api/simulation", "/api/manual/preview", "/api/sample"].includes(pathname)) {
+      posts.push(request.postDataJSON());
+    }
+  };
+  page.on("request", collect);
+  await page.click(button);
+  const focused = await input.evaluate(el => document.activeElement === el);
+  page.off("request", collect);
+  assert.deepEqual(posts, [], `${id}=${value} must not be submitted`);
+  assert.ok(focused, id);
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  if (value.endsWith("e")) assert.ok(await input.evaluate(el => el.validity.badInput), "preserve the draft");
+  assert.match(await page.innerText("#toast"), id.endsWith("latitude") ? /纬度/ : /经度/);
+  await input.fill("0");
+  assert.notEqual(await input.getAttribute("aria-invalid"), "true");
+  assert.ok(await page.locator("#toast").isHidden(), "corrected coordinate must allow immediate retry");
+}
+
+async function checkCoordinates(page) {
+  const history = async () => {
+    const response = await page.request.get(new URL("/api/history", page.url()).href);
+    assert.equal(response.status(), 200);
+    return (await response.json()).runs.map(run => run.run_id);
+  };
+  await page.click('[data-page="simulation"]');
+  await page.selectOption("#output", "time_series");
+  await page.uncheck("#sync");
+  await page.selectOption('[data-mode="synthetic-a"]', "database");
+  const stamps = ["2025-01-03T07:00:00Z", "2025-01-03T08:00:00Z"];
+  await page.fill("#time", stamps[0]);
+  await page.fill("#series-end", stamps[1]);
+  await page.fill("#series-step", "1");
+  await page.fill("#latitude", "35");
+  await page.fill("#longitude", "60");
+  const before = await history();
+  // A lingering error toast can cover the submit button on a narrow screen.
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await rejectCoordinate(page, "latitude", "35e");
+  await page.click("#start", { trial: true, timeout: 1500 });
+  await page.setViewportSize(originalSize);
+  await rejectCoordinate(page, "longitude", "120e");
+  await rejectCoordinate(page, "latitude", "-90.1");
+  await rejectCoordinate(page, "longitude", "181");
+  assert.deepEqual(await history(), before);
+
+  for (const id of ["latitude", "longitude"]) {
+    assert.match(await page.getAttribute("#" + id, "placeholder"), /0°/);
+  }
+  for (const [lat, lon] of [
+    ["35", "0"], ["31.230456", "-120.987654"], ["-90", "180"], ["90", "-180"], ["", ""],
+  ]) {
+    await page.fill("#latitude", lat);
+    await page.fill("#longitude", lon);
+    const [response] = await Promise.all([page.waitForResponse("**/api/simulation"), page.click("#start")]);
+    assert.equal(response.status(), 202);
+    const { series } = response.request().postDataJSON();
+    assert.deepEqual([series.latitude, series.longitude], [Number(lat || 0), Number(lon || 0)]);
+    await page.waitForFunction(id => S.job?.id === id && S.job.status !== "running", (await response.json()).id,
+      { timeout: 30000 });
+    assert.equal(await page.evaluate(() => S.job.status), "completed");
+    const run = await page.evaluate(() => S.job.result.fields[0].run_id);
+    const result = await page.request.post(new URL("/api/history/details", page.url()).href, {
+      data: { run_ids: [run] },
+    });
+    const { request } = (await result.json()).details[0];
+    assert.deepEqual(request.latitude_deg, [series.latitude, series.latitude]);
+    assert.deepEqual(request.longitude_deg, [series.longitude, series.longitude]);
+    await page.locator("#series-image").waitFor();
+  }
+  const saved = await history();
+  const selected = await page.inputValue("#density-group");
+  await rejectCoordinate(page, "longitude", "120e");
+  assert.ok(await page.isVisible("#series-image"));
+  assert.equal(await page.inputValue("#density-group"), selected);
+  await page.selectOption('[data-mode="synthetic-a"]', "manual");
+  const manual = { "synthetic-a": { flux: { values: 10, unit: "sfu", time_tags: stamps } } };
+  await page.setInputFiles("#manual-file", {
+    name: "synthetic.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manual)),
+  });
+  await page.locator("#manual-name").filter({hasText: "synthetic.json"}).waitFor();
+  await rejectCoordinate(page, "latitude", "35e", "#manual-preview");
+  const [preview] = await Promise.all([page.waitForResponse("**/api/manual/preview"), page.click("#manual-preview")]);
+  assert.equal(preview.status(), 200);
+  for (const [mode, field] of [["latitude_time", "section-longitude"], ["longitude_time", "section-latitude"]]) {
+    await page.selectOption("#output", mode);
+    await rejectCoordinate(page, field, "");
+    await rejectCoordinate(page, field, "35e");
+    await rejectCoordinate(page, field, "181", "#manual-preview");
+    assert.equal(await page.evaluate(() => simulationPayload().section.fixed), 0);
+  }
+  const draft = page.locator("#section-latitude");
+  await draft.fill("");
+  await draft.pressSequentially("35e");
+  await page.evaluate(() => applyBootstrap(S.bootstrap));
+  assert.ok(await draft.evaluate(el => el.validity.badInput), "settings refresh preserves the draft");
+  assert.deepEqual(await history(), saved);
+}
+
+async function checkSampleCoordinates(page, prefix, button) {
+  await page.fill(`#${prefix}-latitude`, "0");
+  await page.fill(`#${prefix}-longitude`, "0");
+  await rejectCoordinate(page, `${prefix}-latitude`, "35e", button);
+  await rejectCoordinate(page, `${prefix}-longitude`, "120e", button);
+  await rejectCoordinate(page, `${prefix}-longitude`, "", button);
+  const expected = prefix === "comparison" ? 0 : 31.230456;
+  await page.fill(`#${prefix}-latitude`, String(expected));
+  const [sample] = await Promise.all([page.waitForRequest("**/api/sample"), page.click(button)]);
+  const { latitude, longitude } = sample.postDataJSON();
+  assert.deepEqual([latitude, longitude], [expected, 0]);
+}
+
 async function checkSimulation(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('[data-page="simulation"]');
@@ -410,10 +534,15 @@ async function checkSimulation(page) {
   await page.locator("#map-image").waitFor({ timeout: 60000 });
   assert.ok(await page.locator("#open-history").isHidden());
   await checkMapGestures(page);
-  await page.click("#sample-query");
+  await checkSampleCoordinates(page, "sample", "#sample-query");
   await page.locator("#sample-table tbody tr").first().waitFor();
   assert.equal(await page.locator("#sample-table tbody tr").count(), 2);
+  const draft = page.locator("#sample-latitude");
+  await draft.fill("");
+  await draft.pressSequentially("35e");
   await checkGlobe(page);
+  await page.locator("#sample-query:enabled").waitFor();
+  assert.ok(await draft.evaluate(el => el.validity.badInput), "redrawing a map preserves the draft");
   await checkRetainedGrid(page);
 }
 
@@ -468,7 +597,7 @@ async function checkRetainedGrid(page) {
   await page.selectOption("#comparison-b", `${group}:synthetic-b`);
   await page.locator("#comparison-image").waitFor();
   await page.selectOption("#comparison-view", "diff:absolute");
-  await page.click("#comparison-sample");
+  await checkSampleCoordinates(page, "comparison", "#comparison-sample");
   await page.locator("#comparison-table tbody tr").first().waitFor();
   assert.match(await page.innerText("#comparison-diagnostics"), /A − B/);
 }
@@ -537,6 +666,7 @@ async function verify(browser, url) {
   assert.notEqual(darkText, lightText);
   assert.notEqual(darkBackground, lightBackground);
   await checkSimulation(page);
+  await checkCoordinates(page);
   await checkOrbitPlots(page);
   await checkOrbitResultDetails(page);
   assert.deepEqual(errors, []);
@@ -568,7 +698,7 @@ async function run() {
     await browser?.close();
     assert.equal((await stopped)[0], 0, "Synthetic console failed");
   }
-  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, sampling, WebGL globes, PNG backgrounds, orbit gestures and result details passed");
+  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, coordinates and history, sampling, WebGL globes, PNG backgrounds, orbit gestures and result details passed");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

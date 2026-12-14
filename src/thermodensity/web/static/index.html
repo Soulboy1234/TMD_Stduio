@@ -366,19 +366,19 @@
               </label>
               <label class="point-only">
                 <span class="label-line">地理纬度 (°)<span class="opt">可选</span></span>
-                <input id="latitude" type="number" min="-90" max="90" step="0.0001">
+                <input id="latitude" type="number" min="-90" max="90" step="0.0001" placeholder="留空取 0°">
               </label>
               <label class="point-only">
                 <span class="label-line">地理经度 (°)<span class="opt">可选</span></span>
-                <input id="longitude" type="number" min="-180" max="180" step="0.0001">
+                <input id="longitude" type="number" min="-180" max="180" step="0.0001" placeholder="留空取 0°">
               </label>
               <label class="section-only latitude-time-only">
                 <span>固定经度 (°)</span>
-                <input id="section-longitude" type="number" min="-180" max="180" step="0.0001">
+                <input id="section-longitude" type="number" min="-180" max="180" step="0.0001" required>
               </label>
               <label class="section-only longitude-time-only">
                 <span>固定纬度 (°)</span>
-                <input id="section-latitude" type="number" min="-90" max="90" step="0.0001">
+                <input id="section-latitude" type="number" min="-90" max="90" step="0.0001" required>
               </label>
               <label class="section-only">剖面格点
                 <select id="section-resolution">
@@ -565,8 +565,8 @@
 
           <div id="sample-area">
             <div class="toolbar">
-              <label>纬度 <input id="sample-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
-              <label>经度 <input id="sample-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
+              <label>纬度 <input id="sample-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001" required></label>
+              <label>经度 <input id="sample-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001" required></label>
               <button id="sample-query" type="button" disabled>查询最近网格点</button>
               <span class="hint">Plate Carrée 视图可直接点击地图</span>
             </div>
@@ -674,8 +674,8 @@
             <p id="comparison-analysis-footer" class="diagnostics"></p>
           </div>
           <div class="toolbar">
-            <label>纬度 <input id="comparison-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
-            <label>经度 <input id="comparison-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
+            <label>纬度 <input id="comparison-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001" required></label>
+            <label>经度 <input id="comparison-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001" required></label>
             <button id="comparison-sample" type="button" disabled>查询最近网格点</button>
           </div>
           <p id="comparison-sample-message" class="muted">点击地图或输入坐标查值</p>
