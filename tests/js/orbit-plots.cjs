@@ -161,7 +161,7 @@ ground.update(299,"recent",{start_index:200,stop_index:300,columns:Object.fromEn
 assert.equal(marker.cx,708);
 ground.update(299,"all");assert.equal((paths[0].path.match(/[ML]/g)||[]).length,300);
 assert.equal(sampleDots.innerHTML,"");
-groundSvg.fire("wheel",{deltaY:-Math.log(2)/.002});assert.equal(marker.r,2.25,"wheel zoom keeps the satellite marker readable");
+groundSvg.fire("click");groundSvg.fire("wheel",{deltaY:-Math.log(2)/.002});assert.equal(marker.r,2.25,"wheel zoom keeps the satellite marker readable");
 assert.equal(paths[0].path,paths[1].path);assert.equal(builds,1,"switching windows never rebuilds the map image");
 assert.ok(plots.groundPath(data,0,4,10).includes("M52.000,200.000"),"recent windows preserve sparse/dateline breaks");
 console.log("2 check groups passed: 100-point windows at start/middle/end, short/all/satellite; map paths and marker with cached background");

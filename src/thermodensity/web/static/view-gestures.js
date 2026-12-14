@@ -6,10 +6,59 @@
 
   function bind(element, options) {
     bindings.get(element)?.dispose();
-    const pointers = new Map(), listeners = [];
-    let moved = false, suppressUntil = 0, disposed = false;
+    const doc = element.ownerDocument;
+    const badge = doc.createElement("button");
+    badge.type = "button";
+    badge.className = "view-lock";
+    element.after(badge);
     const previousTouch = element.style.touchAction;
-    element.style.touchAction = "none";
+    let deactivate = null;
+    function outside(event) {
+      if (!element.contains(event.target) && !badge.contains(event.target)) setLocked(true);
+    }
+    function setLocked(locked) {
+      if (locked) {
+        doc.removeEventListener("pointerdown", outside, true);
+        deactivate?.();
+        deactivate = null;
+        element.classList.add("view-locked");
+      } else {
+        element.classList.remove("view-locked");
+        deactivate = activate(element, options);
+        doc.addEventListener("pointerdown", outside, true);
+      }
+      element.style.touchAction = locked ? "auto" : "none";
+      badge.textContent = locked ? "🔒" : "🔓";
+      badge.title = locked ? "已锁定，点击解锁拖拽和缩放" : "已解锁，点击锁定并恢复页面滚动";
+      badge.setAttribute("aria-label", badge.title);
+    }
+    function unlock(event) {
+      if (deactivate) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setLocked(false);
+    }
+    function toggle() { setLocked(Boolean(deactivate)); }
+    badge.addEventListener("click", toggle);
+    element.addEventListener("click", unlock, true);
+    setLocked(true);
+    const controller = {dispose() {
+      if (bindings.get(element) !== controller) return;
+      setLocked(true);
+      element.classList.remove("view-locked");
+      element.style.touchAction = previousTouch;
+      element.removeEventListener("click", unlock, true);
+      badge.removeEventListener("click", toggle);
+      badge.remove();
+      bindings.delete(element);
+    }};
+    bindings.set(element, controller);
+    return controller;
+  }
+
+  function activate(element, options) {
+    const pointers = new Map(), listeners = [];
+    let moved = false, suppressUntil = 0;
     element.classList.add("interactive-view");
     function listen(type, fn, settings) {
       element.addEventListener(type, fn, settings);
@@ -80,20 +129,11 @@
       if (Date.now() < suppressUntil) {event.preventDefault(); event.stopImmediatePropagation();}
     }, true);
     listen("dblclick", event => {event.preventDefault(); options.onReset?.();});
-    const controller = {dispose() {
-      if (disposed) return;
-      disposed = true;
+    return () => {
       for (const [type, fn, settings] of listeners) element.removeEventListener(type, fn, settings);
-      for (const id of pointers.keys()) {
-        try { if (element.hasPointerCapture(id)) element.releasePointerCapture(id); } catch (_) { /* Gone. */ }
-      }
-      pointers.clear();
+      for (const pointerId of pointers.keys()) finish({pointerId, type:"pointercancel"});
       element.classList.remove("interactive-view", "view-dragging");
-      element.style.touchAction = previousTouch;
-      bindings.delete(element);
-    }};
-    bindings.set(element, controller);
-    return controller;
+    };
   }
 
   function svg(svg, initial={}, onChange=()=>{}) {

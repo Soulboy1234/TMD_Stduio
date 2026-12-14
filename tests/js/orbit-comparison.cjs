@@ -96,6 +96,7 @@ controller=context.window.OrbitComparison.render(container,result,{view:controll
 assert.equal(controller.snapshot().groundZoom,2);assert.deepEqual(Array.from(controller.snapshot().hiddenTracks),["b"]);
 map=container.querySelector("[data-comparison-ground]");
 controller.update(0);
+map.fire("click");assert.equal(controller.snapshot().index,0,"unlock keeps UTC unchanged");
 map.fire("click",{clientX:100,clientY:100});
 assert.equal(controller.snapshot().index,1,"map picks the nearest display sample and updates charts");
 map.querySelector("image").fire("error");

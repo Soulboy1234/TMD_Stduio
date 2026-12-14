@@ -173,7 +173,7 @@
         <h4>三维轨迹比较</h4>
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-space-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-space-range aria-label="三维比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-space-in>放大</button><button type="button" data-space-out>缩小</button><button type="button" data-space-reset>复位视角</button><button type="button" data-space-retry>重试加载</button></div>
-        <p class="hint">滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位；地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。</p>
+        <p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位；地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。</p>
         <div data-comparison-space class="orbit-comparison-globe"></div>
         <p data-space-status class="hint" role="status"></p><p data-space-window class="hint"></p>
       </section>
@@ -182,7 +182,7 @@
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-ground-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-ground-range aria-label="地面比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-ground-in>放大</button><button type="button" data-ground-out>缩小</button><button type="button" data-ground-reset>全球视图</button></div>
         <p data-comparison-map-note class="hint">共同 UTC 原始点独立生成轨迹；跨日界线、极区与稀疏处断线。点击轨迹附近选择最近显示样本；放大后跟随 A 游标。可取消勾选以查看重叠轨迹。投影不含高度差，请结合高度与三维残差查看。</p>
-        <p class="hint">滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg>
+        <p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><div class="ground-viewport"><svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg></div>
         <p data-ground-readout class="hint" aria-live="off"></p><p data-ground-window class="hint"></p>
       </section>
       <div class="orbit-comparison-analysis">

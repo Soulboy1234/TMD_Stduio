@@ -53,7 +53,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(scene.getObjectByName("a-trajectory").geometry.attributes.position.count,198,"99 continuous edges despite the sparse scalar cursor");
   view.zoom(1.5);assert.equal(view.snapshot().spaceZoom,1.5);
   const canvas=renderers[0].domElement,positionBefore=scene.getObjectByName("a-cursor").position.clone();
-  canvas.fire("wheel",{deltaY:-100});assert.ok(view.snapshot().spaceZoom>1.5);
+  canvas.fire("click");canvas.fire("wheel",{deltaY:-100});assert.ok(view.snapshot().spaceZoom>1.5);
   canvas.fire("pointerdown",{button:2,clientX:100,clientY:100});
   canvas.fire("pointermove",{clientX:120,clientY:110});canvas.fire("pointerup");
   assert.ok(view.snapshot().spacePanX>0&&view.snapshot().spacePanY>0);

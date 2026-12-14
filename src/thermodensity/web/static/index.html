@@ -137,12 +137,12 @@
             <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option><option value="satellite">仅卫星</option></select></label></div>
             <p class="hint">近100点随游标向前保留；起点不足100点时向后补齐，结果少于100点时显示全部。</p>
             <p id="orbit-frame-note" class="hint" aria-live="polite"></p>
-            <p class="hint">滚轮 / 双指缩放 · 左键拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位</p>
+            <p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 左键拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位</p>
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
             <p class="hint">真实几何比例，无高度夸大。NASA/GSFC Blue Marble 静态合成底图（非实时） · Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
           </div>
           <div id="orbit-view-ground" class="orbit-view" hidden>
-            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div><div class="toolbar"><label>显示窗口 <select id="orbit-ground-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option></select></label></div><p class="hint">滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><svg id="orbit-ground" viewBox="0 0 820 450" role="img" aria-label="地面轨迹"></svg><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。近100点独立读取游标附近的连续原始样本，以点标出位置，稀疏处保留断线；起点不足100点时向后补齐。导出使用全部路径。</p></div>
+            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div><div class="toolbar"><label>显示窗口 <select id="orbit-ground-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option></select></label></div><p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><div class="ground-viewport"><svg id="orbit-ground" viewBox="0 0 820 450" role="img" aria-label="地面轨迹"></svg></div><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。近100点独立读取游标附近的连续原始样本，以点标出位置，稀疏处保留断线；起点不足100点时向后补齐。导出使用全部路径。</p></div>
           <div id="orbit-view-analysis" class="orbit-view" hidden>
             <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="轨道分析模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
             <div class="orbit-analysis-layout"><fieldset class="orbit-quantity-options"><legend>选择物理量</legend><div id="orbit-quantities"></div></fieldset>
@@ -364,7 +364,7 @@
           <p id="map-diagnostics" class="diagnostics">运行全球模拟或从历史打开结果</p>
           <div class="figure-frame">
             <div class="map-view">
-              <div class="toolbar"><button type="button" data-map-reset="map-image">全球视图</button><span class="hint">滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
+              <div class="toolbar"><button type="button" data-map-reset="map-image">全球视图</button><span class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
               <div class="map-viewport"><img id="map-image" alt="全球密度图" hidden></div>
             </div>
             <img id="series-image" alt="密度时间序列" hidden>
@@ -390,7 +390,7 @@
               </div>
               <p id="globe-note" class="globe-note" data-globe-note></p>
               <div class="globe-actions">
-                <p class="globe-hint">滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位 · 标注为地方平太阳时</p>
+                <p class="globe-hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位 · 标注为地方平太阳时</p>
                 <button id="globe-reset" class="globe-reset" type="button" data-globe-reset>复位视角</button>
               </div>
             </div>
@@ -508,7 +508,7 @@
           <p id="comparison-diagnostics" class="diagnostics">比较需要同一网格、时刻和高度下的两份结果</p>
           <div class="figure-frame">
             <div class="map-view">
-              <div class="toolbar"><button type="button" data-map-reset="comparison-image">全球视图</button><span class="hint">滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
+              <div class="toolbar"><button type="button" data-map-reset="comparison-image">全球视图</button><span class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
               <div class="map-viewport"><img id="comparison-image" alt="多模型比较图" hidden></div>
             </div>
             <div id="comparison-globe-view" class="globe-view" hidden>
@@ -532,7 +532,7 @@
               </div>
               <p class="globe-note" data-globe-note></p>
               <div class="globe-actions">
-                <p class="globe-hint">滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位 · 标注为地方平太阳时</p>
+                <p class="globe-hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位 · 标注为地方平太阳时</p>
                 <button class="globe-reset" type="button" data-globe-reset>复位视角</button>
               </div>
             </div>

@@ -6,6 +6,13 @@ class ViewElement {
     this.classList={add:(...names)=>names.forEach(n=>this.classes.add(n)),remove:(...names)=>names.forEach(n=>this.classes.delete(n))};
     this.clientWidth=this.offsetWidth=820;this.clientHeight=this.offsetHeight=450;
   }
+  get ownerDocument(){
+    if(!this.doc){this.doc=new ViewElement();this.doc.createElement=()=>new ViewElement();}
+    return this.doc;
+  }
+  after(node){this.badge=node;}
+  contains(node){return node===this;}
+  remove(){this.removed=true;}
   addEventListener(type,fn,settings){const list=this.events.get(type)||[];list.push({fn,settings});this.events.set(type,list);}
   removeEventListener(type,fn){this.events.set(type,(this.events.get(type)||[]).filter(item=>item.fn!==fn));}
   fire(type,values={}) {
