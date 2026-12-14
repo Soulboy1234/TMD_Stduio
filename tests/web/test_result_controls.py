@@ -45,6 +45,30 @@ def archive(client, payload):
         return ZipFile(BytesIO(response.read()))
 
 
+def test_select_density_group_and_remove(console_factory):
+    client = console_factory().client
+    section = {"end": "2025-01-01T15:00:00Z", "step_hours": 1, "fixed": 10, "resolution_deg": 5}
+    for output in ("latitude_time", "longitude_time"):
+        run(client, "/api/simulation", grid_payload(output=output, section=section))
+    library = client.get("/api/library?kind=section")[1]
+    new, old = library["results"]
+    assert library["current_id"] == new["id"]
+    assert (
+        client.get("/api/history?offset=2")[1]["runs"] == client.get("/api/history")[1]["runs"][2:]
+    )
+    select = "/api/results/select"
+    status, result = client.post(select, {"result_id": old["id"]})
+    assert status == 200 and result["axis"] == "latitude"
+    assert client.get("/api/results")[1]["axis"] == "latitude"
+    assert client.get("/api/library?kind=section")[1]["current_id"] == old["id"]
+    assert client.post("/api/results/delete", {"result_ids": [old["id"]]})[0] == 200
+    trash = client.get("/api/results/trash")[1]["results"]
+    assert len(trash) == 2
+    assert all(r["group_id"] == old["id"] and r["axis"] == "latitude" for r in trash)
+    assert client.post(select, {"result_id": old["id"]})[0] == 400
+    assert client.get("/api/results")[1]["axis"] == "longitude"
+
+
 def test_orbit_presets_height_and_independent_sun_sync_rate(console_factory):
     client = console_factory().client
     request = orbit_request()

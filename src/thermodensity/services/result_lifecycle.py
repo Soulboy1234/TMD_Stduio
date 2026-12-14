@@ -74,9 +74,12 @@ class ResultLifecycleService:
                 SELECT t.kind, t.run_id::VARCHAR, t.deleted_at,
                     CASE WHEN t.kind='orbit'
                          THEN coalesce(json_extract_string(o.manifest, '$.storage_name'), o.name)
-                         ELSE m.model_name END
+                         ELSE m.model_name END,
+                    d.group_id, d.kind, json_extract_string(d.section_info, '$.axis')
                 FROM result_trash t LEFT JOIN orbit_runs o ON t.kind='orbit' AND t.run_id=o.run_id
                 LEFT JOIN model_runs m ON t.kind='model' AND t.run_id=m.run_id
-                ORDER BY t.deleted_at DESC
+                LEFT JOIN density_results d ON d.run_id=m.run_id
+                ORDER BY t.deleted_at DESC, d.group_id, t.run_id
             """).fetchall()
-        return [{"kind": r[0], "run_id": r[1], "deleted_at": r[2], "label": r[3]} for r in rows]
+        keys = ("kind", "run_id", "deleted_at", "label", "group_id", "result_kind", "axis")
+        return [dict(zip(keys, row, strict=True)) for row in rows]

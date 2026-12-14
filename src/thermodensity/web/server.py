@@ -200,6 +200,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif method == "GET" and path == "/api/results/trash":
             state.ensure_idle()
             self._send_json({"results": state.workspace.results.list_trash()})
+        elif method == "POST" and path == "/api/results/select":
+            self._send_json(state.select_result(payload))
         elif method == "POST" and path == "/api/results/delete":
             self._send_json(state.manage_results(payload))
         elif method == "POST" and path == "/api/results/restore":

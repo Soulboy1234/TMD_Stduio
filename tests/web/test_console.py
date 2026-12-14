@@ -1677,6 +1677,7 @@ def test_navigation_has_seven_entries_and_nests_overview_in_settings() -> None:
         ("orbit", "轨道模拟"),
         ("models", "模型管理"),
         ("sync", "数据源管理"),
+        ("results", "模拟结果管理"),
         ("settings", "Studio设置"),
     ]
     assert 'data-page="history"' not in markup

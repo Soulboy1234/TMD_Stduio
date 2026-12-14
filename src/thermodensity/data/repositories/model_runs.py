@@ -295,24 +295,31 @@ class ModelRunRepository:
         return missing
 
     def list_runs(
-        self, *, model: str | None = None, task: str | None = None, limit: int = 200
+        self,
+        *,
+        model: str | None = None,
+        task: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         with connect(self.database_path) as connection:
             query = connection.execute(
                 """
                 SELECT run_id, task_id, model_id, model_name, time_utc, altitude_km, driver_mode,
+                       d.group_id, d.kind AS result_kind,
+                       json_extract_string(d.section_info, '$.axis') AS axis,
                        status, started_at_utc, error_message, grid_resolution_deg,
                        coalesce(json_extract_string(calculation_metadata, '$.warnings[*]'), [])
                            AS warnings
-                FROM model_runs
+                FROM model_runs LEFT JOIN density_results d USING (run_id)
                 WHERE (? IS NULL OR model_id = ?) AND (? IS NULL OR task_id = ?::UUID)
                   AND NOT EXISTS (SELECT 1 FROM result_trash t
                                   WHERE t.kind='model' AND t.run_id=model_runs.run_id)
                   AND NOT EXISTS (SELECT 1 FROM result_purges p
                                   WHERE p.kind='model' AND p.run_id=model_runs.run_id)
-                ORDER BY started_at_utc DESC, run_id DESC LIMIT ?
+                ORDER BY started_at_utc DESC, run_id DESC LIMIT ? OFFSET ?
                 """,
-                [model, model, task, task, limit],
+                [model, model, task, task, limit, offset],
             )
             fields = [column[0] for column in query.description]
             return [dict(zip(fields, row, strict=True)) for row in query.fetchall()]

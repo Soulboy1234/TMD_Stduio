@@ -108,30 +108,61 @@
   function manager(host,mode,title){
     const details=document.createElement("details");details.className="result-manager";
     const summary=document.createElement("summary");summary.textContent=title;details.append(summary);
-    const note=document.createElement("p");note.className="hint";note.textContent=mode==="trash"?"可恢复所选结果，或彻底删除以清理当前工作区文件。彻底删除不可恢复；共享文件保留至最后引用删除。":"勾选后移入回收站，可恢复；原始文件保留，不清理磁盘。";details.append(note);
+    const note=document.createElement("p");note.className="hint";note.textContent=mode==="trash"?"按组号勾选全部模型记录可恢复整组。彻底删除时请分开选择密度或轨道记录。彻底删除不可恢复；共享文件保留至最后引用删除。":"勾选后移入回收站，可恢复；原始文件保留，不清理磁盘。";details.append(note);
     const rows=document.createElement("div");rows.className="result-manager-rows";details.append(rows);
     const tools=document.createElement("div");tools.className="toolbar";details.append(tools);
-    const m={details,rows,mode};managers.push(m);
+    const m={details,rows,mode,title,revision:0};managers.push(m);
     tools.append(button("刷新列表",()=>refreshManager(m)),button(mode==="trash"?"恢复所选":"删除所选 · 可恢复",()=>mutate(m)));
     if(mode==="trash"){const remove=button("彻底删除所选 · 不可恢复",()=>purge(m));remove.classList.add("danger");tools.append(remove);}
-    details.addEventListener("toggle",()=>{if(details.open)guarded(()=>refreshManager(m))();});
+    details.addEventListener("toggle",()=>{if(details.open && details.closest(".page.active"))guarded(()=>refreshManager(m))();});
     const heading=host.querySelector(":scope > h2, :scope > .settings-head");
     if(heading)heading.after(details);
     else host.prepend(details);
     return m;
   }
+  async function listRuns(orbit) {
+    const path=orbit?"/api/orbit/history?limit=500&":"/api/history?";
+    const runs=[];
+    while(true){
+      const page=await api(`${path}offset=${runs.length}`);
+      runs.push(...page.runs);
+      if(page.runs.length<(orbit?500:200))return runs;
+    }
+  }
+  function densityLabel(item) {
+    const names={grid:"全球网格",series:"定点时间序列",latitude:"纬度–时间剖面",longitude:"经度–时间剖面"};
+    const name=names[item.axis||item.result_kind]||"密度模拟";
+    return item.group_id ? `${name} · 组 ${item.group_id.slice(-8)}` : name;
+  }
   async function refreshManager(m){
     const root=S.bootstrap?.data_root;
-    let items=[];
+    const revision=++m.revision;
+    let items;
     if(m.mode==="trash")items=(await api("/api/results/trash")).results;
-    else if(m.mode==="orbit")items=(await api("/api/orbit/history")).runs.map(r=>({...r,kind:"orbit",label:r.storage_name||`${r.name} · ${r.epoch} → ${r.actual_end} · ${r.model} · ${r.status}`}));
-    else if(m.mode==="history")items=(await api("/api/history")).runs.map(r=>({...r,kind:"model",label:`${r.model_name} · ${r.time_utc} · ${r.altitude_km} km · ${r.run_id}`}));
-    else {const libraries=await Promise.all(["grid","series","section"].map(k=>api(`/api/library?kind=${k}`)));items=libraries.flatMap(l=>l.results.map(r=>({...r,kind:"model",result_id:r.id,label:`${l.kind} · ${r.label} · ${r.id}`})));}
-    if(root!==S.bootstrap?.data_root)return;
+    else if(m.mode==="orbit")items=(await listRuns(true)).map(r=>({...r,kind:"orbit",label:r.storage_name||`${r.name} · ${r.epoch} → ${r.actual_end} · ${r.model} · ${r.status}`}));
+    else if(m.mode==="history")items=(await listRuns(false)).map(r=>({...r,kind:"model",label:`${densityLabel(r)} · ${r.model_name} · ${r.time_utc} · ${r.altitude_km} km · ${r.status} · ${r.run_id}`}));
+    else {
+      const libraries=await Promise.all(["grid","series","section"].map(k=>api(`/api/library?kind=${k}`)));
+      items=libraries.flatMap(l=>l.results.map(r=>({...r,kind:"model",result_id:r.id,label:`${l.kind} · ${r.label} · ${r.id}`})));
+    }
+    if(root!==S.bootstrap?.data_root||revision!==m.revision)return;
     const selected=new Set([...m.rows.querySelectorAll("input:checked")].map(b=>b.value));
     m.rows.replaceChildren();
-    for(const item of items||[]){const label=document.createElement("label");label.className="result-check";const check=document.createElement("input");check.type="checkbox";check.value=item.result_id||item.run_id;check.dataset.kind=item.kind;check.dataset.group=Boolean(item.result_id);check.checked=selected.has(check.value);label.append(check,document.createTextNode(item.label+ (m.mode==="trash"?` · ${item.kind==="orbit"?"轨道":"密度"} · ${item.run_id}`:"")));m.rows.append(label);}
-    if(!items?.length)m.rows.textContent="暂无结果";
+    m.details.querySelector("summary").textContent=`${m.title}（${items.length}）`;
+    for(const item of items){
+      const label=document.createElement("label");
+      label.className="result-check";
+      const check=document.createElement("input");
+      check.type="checkbox";
+      check.value=item.result_id||item.run_id;
+      check.dataset.kind=item.kind;
+      check.dataset.group=Boolean(item.result_id);
+      check.checked=selected.has(check.value);
+      const suffix=m.mode==="trash"?` · ${item.kind==="orbit"?"轨道":densityLabel(item)} · ${item.run_id} · 删除于 ${item.deleted_at}`:"";
+      label.append(check,document.createTextNode(item.label+suffix));
+      m.rows.append(label);
+    }
+    if(!items.length)m.rows.textContent="暂无结果";
   }
   async function purge(m){
     const selected=[...m.rows.querySelectorAll("input:checked")];
@@ -144,7 +175,8 @@
   }
   async function afterPurge(job){
     if(job.result?.kind==="orbit")await window.OrbitUI.resultsChanged(job.result.run_ids||[]);
-    await refreshResults();if(S.page==="comparison")await loadComparison();if(S.page==="settings")await loadHistory();
+    if(job.result?.kind==="model")await refreshResults();
+    if(S.page==="comparison")await loadComparison();if(S.page==="settings")await loadHistory();
     await refresh();toast("所选结果已彻底删除；无法恢复");
     for(const warning of job.result?.warnings||[])toast(warning,true);
   }
@@ -158,14 +190,41 @@
       if(root!==S.bootstrap?.data_root)return;
       if(kind==="orbit")await window.OrbitUI.resultsChanged(response.run_ids||[]);
     }
-    await refreshResults();if(S.page==="comparison")await loadComparison();if(S.page==="settings")await loadHistory();
+    if(selected.some(b=>b.dataset.kind==="model"))await refreshResults();
+    if(S.page==="comparison")await loadComparison();if(S.page==="settings")await loadHistory();
     await refresh();toast(m.mode==="trash"?"已恢复所选结果":"所选结果已移入回收站");
   }
-  async function refresh(){const token=++refreshToken;mountImages();for(const m of managers){if(token!==refreshToken)return;if(m.details.open){try{await refreshManager(m);}catch(_){/* busy jobs can defer until completion */}}}}
-  const sim=$("page-simulation").querySelector(".split").lastElementChild;
-  manager(sim,"model","选择 / 删除模拟结果组");manager($("page-comparison").firstElementChild,"model","选择 / 删除模拟结果组");
-  manager($("orbit-view-data"),"orbit","选择 / 删除轨道历史");manager($("settings-pane-history").firstElementChild,"history","选择 / 删除运行记录");
-  manager($("page-settings"),"trash","结果回收站 · 恢复 / 彻底删除");manager($("orbit-view-data"),"trash","结果回收站 · 恢复 / 彻底删除");
+  async function refresh(){
+    const token=++refreshToken;
+    mountImages();
+    for(const m of managers){
+      if(token!==refreshToken)return;
+      if(!m.details.open||m.details.closest(".page").id!==`page-${S.page}`)continue;
+      try{await refreshManager(m);}
+      catch(error){if(token===refreshToken)m.rows.textContent=error.message;}
+    }
+  }
+  async function removeOne(orbit){
+    const picker=$(orbit?"orbit-history":"density-group");
+    const id=picker.value;
+    if(!id||(!orbit&&id!==S.densityId))throw new Error("请先选择要删除的结果");
+    const name=picker.selectedOptions[0].textContent;
+    if(!window.confirm(`将${orbit?"轨道记录":"整组密度结果"}「${name}」移入回收站？可在模拟结果管理中恢复。`))return;
+    const payload=orbit?{kind:"orbit",run_ids:[id]}:{kind:"model",result_ids:[id]};
+    const result=await api("/api/results/delete",payload);
+    if(orbit)await window.OrbitUI.resultsChanged(result.run_ids);
+    else await refreshResults();
+    await refresh();
+    toast("已移入回收站，可在模拟结果管理中恢复");
+  }
+  $("density-delete").onclick=guarded(()=>removeOne(false));
+  $("orbit-delete").onclick=guarded(()=>removeOne(true));
+  manager($("page-comparison").firstElementChild,"model","选择 / 删除模拟结果组");
+  manager($("orbit-view-data"),"orbit","选择 / 删除轨道历史");
+  manager($("settings-pane-history").firstElementChild,"history","选择 / 删除运行记录");
+  manager($("managed-density"),"history","密度模拟 · 按模型运行记录").details.open=true;
+  manager($("managed-orbit"),"orbit","轨道模拟").details.open=true;
+  manager($("managed-trash"),"trash","回收站 · 恢复 / 彻底删除").details.open=true;
   $("orbit-view-data").prepend(button("下载完整轨道数据",()=>window.OrbitUI.downloadData()));
   window.ResultControls={refresh,downloadURL,afterPurge};
   let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;mountImages();});}).observe(document.querySelector("main"),{childList:true,subtree:true,attributes:true,attributeFilter:["hidden","src"]});mountImages();

@@ -1506,3 +1506,9 @@ button.view-lock {
   box-shadow: 0 1px 4px #10284426;
 }
 .interactive-view + .view-lock { border-color: var(--accent); background: var(--accent-soft); }
+
+.density-picker { margin-bottom: 12px; }
+.density-picker label { flex: 1 1 260px; min-width: 0; }
+.density-picker select { width: 100%; min-width: 0; }
+#page-results .panel { margin-top: 14px; }
+#page-results summary { font-size: 15px; }

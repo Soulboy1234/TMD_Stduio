@@ -328,7 +328,7 @@
       if(renamed)drawComparison(true);
     }
   }
-  function savedName(){el("saved-name").value=O.history.find(r=>r.run_id===el("history").value)?.name||"";el("rename").disabled=!el("history").value;}
+  function savedName(){el("delete").disabled=!el("history").value;el("saved-name").value=O.history.find(r=>r.run_id===el("history").value)?.name||"";el("rename").disabled=!el("history").value;}
   async function open(runId) {
     if(!runId) throw new Error("请先选择历史运行");
     const generation=O.generation, sequence=++O.sequence;

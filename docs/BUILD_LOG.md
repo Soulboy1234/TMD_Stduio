@@ -1,5 +1,11 @@
 # 开发日志
 
+## 2026-12-14 密度展示切换与模拟结果管理
+
+- 四种密度输出各自选择近期组，切换时同步图表、取样和驱动。新增模拟结果管理页，分页读取运行记录，复用回收站及后台清理服务。见[用户指南](USER_GUIDE.md#面板下载删除与高度设置)。
+- 隔离数据根使用合成样例。运行 `python -m pytest -q tests/web tests/integration/test_model_runs.py tests/integration/test_grid_tasks.py`，129 项通过。Node 运行 `tests/js/*.cjs`，8 个脚本通过。变更 Python 文件 Ruff 检查与格式检查通过，`mypy src/thermodensity scripts` 154 个文件通过。
+- Chrome 回环验证四种输出、网格换组、时序组删除及恢复、轨道历史删除后确认彻底清理、管理页勾选删除密度记录。未操作实际用户数据。
+
 ## 2026-12-14 地图与轨道视图交互锁
 
 - 在共享手势模块中按解锁状态挂载和释放手势监听，覆盖密度图、球面、轨道地面图及三维轨迹。交互见[地图](REQUIREMENTS.md#地图)。

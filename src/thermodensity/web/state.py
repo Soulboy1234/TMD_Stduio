@@ -640,6 +640,9 @@ class StudioState:
         entries = self.library.entries(kind)
         return {
             "kind": kind,
+            "current_id": next(
+                (e.result_id for e in entries if e.outcome is getattr(self, kind)), None
+            ),
             "retention": self.library.retention,
             "results": [entry.payload() for entry in entries],
             "note": (
@@ -652,6 +655,20 @@ class StudioState:
                 "max_series_curves": MAX_SERIES_CURVES,
             },
         }
+
+    def select_result(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Activate a retained group for rendering, sampling, drivers and export."""
+        self.ensure_idle()
+        entry = self.library.get(str(payload.get("result_id", "")))
+        if entry is None:
+            raise ApiError("所选结果组不存在，请刷新")
+        setattr(self, entry.kind, entry.outcome)
+        self.last_output = entry.kind
+        self._map_fields = ()
+        self._map_request = None
+        self._globe_cache.clear()
+        self.perturbations.clear()
+        return self.results(entry.kind)
 
     def manage_results(
         self,
@@ -2787,13 +2804,26 @@ class StudioState:
     # ------------------------------------------------------------------ history
 
     def history(self, query: dict[str, str]) -> dict[str, Any]:
+        offset = int(query.get("offset", "0"))
+        if offset < 0:
+            raise ApiError("历史记录偏移量不能为负")
         runs = self.workspace.history.list_runs(
-            model=query.get("model") or None, task=query.get("task") or None
+            model=query.get("model") or None, task=query.get("task") or None, offset=offset
         )
         metadata = self._ordered_models()
         return {
             "runs": [
-                {key: run[key] for key in (*HISTORY_COLUMNS, "started_at_utc")} for run in runs
+                {
+                    key: run[key]
+                    for key in (
+                        *HISTORY_COLUMNS,
+                        "started_at_utc",
+                        "group_id",
+                        "result_kind",
+                        "axis",
+                    )
+                }
+                for run in runs
             ],
             "models": [{"id": item.model_id, "name": item.model_name} for item in metadata],
         }

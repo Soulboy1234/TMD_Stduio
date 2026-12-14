@@ -100,9 +100,14 @@ class HistoryService:
         self.cache = cache
 
     def list_runs(
-        self, *, model: str | None = None, task: str | None = None, limit: int = 200
+        self,
+        *,
+        model: str | None = None,
+        task: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
-        return self.repository.list_runs(model=model, task=task, limit=limit)
+        return self.repository.list_runs(model=model, task=task, limit=limit, offset=offset)
 
     def details(self, run_id: str) -> dict[str, Any]:
         row = self.repository.get(run_id)

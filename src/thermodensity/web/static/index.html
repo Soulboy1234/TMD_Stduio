@@ -24,6 +24,7 @@
     <button type="button" data-page="orbit">轨道模拟</button>
     <button type="button" data-page="models">模型管理</button>
     <button type="button" data-page="sync">数据源管理</button>
+    <button type="button" data-page="results">模拟结果管理</button>
     <button type="button" data-page="settings">Studio设置</button>
     <p class="nav-note">本地回环服务 · 仅本机可访问</p>
   </nav>
@@ -197,7 +198,7 @@
             </section>
           </div>
           <div id="orbit-view-data" class="orbit-view" hidden>
-            <div class="toolbar"><label>历史运行 <select id="orbit-history"></select></label><button id="orbit-history-refresh" type="button">刷新</button><button id="orbit-open" type="button">打开历史</button><button id="orbit-frozen-rerun" type="button">冻结输入重跑</button></div>
+            <div class="toolbar"><label>历史运行 <select id="orbit-history"></select></label><button id="orbit-history-refresh" type="button">刷新</button><button id="orbit-open" type="button">打开历史</button><button type="button" class="danger" id="orbit-delete" disabled>删除所选记录</button><button id="orbit-frozen-rerun" type="button">冻结输入重跑</button></div>
             <div class="toolbar"><label>所选模拟名称 <input id="orbit-saved-name" maxlength="200" aria-label="所选历史模拟名称"></label><button id="orbit-rename" type="button">保存名称</button></div>
             <p class="hint">改名同步更新历史列表、结果目录及后续下载名称；原始科学数据保持不变。</p>
             <label>原始点页起始索引 <input id="orbit-offset" type="number" value="0" min="0" step="100"></label><button id="orbit-page" type="button">读取 100 点</button>
@@ -320,6 +321,12 @@
         </form>
 
         <section class="panel results">
+          <h2 id="density-title">全球经纬度图</h2>
+          <div class="toolbar wrap density-picker">
+            <label>模拟结果组 <select id="density-group" disabled></select></label>
+            <button type="button" id="density-switch" disabled>切换结果</button>
+            <button type="button" id="density-delete" class="danger" disabled>删除当前组</button>
+          </div>
           <div class="toolbar wrap" id="map-toolbar">
             <label>色标
               <select id="map-scale">
@@ -878,6 +885,14 @@
         <div class="table-scroll"><table id="sync-jobs" class="table"></table></div>
         <pre id="sync-job-details" class="code small"></pre>
       </div>
+    </section>
+
+    <section id="page-results" class="page">
+      <h2>模拟结果管理</h2>
+      <p class="hint">当前工作区的模拟结果。删除后可在回收站恢复，彻底删除才会清理文件。</p>
+      <section id="managed-density" class="panel"></section>
+      <section id="managed-orbit" class="panel"></section>
+      <section id="managed-trash" class="panel"></section>
     </section>
 
     <section id="page-settings" class="page">

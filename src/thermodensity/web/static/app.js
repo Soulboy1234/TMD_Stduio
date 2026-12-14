@@ -142,7 +142,7 @@ async function boot() {
     applyBootstrap(data);
     status("工作区已就绪，可运行模拟或查询历史");
     await resumeJob();
-    await refreshResults();
+    await refreshResults("simulation");
   } catch (error) {
     status("无法连接本地服务");
     toast(`启动失败：${error.message}`, true);
@@ -506,6 +506,8 @@ function updateBusy() {
       node.disabled = running;
     }
   }
+  $("output").disabled = running;
+  updateDensityButtons();
   $("cancel").disabled = !running;
   $("cancel").textContent = running ? "取消当前任务" : "取消当前任务";
   for (const button of document.querySelectorAll("#perturb-forms button")) {
@@ -622,12 +624,78 @@ async function resumeJob() {
   } catch (_) { /* first paint can ignore */ }
 }
 
-async function refreshResults(page = "simulation") {
+const densitySelections = new Map();
+let densityRevision = 0;
+let selectingDensity = false;
+let pendingSelection = Promise.resolve();
+
+function updateDensityButtons() {
+  const picker = $("density-group");
+  const blocked = selectingDensity || S.job?.status === "running" || !picker.value;
+  picker.disabled = blocked;
+  $("density-switch").disabled = blocked || picker.value === S.densityId;
+  $("density-delete").disabled = blocked || picker.value !== S.densityId;
+}
+
+function densityOutput(result) {
+  if (result.kind === "section") return result.axis + "_time";
+  return result.kind === "series" ? "time_series" : "global_grid";
+}
+
+async function refreshResults(page = "", requestedId = "") {
+  const revision = ++densityRevision;
+  const picker = $("density-group");
+  selectingDensity = true;
+  S.results = null;
+  S.densityId = "";
+  picker.replaceChildren();
+  renderSimulation();
   try {
-    S.results = await api(`/api/results?page=${encodeURIComponent(page)}`);
+    // On startup, simulation completion or history open, follow the server's active group.
+    const current = page ? await api(`/api/results?page=${encodeURIComponent(page)}`) : null;
+    if (revision !== densityRevision) return;
+    if (current?.kind) {
+      $("output").value = densityOutput(current);
+      updateOutputVisibility();
+    }
+    const output = $("output").value;
+    $("density-title").textContent = $("output").options[$("output").selectedIndex].textContent;
+    const kind = output === "global_grid" ? "grid" : output === "time_series" ? "series" : "section";
+    const library = await api(`/api/library?kind=${kind}`);
+    if (revision !== densityRevision) return;
+    const groups = library.results.filter(group => densityOutput(group) === output);
+    for (const group of groups) {
+      picker.add(new Option(`${group.label} · ${group.id.slice(-8)}`, group.id));
+    }
+    const preferred = requestedId || (current?.kind ? library.current_id : densitySelections.get(output));
+    const group = groups.find(g => g.id === preferred) || groups[0];
+    if (requestedId && requestedId !== group?.id) throw new Error("所选结果组已失效，请重新选择");
+    if (group) {
+      picker.value = group.id;
+      let result = current;
+      if (!current?.kind || group.id !== library.current_id) {
+        // Serialize changes to the server's active group even when output changes rapidly.
+        await pendingSelection;
+        if (revision !== densityRevision) return;
+        const request = api("/api/results/select", { result_id: group.id });
+        pendingSelection = request.catch(() => {});
+        result = await request;
+      }
+      if (revision !== densityRevision) return;
+      S.results = result;
+      S.densityId = group.id;
+      densitySelections.set(output, group.id);
+    } else {
+      picker.add(new Option("暂无结果组", ""));
+    }
     renderSimulation();
   } catch (error) {
-    toast(error.message, true);
+    if (revision === densityRevision) toast(error.message, true);
+  } finally {
+    if (revision === densityRevision) {
+      selectingDensity = false;
+      updateDensityButtons();
+    }
   }
 }
 
@@ -651,6 +719,11 @@ function driverFillNote(records) {
 
 function renderSimulation() {
   const result = S.results;
+  S.map.meta = null;
+  $("sample-table").hidden = true;
+  $("sample-message").textContent = "";
+  $("map-diagnostics").textContent = "";
+  $("empty-figure").textContent = result ? "正在绘图…" : "当前输出暂无结果，请先运行模拟。";
   const fillNote = $("driver-fill-note");
   fillNote.textContent = driverFillNote(result?.records);
   fillNote.hidden = !fillNote.textContent;
@@ -674,6 +747,12 @@ function renderSimulation() {
   $("export-status").textContent = "";
   const timeSeries = Boolean(series || section);
   $("perturbation").hidden = !timeSeries;
+  $("perturb-result").hidden = true;
+  $("perturb-forms").replaceChildren();
+  $("perturb-canvas").hidden = true;
+  $("perturb-window").textContent = "";
+  $("perturb-legend").replaceChildren();
+  $("perturb-note").textContent = "";
   if (timeSeries) {
     loadPerturbation();
   } else {
@@ -708,12 +787,9 @@ function renderSimulation() {
     setCodeText($("provenance-text"), JSON.stringify(result.records || [], null, 2));
     if (S.page === "simulation") loadSection();
   } else {
-    $("map-diagnostics").textContent = "运行全球模拟或从历史打开结果";
     $("provenance").hidden = true;
     $("provenance-text").textContent = "";
-    $("map-image").src = "";
-    $("series-image").src = "";
-    $("section-image").src = "";
+    for (const id of ["map-image", "series-image", "section-image"]) $(id).removeAttribute("src");
   }
   updateBusy();
 }
@@ -807,8 +883,10 @@ function sampleCenter(box, meta) {
 }
 
 async function loadSeries() {
+  const revision = densityRevision;
   try {
     const data = await api(`/api/series?scale=${encodeURIComponent(S.seriesScale)}`);
+    if (revision !== densityRevision) return;
     $("series-image").src = data.image;
     $("series-image").hidden = false;
     $("empty-figure").hidden = true;
@@ -817,6 +895,7 @@ async function loadSeries() {
       "要比较保留的时间序列结果，请到「多模型比较」选择结果类型「定点时间序列」。",
     ].join("\n");
   } catch (error) {
+    if (revision !== densityRevision) return;
     $("series-image").hidden = true;
     $("empty-figure").hidden = false;
     $("map-diagnostics").textContent = error.message;
@@ -824,8 +903,10 @@ async function loadSeries() {
 }
 
 async function loadSection() {
+  const revision = densityRevision;
   try {
     const data = await api(`/api/section?scale=${encodeURIComponent(S.sectionScale)}`);
+    if (revision !== densityRevision) return;
     $("section-image").src = data.image;
     $("section-image").hidden = false;
     $("empty-figure").hidden = true;
@@ -834,6 +915,7 @@ async function loadSection() {
       "要并排比较保留的剖面结果，请到「多模型比较」选择结果类型「时变剖面」。",
     ].join("\n");
   } catch (error) {
+    if (revision !== densityRevision) return;
     $("section-image").hidden = true;
     $("empty-figure").hidden = false;
     $("map-diagnostics").textContent = error.message;
@@ -1014,12 +1096,14 @@ async function samplePoint(latitude, longitude, page) {
     toast("请输入有效纬度和经度", true);
     return;
   }
+  const revision = densityRevision;
   try {
     const isComparison = page === "comparison";
     const body = isComparison
       ? { latitude, longitude, page: "comparison" }
       : { latitude, longitude };
     const data = await api("/api/sample", body);
+    if (revision !== densityRevision && !isComparison) return;
     const message = isComparison ? $("comparison-sample-message") : $("sample-message");
     const table = isComparison ? $("comparison-table") : $("sample-table");
     message.textContent = data.message;
@@ -1670,11 +1754,14 @@ function perturbDashSvg(component) {
 }
 
 async function loadPerturbation() {
+  const revision = densityRevision;
   try {
     const data = await api("/api/perturbation/inputs");
+    if (revision !== densityRevision) return;
     S.perturb = data;
     renderPerturbation(data);
   } catch (error) {
+    if (revision !== densityRevision) return;
     S.perturb = null;
     S.perturbView = null;
     $("perturb-legend").innerHTML = "";
@@ -3155,8 +3242,10 @@ function bindEvents() {
   }
   $("output").addEventListener("change", () => {
     updateOutputVisibility();
-    if (S.results) renderSimulation();
+    refreshResults();
   });
+  $("density-group").addEventListener("change", updateDensityButtons);
+  $("density-switch").addEventListener("click", () => refreshResults("", $("density-group").value));
   $("start").addEventListener("click", startSimulation);
   $("cancel").addEventListener("click", async () => {
     if (!S.job || S.job.status !== "running") return;
@@ -3407,7 +3496,8 @@ function bindEvents() {
       S.syncOverview = null;
       resetBrowse();
       renderSimulation();
-      await refreshResults();
+      densitySelections.clear();
+      await refreshResults("simulation");
       toast("已切换数据根");
     } catch (error) {
       toast(error.message, true);
