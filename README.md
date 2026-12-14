@@ -1,8 +1,10 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层大气质量密度模拟与可视化工具。当前版本为 **v4.2.0 本地开发基线**（本地快照 `4.2`）。本版增加结果分组恢复与批量管理，修复驱动校验、地图取样和长时段轨道显示问题，见[更新日志](CHANGELOG.md)。浏览器控制台可查询和同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，可使用 NRLMSIS 2.1 和 JB2008 计算、比较、导出全球密度场，也可绘制固定经纬度和高度的密度 UTC 时间序列、时变剖面与交互球面，并对结果计算相对平静参考的扰动值。三个模型均为 `experimental`，正式发布条件见 [验收门槛](docs/ACCEPTANCE.md#正式发布门槛) 与 [发布权利](docs/RELEASE_RIGHTS.md)。
+ThermoDensity Studio 是本地热层中性大气质量密度模拟与可视化工具。当前版本为 **4.2.0 本地开发基线**，本地快照 `4.2` 记录清理前的源码和回归测试。结果组恢复、批量管理、驱动校验和轨道显示等变化见[更新日志](CHANGELOG.md)。
 
-另有正在实施的「轨道模拟」开发增量：三种初值、离线耦合传播、单页展示、比较、历史和科学导出。当前完整 v3 尚未验收，支持范围见 [轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量) 与 [阶段证据](docs/ORBIT_VALIDATION.md)。
+浏览器控制台支持同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，计算、比较和导出全球密度场、定点时序及时变剖面，查看交互球面及相对平静参考的扰动。轨道模拟可设置三种初值、传播轨迹、对比历史结果并导出科学文件，范围见[轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量)。
+
+NRLMSIS 2.1、JB2008 和 TMD_ResNetModel 均为 `experimental`。完整轨道方案和正式发布仍有未验收项，见[轨道验证](docs/ORBIT_VALIDATION.md)、[发布门槛](docs/ACCEPTANCE.md#正式发布门槛)与[发布权利](docs/RELEASE_RIGHTS.md)。
 
 ## 安装与启动
 
@@ -20,9 +22,7 @@ uv run --locked thermodensity
 
 ### TMD_ResNetModel 数据库驱动
 
-实验模型 `tmd_resnet` 默认使用 Studio 数据库构建驱动，当前限 300–460 km。所需代码、参考与真实权重已复制到
-`src/thermodensity/models/tmd_resnet/`，运行不依赖外部研究目录。
-安装可选后端后启动，选择模型、UTC 和位置即可，无需手工驱动文件。库中需有目标时刻之前57小时加8分钟的 OMNI 分钟量，以及目标日前后各40天的 OMNI 日 F10.7；缺测按全局补齐开关处理，不能构造完整输入时明确报错。手工情景仍可用于对照：
+实验模型 `tmd_resnet` 支持 300–460 km，默认从当前数据库读取历史驱动。先按[本地资产说明](src/thermodensity/models/tmd_resnet/README.md)准备权重。Git 和安装包不含权重。安装可选后端后使用以下命令启动或做本机基准核对。
 
 ```bash
 uv sync --locked --extra tmd-resnet
@@ -37,13 +37,7 @@ Apple Silicon 的原生 arm64 环境会随该选项安装 Metal。更新依赖�
 “推理批量上限（行）”保留模型默认即可在 Apple Silicon 上按内存余量和压力自动选择。
 历史网格重跑自动沿用已记录的 `max_batch_rows`。新建任务复现时可手动选择同一档位。详见[批量选择](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
-IMF和太阳风历史均值只用OMNI原生1分钟数据，先剔除填充值、坏质量和非法物理值，
-再用有效样本求均值；有效/剔除数量随运行保存，当前值或整窗无有效样本时默认用双侧有效观测线性补缺，无双侧端点或选择严格模式时报错。
-[手工 JSON](docs/examples/tmd_resnet_manual.json) 为作者 Notebook 常量构造的合成情景，
-可在密度模拟 Manual 模式导入，对应 UTC 2008-08-08 12:00、400 km。
-本轮统计与导出包含标准差，页面密度图默认显示均值。完整说明见
-[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。本地权重不在 Git/发行包中，
-其它安装需要用户按 `assets.json` 提供该权重；模型维持 experimental。轨道模拟已支持 Database 和 Manual，见[试跑方法](docs/USER_GUIDE.md#轨道模拟开发增量)。
+每个模拟时刻需要此前 57 小时加 8 分钟的 OMNI 分钟数据，以及目标日前后各 40 天的日 F10.7。居中窗口可能用到事后观测，请选择资料齐全的历史时段。缺测处理和数据库准备见[用户指南](docs/USER_GUIDE.md#tmd_resnetmodel-数据库计算)。也可在密度模拟 Manual 模式导入[合成情景](docs/examples/tmd_resnet_manual.json)，对应 2008-08-08 12:00 UTC、400 km。标准差与采样细节见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 ### 一键启动与关闭
 
@@ -72,7 +66,7 @@ Windows 还可以生成桌面与开始菜单快捷方式：
 uv run --locked python scripts/create_windows_shortcut.py
 ```
 
-脚本默认同时写入桌面与开始菜单的 `ThermoDensity Studio.lnk`（`--location desktop|start-menu|both` 可缩小范围），工作目录设为仓库根，窗口样式为最小化，图标默认取解释器自带的图标，可用 `--icon path\to\app.ico` 替换。`--dry-run` 只打印将要执行的 PowerShell 片段，不改动系统。
+脚本默认同时写入桌面与开始菜单的 `ThermoDensity Studio.lnk`（`--location desktop|start-menu|both` 可缩小范围），工作目录设为仓库根，窗口样式为最小化，图标默认取解释器自带的图标，可用 `--icon path\to\app.ico` 替换。`--dry-run` 只打印 JSON 格式的快捷方式配置，不改动系统。
 
 常用参数：`--host`、`--port`（`0` 表示随机）、`--no-browser`（只起服务）、`--data-root`（只在本次会话生效，不改写已记住的默认数据根）。三个入口从同一包元数据读取版本。
 
@@ -84,18 +78,21 @@ uv run --locked thermodensity-grid --version
 
 ## 数据目录与备份
 
-控制台首次启动时选择数据目录，之后记住上次打开的位置（保存在用户级 `preferences.json`，Windows 为 `%APPDATA%\ThermoDensity Studio\preferences.json`，macOS/Linux 为 `$XDG_CONFIG_HOME/thermodensity-studio/preferences.json`；可用 `THERMODENSITY_PREFERENCES` 指向其它文件）。项目内目录保存为相对启动目录的路径，复制项目后会自然指向新副本；项目外目录保留绝对路径。CLI 默认使用当前目录的 `data/`。设置 `THERMODENSITY_DATA_ROOT` 可为控制台或 CLI 指定数据根，此时页面上的“切换数据根”入口会被锁定。数据库、原始响应、缓存、日志和导出随各自数据根保存。继续使用现有根可以保留旧结果引用。
+控制台按 `--data-root`、`THERMODENSITY_DATA_ROOT`、上次保存的路径、启动目录下的 `data/` 依次选择数据根。CLI 默认使用 `data/`，也可用环境变量指定。在「Studio设置」中可更改未被环境变量锁定的路径。偏好位置、路径规则与各目录用途见[启动与数据目录](docs/USER_GUIDE.md#启动与数据目录)。
 
 对日常数据根，在空闲时使用应用的备份命令。恢复目标为新的目录，父目录须存在。
 
 ```bash
 export THERMODENSITY_DATA_ROOT=./data
+mkdir -p ./backups
 uv run --locked thermodensity-data backup ./backups/latest
 uv run --locked thermodensity-data verify-backup ./backups/latest
 uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 ```
 
-整理前的完整工作区快照与本地开发基线 v1.1.0 的源码快照曾保存在本机 `appVersion/v0/` 和 `appVersion/v1.1.0/`，含各自跟踪文件、校验说明与解包方法。该目录受 `.gitignore` 覆盖，未随当前工作区迁移保留，当前基线不依赖它；需要历史快照时由项目负责人另行提供。日常备份和历史路径恢复参见 [用户指南](docs/USER_GUIDE.md#备份和恢复)。
+清理后的备份命令也会收录 `orbits/` 和 `perturbations/` 中已保存的文件。早期日常备份可能缺这两类结果，恢复前请核对清单并保留原件。根外文件和恢复步骤见[备份和恢复](docs/USER_GUIDE.md#备份和恢复)。
+
+本机完整快照另存在源码仓库同级的 `../appVersion/v4.2/` 下，包含清理前的 Git、未跟踪审查资料、数据根、模型资产与本地环境。恢复请先读归档内的 `RESTORE.md` 并校验 `SHA256SUMS`。该目录只用于本机恢复，不随仓库分发。
 
 ## 测试与构建
 
@@ -103,8 +100,7 @@ uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 
 ```bash
 uv lock --check
-uv run --locked pytest -q
-uv run --locked pytest -q -m "not native_model"  # 不调用待核查的具体模型实现
+uv run --locked pytest -q -m "not native_model"  # 离线回归，不调用待核查的原生内核
 uv run --locked pytest -q tests/web  # 只跑浏览器控制台与启动器
 node tests/js/result-selection.cjs  # 结果多选、清空、计数和比较上限
 node tests/js/density-results.cjs  # 四种密度输出、换组、迟到响应及空面板
@@ -115,8 +111,7 @@ node tests/js/orbit-comparison.cjs  # 主要曲线/分组选看、参考残差�
 node tests/js/orbit-comparison-3d.cjs  # 三维比较的 ITRS 比例、100点窗口、缺口与资源释放
 node tests/js/orbit-ui.cjs  # 历史分页、比较状态/取消/失效、单条参考与辅助轨道来源
 uv run --locked python scripts/acceptance/benchmark_msis_wrapper.py  # 合成内核的包装层基准，不测原生性能
-uv run --locked pytest --cov=thermodensity --cov-report=term-missing
-uv run --locked pytest -q tests/model_regression
+uv run --locked pytest -m "not native_model" --cov=thermodensity --cov-report=term-missing
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy src/thermodensity scripts
@@ -124,14 +119,22 @@ uv run --locked pre-commit run --all-files
 uv run --locked python -m build --outdir "$(mktemp -d)"
 ```
 
-控制台的端到端验收不打开浏览器，直接对回环服务发请求，并打印逐项 JSON 结论：
+完整测试包含原生内核。请先核实[使用条件](docs/RELEASE_RIGHTS.md)，再在符合条件的环境运行。
+
+```bash
+uv run --locked pytest -q
+uv run --locked pytest -q tests/model_regression
+uv run --locked pytest --cov=thermodensity --cov-report=term-missing
+```
+
+控制台的端到端验收通过回环服务执行，输出逐项 JSON 结论。
 
 ```bash
 uv run --locked python scripts/acceptance/verify_web_console.py --json acceptance-web.json
-uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./data
+uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./restored-data
 ```
 
-第二条命令在合成用例之后追加一次真实数据根的只读检查（模型注册表、总览告警、运行历史）。脚本默认保留临时数据根以便查看导出物，加 `--clean` 则在结束时删除。
+第二条命令仅用于已恢复到独立目录的副本。附加检查读取模型、总览和历史，打开工作区时可能初始化或迁移数据库。脚本默认保留合成结果。`--workdir` 指定临时子目录的上级目录，`--clean` 只删除本次创建的子目录。
 
 ## 常见故障
 
@@ -145,8 +148,6 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./da
 - 数据根忙碌时，等待同根进程完成操作再重试。缺驱动或覆盖不足时，用数据同步页核对来源和区间。JB2008 的 Database 模式需要两份 SET 专用数据。查看数据根的 `logs/` 获取失败详情。 [用户指南](docs/USER_GUIDE.md)
 - 海岸线缺失时仍可使用有经纬网的地图。可用 `CARTOPY_DATA_DIR` 指向已有的 Natural Earth 1:110m 文件目录。 [地图设置](docs/USER_GUIDE.md#密度模拟)
 - 全量测试出现大批 `FileExistsError: [Errno 17] EEXIST` 且堆栈指向当前环境以外的 `sitecustomize.py` 时，说明有第三方注入模块替换了 `pathlib.Path.mkdir`，pytest 无法建立临时基准目录。用 `python scripts/check_environment.py` 查看 `Path.mkdir` 的来源；确认为注入后以 `env -u PYTHONPATH uv run --locked pytest -q` 复核。这是宿主环境问题，不改变产品行为。
-
-TMD Database 的IMF/太阳风当前缺测或历史空窗默认用双侧有效 OMNI 分钟观测线性补缺，本地跨度不限。有原始有效分钟的历史窗口仍只平均有效值。结果页标注插值参数和 UTC。详见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 ## 文档
 

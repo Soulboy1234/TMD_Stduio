@@ -1,1 +1,1 @@
-"""Reserved for normalization and ingestion in Phase 1."""
+"""Content-addressed storage for raw space-weather responses."""

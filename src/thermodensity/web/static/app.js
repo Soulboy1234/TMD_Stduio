@@ -35,11 +35,9 @@ const S = {
   seriesScale: "log",
   sectionScale: "log10",
   manual: null,
-  syncJobs: [],
   syncTable: null,
   syncSelection: null,
   syncOverview: null,
-  coverage: null,
   coverageSeq: 0,
   browseResult: null,
   browseView: null,
@@ -2491,11 +2489,9 @@ async function loadSyncCoverage() {
     const query = source ? `?source=${encodeURIComponent(source)}` : "";
     const data = await api(`/api/sync/coverage${query}`);
     if (token !== S.coverageSeq) return; // a newer request already answered
-    S.coverage = data;
     renderCoverage(data);
   } catch (error) {
     if (token !== S.coverageSeq) return;
-    S.coverage = null;
     renderCoverageFailure(source, error);
   } finally {
     if (token === S.coverageSeq) $("sync-coverage-refresh").disabled = false;

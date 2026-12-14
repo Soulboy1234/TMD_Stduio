@@ -116,11 +116,11 @@ Database 的来源字段 `refresh_status` 区分本次取样的检查状态。�
 
 ## 数据根与归档
 
-路径按配置解析，禁止硬编码本机绝对路径。GUI 与导出接口接受相对启动目录或绝对路径；项目内数据根在偏好和运行记录中保存为相对路径，根外目录保留用户给出的绝对位置。CLI 默认相对启动目录使用 `data/`，两者均支持 `THERMODENSITY_DATA_ROOT`。数据库位于该根的 `db/thermodensity.duckdb`。用 `raw/` 存原始响应和快照、`processed/` 预留规范化或 Parquet 快照、`cache/` 存可复用结果和清单、`exports/` 放制品、`logs/` 放日志。可按来源、产品和输出格式组织子目录。 [目录与备份](USER_GUIDE.md#启动与数据目录)
+路径按配置解析，禁止硬编码本机绝对路径。GUI 与导出接口接受相对启动目录或绝对路径；项目内数据根在偏好和运行记录中保存为相对路径，根外目录保留用户给出的绝对位置。CLI 默认相对启动目录使用 `data/`，两者均支持 `THERMODENSITY_DATA_ROOT`。数据库位于该根的 `db/thermodensity.duckdb`。用 `raw/` 存原始响应和快照、`processed/` 预留规范化或 Parquet 快照、`cache/` 存可复用结果和清单、`orbits/` 存轨道原始文件、`perturbations/` 存扰动记录、`exports/` 放制品、`logs/` 放日志。可按来源、产品和输出格式组织子目录。 [目录与备份](USER_GUIDE.md#启动与数据目录)
 
 ## DuckDB 结构
 
-下表定义需保留的逻辑记录及 v1.0.0 的实现。字段可经视图、关联表或 JSON 归一化。读写通过 Repository，结构变化沿用前进式迁移并复验已有记录、修订和历史文件引用。 [迁移 SQL](../src/thermodensity/data/database/migrations.py) · [Repository](../src/thermodensity/data/repositories)
+下表列出截至 schema v10 的逻辑记录。字段可经视图、关联表或 JSON 归一化。读写通过 Repository，结构变化沿用前进式迁移并复验已有记录、修订和历史文件引用。 [迁移 SQL](../src/thermodensity/data/database/migrations.py) · [Repository](../src/thermodensity/data/repositories)
 
 | 对象 | 主键与含义 |
 | --- | --- |
@@ -132,11 +132,13 @@ Database 的来源字段 `refresh_status` 区分本次取样的检查状态。�
 | `raw_files`、`download_job_files` | SHA-256、大小、相对路径、原始 URL、ETag、Last-Modified 和首次记录的下载时间。任务关联数据、HAPI info 及重试中已收到的响应 |
 | `download_jobs` | `job_id`。产品、区间、起止、状态、尝试次数、结果行数、错误，文件位置经 `download_job_files` 查询 |
 | `coverage_checks`、`dataset_coverage` | 检查 ID、产品和参数、检查时刻和区间。连续区间为 `available`、`missing` 或 `stale`，带有区间内观测最近成功见到时间 |
+| `orbit_runs` | schema v6，按运行 UUID 索引名称、状态、创建时间、初始历元、实际终点和清单。完整轨迹见[轨道科学文件](#轨道科学文件) |
 | `result_trash` | schema v7；`kind` 为 model/orbit、原始 `run_id`、`deleted_at` UTC，联合主键；只控制列表可见性，恢复移除标记，保留原科学文件及关联 |
 | `orbit_run_creations` | schema v9；`run_id` UUID 主键、`created_at` UTC；最小创建台账，按本地日统计默认名序号，改名/恢复不重复计数，彻底删除仍保留 |
 | `result_purges` | schema v8；`kind`、`run_id`、`purged_at` UTC，联合主键；彻底删除的最小墓碑，禁止恢复；不用于推断运行的原创建日期 |
 | `density_results` | v10 起按运行 ID 保存组 ID、类型、创建时间、模型次序和剖面参数。时序及剖面数值为压缩 NPZ 二进制，网格复用已有缓存。迁移时仅按任务归组有输出路径的成功网格。 |
 | `model_runs`、`model_run_inputs` | 模型名称、版本、UTC、高度、网格分辨率、输入哈希、耗时、状态、输出路径、实际驱动及证据，详见 [模型运行追溯](#模型运行追溯) |
+| `model_run_artifacts` | 关联运行 ID 和制品路径、格式、SHA-256。比较制品关联两条运行 |
 | `app_settings` | 设置逻辑记录应可保存界面、数据更新、默认网格及路径。现有表预留 `key`、JSON `value` 及 `updated_at_utc`，界面实际偏好由用户级 `preferences.json` 管理，运行配置由环境和配置对象管理 |
 
 逻辑键中的时间为 DuckDB `TIMESTAMPTZ`，连接时区固定 UTC，查询窗口使用半开区间 `[start, end)`。快照按数据源、产品和 SHA-256 归档在数据根目录的 `raw/`。同一自然键同一处理级别的连续重复观测只更新最近见到时间。更正、状态晋升或同级修订回退保留历史。版本级别、产品及修订的具体取值可用 `DataService.query_dataframe(..., revisions=True)` 查询。
@@ -162,7 +164,7 @@ DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和
 
 来源对象固定为 `data_source=user`、`product_id=quiet-reference`，`source_version` 对独立参数为 `manual constant`、对派生分量为 `manual constant from <源驱动>`，`quality_flags` 为 `synthetic`、`not_predicted`、`not_interpolated`，`interpolation_status=none`、`prediction_status=not_predicted`。这组标记说明该值由用户给定、既非观测也非预报，同时避免被缺测、预测与插值策略拦截；它不表示数据可信度，不得当作观测证据引用。
 
-Δρ = 当前结果 − 参考结果，只要求两者形状、UTC 轴、空间坐标与模型一致；Δρ 的最小值、最大值、均值、中位数与 RMS 用于面板表格、诊断文案与多模型比较。Δρ 不写入 `model_runs`、不进入网格缓存，也不产生导出文件；它按源运行 ID 存在当前数据根的 `perturbations/` 下，供同一运行的结果组在本次会话内重复读取。参考运行本身的密度结果按普通 Manual 运行登记，`run_id` 显示在面板诊断行，可经运行历史复查其常量与来源。当前结果被替换或重新打开历史时，面板不显示旧结果的扰动值；旧记录仍留在原运行键下，不得配到新结果。
+Δρ = 当前结果 − 参考结果，只要求两者形状、UTC 轴、空间坐标与模型一致；Δρ 的最小值、最大值、均值、中位数与 RMS 用于面板表格、诊断文案与多模型比较。Δρ 按源运行 ID 保存在数据根的 `perturbations/` 下，可跨会话读取，也可随[面板数据下载包](#面板数据下载包)导出。Δρ 自身不写入 `model_runs` 或网格缓存。参考运行按普通 Manual 运行登记，可凭面板中的 `run_id` 复查常量与来源。面板只使用与当前源运行及坐标指纹匹配的记录。
 
 ### 扰动值记录
 
@@ -226,7 +228,7 @@ DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分�
 
 DuckDB schema v4 扩展项目下载状态。用户取消保存 `cancelled`，进程退出后受控重开时将剩余进行中的任务标为 `interrupted`。迁移保留原下载任务、状态、时间、响应关联、观测的原始标签与修订 ID。schema v5 为历史结果增加输出可用状态和缺失原因；迁移保留旧运行的 owner、路径和 SHA-256。旧字节已经丢失时标为不可恢复，不改写为新制品。
 
-备份清单记录 DuckDB schema、软件版本、归档相对路径、大小、SHA-256、原数据根以及根外文件引用。恢复时运行 ID、原始驱动来源和原哈希随数据库保留。历史显示在当前数据根解析后的 NPZ 与导出路径。文件核验针对原始字节。对旧 macOS 卷合并存储但记录为不同大小写的 `Ap` 与 `ap` 路径，清单保存对应关系，必要时在恢复卷补建路径。模型来源仍显示原产品 ID 与时标。
+备份清单记录 DuckDB schema、软件版本、归档相对路径、大小、SHA-256、原数据根以及根外文件引用。轨道及扰动文件是否已归档以清单为准，旧备份可能缺少这两类文件。恢复时运行 ID、原始驱动来源和原哈希随数据库保留。历史显示在当前数据根解析后的 NPZ 与导出路径。文件核验针对原始字节。对旧 macOS 卷合并存储但记录为不同大小写的 `Ap` 与 `ap` 路径，清单保存对应关系，必要时在恢复卷补建路径。模型来源仍显示原产品 ID 与时标。
 
 历史重开要求已成功登记的缓存、正确的初始运行关联、网格及哈希。导出摘要的发布在制品事务登记之后完成。已校验的恢复保留原 NPZ，历史读取无需调用上游或复算。根外 Manual JSON 需要单独按原 SHA-256 保存，文件缺失时仍可查历史实际驱动并加载已归档结果。[备份指南](USER_GUIDE.md#备份和恢复)
 

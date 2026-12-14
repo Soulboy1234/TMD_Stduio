@@ -21,9 +21,7 @@ Database 的离线构建和真实权重对照已通过；Automatic、真实观�
 `"hypothetical": true` 或手工轨道明确选择假设情景时，允许范围内的同码假设值，
 保留声明、来源和告警。相邻真实极值不按近似相等剔除。上游原始数据的质量筛选规则不变。
 
-**资产与运行时。** 原始代码副本和完整 HDF5 均在
-[`models/tmd_resnet/`](../src/thermodensity/models/tmd_resnet/README.md) 内，运行时从不回读
-工作区根的研究目录。权重 SHA-256 为
+**资产与运行时。** [本地模型目录](../src/thermodensity/models/tmd_resnet/README.md)保存代码参考副本。运行时从该目录的 `weights/` 加载完整 HDF5，无需外部研究目录。权重须另行提供，不随 Git 仓库或安装包分发。权重 SHA-256 为
 `885147b2da373805327dab9787dd9a702173357d302268d2e1f1e0c2eb43dc5d`。
 Python 3.11，macOS arm64 使用 TensorFlow 2.18.1、tf-keras 2.18.0 和
 tensorflow-metal 1.2.0，其它平台沿用 TensorFlow 2.20.0、tf-keras 2.20.1。直接
@@ -206,7 +204,7 @@ JB2008 接入须用固定 UTC、经纬度、高度及驱动，对照独立参考
 - NRLMSIS 使用 Fobs 217.6 sfu、计算得到的 81 日中心均值 194.8975309 sfu、日 Ap 81，以及六项实际历史输入 111、80、48、56、15.875、5.875。GFZ Ap/ap 是 definitive，Fobs 无逐样本发布级别。
 - JB2008 使用来自各指数时滞日的独立 SET F/S/M/Y 日值与中心均值，以及 DTCFILE 的 dTc 189 K。样本源归档 SHA-256 分别以 `17890ee054a6` 和 `e5c00d21ea5b` 开头。太阳版本是 8_1_0，源文件保留 Ssrc，dTc 和平均项的逐样本版本质量有限。
 
-复现入口为 `scripts/smoke_test_models.py`。对已同步环境可运行 `uv run --locked python scripts/smoke_test_models.py --nrlmsis-mode database --local-only --batch 2048`。实际参数和来源经脚本输出的 run_id 查询。单位与输入标签见 [模型驱动](#模型驱动单位与时间)。
+复核前先确认[后端使用条件](RELEASE_RIGHTS.md)并准备独立数据副本。历史命令 `uv run --locked python scripts/smoke_test_models.py --nrlmsis-mode database --local-only --batch 2048` 使用默认的 JB2008 Automatic。`--local-only` 只限制 Database 同步，Automatic 在缓存缺失或过期时可能联网。若要在本地库核查两个模型，先[准备 SET](#将-set-数据显式写入-database)和 GFZ，再增加 `--jb2008-mode database`。该组合与表中的驱动模式不同。按脚本输出的 `run_id` 查询实际参数和来源。单位与输入标签见 [模型驱动](#模型驱动单位与时间)。
 
 ## 固定基准密度误差
 
@@ -296,7 +294,7 @@ pymsis 用「自文件起点累计小时数」取模计算插值比例，该小�
 
 非整点 dTc 按模型定义使用前后真实相邻 UTC 整点（可跨日），核验双方覆盖及有效范围 0–2000 K，再线性取样、就近舍入到整数 K，记录 `model_linear` 和源小时标签。缺少任一所需小时则报错。此取样不填补历史数据缺口。Manual dTc 也必须是 0–2000 K 范围内的整数 K；浮点表示的整数可接受，非整数值拒绝。
 
-Automatic 复用 Phase 1 SET 解析、HTTP 和内容寻址归档。两份文件校验与所需覆盖均通过才替换缓存清单。近期超期和本地覆盖缺失会触发更新，旧的原始快照保留。Database 只读取显式归档的 SET SOLFSMY.TXT / DTCFILE.TXT。v1.0.0 缺少 SET 数据时报告产品及 UTC 时间，由用户在同步页准备对应窗口，尚未在模拟中自动同步 SET。 [入库方法](#将-set-数据显式写入-database) Manual 接受已经应用对应时滞和小时取样规则的 9 个值，dTc 标签为请求时刻。
+Automatic 复用 Phase 1 SET 解析、HTTP 和内容寻址归档。两份文件校验与所需覆盖均通过才替换缓存清单。近期超期和本地覆盖缺失会触发更新，旧的原始快照保留。Database 只读取显式归档的 SET SOLFSMY.TXT / DTCFILE.TXT。缺少 SET 数据时报告产品及 UTC 时间，需先在「数据源管理」准备对应窗口。 [入库方法](#将-set-数据显式写入-database) Manual 接受已经应用对应时滞和小时取样规则的 9 个值，dTc 标签为请求时刻。
 
 适用高度 90–2500 km，太阳坐标支持 1950–2050。输出为 kg/m³、局地温度 K 和 pyatmos 核心实际返回的温度参数 `TEMP[0]`（exospheric temperature，包含 dTc，先于局地修正）。 [SET 模型与文件格式](https://spacewx.com/jb2008/) · [离线模式验证](../tests/integration/test_jb2008_modes.py) · [JB2008 回归](../tests/model_regression/test_jb2008.py)
 
@@ -356,4 +354,8 @@ with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) 
 
 ## 沿轨模型能力
 
-沿轨能力由 ModelMetadata 的 orbit_supported/orbit_disabled_reason 声明，与 available/experimental 和许可状态分别管理。当前 JB2008 与 NRLMSIS 沿用 experimental，开放 Manual 序列及对应时段 Automatic/Database 驱动冻结；NRLMSIS 保留用户确认的当前整秒时间近似。冻结节点/时标和来源重建见[轨道动力学](ORBIT_DYNAMICS.md#卫星和环境)，本轮新增证据均为合成源与合成内核，不替代原生沿轨 V06。DTM 等占位仍禁用。通用耦合以伪第三模型验证，不能替代两个原生模型的 V06。原生高频、整秒近似的原生耦合对照、驱动滞后及舍入证据尚待补齐，参见 [轨道验证](ORBIT_VALIDATION.md)。
+沿轨能力由 `ModelMetadata.orbit_supported` 和 `orbit_disabled_reason` 声明，独立于模型验证和许可状态。冻结节点、时标及来源重建见[轨道动力学](ORBIT_DYNAMICS.md#卫星和环境)。
+
+- JB2008 与 NRLMSIS 支持 Manual 序列及对应时段 Automatic/Database 驱动冻结。NRLMSIS 模型时间向下取整至当前整秒。合成源、合成内核和通用接口测试不替代原生双模型 V06。高频调用、整秒近似的原生耦合对照、驱动滞后及舍入证据仍待补齐，见[轨道验证](ORBIT_VALIDATION.md)。
+- TMD_ResNetModel 支持 Database 和 Manual，使用沿轨冻结的 Dropout 掩码。已有[本地传播与性能证据](ACCEPTANCE.md#resnet-沿轨传播)，独立科学验证仍未完成。
+- 以上三种模型保留实验状态。DTM 占位适配器禁用。

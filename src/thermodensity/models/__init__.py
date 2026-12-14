@@ -1,1 +1,1 @@
-"""Reserved for validated thermospheric model adapters in Phase 2."""
+"""Thermospheric model contracts, registry, adapters and driver resolution."""

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,7 +21,9 @@ from typing import Any, Literal, cast
 
 import numpy as np
 
+from thermodensity.core.files import atomic_output, file_sha256
 from thermodensity.core.schemas import DensityField, FloatArray
+from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.types import parse_utc
 from thermodensity.services.perturbation_service import PerturbationStats, ReferenceInput
 
@@ -127,14 +128,6 @@ def fingerprint(
     return digest.hexdigest()
 
 
-def _file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 class PerturbationStore:
     """One directory of manifests and Δρ arrays, created lazily on first save."""
 
@@ -195,15 +188,11 @@ class PerturbationStore:
             if kind == "section" and resolution_deg is not None
             else None,
         )
-        self.directory.mkdir(parents=True, exist_ok=True)
         array_path = self._array_path(key)
-        array_tmp = array_path.with_name(f"{array_path.name}.tmp")
-        manifest_path = self._manifest_path(key)
-        manifest_tmp = manifest_path.with_name(f"{manifest_path.name}.tmp")
-        try:
-            with array_tmp.open("wb") as handle:
+        # A workspace backup must see the matching array and manifest together.
+        with workspace_lock(self.directory.parent):
+            with atomic_output(array_path) as temporary, temporary.open("wb") as handle:
                 np.save(handle, values, allow_pickle=False)
-            os.replace(array_tmp, array_path)
             manifest = {
                 "version": STORE_VERSION,
                 "key": key,
@@ -216,20 +205,13 @@ class PerturbationStore:
                     resolution_deg=record.resolution_deg,
                 ),
                 "array": array_path.name,
-                "array_sha256": _file_digest(array_path),
+                "array_sha256": file_sha256(array_path),
                 "array_dtype": "float64",
             }
-            manifest_tmp.write_text(
-                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-            )
-            os.replace(manifest_tmp, manifest_path)
-        except OSError:
-            for leftover in (array_tmp, manifest_tmp):
-                try:
-                    leftover.unlink()
-                except OSError:
-                    pass
-            raise
+            with atomic_output(self._manifest_path(key)) as temporary:
+                temporary.write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                )
         return record
 
     def load(
@@ -269,7 +251,7 @@ class PerturbationStore:
             array_path = self.directory / array_name
             if not array_path.is_file():
                 raise ValueError(f"数组文件缺失：{array_name}")
-            if _file_digest(array_path) != str(payload["array_sha256"]):
+            if file_sha256(array_path) != str(payload["array_sha256"]):
                 raise ValueError(f"数组校验失败：{array_name}")
             with array_path.open("rb") as handle:
                 values = cast(FloatArray, np.load(handle, allow_pickle=False))

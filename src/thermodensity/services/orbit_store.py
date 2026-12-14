@@ -1,7 +1,6 @@
 """Chunked scientific output, file integrity and manifest-first index recovery."""
 
 import json
-from hashlib import file_digest
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -10,7 +9,7 @@ import h5netcdf
 import h5py
 import numpy as np
 
-from thermodensity.core.files import atomic_output
+from thermodensity.core.files import atomic_output, file_sha256
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.orbit.ground_track import ground_track
@@ -52,11 +51,6 @@ def unit(key: str) -> str:
         if key.endswith(suffix):
             return label
     return "1"
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -221,7 +215,7 @@ class OrbitStore:
                     or len(digest) != 64
                     or Path(name).name != name
                     or (directory / name).is_symlink()
-                    or sha256(directory / name) != digest
+                    or file_sha256(directory / name) != digest
                 ):
                     raise ValueError(f"orbit: SHA-256 verification failed for {name}")
         presentation = directory / "display.json"

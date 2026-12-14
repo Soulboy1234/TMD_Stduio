@@ -1,1 +1,1 @@
-"""Reserved for database repositories in Phase 1."""
+"""DuckDB repositories for observations, coverage and simulation runs."""

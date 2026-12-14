@@ -80,6 +80,21 @@ def _coordinate_edges(axis: SectionAxis, coordinates: NDArray[np.float64]) -> ND
     return np.concatenate(([lower], (coordinates[:-1] + coordinates[1:]) / 2, [upper]))
 
 
+def _configure_section_axes(
+    panel: Axes, axis: SectionAxis, stamps: NDArray[np.float64], edges: NDArray[np.float64]
+) -> None:
+    panel.set_xlabel("UTC")
+    panel.set_ylabel(COORDINATE_LABELS[axis])
+    locator = AutoDateLocator()  # type: ignore[no-untyped-call]
+    panel.xaxis.set_major_locator(locator)
+    panel.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
+    panel.set_yticks(np.arange(-90, 91, 30) if axis == "latitude" else np.arange(-180, 181, 60))
+    panel.set_xlim(float(stamps[0]), float(stamps[-1]))
+    panel.set_ylim(float(edges[0]), float(edges[-1]))
+    panel.grid(True, linestyle=":", linewidth=0.6, alpha=0.65)
+    panel.set_axisbelow(True)
+
+
 def draw_section(
     fields: Sequence[DensityField],
     *,
@@ -138,16 +153,7 @@ def draw_section(
             norm=norm,
             shading="flat",
         )
-        panel.set_xlabel("UTC")
-        panel.set_ylabel(COORDINATE_LABELS[axis])
-        locator = AutoDateLocator()  # type: ignore[no-untyped-call]
-        panel.xaxis.set_major_locator(locator)
-        panel.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
-        panel.set_yticks(np.arange(-90, 91, 30) if axis == "latitude" else np.arange(-180, 181, 60))
-        panel.set_xlim(float(positions[0]), float(positions[-1]))
-        panel.set_ylim(float(edges[0]), float(edges[-1]))
-        panel.grid(True, linestyle=":", linewidth=0.6, alpha=0.65)
-        panel.set_axisbelow(True)
+        _configure_section_axes(panel, axis, positions, edges)
     assert mesh is not None
     bar = figure.colorbar(mesh, ax=panels, orientation="horizontal", shrink=0.78, pad=0.10)
     bar.set_label(label)
@@ -210,16 +216,7 @@ def draw_section_difference(
             norm=norm,
             shading="flat",
         )
-        panel.set_xlabel("UTC")
-        panel.set_ylabel(COORDINATE_LABELS[axis])
-        locator = AutoDateLocator()  # type: ignore[no-untyped-call]
-        panel.xaxis.set_major_locator(locator)
-        panel.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
-        panel.set_yticks(np.arange(-90, 91, 30) if axis == "latitude" else np.arange(-180, 181, 60))
-        panel.set_xlim(float(stamps[0]), float(stamps[-1]))
-        panel.set_ylim(float(edges[0]), float(edges[-1]))
-        panel.grid(True, linestyle=":", linewidth=0.6, alpha=0.65)
-        panel.set_axisbelow(True)
+        _configure_section_axes(panel, axis, stamps, edges)
     assert mesh is not None
     bar = figure.colorbar(mesh, ax=panels, orientation="horizontal", shrink=0.78, pad=0.10)
     bar.set_label(label)

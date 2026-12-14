@@ -1,9 +1,4 @@
-"""Framework-free console preferences shared by the launcher and the web API.
-
-The desktop build stored these values in Qt's platform settings. The web
-console keeps them in a single JSON file so the same state survives restarts
-without depending on a GUI toolkit.
-"""
+"""Per-user JSON preferences shared by the launcher and the web API."""
 
 import json
 import logging

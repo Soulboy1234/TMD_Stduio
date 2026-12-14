@@ -24,6 +24,7 @@ from thermodensity.compute.comparison import (
     single_deviation,
 )
 from thermodensity.core.config import AppSettings
+from thermodensity.core.exceptions import StorageError
 from thermodensity.core.files import resolve_portable_path
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.operation import checkpoint, operation_context
@@ -142,11 +143,11 @@ MODE_HELP = {
 MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
     "tmd_resnet": {
         "database": (
-            "默认读取 Studio OMNI 1分钟资料，需此前57小时加8分钟；"
-            "太阳量取OMNI的1 AU调整F10.7及居中81日均值，须有未来40日观测。"
-            "历史IMF/太阳风先筛异常再求均值；当前缺测默认用双侧有效1分钟OMNI线性补缺，"
-            "每侧最多搜索3小时并记录来源/质量。缺少双侧端点或历史整窗无效时报错。"
-            "自动补齐遵循全局开关。"
+            "需此前 57 小时加 8 分钟的 OMNI 分钟数据。"
+            "太阳量取 OMNI 的 1 AU 调整 F10.7 及居中 81 日均值，须有未来 40 日观测。"
+            "IMF 和太阳风历史只平均有效分钟。当前缺测或历史整窗无有效值时，"
+            "默认用双侧有效观测线性补缺并记录来源和质量。缺少双侧端点时报错。"
+            "联网补查遵循全局自动补齐开关。"
         ),
         "manual": "显式导入两项太阳量和八组7分量窗口值；标准差为MC Dropout离散度。",
     },
@@ -1431,8 +1432,8 @@ class StudioState:
         """Per-model deviation from result B, the reference of every difference formula.
 
         The direction matches the difference maps: ``model − B`` with B as the
-        relative denominator. Cross-group pairs keep only the juxtaposition, so
-        no statistic is computed when UTC, altitude, grid or unit differ.
+        relative denominator. Only aligned fields can be compared, including
+        fields from different groups.
         """
         if len(fields) != 2:
             return None
@@ -1746,7 +1747,7 @@ class StudioState:
                 "quantity": quantity,
             }
             payload["view"] = view
-            payload["views"] = self._series_views(entries, field_a, field_b, quantity)
+            payload["views"] = self._series_views(field_a, field_b, quantity)
             payload["quantities"] = self._series_quantities(entries, field_a, field_b)
             payload["analysis"] = self._series_analysis(entries, field_a, field_b, quantity)
             return payload
@@ -1867,7 +1868,6 @@ class StudioState:
 
     def _series_views(
         self,
-        entries: Sequence[ResultEntry],
         field_a: DensityField | None,
         field_b: DensityField | None,
         quantity: str,
@@ -2533,7 +2533,7 @@ class StudioState:
                         outcome.resolution_deg if isinstance(outcome, SectionOutcome) else None
                     ),
                 )
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, StorageError) as error:
                 logger.exception("Failed to persist the perturbation for run %s", field.run_id)
                 note = f"扰动值未保存到数据根：{error}"
             else:

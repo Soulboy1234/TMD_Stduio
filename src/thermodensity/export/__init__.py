@@ -1,1 +1,1 @@
-"""Reserved for scientific result export in Phase 3."""
+"""Scientific file writers for density grids and orbit trajectories."""

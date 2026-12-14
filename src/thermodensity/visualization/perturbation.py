@@ -15,9 +15,9 @@ from numpy.typing import NDArray
 
 from thermodensity.core.schemas import DensityField
 from thermodensity.visualization.density_section import (
-    COORDINATE_LABELS,
     DIVERGING_COLORMAP,
     SectionAxis,
+    _configure_section_axes,
     _coordinate_edges,
     _time_edges,
 )
@@ -105,16 +105,7 @@ def _section(
         name = str(field.calculation_metadata.get("model_name", field.model_id))
         panel.set_title(f"{name} · Δρ {axis}–time section")
         mesh = panel.pcolormesh(stamps, edges, delta.T, cmap=colormap, norm=norm, shading="flat")
-        panel.set_xlabel("UTC")
-        panel.set_ylabel(COORDINATE_LABELS[axis])
-        locator = AutoDateLocator()  # type: ignore[no-untyped-call]
-        panel.xaxis.set_major_locator(locator)
-        panel.xaxis.set_major_formatter(ConciseDateFormatter(locator))  # type: ignore[no-untyped-call]
-        panel.set_yticks(np.arange(-90, 91, 30) if axis == "latitude" else np.arange(-180, 181, 60))
-        panel.set_xlim(float(stamps[0]), float(stamps[-1]))
-        panel.set_ylim(float(edges[0]), float(edges[-1]))
-        panel.grid(True, linestyle=":", linewidth=0.6, alpha=0.65)
-        panel.set_axisbelow(True)
+        _configure_section_axes(panel, axis, stamps, edges)
     assert mesh is not None
     bar = figure.colorbar(mesh, ax=panels, orientation="horizontal", shrink=0.78, pad=0.10)
     bar.set_label("Δρ = ρ − ρ_ref [kg m⁻³]")

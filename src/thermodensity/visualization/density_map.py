@@ -84,7 +84,7 @@ def draw_map(
     titles: Sequence[str] | None = None,
     heading: str | None = None,
 ) -> tuple[Figure, tuple[str, ...]]:
-    """Build a standalone figure for Agg or a later Qt canvas.
+    """Build a standalone map for the console and PNG exports.
 
     ``titles`` and ``heading`` let a cross-group comparison keep each panel's
     own UTC and altitude in its title instead of claiming the first field's

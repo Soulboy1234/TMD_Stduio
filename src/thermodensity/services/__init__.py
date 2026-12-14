@@ -1,1 +1,1 @@
-"""Reserved for application workflows starting in Phase 1."""
+"""Workspace, data, simulation and result management services."""

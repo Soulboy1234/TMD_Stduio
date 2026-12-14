@@ -51,7 +51,7 @@
 
 ## 不在范围内
 
-- 两个模型后端（NRLMSIS 2.1、JB2008）的许可与再分发条件问题。
+- 模型后端和权重的许可与再分发条件问题，见[发布权利核查](docs/RELEASE_RIGHTS.md)。
 - 上游数据供应方（NASA OMNI、GFZ、Kyoto WDC、CelesTrak）的服务中断、
   限流与数据质量问题。
 - 仅影响未启用功能的假设性攻击，或需要本机管理员权限、物理接触的前提。
@@ -77,5 +77,4 @@
   共享目录，备份归档加密后再传输。
 - 提交前运行 `uv run --locked pre-commit run --all-files` 与
   [贡献指南](CONTRIBUTING.md#不得提交的内容) 中的自查清单。
-- 定期执行 `uv lock --check`、`uv run --locked pytest -q`，并在升级依赖后
-  复跑模型回归。
+- 定期执行 `uv lock --check` 和[离线质量检查](README.md#测试与构建)。升级依赖后，在核实使用条件的环境中复跑模型回归。

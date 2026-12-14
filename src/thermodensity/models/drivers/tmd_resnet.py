@@ -18,10 +18,10 @@ from thermodensity.data.coverage import merge_windows
 from thermodensity.data.providers.omni import OmniProvider
 from thermodensity.data.providers.omni_daily import DAILY_PRODUCT
 from thermodensity.data.repositories.observations import ObservationRepository
-from thermodensity.data.synchronization import DataSynchronizationService
+from thermodensity.data.synchronization import DataSynchronizationService, sync_policy
 from thermodensity.data.types import TimeWindow
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
-from thermodensity.models.drivers.database import DatabaseDriverReader, sync_policy
+from thermodensity.models.drivers.database import DatabaseDriverReader
 from thermodensity.models.drivers.nrlmsis_database import sources_for
 from thermodensity.models.drivers.timed import resolve_timed
 from thermodensity.models.drivers.tmd_current import window_fill_sources, with_window_neighbors
@@ -203,8 +203,6 @@ class TmdResNetDatabaseProvider:
                 "sample_counts=[1,180,180,180,180,1260,1440]; missing=0; no interpolation; "
                 "integer UTC minute selection, no floating-day epsilon"
             )
-            if name == "bx":
-                methods[name] += "; BX_GSE is GSM Bx via GSE/GSM shared X axis"
         return resolve_timed(
             request,
             metadata,

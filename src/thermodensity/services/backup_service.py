@@ -25,7 +25,7 @@ from thermodensity.data.repositories.model_runs import ModelRunRepository
 _DATABASE = "db/thermodensity.duckdb"
 _MANIFEST = "manifest.json"
 _PAYLOAD = "files"
-_DATA_DIRS = ("raw", "processed", "cache", "exports", "map-assets")
+_DATA_DIRS = ("raw", "processed", "cache", "exports", "map-assets", "orbits", "perturbations")
 _DIGEST_PATTERN = "^[0-9a-f]{64}$"
 
 
@@ -189,6 +189,13 @@ def _snapshot_inputs(
 
 def _transient(root: Path, name: str) -> bool:
     parts = Path(name).parts
+    if parts[0] == "orbits" and len(parts) > 2:
+        # Published partial runs have a normal directory and must be backed up.
+        return (parts[1].startswith(".") and parts[1].endswith(".partial")) or parts[-1].endswith(
+            ".tmp"
+        )
+    if parts[0] == "perturbations":
+        return parts[-1].endswith(".tmp")
     if parts[:2] == ("cache", "model_results"):
         return parts[-1].startswith(".thermodensity-grid-") and parts[-1].endswith(".tmp")
     if parts[0] == "exports" and len(parts) > 2:

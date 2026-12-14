@@ -8,11 +8,12 @@
 
 ## 验证
 
-<!-- 粘贴实际命令与通过/失败数，不接受“应该没问题”。 -->
+<!-- 请填写实际命令与通过、失败数。原生模型仅在核实使用条件后运行，未执行的检查请注明原因。 -->
 
 | 命令 | 结果 |
 | --- | --- |
-| `uv run --locked pytest -q` | |
+| `uv run --locked pytest -q -m "not native_model"` | |
+| `uv run --locked pytest -q`（含原生模型） | |
 | `uv run --locked ruff check .` | |
 | `uv run --locked ruff format --check .` | |
 | `uv run --locked mypy src/thermodensity scripts` | |
@@ -26,7 +27,7 @@
 ## 敏感信息自查
 
 - [ ] 未提交凭据、令牌、口令、私钥或 `.env` 实际值
-- [ ] 未提交真实观测数据、数据库、日志、导出、备份或个人路径
+- [ ] 未提交真实观测数据、模型权重、数据库、日志、导出、备份或个人路径
 - [ ] 新增配置项只用环境变量与 `.env.example` 占位符登记
 - [ ] 提交历史与 diff 中无邮箱、手机号、内网地址、真实用户数据
 

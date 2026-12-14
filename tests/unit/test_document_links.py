@@ -24,7 +24,10 @@ def heading_ids(doc: Path) -> set[str]:
 def test_project_document_links():
     missing = []
     headings = {}
-    for doc in [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md"), *(ROOT / "src").rglob("*.md")]:
+    docs = list(ROOT.glob("*.md"))
+    for directory in (".github", "docs", "src", "tests"):
+        docs.extend((ROOT / directory).rglob("*.md"))
+    for doc in docs:
         for link in re.findall(r"\]\(([^\s)]+)\)", doc.read_text(encoding="utf-8")):
             url = urlsplit(link)
             if url.scheme or url.netloc:

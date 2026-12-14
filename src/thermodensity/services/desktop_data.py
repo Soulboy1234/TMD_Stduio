@@ -20,9 +20,13 @@ from thermodensity.data.providers.base import Provider
 from thermodensity.data.providers.catalog import supported_providers
 from thermodensity.data.repositories.coverage import CoverageRepository
 from thermodensity.data.repositories.observations import ObservationRepository
-from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncResult
+from thermodensity.data.synchronization import (
+    DataSynchronizationService,
+    SyncMode,
+    SyncResult,
+    sync_policy,
+)
 from thermodensity.data.types import Product, TimeWindow
-from thermodensity.models.drivers.database import sync_policy
 from thermodensity.models.drivers.jb2008 import driver_windows
 from thermodensity.services.data_service import DataService, QueryFilters
 from thermodensity.services.history_service import HistoryService

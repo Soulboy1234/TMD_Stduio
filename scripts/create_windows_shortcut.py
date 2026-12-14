@@ -1,8 +1,6 @@
 """Create Windows desktop and Start Menu shortcuts for the local console.
 
-The shortcut runs the project virtual environment directly, so double-clicking
-it behaves like the retired macOS bundle: the console starts, the browser opens,
-and no terminal window stays in the foreground.
+By default the shortcut uses pythonw.exe to launch the console without a terminal.
 """
 
 import argparse
@@ -11,7 +9,6 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import NoReturn
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DESCRIPTION = "ThermoDensity Studio local console"
@@ -36,15 +33,16 @@ def build_spec(
     console: bool = False,
     icon: Path | None = None,
     location: str = "both",
+    dry_run: bool = False,
 ) -> ShortcutSpec:
-    if sys.platform != "win32":
+    if not dry_run and sys.platform != "win32":
         raise SystemExit(
             "此脚本只能在 Windows 上创建快捷方式。请在目标机运行 "
             "`python scripts/create_windows_shortcut.py`，或双击项目根目录的 start-windows.cmd。"
         )
     executable = "python.exe" if console else "pythonw.exe"
     python = project_root / ".venv" / "Scripts" / executable
-    if not python.is_file():
+    if not dry_run and not python.is_file():
         raise SystemExit(
             f"找不到 {python}。请先在项目根目录执行 `uv sync --locked --python 3.11`。"
         )
@@ -127,39 +125,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     project_root = args.project_root.expanduser().resolve()
-    if args.dry_run:
-        spec = _dry_run_spec(project_root, args)
-        print(json.dumps(asdict(spec), ensure_ascii=False, indent=2))
-        return 0
     spec = build_spec(
         project_root,
         name=args.name,
         console=args.console,
         icon=args.icon,
         location=args.location,
+        dry_run=args.dry_run,
     )
-    paths = create(spec)
-    for path in paths:
+    if args.dry_run:
+        print(json.dumps(asdict(spec), ensure_ascii=False, indent=2))
+        return 0
+    for path in create(spec):
         print(path)
     return 0
-
-
-def _dry_run_spec(project_root: Path, args: argparse.Namespace) -> ShortcutSpec:
-    executable = "python.exe" if args.console else "pythonw.exe"
-    python = project_root / ".venv" / "Scripts" / executable
-    return ShortcutSpec(
-        name=args.name,
-        target=str(python),
-        arguments="-m thermodensity",
-        working_directory=str(project_root),
-        icon=str(args.icon or python),
-        description=DESCRIPTION,
-        location=args.location,
-    )
-
-
-def _never() -> NoReturn:
-    raise AssertionError("unreachable")
 
 
 if __name__ == "__main__":

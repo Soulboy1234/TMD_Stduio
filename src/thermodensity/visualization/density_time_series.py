@@ -80,6 +80,23 @@ def draw_time_series(fields: Sequence[DensityField], *, scale: TimeSeriesScale =
     return figure
 
 
+def _plot_curves(axis: Axes, curves: Sequence[SeriesCurve]) -> None:
+    palette = colormaps[CURVE_COLORS]
+    for curve in curves:
+        axis.plot(
+            # Matplotlib converts datetimes through its date units; the stub
+            # only advertises numeric sequences.
+            cast("Any", list(curve.times)),
+            np.asarray(curve.values),
+            color=palette(curve.color_index % 10),
+            linestyle=CURVE_STYLES[curve.group % len(CURVE_STYLES)],
+            marker="o" if len(curve.times) <= 48 else None,
+            markersize=2.8,
+            linewidth=1.35,
+            label=curve.label,
+        )
+
+
 def draw_series_comparison(
     curves: Sequence[SeriesCurve],
     *,
@@ -100,20 +117,7 @@ def draw_series_comparison(
         raise ValueError("Unsupported density time-series scale")
     figure = Figure(figsize=(9.6, 5.6), layout="constrained")
     axis: Axes = figure.add_subplot(1, 1, 1)
-    palette = colormaps[CURVE_COLORS]
-    for curve in curves:
-        axis.plot(
-            # Matplotlib converts datetimes through its date units; the stub
-            # only advertises numeric sequences.
-            cast("Any", list(curve.times)),
-            np.asarray(curve.values),
-            color=palette(curve.color_index % 10),
-            linestyle=CURVE_STYLES[curve.group % len(CURVE_STYLES)],
-            marker="o" if len(curve.times) <= 48 else None,
-            markersize=2.8,
-            linewidth=1.35,
-            label=curve.label,
-        )
+    _plot_curves(axis, curves)
     axis.set_yscale(scale)
     axis.set_xlabel("UTC")
     axis.set_ylabel(ylabel)
@@ -150,18 +154,7 @@ def draw_series_difference(
         raise ValueError("At least one aligned density time series is required")
     figure = Figure(figsize=(9.6, 5.0), layout="constrained")
     axis: Axes = figure.add_subplot(1, 1, 1)
-    palette = colormaps[CURVE_COLORS]
-    for curve in curves:
-        axis.plot(
-            cast("Any", list(curve.times)),
-            np.asarray(curve.values),
-            color=palette(curve.color_index % 10),
-            linestyle=CURVE_STYLES[curve.group % len(CURVE_STYLES)],
-            marker="o" if len(curve.times) <= 48 else None,
-            markersize=2.8,
-            linewidth=1.35,
-            label=curve.label,
-        )
+    _plot_curves(axis, curves)
     axis.axhline(0.0, color="#5f6b7a", linewidth=0.9, linestyle="--")
     axis.set_yscale("linear")
     axis.set_xlabel("UTC")

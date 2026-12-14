@@ -1,4 +1,4 @@
-"""Single-use simulation task for Qt workers or standard executors."""
+"""Single-use simulation task for the command line and background console jobs."""
 
 import logging
 from collections.abc import Callable

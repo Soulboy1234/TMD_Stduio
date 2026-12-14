@@ -810,7 +810,6 @@ def _difference_pairs(
 def _difference_diagnostics(
     pairs: Sequence[tuple[DensityField, Difference]],
     *,
-    key: str,
     label_a: str,
     label_b: str,
     surface: str,
@@ -880,7 +879,7 @@ def series_difference_view(
         ylabel=DIFFERENCE_AXIS_LABELS[key],
     )
     diagnostics = _difference_diagnostics(
-        pairs, key=key, label_a=label_a, label_b=label_b, surface="两组 UTC 采样与位置一致，"
+        pairs, label_a=label_a, label_b=label_b, surface="两组 UTC 采样与位置一致，"
     )
     image, width, height = png_data_url(figure)
     return {
@@ -938,7 +937,7 @@ def section_difference_view(
         titles=titles,
     )
     diagnostics = _difference_diagnostics(
-        pairs, key=key, label_a=label_a, label_b=label_b, surface="两组剖面同轴、同线、同高度，"
+        pairs, label_a=label_a, label_b=label_b, surface="两组剖面同轴、同线、同高度，"
     )
     image, width, height = png_data_url(figure)
     return {

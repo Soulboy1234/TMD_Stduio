@@ -1,25 +1,20 @@
 """Verify the browser console end to end over the loopback HTTP service.
 
-This replaces the retired Phase 4 ``verify_phase4.py`` probe, which drove the
-PySide6 window directly. Everything here goes through ``127.0.0.1`` exactly as
-the browser front end does: no Qt import, no App bundle, no desktop session.
-
-The synthetic kernel keeps the run fully offline, so the script is safe on a
-machine without archived drivers. Pass ``--data-root`` (plus ``--live``) to also
-exercise the real workspace read-only surface, such as the model registry,
-overview warnings, and run history.
+The default checks use a synthetic offline workspace. Pass --data-root only
+with an isolated copy. The extra requests use GET, but opening the workspace
+can initialize or migrate the database and recover interrupted work.
 """
 
 import argparse
 import base64
 import json
 import platform
-import shutil
 import sys
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from contextlib import ExitStack
+from dataclasses import dataclass, field, replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from threading import Thread
@@ -88,8 +83,6 @@ class SyntheticProvider:
         self.flux = flux
 
     def resolve(self, request: SimulationRequest, metadata: ModelMetadata) -> Any:
-        from dataclasses import replace
-
         manual = SimulationRequest(
             model=request.model,
             time=request.time_utc,
@@ -696,11 +689,11 @@ def check_reopen(root: Path, preferences: Path, run_ids: list[str]) -> dict[str,
 
 
 def check_live_workspace(root: Path) -> dict[str, Any]:
-    """Read-only smoke test of a real configured data root."""
-    console = open_console(
-        root, Path(tempfile.mkdtemp()) / "live-preferences.json", synthetic=False
-    )
-    try:
+    """Query the model registry, overview and history on an isolated workspace copy."""
+    with ExitStack() as stack:
+        directory = stack.enter_context(tempfile.TemporaryDirectory())
+        console = open_console(root, Path(directory) / "live-preferences.json", synthetic=False)
+        stack.callback(console.stop)
         status, bootstrap = console.client.get("/api/bootstrap")
         assert status == 200, bootstrap
         status, overview = console.client.get("/api/overview")
@@ -712,8 +705,6 @@ def check_live_workspace(root: Path) -> dict[str, Any]:
             "runs": len(history["runs"]),
             "warnings": len(overview.get("warnings", [])),
         }
-    finally:
-        console.stop()
 
 
 # --------------------------------------------------------------------------- driver
@@ -758,27 +749,37 @@ def main() -> int:
         "--workdir",
         type=Path,
         default=None,
-        help="scratch directory for the synthetic data root (defaults to a temp dir)",
+        help="parent directory for a new synthetic workspace (defaults to the system temp dir)",
     )
     parser.add_argument("--json", type=Path, default=None, help="write the report here")
     parser.add_argument(
         "--data-root",
         type=Path,
         default=None,
-        help="real data root to smoke-test read-only after the synthetic pass",
+        help="isolated data root copy for extra checks (opening may modify the database)",
     )
     parser.add_argument(
-        "--clean", action="store_true", help="remove the scratch directory when finished"
+        "--clean", action="store_true", help="remove only the generated workspace when finished"
     )
     arguments = parser.parse_args()
 
-    scratch = arguments.workdir or Path(tempfile.mkdtemp(prefix="thermodensity-acceptance-"))
-    root = scratch / "data"
-    preferences = scratch / "preferences.json"
-    console = open_console(root, preferences)
+    if arguments.workdir is not None:
+        arguments.workdir.mkdir(parents=True, exist_ok=True)
     report = Report()
     grid: dict[str, Any] = {}
-    try:
+    with ExitStack() as stack:
+        prefix = "thermodensity-acceptance-"
+        if arguments.clean:
+            directory = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix=prefix, dir=arguments.workdir)
+            )
+        else:
+            directory = tempfile.mkdtemp(prefix=prefix, dir=arguments.workdir)
+        scratch = Path(directory).resolve()
+        root = scratch / "data"
+        preferences = scratch / "preferences.json"
+        console = open_console(root, preferences)
+        stack.callback(console.stop)
         report.run("document", lambda: check_document(console.client))
         report.run("host_guard", lambda: check_host_guard(console.client))
         report.run("bootstrap", lambda: check_bootstrap(console.client, root))
@@ -807,10 +808,6 @@ def main() -> int:
                 lambda: check_reopen(root, preferences, grid["run_ids"]),
             )
         report.run("shutdown", lambda: shutdown(console))
-    finally:
-        console.stop()
-        if arguments.clean:
-            shutil.rmtree(scratch, ignore_errors=True)
 
     if arguments.data_root is not None:
         report.run("live_workspace", lambda: check_live_workspace(arguments.data_root))

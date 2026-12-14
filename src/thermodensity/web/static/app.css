@@ -9,7 +9,6 @@
   --accent: #1f5f8b;
   --accent-soft: #e7f0f7;
   --danger: #a63a33;
-  --warn: #8a6417;
   --ok: #226b5c;
   --radius: 8px;
   --control-height: 36px;
@@ -1315,9 +1314,6 @@ body.param-dragging * { cursor: grabbing !important; }
   text-align: center;
   background: rgba(246, 247, 249, .8);
 }
-
-.globe-keys { display: none; }
-@media (pointer: fine) { .globe-keys { display: inline; } }
 
 .globe-actions {
   display: flex;

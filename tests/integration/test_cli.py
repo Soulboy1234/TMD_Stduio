@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -94,3 +95,30 @@ def test_database_script_preserves_file_blocking_data_directory(tmp_path: Path) 
     assert "Cannot prepare local data directories" in result.stderr
     assert raw_path.read_text() == "existing contents"
     assert "Traceback" in (tmp_path / "logs" / "error.log").read_text()
+
+
+def test_console_acceptance_cleanup_preserves_workdir(tmp_path: Path) -> None:
+    parent = tmp_path / "existing"
+    parent.mkdir()
+    sentinel = parent / "preferences.json"
+    sentinel.write_text("{}", encoding="utf-8")
+    report = tmp_path / "report.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts/acceptance/verify_web_console.py"),
+            "--workdir",
+            str(parent),
+            "--clean",
+            "--json",
+            str(report),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert sentinel.read_text(encoding="utf-8") == "{}"
+    assert list(parent.iterdir()) == [sentinel]
+    scratch = Path(json.loads(report.read_text(encoding="utf-8"))["synthetic_root"]).parent
+    assert scratch.parent == parent and not scratch.exists()

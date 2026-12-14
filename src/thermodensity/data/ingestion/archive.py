@@ -4,11 +4,11 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from thermodensity.core.exceptions import StorageError
+from thermodensity.core.files import atomic_output, file_sha256
 from thermodensity.data.types import Product
 
 
@@ -39,20 +39,12 @@ def store_raw(
     relative = Path("raw", product.source, product.product_id, f"{digest}.raw")
     target = root / relative
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
-            with target.open("rb") as stream:
-                if file_digest(stream, "sha256").hexdigest() != digest:
-                    raise StorageError(f"Existing raw response has an invalid SHA-256: {relative}")
+            if file_sha256(target) != digest:
+                raise StorageError(f"Existing raw response has an invalid SHA-256: {relative}")
         else:
-            with NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
-                temp_path = Path(temporary.name)
-                try:
-                    temporary.write(data)
-                    temporary.close()
-                    temp_path.replace(target)
-                finally:
-                    temp_path.unlink(missing_ok=True)
+            with atomic_output(target) as temporary:
+                temporary.write_bytes(data)
     except OSError as error:
         raise StorageError(f"Cannot archive the {product.product_id} response: {error}") from error
     metadata = (headers.get("content-type"), headers.get("etag"), headers.get("last-modified"))

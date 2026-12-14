@@ -1,10 +1,9 @@
-"""Inspect and synchronize the Phase 1 data center from the command line."""
+"""Inspect, synchronize and back up space-weather data from the command line."""
 
 import argparse
 import json
 import sys
 from collections.abc import Sequence
-from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -16,7 +15,7 @@ from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.data.providers.catalog import supported_providers
 from thermodensity.data.repositories.observations import DownloadStatus, ObservationRepository
-from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncPolicy
+from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, sync_policy
 from thermodensity.data.types import TimeWindow, parse_utc
 from thermodensity.services.backup_service import (
     create_backup,
@@ -92,17 +91,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             source, product = args.source, args.product
             window = TimeWindow(args.start, args.end)
             parameters, mode = args.parameter, SyncMode(args.mode)
-        policy = SyncPolicy(
-            max_attempts=settings.sync_max_attempts,
-            retry_backoff=settings.sync_retry_backoff_seconds,
-            min_request_interval=settings.sync_min_request_interval_seconds,
-            max_response_bytes=settings.sync_max_response_bytes,
-            refresh_recent=timedelta(days=settings.sync_refresh_recent_days),
-            refresh_after=timedelta(hours=settings.sync_refresh_after_hours),
-        )
         with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) as client:
             service = DataSynchronizationService(
-                repository, settings.data_root, client, providers, policy=policy
+                repository, settings.data_root, client, providers, policy=sync_policy(settings)
             )
             result = service.synchronize(
                 service.product(source, product),

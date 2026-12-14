@@ -1,4 +1,4 @@
-"""Compute and export one or two fixed-time global density fields without Qt."""
+"""Compute and export one or two fixed-time global density fields."""
 
 import argparse
 import json

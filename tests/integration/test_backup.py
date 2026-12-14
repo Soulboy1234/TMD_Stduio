@@ -3,14 +3,18 @@
 import errno
 import json
 from pathlib import Path
+from threading import Event
 
+import numpy as np
 import pytest
 from test_grid_tasks import SampleAdapter
 
+from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import StorageError
 from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.result import result_hash
+from thermodensity.core.schemas import DensityField, SimulationRequest
 from thermodensity.data.database.migrations import MIGRATIONS
 from thermodensity.data.database.schema import connect, initialize_database
 from thermodensity.data.repositories.model_runs import ModelRunRepository
@@ -18,9 +22,12 @@ from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.drivers.resolver import DriverResolver
 from thermodensity.models.registry import ModelRegistry
 from thermodensity.services.backup_service import create_backup, restore_backup, verify_backup
+from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.history_service import HistoryService
 from thermodensity.services.manual_drivers import load_manual_drivers
 from thermodensity.services.model_service import ModelService
+from thermodensity.services.perturbation_service import perturbation_stats
+from thermodensity.services.perturbation_store import PerturbationStore
 from thermodensity.services.simulation_service import SimulationService
 
 
@@ -178,6 +185,7 @@ os._exit(0)
 import os
 import sys
 from pathlib import Path
+from threading import Event
 from thermodensity.services import backup_service
 original_copy = backup_service.copy2
 def crash(source, target):
@@ -260,3 +268,49 @@ def test_recomputed_cache_keeps_old_identity_and_restores_new_artifact(
     restored_new = reopened.history.get(replacement.run_id)
     assert Path(restored_new["output_path"]).is_relative_to(restored)
     HistoryService(reopened.history, reopened.cache).open_result(replacement.run_id)
+
+
+def test_backup_restores_published_orbits_and_perturbations(tmp_path, orbit_request):
+    """Reopen a synthetic trajectory and a signed density delta without the original root."""
+    root, snapshot, restored = tmp_path / "data", tmp_path / "snapshot", tmp_path / "restored"
+    workspace = DesktopWorkspace.open(AppSettings(data_root=root))
+    try:
+        payload = orbit_request.model_dump(mode="json")
+        payload.update(end="2025-01-01T00:02:00Z", output_step_s=60)
+        run = workspace.orbit.run(payload, Event(), lambda _: None)
+    finally:
+        workspace.close()
+    request = SimulationRequest(
+        model="synthetic",
+        time=["2025-01-01T00:00:00Z", "2025-01-01T00:01:00Z"],
+        altitude_km=400,
+        latitude=0,
+        longitude=0,
+    )
+    field = DensityField(request, "1", np.array([3e-12, 5e-12]), run_id="synthetic-source")
+    delta = np.array([-1e-12, 1e-12])
+    PerturbationStore(root / "perturbations").save(
+        field,
+        kind="series",
+        delta=delta,
+        inputs=(),
+        stats=perturbation_stats(delta),
+        reference_run_id="synthetic-quiet",
+    )
+    pending = root / "orbits" / ".unfinished.partial"
+    pending.mkdir()
+    (pending / "trajectory.nc").touch()
+    (root / "perturbations" / "pending.npy.tmp").touch()
+    create_backup(root, snapshot)
+    root.rename(tmp_path / "offline")
+    restore_backup(snapshot, restored)
+    assert not (restored / "orbits" / pending.name).exists()
+    assert not (restored / "perturbations" / "pending.npy.tmp").exists()
+    reopened = DesktopWorkspace.open(AppSettings(data_root=restored))
+    try:
+        assert reopened.orbit.store.manifest(run["run_id"])["sha256"] == run["manifest"]["sha256"]
+    finally:
+        reopened.close()
+    loaded = PerturbationStore(restored / "perturbations").load(field, "series")
+    assert loaded.record is not None and loaded.record.reference_run_id == "synthetic-quiet"
+    np.testing.assert_array_equal(loaded.record.delta, delta)

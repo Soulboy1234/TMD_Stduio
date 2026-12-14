@@ -1,10 +1,10 @@
-"""Read exact observation bins through the Phase 1 query and synchronization services."""
+"""Read exact observation bins through the query and synchronization services."""
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 
 import httpx
@@ -18,7 +18,7 @@ from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.coverage import CoverageState, merge_windows
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.repositories.observations import ObservationRepository
-from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, SyncPolicy
+from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, sync_policy
 from thermodensity.data.types import Product, TimeWindow
 from thermodensity.services.data_service import DataService
 
@@ -27,17 +27,6 @@ from thermodensity.services.data_service import DataService
 class IndexedValues:
     values: dict[datetime, float]
     sources: tuple[SourceRecord, ...]
-
-
-def sync_policy(settings: AppSettings) -> SyncPolicy:
-    return SyncPolicy(
-        max_attempts=settings.sync_max_attempts,
-        retry_backoff=settings.sync_retry_backoff_seconds,
-        min_request_interval=settings.sync_min_request_interval_seconds,
-        max_response_bytes=settings.sync_max_response_bytes,
-        refresh_recent=timedelta(days=settings.sync_refresh_recent_days),
-        refresh_after=timedelta(hours=settings.sync_refresh_after_hours),
-    )
 
 
 @contextmanager

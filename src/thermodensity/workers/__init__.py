@@ -1,1 +1,1 @@
-"""Reserved for background download and computation tasks."""
+"""Simulation tasks with progress reporting and cancellation."""

@@ -1,1 +1,1 @@
-"""Reserved for grid computation and comparison in Phase 3."""
+"""Global density grids, result caching and field comparisons."""

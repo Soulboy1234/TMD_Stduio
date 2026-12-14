@@ -17,7 +17,11 @@ from thermodensity.services.desktop_workspace import DesktopWorkspace
 
 
 def worker(days: float) -> dict[str, Any]:
-    root = Path(tempfile.mkdtemp(prefix="thermodensity-orbit-benchmark-"))
+    with tempfile.TemporaryDirectory(prefix="thermodensity-orbit-benchmark-") as directory:
+        return _measure(days, Path(directory))
+
+
+def _measure(days: float, root: Path) -> dict[str, Any]:
     payload = json.loads(
         (Path(__file__).parents[2] / "tests/fixtures/orbit/synthetic_request.json").read_text()
     )

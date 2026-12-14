@@ -25,8 +25,9 @@
 - 页面模型说明、预检和运行清单显示近似说明。环境快照保存有效模型选项；
   每个输出的 `drivers_json._model_evaluation` 保存时间策略和实际模型 UTC。
   科学导出携带同一快照及轨迹，冻结重跑仍检查代码/依赖一致性。
-- MSIS 开放冻结 Manual 沿轨接口，保持 experimental。
-  Automatic/Database 仍因完整原始驱动快照未实现而拒绝，缺测和质量校验不放宽。
+- 2026-12-08 首次开放冻结 Manual 沿轨接口，当时尚未支持 Automatic/Database。
+  2026-12-09 补齐这两种模式的驱动冻结与重建，见[阶段状态](ORBIT_VALIDATION.md#阶段状态)。
+  MSIS 保持 experimental，缺测和质量校验不放宽。
 
 ## 验证与剩余范围
 

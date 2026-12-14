@@ -1,5 +1,9 @@
 # 本地数据根与运行产物（含原始观测、数据库、日志、导出与浏览器配置）
 /data/
+/backups/
+/restored-data/
+/.runtime/
+/.cache/cartopy/
 /appData/
 /appVersion/
 /ThermoDensity Studio.app/
@@ -7,6 +11,8 @@
 # 本地自动化、交接与发布暂存目录（不进仓库）
 /.workbuddy/
 /.publish/
+/audit/
+/acceptance-web.json
 /.handover-*/
 
 # 环境与凭据：任何真实值都不得提交，示例见 .env.example

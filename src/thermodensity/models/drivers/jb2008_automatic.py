@@ -7,13 +7,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from time import sleep
 
 import httpx
 
 from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DataFormatError, DownloadError, DriverError
+from thermodensity.core.files import atomic_output
 from thermodensity.core.operation import checkpoint, report_operation, wait_before_retry
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
 from thermodensity.core.workspace_lock import workspace_lock
@@ -106,15 +106,10 @@ class Jb2008AutomaticProvider:
         checkpoint()
         resolved = self._read(tuple(snapshots), wanted)
         checkpoint()
-        self.manifest.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", dir=self.manifest.parent, delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                json.dump([snapshot.__dict__ for snapshot in snapshots], stream)
-                stream.close()
-                temporary.replace(self.manifest)
-            finally:
-                temporary.unlink(missing_ok=True)
+        with atomic_output(self.manifest) as temporary:
+            temporary.write_text(
+                json.dumps([snapshot.__dict__ for snapshot in snapshots]), encoding="utf-8"
+            )
         return resolved
 
     def _fetch(

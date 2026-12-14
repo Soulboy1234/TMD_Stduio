@@ -44,7 +44,7 @@ def main() -> None:
                 [executable, "--version"], check=True, capture_output=True, text=True
             )
             print(result.stdout.strip())
-    for package in ("thermodensity-studio", "pyside6", "duckdb", "pydantic-settings"):
+    for package in ("thermodensity-studio", "duckdb", "pydantic-settings"):
         try:
             print(f"{package}: {version(package)}")
         except PackageNotFoundError:

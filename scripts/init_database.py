@@ -1,4 +1,4 @@
-"""Initialize the configured DuckDB database without launching Qt."""
+"""Initialize the configured DuckDB database."""
 
 import logging
 import sys

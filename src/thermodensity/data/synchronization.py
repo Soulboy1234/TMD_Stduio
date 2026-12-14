@@ -13,6 +13,7 @@ from uuid import UUID
 
 import httpx
 
+from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DownloadError, SimulationCancelled, ThermoDensityError
 from thermodensity.core.operation import checkpoint, report_operation, wait_before_retry
 from thermodensity.core.workspace_lock import database_root, workspace_lock
@@ -51,6 +52,17 @@ class SyncPolicy:
             or self.refresh_after <= timedelta()
         ):
             raise ValueError("Invalid synchronization policy")
+
+
+def sync_policy(settings: AppSettings) -> SyncPolicy:
+    return SyncPolicy(
+        max_attempts=settings.sync_max_attempts,
+        retry_backoff=settings.sync_retry_backoff_seconds,
+        min_request_interval=settings.sync_min_request_interval_seconds,
+        max_response_bytes=settings.sync_max_response_bytes,
+        refresh_recent=timedelta(days=settings.sync_refresh_recent_days),
+        refresh_after=timedelta(hours=settings.sync_refresh_after_hours),
+    )
 
 
 @dataclass(frozen=True)

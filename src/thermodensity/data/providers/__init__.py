@@ -1,1 +1,1 @@
-"""Reserved for external data providers in Phase 1."""
+"""Space-weather product catalogs, downloads and parsers."""

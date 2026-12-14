@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import UTC
-from hashlib import sha256 as content_hash
+from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event
@@ -15,6 +15,8 @@ import erfa
 import h5netcdf
 import numpy as np
 
+from thermodensity.core.files import file_sha256
+from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.orbit.atmosphere import ConstantEnvironment, PreparedEnvironment
@@ -37,13 +39,13 @@ from thermodensity.services.data_service import DataService
 from thermodensity.services.model_service import ModelService, _git_commit
 from thermodensity.services.orbit_comparison import ComparisonTrackWindows, evolution_comparison
 from thermodensity.services.orbit_context import observation_context
-from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, sha256, write_json
+from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, write_json
 
 
 def code_fingerprint() -> str:
     """Content hash includes uncommitted source changes, independent of a Git label."""
     root = Path(__file__).parents[1]
-    digest = content_hash()
+    digest = sha256()
     for path in sorted(root.rglob("*.py")):
         digest.update(str(path.relative_to(root)).encode())
         digest.update(path.read_bytes())
@@ -430,12 +432,16 @@ class OrbitService:
                 "time-variable mass changes drag only; no thrust",
                 "WGS84 ellipsoid",
             ],
-            "sha256": {path.name: sha256(path) for path in staging.iterdir() if path.is_file()},
+            "sha256": {
+                path.name: file_sha256(path) for path in staging.iterdir() if path.is_file()
+            },
         }
         manifest["storage_name"] = storage_name(manifest)
         write_json(staging / "manifest.json", manifest)
-        staging.rename(root / f"{manifest['storage_name']}__{run_id}")
-        self.store.repository.record(manifest)
+        # Publish the directory and its index together with respect to workspace backups.
+        with workspace_lock(self.data_root):
+            staging.rename(root / f"{manifest['storage_name']}__{run_id}")
+            self.store.repository.record(manifest)
         report(f"轨道 {result.status} · {writer.count} 点 · {result.termination_reason}")
         return {"run_id": run_id, "manifest": manifest}
 
