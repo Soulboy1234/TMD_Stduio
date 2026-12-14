@@ -4,32 +4,39 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ThermoDensity Studio</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/static/studio.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/orbit.css">
 </head>
 <body>
 <header class="topbar">
+  <button type="button" id="toggle-sidebar" aria-controls="nav" aria-expanded="true"
+    aria-label="收起侧栏" title="收起侧栏"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#sidebar"/></svg></button>
   <div class="brand">
-    <span class="mark">TD</span>
+    <img class="mark" src="/static/studio.svg" width="32" height="32" alt="">
     <span class="name">ThermoDensity Studio</span>
     <span id="version" class="muted"></span>
   </div>
-  <button id="quit" class="ghost" type="button">退出</button>
+  <span class="local-only" title="本地回环服务 · 仅本机可访问"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#shield"/></svg>仅本机可访问</span>
+  <button id="quit" class="ghost" type="button"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#power"/></svg>退出</button>
 </header>
 
 <div class="shell">
   <nav class="nav" id="nav">
-    <button type="button" data-page="simulation" class="active">密度模拟</button>
+    <span class="nav-label">工作区</span>
+    <button type="button" data-page="simulation" class="active" aria-current="page">密度模拟</button>
     <button type="button" data-page="comparison">多模型比较</button>
     <button type="button" data-page="browse">环境参数预览</button>
     <button type="button" data-page="orbit">轨道模拟</button>
+    <span class="nav-label">管理</span>
     <button type="button" data-page="models">模型管理</button>
     <button type="button" data-page="sync">数据源管理</button>
     <button type="button" data-page="results">模拟结果管理</button>
     <button type="button" data-page="settings">Studio设置</button>
-    <p class="nav-note">本地回环服务 · 仅本机可访问</p>
   </nav>
 
-  <main class="main">
+  <main class="main" id="workspace" tabindex="-1">
     <section id="page-orbit" class="page">
       <div class="toolbar">
         <h2>轨道模拟</h2>
@@ -37,8 +44,11 @@
         <button id="orbit-export" type="button">导出</button>
       </div>
       <p class="hint">假想卫星科研模拟 · 保留情景、参考系、驱动来源和主要假设。数值容差不代表真实星历精度。</p>
+      <div class="pane-links">
+        <a href="#orbit-form">模拟输入</a><a href="#orbit-results">查看结果</a>
+      </div>
       <div class="orbit-layout">
-        <form id="orbit-form" class="panel form" autocomplete="off">
+        <form id="orbit-form" tabindex="-1" class="panel form" autocomplete="off">
           <details open><summary>初始轨道</summary>
             <label>合成模板 <select id="orbit-template"><option value="circular">400 km 低倾角近圆轨道</option><option value="polar">400 km 近极轨轨道</option><option value="sso">400 km 太阳同步轨道</option></select></label>
             <label>模拟名称 <input id="orbit-name" aria-label="模拟名称" maxlength="200" value="Run1" required></label>
@@ -125,13 +135,17 @@
             <button id="orbit-apply-json" type="button">应用配置</button>
             <button id="orbit-save-json" type="button">保存配置 JSON</button>
           </details>
-          <div class="toolbar"><button id="orbit-validate" type="button">检查覆盖</button><button id="orbit-run" type="submit">开始模拟</button></div>
+          <div class="toolbar"><button id="orbit-validate" type="button">检查覆盖</button><button id="orbit-run" class="primary" type="submit">开始模拟</button></div>
           <pre id="orbit-preflight" class="code small">请检查初值与输入覆盖。</pre>
         </form>
-        <div class="orbit-results panel">
+        <div class="orbit-results panel" id="orbit-results" tabindex="-1">
           <p id="orbit-run-info" class="hint">尚无轨道结果。配置草稿与已保存结果分别显示。</p>
           <div class="toolbar" role="tablist" aria-label="轨道结果视图">
             <button type="button" data-orbit-view="3d">三维轨迹</button><button type="button" data-orbit-view="ground">地面轨迹</button><button type="button" data-orbit-view="analysis">轨道分析</button><button type="button" data-orbit-view="compare">轨道演化比较</button><button type="button" data-orbit-view="data">数据与历史</button>
+          </div>
+          <div id="orbit-empty" class="orbit-empty">
+            <strong>选择轨道结果或预览一圈轨迹</strong>
+            <p>在「初始轨道」中点「一圈二体预览」查看合成轨迹，或在下方打开已保存的模拟结果。</p>
           </div>
           <div id="orbit-view-3d" class="orbit-view">
             <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="三维轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
@@ -212,9 +226,12 @@
       </div>
     </section>
     <section id="page-simulation" class="page active">
+      <div class="pane-links">
+        <a href="#sim-form">模拟输入</a><a href="#simulation-results">查看结果</a>
+      </div>
       <div class="split">
-        <form id="sim-form" class="panel form" autocomplete="off">
-          <h2>模拟输入</h2>
+        <form id="sim-form" tabindex="-1" class="panel form" autocomplete="off">
+          <h2><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#sliders"/></svg>模拟输入</h2>
 
           <label class="output-field">模拟输出
             <select id="output">
@@ -241,8 +258,8 @@
                 <input id="series-step" type="number" min="1" max="8760" step="1">
               </label>
             </div>
-            <p id="time-hint" class="hint group-hint">全球经纬度图只取起始时刻。</p>
-            <p class="hint group-hint">当天的观测可能不完整。若模型需要完整观测，请选择更早的日期。</p>
+            <p id="time-hint" class="hint group-hint"></p>
+            <p class="hint group-hint">当天观测可能不全。需要完整观测时，请选更早的日期。</p>
           </fieldset>
 
           <fieldset class="form-group">
@@ -282,7 +299,7 @@
                 </select>
               </label>
             </div>
-            <p id="space-hint" class="hint group-hint">全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。</p>
+            <p id="space-hint" class="hint group-hint">按选定分辨率计算全球网格。</p>
           </fieldset>
 
           <fieldset class="form-group">
@@ -320,14 +337,17 @@
           </div>
         </form>
 
-        <section class="panel results">
-          <h2 id="density-title">全球经纬度图</h2>
-          <div class="toolbar wrap density-picker">
+        <section class="panel results" id="simulation-results" tabindex="-1">
+          <div class="result-heading">
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#simulation"/></svg><h2 id="density-title">全球经纬度图</h2>
+          </div>
+          <div class="toolbar wrap density-picker" id="density-picker" hidden>
             <label>模拟结果组 <select id="density-group" disabled></select></label>
             <button type="button" id="density-switch" disabled>切换结果</button>
             <button type="button" id="density-delete" class="danger" disabled>删除当前组</button>
           </div>
-          <div class="toolbar wrap" id="map-toolbar">
+          <div class="toolbar wrap" id="map-toolbar" hidden>
+            <label id="view-bar">视图 <select id="view-select"></select></label>
             <label>色标
               <select id="map-scale">
                 <option value="log10">log₁₀ 密度</option>
@@ -342,8 +362,8 @@
               </select>
             </label>
             <label class="checkbox"><input id="manual-limits" type="checkbox"> 手动色标</label>
-            <input id="limit-min" class="narrow" placeholder="下限" disabled>
-            <input id="limit-max" class="narrow" placeholder="上限" disabled>
+            <input id="limit-min" class="narrow" aria-label="色标下限" placeholder="下限" disabled>
+            <input id="limit-max" class="narrow" aria-label="色标上限" placeholder="上限" disabled>
             <button id="apply-style" type="button">应用地图设置</button>
           </div>
           <div class="toolbar" id="series-toolbar" hidden>
@@ -363,11 +383,13 @@
             </label>
           </div>
 
-          <div id="view-bar" class="toolbar">
-            <label>视图 <select id="view-select"></select></label>
-          </div>
           <p id="driver-fill-note" class="diagnostics" role="status" hidden></p>
-          <p id="map-diagnostics" class="diagnostics">运行全球模拟或从历史打开结果</p>
+          <p id="map-diagnostics" class="diagnostics"></p>
+          <div id="density-welcome" class="welcome" hidden>
+            <strong>还没有这类模拟结果</strong>
+            <p>设置时间、空间和模型后开始计算，或从运行历史打开已有结果。</p>
+            <button id="open-history" type="button"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#history"/></svg>打开运行历史</button>
+          </div>
           <div class="figure-frame">
             <div class="map-view">
               <div class="toolbar"><button type="button" data-map-reset="map-image">全球视图</button><span class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
@@ -400,7 +422,7 @@
                 <button id="globe-reset" class="globe-reset" type="button" data-globe-reset>复位视角</button>
               </div>
             </div>
-            <p id="empty-figure" class="empty">尚无结果</p>
+            <p id="empty-figure" class="empty" role="status">正在读取结果…</p>
           </div>
 
           <section id="perturbation" class="perturbation" aria-labelledby="perturbation-title" hidden>
@@ -450,14 +472,16 @@
             <div class="toolbar">
               <label>纬度 <input id="sample-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
               <label>经度 <input id="sample-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
-              <button id="sample-query" type="button">查询最近网格点</button>
+              <button id="sample-query" type="button" disabled>查询最近网格点</button>
               <span class="hint">Plate Carrée 视图可直接点击地图</span>
             </div>
             <p id="sample-message" class="muted">点击地图或输入坐标查值</p>
-            <table id="sample-table" class="table compact" hidden>
-              <thead><tr><th>模型</th><th>密度 kg/m³</th><th>驱动来源</th></tr></thead>
-              <tbody></tbody>
-            </table>
+            <div class="sample-scroll">
+              <table id="sample-table" class="table compact" hidden>
+                <thead><tr><th>模型</th><th>密度 kg/m³</th><th>驱动来源</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
 
           <details id="provenance" class="provenance">
@@ -557,13 +581,15 @@
           <div class="toolbar">
             <label>纬度 <input id="comparison-latitude" class="narrow" type="number" min="-90" max="90" step="0.0001"></label>
             <label>经度 <input id="comparison-longitude" class="narrow" type="number" min="-180" max="180" step="0.0001"></label>
-            <button id="comparison-sample" type="button">查询最近网格点</button>
+            <button id="comparison-sample" type="button" disabled>查询最近网格点</button>
           </div>
           <p id="comparison-sample-message" class="muted">点击地图或输入坐标查值</p>
-          <table id="comparison-table" class="table compact" hidden>
-            <thead><tr><th>模型</th><th>密度 kg/m³</th><th>绝对偏差 kg/m³</th><th>相对偏差 %</th><th>驱动来源</th></tr></thead>
-            <tbody></tbody>
-          </table>
+          <div class="sample-scroll">
+            <table id="comparison-table" class="table compact" hidden>
+              <thead><tr><th>模型</th><th>密度 kg/m³</th><th>绝对偏差 kg/m³</th><th>相对偏差 %</th><th>驱动来源</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
 
         <div id="comparison-series-pane" class="comparison-pane" hidden>
@@ -660,7 +686,13 @@
         <p class="hint">勾选模型以加入模拟选择。使用范围见各模型的许可说明；实验状态不代表可业务部署。</p>
         <div class="split even">
           <ul id="model-list" class="list"></ul>
-          <pre id="model-details" class="code"></pre>
+          <div class="model-info">
+            <div id="model-summary" aria-live="polite"></div>
+            <details>
+              <summary>完整模型信息与驱动说明</summary>
+              <pre id="model-details" class="code"></pre>
+            </details>
+          </div>
         </div>
       </div>
     </section>
@@ -973,13 +1005,13 @@
 </div>
 
 <footer class="statusbar">
-  <span id="status">正在连接本地服务</span>
+  <span id="status" role="status">正在连接本地服务</span>
   <div class="progress" aria-hidden="true"><div id="progress-bar"></div></div>
   <button id="cancel" class="danger" type="button" disabled>取消当前任务</button>
-  <button id="toggle-log" class="link" type="button">日志</button>
+  <button id="toggle-log" type="button" aria-controls="log" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#log"/></svg>日志</button>
 </footer>
-<pre id="log" class="log" hidden></pre>
-<div id="toast" class="toast" hidden></div>
+<pre id="log" class="log" aria-label="运行日志" tabindex="0" hidden></pre>
+<div id="toast" class="toast" role="status" hidden></div>
 
 <script src="/static/view-gestures.js"></script>
 <script src="/static/app.js"></script>
@@ -989,6 +1021,5 @@
 <script src="/static/orbit-comparison.js"></script>
 <script src="/static/orbit.js"></script>
 <script src="/static/result-controls.js"></script>
-<link rel="stylesheet" href="/static/orbit.css">
 </body>
 </html>

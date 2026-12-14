@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层中性大气质量密度模拟与可视化工具。当前版本为 **4.2.0 本地开发基线**，本地快照 `4.2` 记录清理前的源码和回归测试。结果组恢复、批量管理、驱动校验和轨道显示等变化见[更新日志](CHANGELOG.md)。
+ThermoDensity Studio 是本地热层中性大气质量密度模拟与可视化工具。当前版本为 **5.0.0 本地开发基线**。控制台更新了八个工作区的导航、表单、图面工具与动效，支持系统深浅色和减弱动态效果。详见[界面使用说明](docs/USER_GUIDE.md#控制台布局与动效)及[更新日志](CHANGELOG.md)。
 
 浏览器控制台支持同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，计算、比较和导出全球密度场、定点时序及时变剖面，查看交互球面及相对平静参考的扰动。轨道模拟可设置三种初值、传播轨迹、对比历史结果并导出科学文件，范围见[轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量)。
 
@@ -92,7 +92,7 @@ uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 
 清理后的备份命令也会收录 `orbits/` 和 `perturbations/` 中已保存的文件。早期日常备份可能缺这两类结果，恢复前请核对清单并保留原件。根外文件和恢复步骤见[备份和恢复](docs/USER_GUIDE.md#备份和恢复)。
 
-本机完整快照另存在源码仓库同级的 `../appVersion/v4.2/` 下，包含清理前的 Git、未跟踪审查资料、数据根、模型资产与本地环境。恢复请先读归档内的 `RESTORE.md` 并校验 `SHA256SUMS`。该目录只用于本机恢复，不随仓库分发。
+升级到 5.0 前的 4.2.0 完整快照位于本机 `../appVersion/pre-5.0-4.2.0-b3e2cb3/`。该提交含旧标签 `4.2` 之后的清理及启动加速。恢复前先读快照内的 `RESTORE.md`，校验 `SHA256SUMS`，在新目录保留权限解包。旧快照 `../appVersion/v4.2/` 继续保留。两份快照仅供本机恢复，不随仓库分发。
 
 ## 测试与构建
 
@@ -118,6 +118,8 @@ uv run --locked mypy src/thermodensity scripts
 uv run --locked pre-commit run --all-files
 uv run --locked python -m build --outdir "$(mktemp -d)"
 ```
+
+可选的浏览器检查使用本机 Chrome 和 Node 可加载的 `playwright`（本次核对为 1.62.1）。在已建好 `.venv` 的仓库根执行 `node tests/js/studio-interface.cjs`。脚本自行启动临时合成服务，核对导航、动效、键盘、布局、双模型图面和取样，结束后关闭服务。日常启动无需 Playwright。
 
 完整测试包含原生内核。请先核实[使用条件](docs/RELEASE_RIGHTS.md)，再在符合条件的环境运行。
 
@@ -151,6 +153,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./re
 
 ## 文档
 
+- [5.0 设计调研与实施方案](docs/DEVELOPMENT_PLAN/V5.md) · [5.0.0 界面验收](docs/ACCEPTANCE.md#500-本地开发基线)
 - [v4 TMD 接入计划](docs/DEVELOPMENT_PLAN/V4.md) · [v4.2.0 本地验收](docs/ACCEPTANCE.md#420-本地开发基线)
 
 - [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN/V3.md) · [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md)

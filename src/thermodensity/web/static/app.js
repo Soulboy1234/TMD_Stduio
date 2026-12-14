@@ -79,7 +79,11 @@ function toast(message, isError = false) {
   S.toastTimer = setTimeout(() => { box.hidden = true; }, isError ? 9000 : 5000);
 }
 
-function status(message) { $("status").textContent = message; }
+function status(message, state = S.job?.status || "ready") {
+  const label = $("status");
+  label.textContent = message;
+  label.dataset.state = state;
+}
 
 function numberOrNull(value) {
   const text = String(value ?? "").trim();
@@ -141,7 +145,7 @@ async function boot() {
     await resumeJob();
     await refreshResults("simulation");
   } catch (error) {
-    status("无法连接本地服务");
+    status("无法连接本地服务", "offline");
     toast(`启动失败：${error.message}`, true);
   }
 }
@@ -217,7 +221,7 @@ function renderModelRows() {
       <div class="model-body">
         <div class="model-field">
           <span class="field-name">驱动模式</span>
-          <select data-mode="${escapeHtml(model.id)}"></select>
+          <select data-mode="${escapeHtml(model.id)}" aria-label="${escapeHtml(model.name)} 驱动模式"></select>
           <p class="field-help" data-mode-help="${escapeHtml(model.id)}"></p>
           <p class="field-help model-note" data-model-note="${escapeHtml(model.id)}"></p>
         </div>
@@ -330,33 +334,57 @@ function readSimulationModels() {
 
 function renderModelList() {
   const list = $("model-list");
-  list.innerHTML = "";
+  const selected = list.querySelector(".selected")?.dataset.model;
+  list.replaceChildren();
   for (const model of S.bootstrap.models) {
     const item = document.createElement("li");
     item.dataset.model = model.id;
     item.className = model.runnable ? "" : "disabled";
     item.innerHTML = `
-      <input type="checkbox" ${model.enabled ? "checked" : ""} ${model.runnable ? "" : "disabled"}>
-      <span>${escapeHtml(model.name)}</span>
-      <span class="badge">${escapeHtml(model.status)}</span>`;
-    item.addEventListener("click", (event) => {
-      if (event.target.tagName !== "INPUT") showModelDetails(model.id);
-    });
+      <input type="checkbox" aria-label="启用 ${escapeHtml(model.name)}"
+        ${model.enabled ? "checked" : ""} ${model.runnable ? "" : "disabled"}>
+      <button type="button" aria-controls="model-summary">
+        <span>${escapeHtml(model.name)}</span>
+        <span class="badge">${escapeHtml(model.status)}</span>
+      </button>`;
+    item.querySelector("button").addEventListener("click", () => showModelDetails(model.id));
     item.querySelector("input").addEventListener("change", async (event) => {
       await toggleModel(model.id, event.target.checked);
     });
     list.appendChild(item);
   }
-  const first = S.bootstrap.models[0];
+  const first = S.bootstrap.models.find(model => model.id === selected) || S.bootstrap.models[0];
   if (first) showModelDetails(first.id);
 }
 
 function showModelDetails(id) {
   for (const item of document.querySelectorAll("#model-list li")) {
     item.classList.toggle("selected", item.dataset.model === id);
+    item.querySelector("button").setAttribute("aria-pressed", String(item.dataset.model === id));
   }
   const model = S.bootstrap.models.find((item) => item.id === id);
   if (!model) return;
+  const metrics = [
+    ["版本", model.version],
+    ["适用高度", model.altitude ? model.altitude.join("–") + " km" : "未声明"],
+    ["驱动模式", model.modes.join(" · ")],
+    ["软件包", [model.package_name, model.package_version].filter(Boolean).join(" ")],
+    ["验证状态", model.validation_status],
+    ["使用许可", model.license_status],
+    ["参考文献", model.reference],
+  ];
+  const drivers = [
+    ["必需驱动", model.required_drivers],
+    ["可选驱动", model.optional_drivers],
+  ];
+  $("model-summary").innerHTML = `
+    <h3>${escapeHtml(model.name)}</h3>
+    <p class="hint">${escapeHtml(model.status)} · ${model.runnable ? (model.enabled ? "已启用" : "已停用") : "暂不可用"}</p>
+    <dl>${metrics.map(([label, value]) =>
+      `<dt>${label}</dt><dd>${escapeHtml(value || "未声明")}</dd>`).join("")}
+    ${drivers.map(([label, fields]) => `<dt>${label}</dt><dd>${fields.map(field =>
+      `<span class="driver-unit" title="${escapeHtml(field.description)}">${escapeHtml(field.name)} ${escapeHtml(field.unit)}</span>`
+    ).join(" ") || "无"}</dd>`).join("")}</dl>`;
   $("model-details").textContent = JSON.stringify({
     模型: model.name,
     版本: model.version,
@@ -382,6 +410,7 @@ async function toggleModel(id, enabled) {
     applyBootstrap(await api("/api/settings", { model: id, enabled }));
     toast(`${enabled ? "已启用" : "已停用"}模型 ${id}`);
   } catch (error) {
+    renderModelList();
     toast(error.message, true);
   }
 }
@@ -418,8 +447,8 @@ function updateOutputVisibility() {
     $("time-hint").textContent = "起止时刻都参与采样；每个时刻计算固定纬度上的一条经度剖面。";
     $("space-hint").textContent = "固定纬度决定剖面所在纬线；剖面格点按所选分辨率覆盖 −180° 至 +180°。";
   } else {
-    $("time-hint").textContent = "全球经纬度图只取起始时刻。";
-    $("space-hint").textContent = "全球网格按所选分辨率覆盖全球；经纬度仅用于定点时间序列。";
+    $("time-hint").textContent = "";
+    $("space-hint").textContent = "按选定分辨率计算全球网格。";
   }
   $("start").textContent = series ? "计算时间序列" : section ? "计算时变剖面" : "开始计算";
   updateManualVisibility();
@@ -481,7 +510,7 @@ async function startSimulation() {
     trackJob(job);
   } catch (error) {
     toast(error.message, true);
-    status(`失败 · ${error.message}`);
+    status(`失败 · ${error.message}`, "failed");
   }
 }
 
@@ -589,7 +618,7 @@ async function pollJob(id) {
       $("progress-bar").classList.remove("indeterminate");
       $("progress-bar").style.width = "0";
       updateBusy();
-      status(message);
+      status(message, "failed");
       toast(message, true);
       return;
     }
@@ -728,9 +757,12 @@ async function refreshResults(page = "", requestedId = "") {
     } else {
       picker.add(new Option("暂无结果组", ""));
     }
-    renderSimulation();
+    renderSimulation("ready");
   } catch (error) {
-    if (revision === densityRevision) toast(error.message, true);
+    if (revision === densityRevision) {
+      renderSimulation("failed");
+      toast(error.message, true);
+    }
   } finally {
     if (revision === densityRevision) {
       selectingDensity = false;
@@ -757,13 +789,16 @@ function driverFillNote(records) {
   return `TMD 插值输入 · ${[...parameters].join("、")} · 模拟 UTC ${preview.join("、")}${suffix}。各参数完整时刻见下方驱动与质量记录。`;
 }
 
-function renderSimulation() {
+function renderSimulation(phase = "loading") {
   const result = S.results;
-  S.map.meta = null;
+  setGridMeta(false, null);
   $("sample-table").hidden = true;
   $("sample-message").textContent = "";
   $("map-diagnostics").textContent = "";
-  $("empty-figure").textContent = result ? "正在绘图…" : "当前输出暂无结果，请先运行模拟。";
+  $("density-picker").hidden = !result;
+  $("density-welcome").hidden = Boolean(result) || phase !== "ready";
+  $("empty-figure").textContent = result ? "无法显示图表，请查看诊断信息。" :
+    phase === "failed" ? "结果读取失败，请检查运行记录。" : "正在读取结果…";
   const fillNote = $("driver-fill-note");
   fillNote.textContent = driverFillNote(result?.records);
   fillNote.hidden = !fillNote.textContent;
@@ -877,7 +912,7 @@ async function loadMap(page) {
     if (token !== mapToken) return;
     image.hidden = false;
     diagnostics.textContent = data.diagnostics.join("\n");
-    config.meta = data;
+    setGridMeta(isComparison, data);
     if (!isComparison && data.axes?.length && !$("sample-latitude").value) {
       const center = sampleCenter(data.axes[0].bbox, data);
       if (center) {
@@ -892,9 +927,16 @@ async function loadMap(page) {
   }
 }
 
-function clearGridView(isComparison) {
+// A preview can still be decoding. Only enable lookup for the currently displayed run IDs.
+function setGridMeta(isComparison, data) {
   const config = isComparison ? S.compare : S.map;
-  config.meta = null;
+  config.meta = data;
+  $(isComparison ? "comparison-sample" : "sample-query").disabled = !data?.sample_run_ids?.length;
+}
+
+function clearGridView(isComparison) {
+  setGridMeta(isComparison, null);
+  const config = isComparison ? S.compare : S.map;
   config.sampleToken = 0;
   $(isComparison ? "comparison-image" : "map-image").hidden = true;
   $(isComparison ? "comparison-table" : "sample-table").hidden = true;
@@ -1068,12 +1110,11 @@ function renderGlobeMeta(panel, data) {
 async function loadGlobe(panel, token) {
   if (!panel) return;
   const isComparison = panel.name === "comparison";
-  const config = isComparison ? S.compare : S.map;
   panel.loading.hidden = false;
   panel.loading.textContent = "正在生成球面纹理…";
   panel.note.textContent = "";
   try {
-    const params = gridViewParams(panel.name, config);
+    const params = gridViewParams(panel.name, isComparison ? S.compare : S.map);
     const data = await api(`/api/globe?${params.toString()}`);
     if (token !== mapToken) return;
     const textures = (data.textures && data.textures.length)
@@ -1103,7 +1144,7 @@ async function loadGlobe(panel, token) {
           ready += 1;
           if (token === mapToken && ready === textures.length) {
             panel.loading.hidden = true;
-            config.meta = data;
+            setGridMeta(isComparison, data);
           }
         },
         () => {
@@ -1277,7 +1318,7 @@ async function loadHistory() {
     const body = $("history-table").querySelector("tbody");
     body.innerHTML = data.runs.map((run, index) => `
       <tr data-index="${index}">
-        <td class="pick"><input type="checkbox" data-kind="model" value="${escapeHtml(run.run_id)}" data-run="${escapeHtml(run.run_id)}"></td>
+        <td class="pick"><input type="checkbox" aria-label="选择 ${escapeHtml(run.model_name)} ${escapeHtml(run.time_utc)}" data-kind="model" value="${escapeHtml(run.run_id)}" data-run="${escapeHtml(run.run_id)}"></td>
         <td>${escapeHtml(run.model_name)}</td>
         <td>${escapeHtml(run.time_utc)}</td>
         <td>${escapeHtml(run.altitude_km)}</td>
@@ -2690,7 +2731,7 @@ async function renderSync(result) {
     toast(`${result.mode_label || "同步"}完成 · 写入 ` +
       `${Number(result.summary.rows).toLocaleString("zh-CN")} 条`);
   } else if (result.complete === false) {
-    status("仍有缺口 · 见覆盖详情");
+    status("仍有缺口 · 见覆盖详情", "incomplete");
   }
   await Promise.all([loadSyncOverview(), loadSyncCoverage()]);
 }
@@ -2768,13 +2809,86 @@ async function retrySelectedJob() {
 
 /* ---------------------------------------------------------------- navigation */
 
+// The highlight follows the actual button bounds, including wrapped tabs and resized windows.
+// Scroll offsets stay in the group's coordinate system. No per-frame JS or chart reflow.
+function bindSelectionTrack(group) {
+  const buttons = [...group.querySelectorAll("button")];
+  function position() {
+    const active = group.querySelector('[aria-current="page"], [aria-selected="true"], [aria-pressed="true"]');
+    if (!active?.offsetWidth) return;
+    group.style.setProperty("--marker-x", `${active.offsetLeft}px`);
+    group.style.setProperty("--marker-y", `${active.offsetTop}px`);
+    group.style.setProperty("--marker-w", `${active.offsetWidth}px`);
+    group.style.setProperty("--marker-h", `${active.offsetHeight}px`);
+    group.classList.add("tracked");
+  }
+  const changes = new MutationObserver(position);
+  changes.observe(group, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["aria-current", "aria-selected", "aria-pressed"],
+  });
+  const sizes = new ResizeObserver(position);
+  sizes.observe(group);
+  for (const button of buttons) sizes.observe(button);
+  position();
+}
+
+function bindWorkspace() {
+  const nav = $("nav");
+  nav.setAttribute("aria-label", "主要功能");
+  for (const button of nav.querySelectorAll("button")) {
+    button.title = button.textContent;
+    button.setAttribute("aria-controls", `page-${button.dataset.page}`);
+    button.insertAdjacentHTML("afterbegin",
+      `<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#${button.dataset.page}"/></svg>`);
+  }
+  if (typeof ResizeObserver !== "undefined") {
+    for (const group of document.querySelectorAll('#nav, [role="tablist"], .orbit-compare-modes')) {
+      bindSelectionTrack(group);
+    }
+  }
+  for (const link of document.querySelectorAll(".pane-links a")) {
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      const pane = document.querySelector(link.hash);
+      pane.focus({ preventScroll: true });
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      pane.scrollIntoView({ block: "start", behavior: reduce ? "instant" : "smooth" });
+    });
+  }
+  const toggle = $("toggle-sidebar");
+  toggle.addEventListener("click", () => {
+    const compact = nav.classList.toggle("compact");
+    toggle.setAttribute("aria-expanded", String(!compact));
+    toggle.title = compact ? "展开侧栏" : "收起侧栏";
+    toggle.setAttribute("aria-label", toggle.title);
+  });
+  $("open-history").addEventListener("click", () => {
+    S.settingsTab = "history";
+    showPage("settings");
+    $("settings-tab-history").focus({ preventScroll: true });
+  });
+}
+
 function showPage(page) {
-  if (S.page !== page) mapToken += 1;
+  if (S.page !== page) {
+    mapToken += 1;
+    $("workspace").scrollTop = 0;
+    $(`page-${page}`).classList.add("entered");
+  }
   S.page = page;
   window.ResultControls?.refresh();
   window.OrbitUI?.show(page);
   for (const button of document.querySelectorAll("#nav button")) {
-    button.classList.toggle("active", button.dataset.page === page);
+    const current = button.dataset.page === page;
+    button.classList.toggle("active", current);
+    if (current) {
+      button.setAttribute("aria-current", "page");
+      button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else {
+      button.removeAttribute("aria-current");
+    }
   }
   for (const section of document.querySelectorAll(".page")) {
     section.classList.toggle("active", section.id === `page-${page}`);
@@ -3362,7 +3476,7 @@ function bindEvents() {
       const data = await api("/api/manual/preview", payload);
       $("manual-preview-text").textContent = data.preview;
       $("manual-preview-text").hidden = false;
-      status("Manual 驱动校验通过");
+      status("Manual 驱动校验通过", "ready");
     } catch (error) {
       $("manual-preview-text").textContent = error.message;
       $("manual-preview-text").hidden = false;
@@ -3591,7 +3705,10 @@ function bindEvents() {
   $("sync-status").addEventListener("change", fillSyncJobs);
 
   $("toggle-log").addEventListener("click", () => {
-    $("log").hidden = !$("log").hidden;
+    const log = $("log");
+    log.hidden = !log.hidden;
+    $("toggle-log").setAttribute("aria-expanded", String(!log.hidden));
+    if (!log.hidden) log.scrollTop = log.scrollHeight;
   });
   $("change-root").addEventListener("click", async () => {
     const current = S.bootstrap ? S.bootstrap.data_root : "";
@@ -3621,5 +3738,6 @@ function bindEvents() {
   });
 }
 
+bindWorkspace();
 bindEvents();
 boot();

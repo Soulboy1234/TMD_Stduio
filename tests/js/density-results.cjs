@@ -107,7 +107,10 @@ async function checkGridViews() {
   const late = browser.samplePoint(5, 20, "comparison");
   assert.deepEqual([...requests[1].body.sample_run_ids], ["id-B", "id-A"]);
   [S.compare.a, S.compare.b] = [S.compare.b, S.compare.a];
-  await browser.loadMap("comparison");
+  const changing = browser.loadMap("comparison");
+  assert.equal(get("comparison-sample").disabled, true, "wait for new sample IDs before enabling lookup");
+  await changing;
+  assert.equal(get("comparison-sample").disabled, false);
   release();
   await late;
   assert.equal(get("comparison-table").hidden, true);
@@ -125,6 +128,7 @@ async function checkGridViews() {
   await browser.loadComparisonGrid();
   assert.match(get("comparison-diagnostics").textContent, /已失效/);
   assert.equal(S.compare.meta, null);
+  assert.equal(get("comparison-sample").disabled, true, "an expired pair cannot be sampled");
   console.log("Explicit flat-map pair, retained group, sample identity, expiry and late reply checks passed");
 }
 checkGridViews().catch(error => { console.error(error); process.exitCode = 1; });

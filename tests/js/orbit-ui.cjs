@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+let focused = null;
 class Element {
   constructor(id=""){this.id=id;this.value="";this.options=[];this.dataset={};this.listeners={};this.textContent="";this.files=[];}
   set innerHTML(markup){
@@ -13,7 +14,12 @@ class Element {
   setAttribute(key,value){this[key]=value;}
   removeAttribute(key){delete this[key];}
   addEventListener(type,listener){(this.listeners[type]??=[]).push(listener);}
-  async fire(type){for(const listener of this.listeners[type]||[])await listener({target:this});}
+  focus(){focused=this;}
+  async fire(type,options={}){
+    const event={target:this,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},...options};
+    for(const listener of this.listeners[type]||[])await listener(event);
+    return event;
+  }
   querySelectorAll(){return this.checkedInputs||[];}
   replaceChildren(){this.markup="";this.options=[];this.value="";this.textContent="";}
   insertAdjacentHTML(){}
@@ -25,7 +31,20 @@ el("orbit-reference-count").value="two";
 const modes=["evolution","reference"].map(mode=>Object.assign(new Element(),{dataset:{orbitCompareMode:mode}}));
 const pickers=Array.from({length:3},()=>new Element());
 const views=["3d","ground","analysis","compare","data"].map(key=>el(`orbit-view-${key}`));
-const tabs=views.map(view=>({dataset:{orbitView:view.id.replace("orbit-view-","")}}));
+const tabs=views.map(view=>Object.assign(new Element(),{dataset:{orbitView:view.id.replace("orbit-view-","")}}));
+function assertSelected(index) {
+  assert.equal(new Set(tabs.map(tab=>tab.id)).size,tabs.length);
+  tabs.forEach((tab,i)=>{
+    assert.ok(tab.id);
+    assert.equal(tab.role,"tab");
+    assert.equal(tab.tabIndex,i===index?0:-1);
+    assert.equal(tab["aria-selected"],String(i===index));
+    assert.equal(tab["aria-controls"],views[i].id);
+    assert.equal(views[i].role,"tabpanel");
+    assert.equal(views[i]["aria-labelledby"],tab.id);
+    assert.equal(views[i].hidden,i!==index);
+  });
+}
 let runs=Array.from({length:501},(_,i)=>({run_id:`run-${i}`,name:`Synthetic ${i}`}));
 let downloads=[],comparisonError=null;
 let calls=[],pending=new Map(),displayed=[],jobNumber=0,submissions=[],comparisons=[],auxiliaries=[],cancelled=[];
@@ -89,6 +108,23 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   const defaults={time:"2028-02-29T00:00:00Z",series_end:"2028-02-29T23:00:00Z"};
   ui.workspace({data_root:"initial",defaults});
   await ui.show("orbit");
+  assertSelected(0);
+  assert.equal(el("orbit-empty").hidden,false);
+  assert.equal(el("orbit-player").hidden,true);
+  assert.equal(el("orbit-export").disabled,true);
+  const beforeNavigation=calls.length;
+  let index=0;
+  for(const [key,target] of [["ArrowLeft",4],["ArrowRight",0],["End",4],["Home",0],["ArrowRight",1]]) {
+    assert.equal((await tabs[index].fire("keydown",{key})).defaultPrevented,true);
+    assertSelected(target);
+    assert.equal(focused,tabs[target]);
+    assert.equal(el("orbit-empty").hidden,target===4);
+    index=target;
+  }
+  assert.equal((await tabs[index].fire("keydown",{key:"Tab"})).defaultPrevented,false);
+  assert.equal((await tabs[index].fire("keydown",{key:"ArrowLeft",altKey:true})).defaultPrevented,false);
+  assertSelected(index);
+  assert.equal(calls.length,beforeNavigation,"empty view switches do not fetch runs or create jobs");
   assert.equal(el("orbit-epoch").value,defaults.time);
   assert.equal(el("orbit-end").value,defaults.series_end);
   assert.equal(el("orbit-valid-start").value,defaults.time);
@@ -108,7 +144,11 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   assert.ok(pickers.every(p=>p.options.length===502),"all pages can select records beyond the first history page");
   assert.equal(el("orbit-compare-b").value,"run-1","comparison defaults to distinct runs");
   tabs[2].onclick();
+  assertSelected(2);
   pickers[2].value="run-500";await pickers[2].onchange();
+  assert.equal(el("orbit-empty").hidden,true);
+  assert.equal(el("orbit-player").hidden,false);
+  assert.equal(el("orbit-export").disabled,false);
   assert.ok(pickers.every(p=>p.value==="run-500"));
   assert.ok(el("orbit-run-info").textContent.includes("run-500"));
   assert.ok(calls.some(url=>url.includes("run_id=run-500&budget=auto")));
@@ -140,6 +180,7 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   assert.ok(pickers.every(p=>p.value==="run-1"));
   assert.ok(el("orbit-run-info").textContent.includes("run-1"));
   tabs[3].onclick();
+  assertSelected(3);
   assert.equal(el("orbit-copy").hidden,true);assert.equal(el("orbit-export").hidden,true);
   assert.equal(el("orbit-player").hidden,true);assert.equal(el("orbit-sample").hidden,true);
   assert.equal(el("orbit-compare").disabled,false);
@@ -249,13 +290,21 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   assert.equal(submissions.at(-1).payload.recompute,true);
   const stale=submissions.at(-1).job;
   ui.workspace({data_root:"isolated-workspace"});
+  assertSelected(2);
+  assert.equal(el("orbit-empty").hidden,false);
+  assert.equal(el("orbit-player").hidden,true);
   await ui.afterJob({...stale,status:"completed",result:means("run-1")});
   assert.equal(el("orbit-averages-status").textContent,"");
   context.S.job=null;
   el("orbit-quantities").checkedInputs=[];
   await ui.show("orbit");
   tabs[2].onclick();pickers[0].value="run-1";await pickers[0].onchange();
+  assert.match(el("orbit-analysis-time").textContent,/2025-01-01T00:00:00Z/);
   runs=[];await ui.resultsChanged(["run-1"]);
+  assert.equal(el("orbit-analysis-time").textContent,"","deleted records leave no stale UTC labels");
+  assert.equal(el("orbit-empty").hidden,false);
+  assert.equal(el("orbit-player").hidden,true);
+  assert.equal(el("orbit-export").disabled,true);
   assert.ok(pickers.every(p=>p.disabled&&p.value===""));
   assert.ok(el("orbit-run-info").textContent.includes("回收站"));
   runs=[{run_id:"run-0",name:"Synthetic 0"},{run_id:"run-1",name:"Synthetic 1"}];await ui.resultList();context.S.job=null;
@@ -268,5 +317,5 @@ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensi
   await finish(oldAuxiliary,"completed",{run_id:"no-drag"});assert.equal(calls.length,openCalls,"old auxiliary cannot open records in a new workspace");
   assert.ok(pickers.every(p=>p.disabled&&p.options.length===0));
   assert.equal(el("orbit-comparison-download").disabled,true);
-  console.log("13 check groups passed: comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
+  console.log("15 check groups passed: keyboard navigation and tab semantics; empty views and control availability; comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle");
 })().catch(error=>{console.error(error);process.exitCode=1;});

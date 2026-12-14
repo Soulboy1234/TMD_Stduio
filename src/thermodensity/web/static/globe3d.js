@@ -336,7 +336,7 @@
       },
       onEnd({cancelled}) {
         dragging = false;
-        if (cancelled) lastDx = lastDy = 0;
+        if (cancelled || global.matchMedia?.("(prefers-reduced-motion: reduce)").matches) lastDx = lastDy = 0;
         velocityYaw = lastDx * SENSITIVITY * .85;
         velocityPitch = lastDy * SENSITIVITY * .85;
       },

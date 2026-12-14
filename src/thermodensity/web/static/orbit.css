@@ -1,144 +1,220 @@
-.orbit-layout { display:grid; grid-template-columns:minmax(280px,360px) minmax(0,1fr); gap:var(--panel-gap); }
-#orbit-form details { border-bottom:1px solid var(--line); padding:12px 0; }
-#orbit-form summary { cursor:pointer; font-weight:600; margin-bottom:10px; }
-#orbit-form label { margin-top:8px; }
-#orbit-config { width:100%; font:12px/1.5 var(--mono); }
-.orbit-results { min-width:0; }
-#orbit-globe { position:relative; overflow:hidden; height:440px; width:100%; background:#08121e; border-radius:var(--radius); }
-#orbit-globe canvas { display:block; width:100%; height:100%; }
-.orbit-earth-labels { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
-.orbit-earth-label { position:absolute; left:0; top:0; color:#e9f3fc; background:rgba(5,17,30,.78); border:1px solid rgba(148,190,218,.24); border-radius:4px; padding:2px 4px; font:11px/1.2 system-ui,sans-serif; white-space:nowrap; }
-.orbit-view svg { width:100%; background:var(--surface-2); border-radius:var(--radius); }
-.orbit-quantity-options { border:1px solid var(--line); border-radius:var(--radius); margin:0 0 12px; padding:10px 12px; }
-.orbit-quantity-options legend { font-weight:600; font-size:13px; padding:0 4px; }
-#orbit-quantities { display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); gap:8px 14px; }
-.orbit-analysis-layout { display:grid; grid-template-columns:180px minmax(0,1fr); gap:14px; align-items:start; }
-.orbit-analysis-layout .orbit-quantity-options { position:sticky; top:0; padding:10px; }
-.orbit-analysis-layout #orbit-quantities { grid-template-columns:1fr; gap:12px; }
-.orbit-analysis-content { min-width:0; }
-.orbit-chart-legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; margin:0 0 8px; }
-.orbit-chart-legend span { border-left:3px solid; padding-left:5px; }
-#orbit-quantities label { display:flex; align-items:center; gap:7px; font-size:12px; margin:0; }
-#orbit-quantities input { width:auto; margin:0; }
-.orbit-charts { display:grid; gap:12px; }
-.orbit-charts svg { display:block; cursor:crosshair; }
-.orbit-player { margin-top:12px; }
-#orbit-cursor { flex:1; min-width:100px; }
-#orbit-run-info { white-space:pre-line; overflow-wrap:anywhere; }
-#orbit-view-data > .toolbar { flex-wrap:wrap; }
-#orbit-view-data > .toolbar label { min-width:0; flex:1 1 230px; }
-#orbit-history { min-width:0; max-width:100%; width:100%; }
-#orbit-driver-summary,#orbit-context-status { white-space:pre-line; overflow-wrap:anywhere; }
-#orbit-averages-status { white-space:pre-line; overflow-wrap:anywhere; }
-#orbit-scenario-help p { margin:5px 0; }
-#orbit-sample,#orbit-table,#orbit-preflight { white-space:pre-wrap; max-height:300px; overflow:auto; }
-#orbit-form input[type=checkbox] { width:auto; }
-#orbit-form .field-grid label input,#orbit-form .field-grid label select { width:100%; }
-/* Keep each column at its own scroll position; wheel events do not chain. */
-.main:has(#page-orbit.active),.main:has(#page-simulation.active) { overflow:hidden; min-height:0; }
-#page-orbit.active,#page-simulation.active { height:100%; min-height:0; display:flex; flex-direction:column; }
-#page-orbit > .toolbar,#page-orbit > .hint { flex-shrink:0; }
-.orbit-layout,#page-simulation > .split { flex:1; min-height:0; overflow:hidden; align-items:stretch; }
-#orbit-form,.orbit-results,#page-simulation > .split > * { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; position:static; }
-.result-downloads { margin:8px 0 14px; flex-wrap:wrap; }
-.result-manager { border-top:1px solid var(--line); margin-top:14px; padding:12px 0; }
-.result-manager:first-child { border-top:0; padding-top:0; margin-top:0; }
-.result-manager summary { cursor:pointer; font-weight:600; }
-.result-manager-rows { max-height:240px; overflow:auto; overscroll-behavior:contain; display:grid; gap:8px; margin:10px 0; }
-.result-check { display:flex !important; align-items:flex-start; gap:8px; overflow-wrap:anywhere; font-size:12px; }
-.result-check input[type=checkbox] { width:auto; flex:0 0 auto; margin:4px 0 0; }
-@media(max-width:1100px) {
-  #page-simulation > .split { grid-template-columns:minmax(260px,320px) minmax(0,1fr); }
+/* Inputs stay in the shared workspace layout. */
+#orbit-form details { margin: 0; border-bottom: 1px solid var(--line); }
+#orbit-form details[open] { padding-bottom: 14px; }
+#orbit-form summary {
+  padding: 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
 }
-@media(max-width:1000px) {
-  .orbit-layout { grid-template-columns:minmax(260px,320px) minmax(0,1fr); }
-  #orbit-globe { height:350px; }
+#orbit-form > details:first-child > summary { padding-top: 0; }
+#orbit-form details[open] > summary { padding-bottom: 3px; }
+#orbit-form label { margin-top: 9px; }
+#orbit-form label:has(> input[type=checkbox]) {
+  flex-direction: row;
+  align-items: center;
+  color: var(--text);
+  gap: 7px;
 }
-@media(max-width:700px) {
-  .orbit-analysis-layout { grid-template-columns:140px minmax(0,1fr); gap:6px; }
-  .orbit-layout,#page-simulation > .split { grid-template-columns:1fr; grid-template-rows:minmax(120px,2fr) minmax(160px,3fr); gap:8px; }
-  #orbit-globe { height:320px; }
+#orbit-form input[type=checkbox] { width: auto; flex: none; margin: 0; }
+#orbit-form .field-grid { row-gap: 0; }
+#orbit-form .field-grid :is(input,select) { width: 100%; }
+#orbit-form .field-grid label:has(input[data-orbit-initial][type=text]) { grid-column: 1 / -1; }
+#orbit-form details button { margin-top: 9px; max-width: 100%; }
+#orbit-config { width: 100%; font: 12px/1.5 var(--mono); margin-top: 8px; }
+#orbit-form .hint, .orbit-results { overflow-wrap: anywhere; }
+#orbit-form .hint:empty, .orbit-results .hint:empty { display: none; }
+#orbit-driver-summary, #orbit-run-info, #orbit-context-status, #orbit-averages-status {
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
+#orbit-scenario-help p { margin: 5px 0; }
+#orbit-sample, #orbit-table, #orbit-preflight { white-space: pre-wrap; max-height: 300px; overflow: auto; }
+
+/* Record selection stays reachable even before a trajectory has been opened. */
+.orbit-results { min-width: 0; }
+.orbit-view { container: orbit / inline-size; }
+.orbit-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#orbit-empty:not([hidden]) ~ :is(#orbit-view-3d, #orbit-view-ground) > :not(.orbit-record-picker) {
+  display: none;
+}
+#orbit-run-info { margin: 0 0 14px; }
+.orbit-view .toolbar:not(.orbit-compare-modes), .orbit-player { flex-wrap: wrap; }
+.orbit-record-picker label { flex: 1 1 180px; min-width: 0; }
+.orbit-record-picker select, .orbit-comparison-inputs select, #orbit-history {
+  width: 100%;
+  min-width: 0;
+}
+#orbit-view-data > .toolbar label { min-width: 0; flex: 1 1 230px; }
+.orbit-player {
+  align-items: center;
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--surface-2);
+  border-radius: var(--control-radius);
+}
+.orbit-player select { min-width: 70px; }
+#orbit-cursor { flex: 1 1 100px; min-width: 100px; }
+
+/* The geographic labels, paths and exported plots use fixed scientific palettes. */
+#orbit-globe, .orbit-comparison-globe {
+  position: relative;
+  overflow: hidden;
+  height: 440px;
+  width: 100%;
+  background: #08121e;
+  border-radius: var(--panel-radius);
+}
+#orbit-globe canvas, .orbit-comparison-globe canvas { display: block; width: 100%; height: 100%; }
+.orbit-earth-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.orbit-earth-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: #e9f3fc;
+  background: rgba(5, 17, 30, .78);
+  border: 1px solid rgba(148, 190, 218, .24);
+  border-radius: 4px;
+  padding: 2px 4px;
+  font: 11px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+}
+#orbit-ground, .orbit-comparison-ground svg, .orbit-charts svg {
+  display: block;
+  width: 100%;
+  background: var(--plot-bg);
+  color: var(--plot-text);
+  border-radius: var(--control-radius);
+}
+.orbit-charts svg { cursor: crosshair; }
+.orbit-charts { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.orbit-chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; margin: 0 0 8px; }
+.orbit-chart-legend span { border-left: 3px solid; padding-left: 5px; }
+.orbit-chart-legend label { display: flex; align-items: center; gap: 6px; border-left: 3px solid; padding: 3px 8px; }
+.orbit-chart-legend input, .orbit-comparison-groups input, #orbit-quantities input {
+  width: auto;
+  flex: none;
+  margin: 0;
 }
 
-.orbit-record-picker label { flex:1; min-width:0; }
-.orbit-record-picker select, .orbit-comparison-inputs select { width:100%; min-width:0; }
-.orbit-comparison-inputs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-#orbit-reference-source { width:100%; }
-.orbit-comparison-summary { overflow-wrap:anywhere; }
-.orbit-metric-table { overflow-x:auto; margin:12px 0; }
-.orbit-metric-table table { min-width:640px; width:100%; font-size:12px; }
-.orbit-metric-table th, .orbit-metric-table td { padding:7px; text-align:right; white-space:nowrap; }
-.orbit-metric-table th:first-child { text-align:left; }
-@media(max-width:900px) { .orbit-comparison-inputs { grid-template-columns:1fr; } }
+/* Both analysis workspaces can be narrow even on a large display. */
+.orbit-analysis-layout, .orbit-comparison-analysis {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.orbit-comparison-analysis { grid-template-columns: 210px minmax(0, 1fr); }
+.orbit-analysis-content { min-width: 0; }
+.orbit-quantity-options, .orbit-comparison-options {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  max-height: 65vh;
+  overflow-y: auto;
+  padding: 12px;
+  margin: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.orbit-quantity-options legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+#orbit-quantities, .orbit-comparison-groups { display: grid; gap: 10px; }
+#orbit-quantities label, .orbit-comparison-groups label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.orbit-comparison-groups fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+.orbit-comparison-groups label { margin: 9px 0; }
+.orbit-comparison-analysis h4, .orbit-comparison-ground h4, .orbit-comparison-space h4 { margin: 4px 0 12px; }
+#orbit-comparison .orbit-charts { margin: 12px 0; }
 
-/* Comparison has its own inputs, task status, result scope and UTC navigation. */
-#orbit-view-compare { min-width:0; }
-#orbit-view-compare .toolbar { flex-wrap:wrap; }
-#orbit-view-compare h3 { margin:8px 0 12px; }
-#orbit-view-compare label { min-width:0; }
-#orbit-view-compare select,#orbit-reference-file { max-width:100%; }
-.orbit-compare-modes { gap:0; border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; width:fit-content; max-width:100%; }
-.orbit-compare-modes button { border:0; border-radius:0; margin:0; }
-.orbit-compare-modes button[aria-pressed=true] { background:var(--accent); color:white; }
-.orbit-compare-card { min-width:0; border:1px solid var(--line); border-top:3px solid #237fae; border-radius:var(--radius); padding:12px; }
-.orbit-compare-b-card { border-top-color:#c06e30; }
-.orbit-compare-card label { font-weight:600; }
-.orbit-compare-card .hint,#orbit-no-drag-source-info { white-space:pre-line; overflow-wrap:anywhere; margin-bottom:0; }
-#orbit-reference-inputs { border-left:3px solid #7962b1; padding:2px 0 2px 14px; margin:12px 0; }
-#orbit-reference-inputs textarea { box-sizing:border-box; }
-#orbit-reference-inputs .toolbar label { flex:1 1 200px; }
-.orbit-compare-actions { margin-top:16px; }
-.orbit-compare-status { font-size:13px; overflow-wrap:anywhere; padding:10px 12px; background:var(--accent-soft); border-radius:6px; }
-.orbit-compare-status[data-state=failed] { color:var(--danger); background:#fff0e9; }
-.orbit-compare-status[data-state=success] { color:var(--ok); background:#edf7f1; }
-#orbit-compare-progress { width:100%; height:6px; accent-color:#237fae; }
-.orbit-compare-auxiliary,.orbit-comparison-details,.orbit-comparison-options { border-top:1px solid var(--line); padding:12px 0; }
-#orbit-view-compare summary { cursor:pointer; font-size:13px; font-weight:600; }
-.orbit-comparison-result { margin-top:18px; border-top:2px solid var(--line); padding-top:14px; }
-.orbit-comparison-heading { justify-content:space-between; gap:8px; }
-.orbit-comparison-heading h3 { margin:0 !important; }
-.orbit-comparison-warning { padding:10px 12px; border-left:3px solid #b77a25; background:#fff6e6; color:#75531f; font-size:13px; overflow-wrap:anywhere; }
-ul.orbit-comparison-warning { padding-left:28px; }
-.orbit-comparison-attribution { font-size:13px; }
-.orbit-comparison-records { display:flex; flex-wrap:wrap; gap:8px 24px; font-size:12px; }
-.orbit-comparison-records p { flex:1 1 220px; }
-.orbit-comparison-records p:first-child strong { color:#237fae; }
-.orbit-comparison-records p:nth-child(2) strong { color:#a15c28; }
-.orbit-comparison-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:10px; margin:14px 0; }
-.orbit-comparison-kpi { display:grid; gap:7px; background:var(--surface-2); border:1px solid var(--line); border-radius:var(--radius); padding:12px; font-size:12px; }
-.orbit-comparison-kpi strong { font-size:19px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.orbit-comparison-kpi small { font-weight:400; font-size:12px; }
-.orbit-comparison-navigation { margin:14px 0 4px; padding:8px 12px; background:var(--surface-2); border-radius:var(--radius); }
-.orbit-comparison-navigation [data-comparison-cursor] { flex:1; min-width:80px; width:80px; }
-.orbit-comparison-groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:10px; margin:12px 0; }
-.orbit-comparison-groups fieldset { min-width:0; border:1px solid var(--line); border-radius:6px; }
-.orbit-comparison-groups label { display:flex; align-items:center; gap:7px; font-size:12px; margin:8px 0; }
-.orbit-comparison-groups input[type=checkbox] { width:auto; flex:0 0 auto; }
-.orbit-comparison-details p { overflow-wrap:anywhere; font-size:12px; }
-.orbit-comparison-details code { overflow-wrap:anywhere; }
-#orbit-comparison .orbit-charts { margin:12px 0; }
-#orbit-comparison .orbit-chart-legend span { min-width:0; max-width:100%; overflow-wrap:anywhere; }
-#orbit-comparison [data-cursor-value] { font-size:10px; }
-.orbit-comparison-analysis { display:grid; grid-template-columns:210px minmax(0,1fr); gap:14px; align-items:start; }
-.orbit-comparison-analysis .orbit-comparison-options { position:sticky; top:8px; max-height:70vh; overflow-y:auto; border:1px solid var(--line); border-radius:var(--radius); padding:10px; }
-.orbit-comparison-analysis h4,.orbit-comparison-ground h4 { margin:4px 0 12px; }
-.orbit-comparison-analysis .orbit-comparison-groups { grid-template-columns:1fr; }
-.orbit-comparison-analysis .orbit-charts { min-width:0; }
-.orbit-comparison-ground { margin:16px 0; }
-.orbit-comparison-ground svg { display:block; width:100%; background:var(--surface-2); border-radius:var(--radius); cursor:crosshair; }
-.orbit-comparison-ground .orbit-chart-legend label { display:flex; align-items:center; gap:6px; border-left:3px solid; padding:3px 8px; font-size:12px; overflow-wrap:anywhere; }
-.orbit-comparison-ground input[type=checkbox] { width:auto; }
-.orbit-comparison-separation { padding:10px; background:var(--accent-soft); border-radius:6px; font-size:13px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-.orbit-comparison-space { margin:16px 0; }
-.orbit-comparison-space h4 { margin:4px 0 12px; }
-.orbit-comparison-space .orbit-chart-legend label { display:flex; align-items:center; gap:6px; border-left:3px solid; padding:3px 8px; font-size:12px; overflow-wrap:anywhere; }
-.orbit-comparison-space input[type=checkbox] { width:auto; }
-.orbit-comparison-globe { position:relative; overflow:hidden; width:100%; height:420px; background:#08121e; border-radius:var(--radius); }
-.orbit-comparison-globe canvas { display:block; width:100%; height:100%; }
-@media(max-width:700px) { .orbit-comparison-globe { height:320px; } }
-@media(max-width:900px) { .orbit-comparison-analysis { grid-template-columns:160px minmax(0,1fr); gap:8px; } }
-@media(max-width:600px) {
-  .orbit-comparison-analysis { grid-template-columns:minmax(0,1fr); }
-  .orbit-comparison-analysis .orbit-comparison-options { position:static; max-height:280px; }
-  .orbit-comparison-analysis .orbit-comparison-groups { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
+/* The comparison has its own inputs, task status, result scope and UTC navigation. */
+#orbit-view-compare h3 { margin: 8px 0 12px; }
+#orbit-view-compare label { min-width: 0; }
+#orbit-view-compare select, #orbit-reference-file { max-width: 100%; }
+.orbit-comparison-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.orbit-compare-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-top: 3px solid #237fae;
+  border-radius: var(--control-radius);
+  padding: 12px;
+}
+.orbit-compare-b-card { border-top-color: #c06e30; }
+.orbit-compare-card label { font-weight: 600; }
+.orbit-compare-card .hint, #orbit-no-drag-source-info { white-space: pre-line; margin-bottom: 0; }
+.orbit-compare-card label, #orbit-reference-inputs > label, .orbit-compare-auxiliary > label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+#orbit-reference-inputs { border-left: 3px solid #7962b1; padding: 2px 0 2px 14px; margin: 12px 0; }
+#orbit-reference-source { width: 100%; }
+#orbit-reference-inputs .toolbar label { flex: 1 1 200px; }
+.orbit-compare-actions { margin-top: 16px; }
+.orbit-compare-status, .orbit-comparison-separation, .orbit-comparison-warning {
+  font-size: 13px;
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border-radius: var(--control-radius);
+}
+.orbit-compare-status[data-state=failed] { color: var(--danger); background: var(--danger-soft); }
+.orbit-compare-status[data-state=success] { color: var(--ok); background: var(--ok-soft); }
+#orbit-compare-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.orbit-compare-auxiliary, .orbit-comparison-details { border-top: 1px solid var(--line); padding: 12px 0; }
+#orbit-view-compare summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.orbit-comparison-result { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.orbit-comparison-heading { justify-content: space-between; gap: 8px; }
+#orbit-view-compare .orbit-comparison-heading h3 { margin: 0; }
+.orbit-comparison-warning {
+  border-left: 3px solid #b77a25;
+  background: color-mix(in srgb, #e59420 13%, var(--surface));
+}
+ul.orbit-comparison-warning { padding-left: 28px; }
+.orbit-comparison-attribution { font-size: 13px; }
+.orbit-comparison-records { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 12px; }
+.orbit-comparison-records p { flex: 1 1 220px; }
+.orbit-comparison-records p:first-child strong { color: color-mix(in srgb, #237fae 60%, var(--text)); }
+.orbit-comparison-records p:nth-child(2) strong { color: color-mix(in srgb, #c06e30 60%, var(--text)); }
+.orbit-comparison-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.orbit-comparison-kpi, .orbit-comparison-navigation {
+  background: var(--surface-2);
+  border-radius: var(--control-radius);
+  font-variant-numeric: tabular-nums;
+}
+.orbit-comparison-kpi { display: grid; gap: 7px; padding: 12px; font-size: 12px; }
+.orbit-comparison-kpi strong { font-size: 19px; }
+.orbit-comparison-kpi small { font-weight: 400; font-size: 12px; }
+.orbit-comparison-navigation { margin: 14px 0 4px; padding: 8px 12px; }
+.orbit-comparison-navigation [data-comparison-cursor] { flex: 1; min-width: 80px; width: 80px; }
+.orbit-comparison-separation { font-variant-numeric: tabular-nums; }
+.orbit-comparison-details code { font-size: 12px; }
+.orbit-comparison-ground, .orbit-comparison-space { margin: 16px 0; }
+.orbit-metric-table { overflow-x: auto; margin: 12px 0; }
+.orbit-metric-table table { min-width: 640px; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+.orbit-metric-table th, .orbit-metric-table td { padding: 7px; text-align: right; white-space: nowrap; }
+.orbit-metric-table th:first-child { text-align: left; }
+
+@container orbit (max-width: 670px) {
+  #orbit-globe, .orbit-comparison-globe { height: 340px; }
+  .orbit-analysis-layout, .orbit-comparison-analysis { grid-template-columns: minmax(0, 1fr); }
+  .orbit-quantity-options, .orbit-comparison-options { position: static; max-height: min(40vh, 280px); }
+  #orbit-quantities, .orbit-comparison-groups {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
+  }
 }

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import httpx
 import pytest
@@ -58,6 +59,21 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
     assert status == 403
     status, body = console.client.get("/static/%2e%2e/state.py")
     assert status == 404
+
+
+def test_console_includes_offline_symbols(console_factory: Callable[..., Console]) -> None:
+    client = console_factory().client
+    _, _, html = client.get_raw("/")
+    pages = set(re.findall(r'data-page="([^"]+)"', html))
+    icons = set(re.findall(r'href="/static/icons.svg#([^"]+)"', html))
+    assert pages and icons
+    for filename in ("studio.svg", "atmosphere.svg", "icons.svg"):
+        status, mime, source = client.get_raw(f"/static/{filename}")
+        assert status == 200 and mime == "image/svg+xml"
+        svg = ElementTree.fromstring(source)
+        assert svg.tag == "{http://www.w3.org/2000/svg}svg"
+        if filename == "icons.svg":
+            assert pages | icons <= {node.get("id") for node in svg.findall("{*}symbol")}
 
 
 def test_grid_run_map_sample_and_comparison(
