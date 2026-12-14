@@ -259,7 +259,6 @@ p { margin: 8px 0; }
   margin-bottom: 12px;
 }
 .settings-head h2 { margin: 0 0 4px; }
-.settings-head .hint { margin: 0; }
 .settings-pane { display: none; }
 .settings-pane.active { display: block; }
 .workspace-settings {
@@ -277,7 +276,6 @@ p { margin: 8px 0; }
 }
 .workspace-setting + .workspace-setting { border-top: 1px solid var(--line); }
 .workspace-setting-label { display: flex; flex-direction: column; gap: 2px; }
-.workspace-setting-label .hint { margin: 0; }
 .workspace-setting code {
   min-width: 0;
   padding: 6px 8px;
@@ -416,8 +414,6 @@ legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
   border: 1px solid var(--line);
   border-radius: 999px;
 }
-.group-hint { margin: 8px 0 0; }
-.group-hint:empty { display: none; }
 
 .form label.inactive { display: none; }
 :is(input, select, textarea):disabled {
@@ -457,20 +453,7 @@ legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
   border-top: 1px solid var(--line);
 }
 .model-field { display: flex; flex-direction: column; gap: 3px; }
-.field-name { font-size: 12px; color: var(--muted); }
-.field-help {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-.model-note {
-  margin-top: 2px;
-  padding-left: 7px;
-  border-left: 2px solid var(--line-strong);
-}
-.model-body .options { display: grid; gap: 6px; }
-.model-body .options label { font-size: 12px; margin: 0; }
+.field-name, .strategy-sync { display: flex; align-items: center; }
 
 .strategy {
   border: 1px solid var(--line-strong);
@@ -479,25 +462,17 @@ legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
   padding: 10px 12px 12px;
   margin: 0 0 12px;
 }
-.strategy-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-.strategy-head h3 { margin: 0; font-size: 14px; font-weight: 650; letter-spacing: .02em; }
+.strategy h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; letter-spacing: .02em; }
 .strategy label.checkbox { margin: 4px 0; }
-.strategy .hint { margin: 2px 0 0; }
-.strategy-head .hint { margin: 0; font-size: 11px; }
 .strategy-label {
   display: flex;
   align-items: center;
-  gap: 8px;
   margin: 10px 0 2px;
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
 }
-.strategy-label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.strategy-label::after { content: ""; flex: 1; margin-left: 6px; height: 1px; background: var(--line); }
 
 .form-actions {
   display: flex;
@@ -519,7 +494,7 @@ summary { cursor: pointer; color: var(--accent); font-size: 12px; }
 }
 .manual p { margin: 6px 0; word-break: break-all; }
 
-button:not(.link, .action) { min-height: var(--control-height); }
+button:not(.link, .action, .help-trigger) { min-height: var(--control-height); }
 button {
   font: 500 13px/1.4 var(--sans);
   border-radius: var(--control-radius);
@@ -548,6 +523,60 @@ button.link { border: 0; background: none; color: var(--accent); padding: 2px 4p
 button.link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .form button.link { align-self: flex-start; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Keep the circle small without shrinking the pointer target. */
+button.help-trigger {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  vertical-align: middle;
+  width: 24px;
+  height: 24px;
+  margin: -3px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.help-trigger::before {
+  content: "?";
+  width: 13px;
+  height: 13px;
+  border: 1.25px solid currentColor;
+  border-radius: 50%;
+  font: 650 11px/13px var(--sans);
+  transform: translateY(-3px);
+}
+button.help-trigger:is(:hover, :focus-visible, [aria-pressed=true]) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+button.help-trigger[aria-pressed=true]::before {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+.toolbar > button.help-trigger { align-self: center; margin-block: 0; }
+#context-help {
+  position: fixed;
+  z-index: 70;
+  width: max-content;
+  max-width: min(26em, calc(100vw - 20px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 10px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  box-shadow: 0 4px 20px #0002, var(--lift);
+}
+
 .toolbar {
   display: flex;
   align-items: flex-end;
@@ -618,7 +647,7 @@ button.link:hover:not(:disabled) { text-decoration: underline; text-underline-of
 .figure-frame:has(img:not([hidden])), .perturb-chart-box:has(canvas:not([hidden])) {
   background: var(--figure-paper);
 }
-.map-view .hint { color: #505861; }
+.map-view .hint { --muted: #505861; color: var(--muted); }
 .comparison-pane .figure-frame > .empty {
   font-size: 14px;
   text-align: center;
@@ -973,7 +1002,6 @@ button.link:hover:not(:disabled) { text-decoration: underline; text-underline-of
   margin-top: 12px;
 }
 .sync-config .sync-group { margin: 0; }
-.sync-config .sync-group .hint { margin: 6px 0 0; max-width: 78ch; }
 
 /* ------------------------------------------------------- coverage calendar */
 
@@ -1636,7 +1664,7 @@ body.param-dragging * { cursor: grabbing !important; }
 }
 
 /* Keep the selectors available while the chart and its controls are empty. */
-#comparison-grid-pane:not(:has(#comparison-view option)) > :is(.toolbar, .hint),
+#comparison-grid-pane:not(:has(#comparison-view option)) > .toolbar,
 .comparison-pane:has(.result-picker):not(:has(input:checked)) > :is(.compare-pickers, .toolbar:not(.result-selection)) {
   display: none;
 }
@@ -1890,7 +1918,7 @@ button.view-lock {
   .model-info { padding: 0; }
   .model-info dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .model-info dd { margin-bottom: 8px; }
-  .result-head, .perturb-head, .strategy-head { flex-wrap: wrap; }
+  .result-head, .perturb-head { flex-wrap: wrap; }
   .chip { max-width: 100%; height: auto; white-space: normal; }
   .form-group .field-grid { column-gap: 8px; }
   .sync-source-group .field-row > label { flex: 1 1 100%; }

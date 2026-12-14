@@ -43,7 +43,7 @@
         <button id="orbit-copy" type="button">复制方案</button>
         <button id="orbit-export" type="button">导出</button>
       </div>
-      <p class="hint">假想卫星科研模拟 · 保留情景、参考系、驱动来源和主要假设。数值容差不代表真实星历精度。</p>
+      <p class="hint">假想卫星科研模拟 · 数值容差不代表真实星历精度。</p>
       <div class="pane-links">
         <a href="#orbit-form">模拟输入</a><a href="#orbit-results">查看结果</a>
       </div>
@@ -55,10 +55,14 @@
             <label>初始 UTC <input id="orbit-epoch" placeholder="YYYY-MM-DDTHH:mm:ssZ"></label>
             <label>输入方式 <select id="orbit-mode"><option value="elements">GCRS 密切六根数</option><option value="cartesian">笛卡尔位置与速度</option><option value="geographic">WGS84 位置与飞行方向</option></select></label>
             <div id="orbit-initial-fields" class="field-grid"></div>
-            <label>平均参考高度 (km)<input id="orbit-mean-height" type="number" min="0.001" max="100000" step="any" value="400"></label>
+            <div class="orbit-field-title">
+              <label for="orbit-mean-height">平均参考高度 (km)</label>
+              <button type="button" class="help-trigger" aria-label="平均参考高度说明" aria-describedby="orbit-height-help"></button>
+            </div>
+            <input id="orbit-mean-height" type="number" min="0.001" max="100000" step="any" value="400" aria-describedby="orbit-height-help">
+            <p id="orbit-height-help" hidden>平均参考高度取近、远地点参考高度的平均值 h = a − 6378.137 km，与按时间平均的 WGS84 椭球高不同。更新高度时保留偏心率和轨道角，其他输入方式会转换为六根数。勾选太阳同步条件后会重算倾角。</p>
             <label class="result-check"><input id="orbit-height-sso" type="checkbox"> 调整高度时保持 J2 一阶太阳同步条件</label>
             <button id="orbit-apply-height" type="button">由高度更新轨道参数</button>
-            <p class="hint">高度定义为近、远地点参考高度的平均值 h=a−6378.137 km；不是随时间平均的 WGS84 椭球高。保留偏心率和轨道角；其他输入方式将转换为六根数。</p>
             <p id="orbit-height-info" class="hint" aria-live="polite"></p>
             <button id="orbit-convert" type="button">检查初值与转换</button>
             <button id="orbit-preview" type="button">一圈二体预览</button>
@@ -77,26 +81,38 @@
             <label>密度模式 <select id="orbit-density-mode"><option value="constant">恒定密度</option><option value="model">模型模拟密度</option></select></label>
             <div id="orbit-model-controls">
             <label>密度模型 <select id="orbit-model"><option value="">请选择模型</option></select></label>
-            <label>空间环境输入 <select id="orbit-driver-input"><option value="period">使用对应时段的空间环境变化</option><option value="manual">给定空间环境输入序列</option></select></label>
-            <div id="orbit-period-controls"><label>环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
-            <p class="hint">运行前冻结整个时段内实际模型驱动及来源。Database 只读本地，缺测请到数据源管理同步；Automatic 可按模型规则获取缓存。AE、SYM-H 等对照观测不自动替代模型驱动。</p></div>
+            <div class="orbit-field-title">
+              <label for="orbit-driver-input">空间环境输入</label>
+              <button type="button" class="help-trigger" aria-label="空间环境输入说明" aria-describedby="orbit-driver-help"></button>
+            </div>
+            <select id="orbit-driver-input" aria-describedby="orbit-driver-help"><option value="period">使用对应时段的空间环境变化</option><option value="manual">给定空间环境输入序列</option></select>
+            <p id="orbit-driver-help" hidden>记录情景、参考系和主要假设。运行前冻结完整驱动序列、来源、质量与文件哈希，逐输出点保存实际驱动，可导出核对。使用对应时段数据时，Database 只读本地，缺测请到数据源管理同步。Automatic 可按模型规则联网获取数据。AE、SYM-H 等对照观测不会自动替代模型驱动。</p>
+            <div id="orbit-period-controls">
+              <label>环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
+            </div>
             <div id="orbit-model-options" class="field-grid"></div>
             <div id="orbit-manual-controls">
               <label>序列取样 <select id="orbit-driver-interpolation"><option value="step">左保持阶梯</option><option value="linear">线性（合成输入建模选择）</option></select></label>
               <button id="orbit-environment-template" type="button">下载当前模型 CSV 模板</button>
-              <label>上传空间环境序列 <input id="orbit-environment-csv" type="file" accept=".csv,text/csv"></label>
-              <p class="hint">UTF-8，最大 2 MiB；模板表头含单位，向量分量逐列给出。替换全部占位值，UTC 严格递增并覆盖模拟时段，不补缺或外推。输入须已按模型时标准备（含滞后、平均和完整 ap 历史）；JB2008 Manual dTc 只接受整数 K 的阶梯序列。</p>
+              <div class="orbit-field-title">
+                <label for="orbit-environment-csv">上传空间环境序列 · UTF-8，最大 2 MiB</label>
+                <button type="button" class="help-trigger" aria-label="空间环境序列格式说明" aria-describedby="orbit-environment-help"></button>
+              </div>
+              <input id="orbit-environment-csv" type="file" accept=".csv,text/csv" aria-describedby="orbit-environment-help">
+              <p id="orbit-environment-help" hidden>模板表头含单位，向量分量逐列给出。请替换全部占位值，按模型时标准备滞后值、平均值和完整 ap 历史。JB2008 Manual dTc 只接受整数 K 的阶梯序列。UTC 须严格递增并覆盖模拟时段，软件不补缺或外推。</p>
             </div></div>
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
             <p id="orbit-scenario-status" class="hint" aria-live="polite"></p>
             <details id="orbit-input-notes" hidden><summary>输入文件说明（可选）</summary>
-            <label>上传数据用途 <select id="orbit-scenario" aria-describedby="orbit-scenario-help"><option value="hypothetical">自定义 / 合成输入</option><option value="historical">历史数据</option><option value="forecast">外部预报数据</option></select></label>
-            <div id="orbit-scenario-help" class="hint">
-              <p>用于标注已上传数据的用途，不会获取或替换输入序列，相同驱动值使用相同模型计算。选择外部预报时会启用预报数据校验，须填写签发 UTC 和有效期；软件不自行生成预报。</p>
+            <div class="orbit-field-title">
+              <label for="orbit-scenario">上传数据用途</label>
+              <button type="button" class="help-trigger" aria-label="上传数据用途与来源备注说明" aria-describedby="orbit-scenario-help orbit-source-help"></button>
             </div>
-            <label>来源备注（可选，仅用于记录）<input id="orbit-source" value="合成恒密度示例，非观测"></label>
-            <p class="hint">可记录文件提供方或版本说明，不参与密度计算，也不会切换数据版本。上传文件的名称和 SHA-256 自动保存；对应时段环境的实际来源与版本由数据读取结果记录。</p>
+            <select id="orbit-scenario" aria-describedby="orbit-scenario-help"><option value="hypothetical">自定义 / 合成输入</option><option value="historical">历史数据</option><option value="forecast">外部预报数据</option></select>
+            <p id="orbit-scenario-help" hidden>用途标记不会获取或替换输入序列，相同驱动值使用相同模型计算。选择外部预报时须填写签发 UTC 和有效期，软件会校验预报数据，不自行生成预报。</p>
+            <label>来源备注（可选，仅用于记录）<input id="orbit-source" value="合成恒密度示例，非观测" aria-describedby="orbit-source-help"></label>
+            <p id="orbit-source-help" hidden>来源备注可记录文件提供方或版本，不参与密度计算，也不会切换数据版本。上传文件的名称和 SHA-256 自动保存。对应时段环境的实际来源与版本由数据读取结果记录。</p>
             <div id="orbit-environment-window">
               <label id="orbit-issued-label">预报签发 UTC <input id="orbit-issued" placeholder="YYYY-MM-DDTHH:mm:ssZ"></label>
               <label>环境有效期起始 UTC <input id="orbit-valid-start"></label>
@@ -104,29 +120,53 @@
             </div>
             </details>
             <div id="orbit-driver-summary" class="hint"></div>
-            <p class="hint">实际驱动逐输出点保存；完整序列、来源、质量与文件哈希随运行冻结，可导出核对。上传模板不包含可直接模拟的假定环境值。</p>
           </details>
           <details open><summary>时间与输出</summary>
             <div class="field-grid"><label>时长 <input id="orbit-duration" type="number" value="1" min="0.001" step="any"></label>
               <label>单位 <select id="orbit-duration-unit"><option value="days">天 · 86400 SI 秒</option><option value="hours">小时</option><option value="minutes">分钟</option><option value="seconds">秒</option><option value="months">UTC 日历月</option><option value="end">结束 UTC</option></select></label>
             </div>
             <label>结束 UTC <input id="orbit-end" placeholder="YYYY-MM-DDTHH:mm:ssZ"></label>
-            <label>输出间隔 (s) <input id="orbit-step" type="number" value="60" min="0.001" step="any"></label>
-            <p class="hint">输出间隔控制保存与绘图的采样，独立于积分步长。低轨建议 30–60 秒；每小时输出可能漏掉圈内变化，使轨迹连线穿入地球。</p>
+            <div class="orbit-field-title">
+              <label for="orbit-step">输出间隔 (s)</label>
+              <button type="button" class="help-trigger" aria-label="输出间隔说明" aria-describedby="orbit-output-help"></button>
+            </div>
+            <input id="orbit-step" type="number" value="60" min="0.001" step="any" aria-describedby="orbit-output-help">
+            <p id="orbit-output-help" hidden>输出间隔控制保存与绘图的采样，独立于积分步长。低轨建议 30–60 秒。每小时输出可能漏掉圈内变化，使轨迹连线穿入地球。</p>
           </details>
           <details><summary>动力学与积分</summary>
-            <label><input id="orbit-j2" type="checkbox" checked> J2</label>
-            <p class="hint">地球扁率的二阶带谐项，影响轨道平面进动和圈内振荡。总半长轴变化包含这些振荡；分析阻力衰减可选择“仅阻力累计半长轴变化”。</p>
-            <label><input id="orbit-drag" type="checkbox" checked> 大气阻力</label>
-            <p class="hint">根据沿轨密度、相对大气速度与 Cd·A/m 计算减速；关闭后不调用密度模型，也不计算沿轨密度。</p>
-            <label><input id="orbit-corotation" type="checkbox" checked> 大气随地球自转（共转）</label>
-            <p class="hint">开启时 u = R·v + Ṙ·r，为卫星在地固 ITRS 系的速度；无风指地固系大气风速为零，惯性系大气速度并非零。关闭时假设大气在惯性系静止，u = R·v。当前未接入 HWM，也未模拟磁暴风场。阻力为 −ρ·Cd·A/m·|u|·u/2，转回 GCRS 后积分；只在开启阻力时生效。</p>
-            <label>最大积分步长 (s) <input id="orbit-max-step" type="number" value="60" min="0.001" max="600" step="any" aria-describedby="orbit-step-help"></label>
-            <p id="orbit-step-help" class="hint">建议以默认 60 秒起步。DOP853 会按误差自适应缩步，此值只是上限；600 秒是允许上限，不代表更快或更准确。低高度、快速变化或强阻力场景可从 10–30 秒起步，再将步长减半比较关键结果，确认收敛；不存在适合所有轨道的唯一最佳步长。</p>
-            <label>相对容差 <input id="orbit-rtol" type="number" value="1e-10" min="1e-13" max="1e-5" step="any"></label>
-            <p class="hint">建议保留 1e-10；数值越小要求越严格，通常耗时越长。容差控制数值误差，不能保证模型或真实星历的精度。</p>
-            <label>停止椭球高 (km) <input id="orbit-stop" type="number" value="120" min="0" step="any"></label>
-            <p class="hint">默认 120 km。达到 WGS84 椭球高阈值或模型高度边界即停止并保留有效结果；这不是精确再入时刻。</p>
+            <div class="orbit-field-title">
+              <label><input id="orbit-j2" type="checkbox" checked aria-describedby="orbit-j2-help"> J2</label>
+              <button type="button" class="help-trigger" aria-label="J2 说明" aria-describedby="orbit-j2-help"></button>
+            </div>
+            <p id="orbit-j2-help" hidden>J2 是描述地球扁率的二阶带谐项，影响轨道平面进动和圈内振荡。总半长轴变化包含这些振荡。分析阻力衰减可选择「仅阻力累计半长轴变化」。</p>
+            <div class="orbit-field-title">
+              <label><input id="orbit-drag" type="checkbox" checked aria-describedby="orbit-drag-help"> 大气阻力</label>
+              <button type="button" class="help-trigger" aria-label="大气阻力说明" aria-describedby="orbit-drag-help"></button>
+            </div>
+            <p id="orbit-drag-help" hidden>根据沿轨密度、相对大气速度与 Cd·A/m 计算减速。关闭后不调用密度模型，也不计算沿轨密度。</p>
+            <div class="orbit-field-title">
+              <label><input id="orbit-corotation" type="checkbox" checked aria-describedby="orbit-corotation-help"> 大气随地球自转（共转）</label>
+              <button type="button" class="help-trigger" aria-label="大气共转说明" aria-describedby="orbit-corotation-help"></button>
+            </div>
+            <p id="orbit-corotation-help" hidden>仅在开启阻力时生效。开启共转时 u = R·v + Ṙ·r，为卫星在地固 ITRS 系的速度。无风指地固系大气风速为零，惯性系大气速度仍可非零。关闭时假设大气在惯性系静止，u = R·v。当前未接入 HWM，也未模拟磁暴风场。阻力加速度为 −ρ·Cd·A/m·|u|·u/2，转回 GCRS 后积分。</p>
+            <div class="orbit-field-title">
+              <label for="orbit-max-step">最大积分步长 (s)</label>
+              <button type="button" class="help-trigger" aria-label="最大积分步长说明" aria-describedby="orbit-step-help"></button>
+            </div>
+            <input id="orbit-max-step" type="number" value="60" min="0.001" max="600" step="any" aria-describedby="orbit-step-help">
+            <p id="orbit-step-help" hidden>建议以默认 60 秒起步。DOP853 会按误差自适应缩步。600 秒是允许上限，不能保证更快或更准确。低高度、快速变化或强阻力场景可从 10–30 秒起步，再将步长减半比较关键结果，确认收敛。</p>
+            <div class="orbit-field-title">
+              <label for="orbit-rtol">相对容差</label>
+              <button type="button" class="help-trigger" aria-label="相对容差说明" aria-describedby="orbit-rtol-help"></button>
+            </div>
+            <input id="orbit-rtol" type="number" value="1e-10" min="1e-13" max="1e-5" step="any" aria-describedby="orbit-rtol-help">
+            <p id="orbit-rtol-help" hidden>建议保留 1e-10。数值越小要求越严格，通常耗时越长。容差控制数值误差，不能保证模型或真实星历的精度。</p>
+            <div class="orbit-field-title">
+              <label for="orbit-stop">停止椭球高 (km)</label>
+              <button type="button" class="help-trigger" aria-label="停止椭球高说明" aria-describedby="orbit-stop-help"></button>
+            </div>
+            <input id="orbit-stop" type="number" value="120" min="0" step="any" aria-describedby="orbit-stop-help">
+            <p id="orbit-stop-help" hidden>默认 120 km。达到 WGS84 椭球高阈值或模型高度边界即停止并保留有效结果。停止时间不能视为精确再入时刻。</p>
             <p class="hint">模板显式采用简化 EOP（UT1−UTC 和极移取零）。可在完整配置中导入 IERS 样本，覆盖起止时间及两侧 0.5 秒。</p>
           </details>
           <details><summary>完整配置与时序 JSON</summary>
@@ -149,26 +189,52 @@
           </div>
           <div id="orbit-view-3d" class="orbit-view">
             <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="三维轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
-            <div class="toolbar"><label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label><label>显示窗口 <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option><option value="satellite">仅卫星</option></select></label></div>
-            <p class="hint">近100点随游标向前保留；起点不足100点时向后补齐，结果少于100点时显示全部。</p>
+            <div class="toolbar">
+              <label>参考系 <select id="orbit-frame"><option value="ITRS">地固 ITRS</option><option value="GCRS">惯性 GCRS · 旋转地球</option></select></label>
+              <div>
+                <div class="orbit-field-title">
+                  <label for="orbit-range">显示窗口</label>
+                  <button type="button" class="help-trigger" aria-label="三维轨迹显示说明" aria-describedby="globe-gestures orbit-window-help orbit-globe-help"></button>
+                </div>
+                <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option><option value="satellite">仅卫星</option></select>
+              </div>
+            </div>
+            <p id="orbit-window-help" hidden>近 100 点显示游标所在位置及之前的连续原始样本。起点不足 100 点时向后补齐，结果少于 100 点时显示全部。</p>
+            <p id="orbit-globe-help" hidden>轨迹按真实几何比例显示，无高度夸大。经纬网间隔 30°，E/W 为东/西经，N/S 为北/南纬。轨迹由保存样本连成，抽稀后可能出现混叠。</p>
             <p id="orbit-frame-note" class="hint" aria-live="polite"></p>
-            <p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 左键拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位</p>
+            <p class="hint">单击图像解锁旋转与缩放</p>
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
-            <p class="hint">真实几何比例，无高度夸大。NASA/GSFC Blue Marble 静态合成底图（非实时） · Natural Earth 海岸线 · 经纬网间隔 30° · E/W 为东/西经，N/S 为北/南纬。轨迹为保存样本间的显示连线；抽稀可能混叠，不用于数值分析。</p>
+            <p class="hint">NASA/GSFC Blue Marble 静态合成底图 · Natural Earth 海岸线 · 抽稀轨迹不用于数值分析。</p>
           </div>
           <div id="orbit-view-ground" class="orbit-view" hidden>
-            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div><div class="toolbar"><label>显示窗口 <select id="orbit-ground-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option></select></label></div><p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><div class="ground-viewport"><svg id="orbit-ground" viewBox="0 0 820 450" role="img" aria-label="地面轨迹"></svg></div><p class="hint">NASA/GSFC 静态自然色底图 · WGS84 经纬度 · Plate Carrée。已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点；跨日期变更线、极区经度奇点及稀疏采样时断线。近100点独立读取游标附近的连续原始样本，以点标出位置，稀疏处保留断线；起点不足100点时向后补齐。导出使用全部路径。</p></div>
+            <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
+            <div class="toolbar">
+              <div>
+                <div class="orbit-field-title">
+                  <label for="orbit-ground-range">显示窗口</label>
+                  <button type="button" class="help-trigger" aria-label="地面轨迹显示说明" aria-describedby="map-gestures orbit-window-help orbit-ground-help"></button>
+                </div>
+                <select id="orbit-ground-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option></select>
+              </div>
+            </div>
+            <p id="orbit-ground-help" hidden>已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点。跨日期变更线、极区经度奇点及稀疏采样时断线。近 100 点以点标出位置，稀疏处保留断线。导出使用全部路径。</p>
+            <p class="hint">单击图像解锁平移与缩放</p>
+            <div class="ground-viewport"><svg id="orbit-ground" viewBox="0 0 820 450" role="img" aria-label="地面轨迹"></svg></div>
+            <p class="hint">NASA/GSFC 静态合成底图 · WGS84 经纬度 · Plate Carrée</p>
+          </div>
           <div id="orbit-view-analysis" class="orbit-view" hidden>
             <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="轨道分析模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
             <div class="orbit-analysis-layout"><fieldset class="orbit-quantity-options"><legend>选择物理量</legend><div id="orbit-quantities"></div></fieldset>
             <div class="orbit-analysis-content">
             <p id="orbit-analysis-time" class="hint"></p>
-            <p class="hint">AE、SYM-H、F10.7 显示已保存结果对应时段内的本地环境观测，保留各产品的原始 UTC、分辨率及缺口。它们是对照量，不会作为新驱动反馈本次轨道；F10.7 观测也不等同于模型滞后/平均后的实际输入。</p>
             <button id="orbit-context-load" type="button">读取 / 刷新本地环境观测</button>
+            <button type="button" class="help-trigger" aria-label="本地环境观测说明" aria-describedby="orbit-context-help"></button>
+            <p id="orbit-context-help" hidden>AE、SYM-H、F10.7 显示已保存结果对应时段内的本地环境观测，保留各产品的原始 UTC、分辨率及缺口。这些观测仅供对照，不反馈给本次轨道。F10.7 观测与模型滞后或平均后的实际输入有别。</p>
             <p id="orbit-context-status" class="hint" aria-live="polite"></p>
             <button id="orbit-averages-load" type="button">读取 / 重算逐圈平均</button>
+            <button type="button" class="help-trigger" aria-label="逐圈平均说明" aria-describedby="orbit-averages-help"></button>
+            <p id="orbit-averages-help" hidden>逐圈均值按完整保存样本做时间加权积分，横轴为圈中点，首尾不完整圈不进入趋势。平均高度为 WGS84 椭球高。每圈下降值为上一相邻完整圈均高减去当前圈均高，下降为正、上升为负，首圈不显示。旧结果也可直接分析，输出间隔较大时均值精度受限。</p>
             <p id="orbit-averages-status" class="hint" aria-live="polite"></p>
-            <p class="hint">逐圈均值按完整保存样本做时间加权积分，横轴为圈中点；首尾不完整圈不进入趋势。平均高度为 WGS84 椭球高，每圈下降值为上一相邻完整圈均高减去当前圈均高；下降为正、上升为负，首圈不显示下降值。旧结果也可直接分析，输出间隔较大时均值精度受限。</p>
             <div id="orbit-charts" class="orbit-charts"></div>
             </div></div>
           </div>
@@ -191,8 +257,18 @@
               <p class="hint">仅使用所选模拟与参考轨道精确共同的 UTC 原始点，不插值、不外推。参考坐标必须是 WGS84 大地经纬度（°）和椭球高（m），不能使用海拔或其他坐标系。</p>
               <label>参考数据用途 <select id="orbit-reference-kind"><option value="observed">实测轨道 · 用户提供</option><option value="numerical">数值参考 · 非观测</option><option value="synthetic">合成验证样本 · 非观测</option></select></label>
               <label>来源、版本与精度说明 <textarea id="orbit-reference-source" rows="2" maxlength="2000" placeholder="卫星标识、数据机构、轨道产品版本、精度及处理说明"></textarea></label>
-              <div class="toolbar"><label>参考轨道 CSV · UTF-8，最大 2 MiB <input id="orbit-reference-file" type="file" accept=".csv,text/csv"></label><button id="orbit-reference-template" type="button">下载 CSV 模板</button></div>
-              <p class="hint">列顺序：time_utc,longitude_deg,latitude_deg,altitude_m。UTC 必须包含时区、严格递增。来源及观测属性由用户声明，软件未独立核验。文件仅用于本次比较，下载结果保留来源与 SHA-256。</p>
+              <div class="toolbar">
+                <div class="orbit-reference-upload">
+                  <div class="orbit-field-title">
+                    <label for="orbit-reference-file">参考轨道 CSV · UTF-8，最大 2 MiB</label>
+                    <button type="button" class="help-trigger" aria-label="参考轨道 CSV 格式说明" aria-describedby="orbit-reference-help"></button>
+                  </div>
+                  <input id="orbit-reference-file" type="file" accept=".csv,text/csv" aria-describedby="orbit-reference-help">
+                </div>
+                <button id="orbit-reference-template" type="button">下载 CSV 模板</button>
+              </div>
+              <p id="orbit-reference-help" hidden>按 time_utc,longitude_deg,latitude_deg,altitude_m 的列顺序填写。UTC 必须包含时区、严格递增。文件仅用于本次比较，下载结果保留来源与 SHA-256。</p>
+              <p class="hint">来源及观测属性由用户声明，软件未独立核验。</p>
             </div>
             <div class="toolbar orbit-compare-actions"><button id="orbit-compare" class="primary" type="button" disabled>开始比较</button><button id="orbit-compare-cancel" type="button" hidden>取消比较</button></div>
             <p id="orbit-compare-status" class="orbit-compare-status" role="status" aria-live="polite">请选择两条不同的模拟记录。</p>
@@ -243,7 +319,7 @@
           </label>
 
           <fieldset class="form-group">
-            <legend>时间</legend>
+            <legend>时间<button type="button" class="help-trigger" aria-label="时间说明" aria-describedby="time-hint"></button></legend>
             <div class="field-grid">
               <label class="wide">
                 <span id="time-label">模拟时刻 (UTC)</span>
@@ -258,12 +334,11 @@
                 <input id="series-step" type="number" min="1" max="8760" step="1">
               </label>
             </div>
-            <p id="time-hint" class="hint group-hint"></p>
-            <p class="hint group-hint">当天观测可能不全。需要完整观测时，请选更早的日期。</p>
+            <p id="time-hint" hidden></p>
           </fieldset>
 
           <fieldset class="form-group">
-            <legend>空间</legend>
+            <legend>空间<button type="button" class="help-trigger" aria-label="空间说明" aria-describedby="space-hint"></button></legend>
             <div class="field-grid">
               <label>几何高度 (km)
                 <input id="altitude" type="number" step="0.001" min="0" max="10000">
@@ -299,13 +374,13 @@
                 </select>
               </label>
             </div>
-            <p id="space-hint" class="hint group-hint">按选定分辨率计算全球网格。</p>
+            <p id="space-hint" hidden></p>
           </fieldset>
 
           <fieldset class="form-group">
-            <legend>模型与驱动模式</legend>
+            <legend>模型与驱动模式<button type="button" class="help-trigger" aria-label="模型选择说明" aria-describedby="models-help"></button></legend>
             <div id="model-rows" class="model-rows"></div>
-            <p class="hint group-hint">勾选后可设置驱动模式与内部选项，可同时勾选多个模型。</p>
+            <p id="models-help" hidden>可同时勾选多个模型，分别设置驱动模式和模型选项。取消勾选会收起设置，重新勾选时保留原值。</p>
 
             <div id="manual-box" class="manual" hidden>
               <label>Manual 驱动 JSON
@@ -318,18 +393,19 @@
           </fieldset>
 
           <section class="strategy" aria-labelledby="strategy-title">
-            <div class="strategy-head">
-              <h3 id="strategy-title">驱动参数策略</h3>
-              <span class="hint">约束驱动来源与质量</span>
+            <h3 id="strategy-title">驱动参数策略</h3>
+            <div class="strategy-sync">
+              <label class="checkbox"><input id="sync" type="checkbox" checked> 允许 Database 自动补齐</label>
+              <button type="button" class="help-trigger" aria-label="Database 自动补齐说明" aria-describedby="sync-help"></button>
             </div>
-            <label class="checkbox"><input id="sync" type="checkbox" checked> 允许 Database 自动补齐</label>
-            <p class="hint">仅本地只限制 Database。Automatic 仍可使用模型提供方网络。</p>
-            <p class="strategy-label">数据质量策略</p>
+            <p id="sync-help" hidden>勾选后，还需在「数据源管理」开启「允许 Database 按需下载」，才能按模型规则联网补齐缺口。取消后 Database 只查本地。Automatic 仍可访问模型提供方网络。</p>
+            <p class="strategy-label">数据质量策略<button type="button" class="help-trigger" aria-label="数据质量策略说明" aria-describedby="quality-help"></button></p>
             <label class="checkbox"><input id="q-provisional" type="checkbox" checked> 接受临时数据</label>
             <label class="checkbox"><input id="q-unknown" type="checkbox" checked> 接受未发布质量或预测状态的来源</label>
-            <label class="checkbox"><input id="q-interpolated" type="checkbox"> 接受标为插值的驱动</label>
-            <label class="checkbox"><input id="q-predicted" type="checkbox"> 接受预报驱动</label>
-            <p class="hint">不符合所选策略的驱动会使运行明确失败。</p>
+            <label class="checkbox"><input id="q-interpolated" type="checkbox" checked> 接受标为插值的驱动</label>
+            <label class="checkbox"><input id="q-predicted" type="checkbox" checked> 接受预报驱动</label>
+            <p id="quality-help" hidden>所有选中模型共用这些设置。取消某项后，系统会拒绝来源标为该类的驱动。若需排除预报，建议同时取消接受预报和状态未发布的数据。
+接受上游插值不会开启模型的时间插值。TMD 窗口补缺由模型选项单独控制。可在运行记录中核对实际来源和质量。</p>
           </section>
 
           <div class="form-actions">
@@ -392,7 +468,7 @@
           </div>
           <div class="figure-frame">
             <div class="map-view">
-              <div class="toolbar"><button type="button" data-map-reset="map-image">全球视图</button><span class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
+              <div class="toolbar"><button type="button" data-map-reset="map-image">全球视图</button><span class="hint">单击图像解锁<button type="button" class="help-trigger" aria-label="地图操作说明" aria-describedby="map-gestures"></button></span></div>
               <div class="map-viewport"><img id="map-image" alt="全球密度图" hidden></div>
             </div>
             <div class="chart-viewport"><img id="series-image" alt="密度时间序列" hidden></div>
@@ -418,7 +494,7 @@
               </div>
               <p id="globe-note" class="globe-note" data-globe-note></p>
               <div class="globe-actions">
-                <p class="globe-hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位 · 标注为地方平太阳时</p>
+                <p class="globe-hint">单击图像解锁<button type="button" class="help-trigger" aria-label="球面操作说明" aria-describedby="globe-gestures"></button> · 标注为地方平太阳时</p>
                 <button id="globe-reset" class="globe-reset" type="button" data-globe-reset>复位视角</button>
               </div>
             </div>
@@ -428,8 +504,9 @@
           <section id="perturbation" class="perturbation" aria-labelledby="perturbation-title" hidden>
             <div class="perturb-head">
               <div>
-                <h3 id="perturbation-title">扰动值展示</h3>
-                <p class="hint">扰动值 Δρ = 当前时间段结果 − 平静参考结果。平静参考保持时间与空间不变，只把该模型实际使用的空间环境驱动换成下方固定值，再用同一个模型内核重新计算。</p>
+                <h3 id="perturbation-title">扰动值展示<button type="button" class="help-trigger" aria-label="扰动值计算说明" aria-describedby="perturb-help"></button></h3>
+                <p class="hint">Δρ = 当前结果 − 平静参考结果</p>
+                <p id="perturb-help" hidden>平静参考沿用当前的时间和空间位置，把模型实际使用的空间环境驱动换成下方的固定值，再用同一模型按 Manual 模式单独计算并登记。</p>
               </div>
               <span id="perturb-window" class="chip"></span>
             </div>
@@ -454,7 +531,7 @@
             <div class="perturb-block">
               <div class="perturb-block-head">
                 <h4>平静参考值</h4>
-                <span class="hint">按 Manual 常量驱动单独登记一次参考运行；时间轴与空间位置沿用当前结果。</span>
+                <span class="hint">合成输入 · Manual 参考运行</span>
               </div>
               <div id="perturb-forms" class="perturb-forms"></div>
             </div>
@@ -503,7 +580,7 @@
 
     <section id="page-comparison" class="page">
       <div class="panel">
-        <h2>多模型比较</h2>
+        <h2>多模型比较<button id="comparison-help" type="button" class="help-trigger" aria-label="当前结果类型的比较说明" aria-describedby="comparison-grid-help"></button></h2>
         <div class="toolbar">
           <label>结果类型
             <select id="comparison-kind">
@@ -538,11 +615,11 @@
             </label>
             <button id="comparison-apply" type="button">应用</button>
           </div>
-          <p class="hint">网格、UTC 和高度一致时可比较绝对差、相对差和对数比，以 B 为参照。网格相同但时刻或高度不同时仅可并列查看。</p>
+          <p id="comparison-grid-help" hidden>网格、UTC 和高度一致时可比较绝对差、相对差和对数比，以 B 为参照。网格相同但时刻或高度不同时仅可并列查看。</p>
           <p id="comparison-diagnostics" class="diagnostics"></p>
           <div class="figure-frame">
             <div class="map-view">
-              <div class="toolbar"><button type="button" data-map-reset="comparison-image">全球视图</button><span class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
+              <div class="toolbar"><button type="button" data-map-reset="comparison-image">全球视图</button><span class="hint">单击图像解锁<button type="button" class="help-trigger" aria-label="地图操作说明" aria-describedby="map-gestures"></button></span></div>
               <div class="map-viewport"><img id="comparison-image" alt="多模型比较图" hidden></div>
             </div>
             <div id="comparison-globe-view" class="globe-view" hidden>
@@ -566,7 +643,7 @@
               </div>
               <p class="globe-note" data-globe-note></p>
               <div class="globe-actions">
-                <p class="globe-hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位 · 标注为地方平太阳时</p>
+                <p class="globe-hint">单击图像解锁<button type="button" class="help-trigger" aria-label="球面操作说明" aria-describedby="globe-gestures"></button> · 标注为地方平太阳时</p>
                 <button class="globe-reset" type="button" data-globe-reset>复位视角</button>
               </div>
             </div>
@@ -597,7 +674,8 @@
         </div>
 
         <div id="comparison-series-pane" class="comparison-pane" hidden>
-          <p class="hint">叠加比较保留的定点时间序列结果；每条曲线保留各自的 UTC 采样，不对时间轴做插值对齐。颜色区别模型，线型区别结果组。A、B 模型决定差值图与偏差统计的比较对象，交换按钮互换两侧；选择「扰动值 Δρ」时改为叠加各模型已保存的扰动曲线。</p>
+          <p id="comparison-series-help" hidden>曲线按各自的 UTC 采样叠加，不插值对齐。颜色区分模型，线型区分结果组。选择「扰动值 Δρ」可叠加已保存的扰动曲线。
+差值图和偏差统计以 B 为参照。A、B 的 UTC 轴、位置和高度须相同，交换 A、B 会改变比较方向。</p>
           <div id="comparison-series-picker" class="result-picker" role="group" aria-label="选择要叠加的时间序列结果组"></div>
           <div class="compare-pickers">
             <label>A 模型 <select id="comparison-series-a"></select></label>
@@ -640,7 +718,8 @@
         </div>
 
         <div id="comparison-section-pane" class="comparison-pane" hidden>
-          <p class="hint">并排列出保留的时变剖面结果；只接受方向与固定坐标一致、且网格相同的剖面。A、B 模型决定差值图与偏差统计的比较对象，交换按钮互换两侧；两者的 UTC 轴、剖面线与高度一致时可切到绝对差、相对差或对数比视图。选择「扰动值 Δρ」时改为并列各模型已保存的扰动剖面，不计算密度差值。</p>
+          <p id="comparison-section-help" hidden>方向、固定坐标和网格一致的时变剖面可并列查看。选择「扰动值 Δρ」可比较已保存的扰动剖面。
+差值图和偏差统计以 B 为参照。A、B 的 UTC 轴、剖面线与高度一致时可切到绝对差、相对差或对数比视图。交换 A、B 会改变比较方向。</p>
           <div id="comparison-section-picker" class="result-picker" role="group" aria-label="选择要并列的剖面结果组"></div>
           <div class="compare-pickers">
             <label>A 模型 <select id="comparison-section-a"></select></label>
@@ -687,7 +766,7 @@
     <section id="page-models" class="page">
       <div class="panel">
         <h2>模型管理</h2>
-        <p class="hint">勾选模型以加入模拟选择。使用范围见各模型的许可说明；实验状态不代表可业务部署。</p>
+        <p class="hint">勾选模型以加入模拟选择。使用范围见各模型的许可说明，实验状态不代表可业务部署。</p>
         <div class="split even">
           <ul id="model-list" class="list"></ul>
           <div class="model-info">
@@ -744,7 +823,7 @@
 
           <section class="filter-block">
             <div class="filter-title">
-              <span>参数</span>
+              <span>参数<button type="button" class="help-trigger" aria-label="参数选择与排序说明" aria-describedby="browse-param-help"></button></span>
               <span id="browse-param-count" class="chip">全部参数</span>
             </div>
             <div class="param-tools">
@@ -754,7 +833,7 @@
             </div>
             <div id="browse-parameters" class="param-list" role="group" aria-label="参数多选"></div>
             <p id="browse-param-empty" class="hint" hidden>没有匹配的参数。</p>
-            <p class="hint">勾选参数逐行绘图；拖动右侧手柄调整顺序，不勾选时查询全部。</p>
+            <p id="browse-param-help" hidden>每个勾选的参数单独绘制一行。不勾选时查询全部参数。拖动右侧手柄，或聚焦手柄后按上下方向键调整顺序。</p>
           </section>
 
           <div class="browse-actions">
@@ -797,7 +876,7 @@
         <div class="result-head">
           <div>
             <h3>观测记录</h3>
-            <p class="hint">表格展示前 1,000 条；CSV 导出本次查询全部记录</p>
+            <p class="hint">表格显示前 1,000 条，CSV 导出全部记录</p>
           </div>
           <span id="browse-table-count" class="chip">0 条</span>
         </div>
@@ -810,8 +889,9 @@
 
     <section id="page-sync" class="page">
       <div class="panel">
-        <h2>数据源管理</h2>
-        <p class="hint">全部操作只写入项目 DuckDB。全量下载与补全都按同一个下载时间段执行：前者重新请求整段数据，后者只请求其中本地缺失或需要刷新的区间。模型原生 Automatic 使用自己的缓存与下载策略，不受此页影响。</p>
+        <h2>数据源管理<button type="button" class="help-trigger" aria-label="数据源管理说明" aria-describedby="sync-window-help"></button></h2>
+        <p id="sync-window-help" hidden>本页只更新项目 DuckDB。模型原生 Automatic 单独管理下载与缓存。
+全量下载、补全缺失和覆盖检查共用下方的 UTC 时间段。全量会重新请求整段数据并覆盖同键记录。补全只请求缺失或需要刷新的区间。覆盖检查只查本地。</p>
 
         <div class="section-head">
           <h3>数据概览</h3>
@@ -833,7 +913,6 @@
               <label>开始 <input id="sync-window-start" type="text" spellcheck="false" placeholder="YYYY-MM-DDTHH:mm:ssZ"></label>
               <label>结束 <input id="sync-window-end" type="text" spellcheck="false" placeholder="YYYY-MM-DDTHH:mm:ssZ"></label>
             </div>
-            <p class="hint">全量下载、补全缺失和覆盖检查共用这一段时间。全量按整段重新请求并覆盖同键记录；补全与检查只取其中缺失或近期需刷新的区间，已有可用样本不重复下载。</p>
           </fieldset>
         </div>
 
@@ -856,22 +935,22 @@
         <div class="sync-actions">
           <button id="sync-source-full" class="action" type="button">
             <span class="action-title">全量下载 · 所选数据源</span>
-            <span class="action-note">按下载时间段重新下载所选数据源的全部产品，覆盖同键记录</span>
+            <span class="action-note">重新下载整段，覆盖同键记录</span>
             <span class="action-scope" id="sync-source-full-scope"></span>
           </button>
           <button id="sync-source-fill" class="action" type="button">
             <span class="action-title">补全缺失 · 所选数据源</span>
-            <span class="action-note">在下载时间段内只下载所选数据源的全部产品中缺失或需刷新的区间</span>
+            <span class="action-note">仅补缺或刷新</span>
             <span class="action-scope" id="sync-source-fill-scope"></span>
           </button>
           <button id="sync-all-full" class="action" type="button">
             <span class="action-title">全量下载 · 全部数据源</span>
-            <span class="action-note">按下载时间段重新下载所有已启用数据源的全部数据</span>
+            <span class="action-note">重新下载整段，覆盖同键记录</span>
             <span class="action-scope" id="sync-all-full-scope"></span>
           </button>
           <button id="sync-all-fill" class="action" type="button">
             <span class="action-title">补全缺失 · 全部数据源</span>
-            <span class="action-note">在下载时间段内只下载所有已启用数据源的缺失或需刷新区间</span>
+            <span class="action-note">仅补缺或刷新</span>
             <span class="action-scope" id="sync-all-fill-scope"></span>
           </button>
         </div>
@@ -926,7 +1005,7 @@
 
     <section id="page-results" class="page">
       <h2>模拟结果管理</h2>
-      <p class="hint">当前工作区的模拟结果。删除后可在回收站恢复，彻底删除才会清理文件。</p>
+      <p class="hint">移入回收站后可恢复，彻底删除后不可恢复。</p>
       <section id="managed-density" class="panel"></section>
       <section id="managed-orbit" class="panel"></section>
       <section id="managed-trash" class="panel"></section>
@@ -934,10 +1013,7 @@
 
     <section id="page-settings" class="page">
       <div class="settings-head">
-        <div>
-          <h2>Studio设置</h2>
-          <p class="hint">管理工作区位置，并查看当前数据根的概况与运行记录。</p>
-        </div>
+        <h2>Studio设置</h2>
         <div class="settings-tabs" role="tablist" aria-label="Studio设置分区">
           <button id="settings-tab-overview" class="settings-tab active" type="button" role="tab"
             aria-selected="true" aria-controls="settings-pane-overview"
@@ -951,8 +1027,8 @@
       <div class="panel workspace-settings" aria-label="工作区设置">
         <div class="workspace-setting">
           <div class="workspace-setting-label">
-            <strong>数据根</strong>
-            <span class="hint">数据库、缓存、导出和日志共用此工作区。</span>
+            <strong>数据根<button type="button" class="help-trigger" aria-label="工作区与日志目录说明" aria-describedby="workspace-help"></button></strong>
+            <span id="workspace-help" hidden>数据库、缓存、导出和日志共用当前工作区。「总览」和「运行历史」显示当前数据根的记录。运行与错误日志保存在下方的日志目录中。</span>
           </div>
           <code id="data-root">…</code>
           <button id="change-root" type="button">更改</button>
@@ -960,7 +1036,6 @@
         <div class="workspace-setting">
           <div class="workspace-setting-label">
             <strong>日志目录</strong>
-            <span class="hint">运行与错误日志保存在当前数据根下。</span>
           </div>
           <code id="log-dir" title=""></code>
         </div>
@@ -985,7 +1060,7 @@
       <div id="settings-pane-history" class="settings-pane" role="tabpanel"
         aria-labelledby="settings-tab-history" data-settings-pane="history">
         <div class="panel">
-          <p class="hint">按模型和任务筛选。全选仅作用于当前表格。查看详情、打开或重跑时，请选一条记录或同一任务下的两个模型。</p>
+          <p id="history-help" hidden>可按模型或任务筛选，全选只作用于当前表格。查看详情、打开或重跑时，请选一条记录或同一任务下的两个模型。</p>
           <div class="toolbar">
             <label>模型 <select id="history-model"><option value="">全部模型</option></select></label>
             <label>任务 UUID <input id="history-task" placeholder="可选" spellcheck="false"></label>
@@ -993,6 +1068,7 @@
             <button id="history-details" type="button">运行详情</button>
             <button id="history-open" type="button">打开结果</button>
             <button id="history-rerun" type="button">按原设置重跑</button>
+            <button type="button" class="help-trigger" aria-label="运行历史选择说明" aria-describedby="history-help"></button>
           </div>
           <div class="table-scroll">
             <table id="history-table" class="table">
@@ -1018,7 +1094,11 @@
 </footer>
 <pre id="log" class="log" aria-label="运行日志" tabindex="0" hidden></pre>
 <div id="toast" class="toast" role="status" hidden></div>
+<div id="context-help" role="tooltip" hidden></div>
+<p id="map-gestures" hidden>单击图像解锁，滚轮或双指缩放，放大后拖动平移。双击复位，按 Esc 重新锁定。</p>
+<p id="globe-gestures" hidden>单击图像解锁，滚轮或双指缩放，拖动旋转。按住右键或 Shift 拖动，或用双指平移。双击复位，按 Esc 重新锁定。</p>
 
+<script src="/static/context-help.js"></script>
 <script src="/static/view-gestures.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/orbit-earth.js"></script>

@@ -177,26 +177,29 @@
       </div>
       <p data-comparison-separation class="orbit-comparison-separation" aria-live="off"></p>
       <section class="orbit-comparison-space">
-        <h4>三维轨迹比较</h4>
+        <h4>三维轨迹比较<button type="button" class="help-trigger" aria-label="三维轨迹比较说明" aria-describedby="globe-gestures orbit-compare-space-help"></button></h4>
+        <p id="orbit-compare-space-help" hidden>地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。可取消勾选以查看重叠轨迹。</p>
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-space-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-space-range aria-label="三维比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-space-in>放大</button><button type="button" data-space-out>缩小</button><button type="button" data-space-reset>复位视角</button><button type="button" data-space-retry>重试加载</button></div>
-        <p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖动旋转 · 右键 / Shift 拖动或双指移动 · 双击复位；地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。</p>
+        <p class="hint">单击图像解锁旋转与缩放</p>
         <div data-comparison-space class="orbit-comparison-globe"></div>
         <p data-space-status class="hint" role="status"></p><p data-space-window class="hint"></p>
       </section>
       <section class="orbit-comparison-ground">
-        <h4>地面轨迹比较</h4>
+        <h4>地面轨迹比较<button type="button" class="help-trigger" aria-label="地面轨迹比较说明" aria-describedby="map-gestures orbit-compare-ground-help"></button></h4>
+        <p id="orbit-compare-ground-help" hidden>共同 UTC 原始点独立生成轨迹，在跨日界线、极区与稀疏处断线。解锁后点击地图可选取最近的显示样本，移动 UTC 游标会保留当前视野。可取消勾选以查看重叠轨迹。</p>
         <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-ground-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-ground-range aria-label="地面比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-ground-in>放大</button><button type="button" data-ground-out>缩小</button><button type="button" data-ground-reset>全球视图</button></div>
-        <p data-comparison-map-note class="hint">共同 UTC 原始点独立生成轨迹，在跨日界线、极区与稀疏处断线。解锁后点击地图可选取最近的显示样本，移动 UTC 游标会保留当前视野。可取消勾选以查看重叠轨迹。投影不含高度差，请结合高度与三维残差查看。</p>
-        <p class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</p><div class="ground-viewport"><svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg></div>
+        <p class="hint"><span data-comparison-map-note>NASA/GSFC 静态合成底图</span> · 投影不含高度差，请结合高度与三维残差查看。</p>
+        <p class="hint">单击图像解锁平移与缩放</p><div class="ground-viewport"><svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg></div>
         <p data-ground-readout class="hint" aria-live="off"></p><p data-ground-window class="hint"></p>
       </section>
       <div class="orbit-comparison-analysis">
-      <aside class="orbit-comparison-options"><h4>选择比较物理量</h4>
+      <aside class="orbit-comparison-options"><h4>选择比较物理量<button type="button" class="help-trigger" aria-label="比较物理量说明" aria-describedby="orbit-compare-quantities-help"></button></h4>
+        <p id="orbit-compare-quantities-help" hidden>各量独立纵轴，共用 UTC。未计算或奇异角显示不可用。逐圈量使用各自完整圈与圈中点 UTC，仅叠加，不计算异圈差值，不含空间环境驱动。</p>
         <div class="orbit-comparison-groups">${[...new Set(available.map(p=>p.group))].map(group=>`<fieldset><legend>${escape(group)}</legend>${available.filter(p=>p.group===group).map(p=>`<label><input type="checkbox" data-comparison-quantity value="${p.key}" ${selected.has(p.key)?"checked":""}>${escape(p.label)}</label>`).join("")}</fieldset>`).join("")}</div>
         <button type="button" data-comparison-defaults>恢复主要曲线</button>
-        <p class="hint">各量独立纵轴，共用 UTC。单击曲线选择时刻并解锁，可独立缩放、拖动，双击复位。未计算或奇异角显示不可用。逐圈量使用各自完整圈与圈中点 UTC，仅叠加，不计算异圈差值，不含空间环境驱动。</p>
+        <p class="hint">单击曲线选择时刻并解锁，可独立缩放、拖动，双击复位。</p>
       </aside>
       <div data-comparison-charts class="orbit-charts"></div>
       </div>

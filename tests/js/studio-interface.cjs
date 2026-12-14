@@ -52,6 +52,14 @@ async function checkOrbit(page) {
     const panel = await tab.getAttribute("aria-controls");
     assert.equal(await page.locator("#page-orbit .orbit-view:visible").getAttribute("id"), panel);
   }
+  const dynamics = page.getByText("动力学与积分", { exact: true });
+  await dynamics.click();
+  const drag = await page.isChecked("#orbit-drag");
+  await page.click('button[aria-describedby="orbit-drag-help"]');
+  assert.match(await page.innerText("#context-help"), /沿轨密度/);
+  assert.equal(await page.isChecked("#orbit-drag"), drag);
+  await page.keyboard.press("Escape");
+  await dynamics.click();
 }
 
 // Compare the same data point before and after each gesture, in CSS pixels.
@@ -245,6 +253,80 @@ async function checkGlobe(page) {
   await page.locator("#map-image").waitFor();
 }
 
+async function checkDriverHelp(page) {
+  const tip = page.locator('#context-help[role="tooltip"]');
+  const trigger = id => page.locator(`button.help-trigger[aria-describedby~="${id}"]`);
+  const time = trigger("time-hint"), space = trigger("space-hint");
+  const policy = () => page.evaluate(() => {
+    const { synchronize, quality } = simulationPayload();
+    return { synchronize, ...quality };
+  });
+  const defaults = {
+    synchronize: true, allow_provisional: true, allow_unknown: true,
+    allow_interpolated: true, allow_predicted: true,
+  };
+  assert.equal(await page.locator(".strategy input:checked").count(), 5);
+  assert.deepEqual(await policy(), defaults);
+
+  await page.focus("#output");
+  await page.keyboard.press("Tab");
+  assert.ok(await time.evaluate(el => el === document.activeElement));
+  await tip.waitFor();
+  const gridTime = await tip.innerText();
+  await page.keyboard.press("Escape");
+  await tip.waitFor({ state: "hidden" });
+  await page.keyboard.press("Enter");
+  await tip.waitFor();
+  await page.keyboard.press("Enter");
+  await tip.waitFor({ state: "hidden" });
+
+  await space.hover();
+  await tip.hover();
+  await page.waitForTimeout(350); // Outlast the pointer-leave grace period.
+  assert.ok(await tip.isVisible(), "the popup itself must be hoverable");
+  const gridSpace = await tip.innerText();
+  await page.mouse.move(1, 1);
+  await tip.waitFor({ state: "hidden" });
+  await trigger("sync-help").click();
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(350);
+  assert.ok(await tip.isVisible(), "click pins the popup");
+  await page.mouse.click(1, 1);
+  await tip.waitFor({ state: "hidden" });
+  assert.deepEqual(await policy(), defaults, "help must not toggle a checkbox");
+
+  const readHelp = async button => {
+    await button.tap();
+    await tip.waitFor();
+    assert.ok(await tip.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+    }), "help should fit the narrow viewport");
+    const text = await tip.innerText();
+    await button.tap();
+    await tip.waitFor({ state: "hidden" });
+    return text;
+  };
+  await page.uncheck("#sync");
+  await page.uncheck("#q-predicted");
+  await page.selectOption("#output", "time_series");
+  assert.deepEqual(await policy(), { ...defaults, synchronize: false, allow_predicted: false });
+  assert.notEqual(await readHelp(time), gridTime);
+  assert.notEqual(await readHelp(space), gridSpace);
+  await page.check("#sync");
+  await page.check("#q-predicted");
+  await page.selectOption("#output", "global_grid");
+
+  const mode = page.locator('[data-mode="synthetic-a"]');
+  const original = await mode.inputValue();
+  for (const value of ["database", "manual"]) {
+    await mode.selectOption(value);
+    const text = await readHelp(page.locator("#model-rows .model-field .help-trigger").first());
+    assert.ok(text.includes(await page.evaluate(key => S.bootstrap.mode_help[key], value)));
+  }
+  await mode.selectOption(original);
+}
+
 async function checkSimulation(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('[data-page="simulation"]');
@@ -252,6 +334,7 @@ async function checkSimulation(page) {
     await page.click(`a[href="#${id}"]`);
     await page.waitForFunction(id => document.activeElement.id === id, id);
   }
+  await checkDriverHelp(page);
   const output = page.locator("#output");
   for (const [value, input] of [
     ["time_series", "latitude"], ["latitude_time", "section-longitude"],
@@ -274,7 +357,12 @@ async function checkSimulation(page) {
   await page.selectOption('[data-mode="synthetic-a"]', "database");
   await page.check('input[data-model="synthetic-b"]');
   await page.selectOption('[data-mode="synthetic-b"]', "automatic");
-  await page.click("#start");
+  const [request] = await Promise.all([page.waitForRequest("**/api/simulation"), page.click("#start")]);
+  const submitted = request.postDataJSON();
+  assert.equal(submitted.synchronize, false);
+  assert.deepEqual(submitted.quality, {
+    allow_provisional: true, allow_unknown: true, allow_interpolated: true, allow_predicted: true,
+  });
   await page.locator("#map-image").waitFor({ timeout: 60000 });
   assert.ok(await page.locator("#open-history").isHidden());
   await checkMapGestures(page);
@@ -322,6 +410,9 @@ async function checkRetainedGrid(page) {
   for (const kind of ["series", "section"]) {
     await page.selectOption("#comparison-kind", kind);
     await page.locator(`#comparison-${kind}-picker .empty`).waitFor();
+    await page.click("#comparison-help");
+    assert.equal(await page.innerText("#context-help"), await page.textContent(`#comparison-${kind}-help`));
+    await page.keyboard.press("Escape");
   }
   await page.selectOption("#comparison-kind", "grid");
   assert.deepEqual(requests, [], "opening comparison should not render an implicit pair");
@@ -432,7 +523,7 @@ async function run() {
     await browser?.close();
     assert.equal((await stopped)[0], 0, "Synthetic console failed");
   }
-  console.log("Studio navigation, keyboard, layout, empty startup, retained maps, sampling, WebGL globes, PNG backgrounds and orbit gestures passed");
+  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, sampling, WebGL globes, PNG backgrounds and orbit gestures passed");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

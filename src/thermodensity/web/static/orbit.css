@@ -20,7 +20,12 @@
 #orbit-form .field-grid { row-gap: 0; }
 #orbit-form .field-grid :is(input,select) { width: 100%; }
 #orbit-form .field-grid label:has(input[data-orbit-initial][type=text]) { grid-column: 1 / -1; }
-#orbit-form details button { margin-top: 9px; max-width: 100%; }
+#orbit-form details button:not(.help-trigger) { margin-top: 9px; max-width: 100%; }
+.orbit-field-title { display: flex; align-items: center; }
+.orbit-field-title label { flex: 0 1 auto; }
+.orbit-field-title + :is(input, select) { display: block; width: 100%; margin-top: 4px; }
+#orbit-form .orbit-field-title { margin-top: 9px; }
+#orbit-form .orbit-field-title label { margin: 0; }
 #orbit-config { width: 100%; font: 12px/1.5 var(--mono); margin-top: 8px; }
 #orbit-form .hint, .orbit-results { overflow-wrap: anywhere; }
 #orbit-form .hint:empty, .orbit-results .hint:empty { display: none; }
@@ -28,7 +33,6 @@
   white-space: pre-line;
   font-variant-numeric: tabular-nums;
 }
-#orbit-scenario-help p { margin: 5px 0; }
 #orbit-sample, #orbit-table, #orbit-preflight { white-space: pre-wrap; max-height: 300px; overflow: auto; }
 
 /* Record selection stays reachable even before a trajectory has been opened. */
@@ -173,7 +177,7 @@
 }
 #orbit-reference-inputs { border-left: 3px solid #7962b1; padding: 2px 0 2px 14px; margin: 12px 0; }
 #orbit-reference-source { width: 100%; }
-#orbit-reference-inputs .toolbar label { flex: 1 1 200px; }
+.orbit-reference-upload { flex: 1 1 200px; min-width: 0; }
 .orbit-compare-actions { margin-top: 16px; }
 .orbit-compare-status, .orbit-comparison-separation, .orbit-comparison-warning {
   font-size: 13px;

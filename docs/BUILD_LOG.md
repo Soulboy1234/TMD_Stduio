@@ -1,5 +1,32 @@
 # 开发日志
 
+## 2026-12-14 驱动策略默认全选与按需说明
+
+从干净的 `fix/empty-start-and-figure-colors`（`26a4ec9`）建立 `feat/ui-contextual-help-and-driver-defaults`。仅在 `app/` 工作。目标是缩短表单、保留关键信息，同时让触屏和键盘用户也能发现说明。
+
+### 设计取舍与计划
+
+只让标题响应悬停缺少可见提示，触屏也没有稳定的悬停操作。给每个复选框都加图标会让相邻选项难以扫读。采用名称旁的带圈问号，同一组共用的说明合并，模型特有说明跟随当前选项。保留单位、状态、限制、来源、覆盖与删除风险。
+
+2026-12-14 查阅以下在线资料，仅参考交互原则，未引入第三方代码或素材。
+
+- IBM Carbon [Tooltip](https://www.carbondesignsystem.com/building-blocks/core/components/tooltip/guidelines) 和 [Toggletip](https://www.carbondesignsystem.com/building-blocks/core/components/toggletip/guidelines) 在线版，页面未标单独版本号。参考悬停或聚焦预览、点击固定阅读与边缘避让。[项目许可 Apache 2.0](https://raw.githubusercontent.com/carbon-design-system/carbon/main/LICENSE)。
+- Ant Design [Tooltip](https://ant.design/components/tooltip-cn/) 6.x 中文在线文档。参考组合触发、进出延时和自适应位置。[项目许可 MIT](https://raw.githubusercontent.com/ant-design/ant-design/master/LICENSE)。
+- [WCAG 2.2 SC 1.4.13](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html) 及 [W3C 2023 文档许可](https://www.w3.org/copyright/document-license-2023/)。支持移入说明、持续阅读和按 Esc 关闭。
+
+1. 先在 [HTTP 和页面测试](../tests/web/test_console.py) 验证初始五项全选，原表单失败。为 `index.html` 的插值与预报两项补上 `checked`，复验通过。保留请求按实际勾选读取的逻辑，接口缺省、命令行、全局下载开关及模型时间插值不变。
+2. 在 [context-help.js](../src/thermodensity/web/static/context-help.js) 和 `app.css` 实现共享提示，在 `index.html`、`app.js`、`orbit.css` 与 `orbit-comparison.js` 接入静态和动态说明。问号与输入标签分开，用 `aria-describedby` 关联本地说明。首次截图发现提示遮住下方输入框，调整为优先向上显示，空间不足时换边，长内容可滚动。操作见[用户指南](USER_GUIDE.md#控制台布局与动效)。
+3. 在 [Chrome 回归](../tests/js/studio-interface.cjs) 核对键盘、悬停、点击、触控、切换输出与比较类型、轨道勾选状态和实际提交请求。复核[未决问题](OPEN_ISSUES.md)，原有授权、后端验证和平台事项不变。
+
+### 本机验证
+
+macOS arm64、Python 3.11.18、Node 26.13.0、Playwright 1.62.1 和 Chrome。使用临时数据根和离线合成模型，不访问用户数据或在线驱动。
+
+- 同一 1440 × 960 视窗、两个合成模型、首个模型展开并提供一个带说明的合成选项。改前表单滚动高度 1,223 CSS 像素，改后 988，减少 235。另查浅色桌面、深色窄窗、跨页关闭、选项变化和空说明隐藏。7 种窗口尺寸（320 × 280 至 1680 × 1090）下 8 页共 56 组布局、14 个说明位置均未越界，矮窗用 Page Down 可滚动阅读。触控为浏览器模拟，未实测实体触屏、Safari、Windows 或 Linux。
+- `uv run --locked python -m pytest -q -p no:cacheprovider -m "not native_model"` 684 通过，0 失败，28 项原生模型测试未选。JS 语法与 [README](../README.md#测试与构建) 的 10 个测试入口均通过。Three.js 已有的传统脚本弃用提示仍在。回环服务 `verify_web_console.py --clean` 12 项通过，0 失败。
+- 最后细化 TMD 窗口补缺说明并在帮助按钮的无障碍名称里注明模型。复跑 `tests/web` 和文档链接测试 135 通过，0 失败，Chrome 回归通过。
+- `uv lock --check --offline`、`uv pip check`、`pre-commit run --all-files` 三个钩子及 `git diff --check` 通过。`python -m build --no-isolation` 在临时目录生成 sdist 和 wheel，包内 21 个静态文件与源文件逐字节相同。
+
 ## 2026-12-14 启动空界面与图面配色
 
 从干净的 `fix/figure-pan-zoom`（`c8e730e`）建立 `fix/empty-start-and-figure-colors`。先用隔离工作区保存四种合成输出并重开。原页面会请求当前结果，切换输出时又回退到首组，比较页自动选网格或勾选最近两组。平面图的白色边缘、浅蓝展示框和球面下载的浅色填充分属三个绘制环节。

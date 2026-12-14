@@ -33,6 +33,8 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
     assert content_type == "text/html"
     assert "ThermoDensity Studio" in body
     assert "/static/app.js" in body
+    assert "/static/context-help.js" in body
+    assert console.client.get_raw("/static/context-help.js")[0] == 200
 
     before = datetime.now(UTC).date()
     status, bootstrap = console.client.get("/api/bootstrap")
@@ -1543,6 +1545,22 @@ def test_comparison_script_switches_difference_views_and_trims_long_text() -> No
         assert f'setCodeText($("{node}")' in script
 
 
+def test_help_buttons_describe_hidden_text_without_submitting_the_form() -> None:
+    markup = (
+        Path(__file__).resolve().parents[2] / "src/thermodensity/web/static/index.html"
+    ).read_text(encoding="utf-8")
+    triggers = re.findall(r'<button\b[^>]*class="help-trigger"[^>]*>', markup)
+    assert triggers and 'id="context-help" role="tooltip" hidden' in markup
+    for trigger in triggers:
+        assert 'type="button"' in trigger
+        assert re.search(r'aria-label="[^"]+"', trigger)
+        description = re.search(r'aria-describedby="([^"]+)"', trigger)
+        assert description
+        for identifier in description[1].split():
+            assert markup.count(f'id="{identifier}"') == 1
+            assert re.search(rf'<[^>]+id="{identifier}"[^>]*\bhidden\b', markup)
+
+
 def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     """Time, space, model and driver strategy are separate groups; strategy never folds."""
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
@@ -1553,11 +1571,19 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     for identifier in ("section-toolbar", "section-scale", "section-image"):
         assert f'id="{identifier}"' in markup
 
-    time_group = markup.split("<legend>时间</legend>", 1)[1].split("</fieldset>", 1)[0]
+    def group(title: str, help_id: str) -> str:
+        legend, fields = (
+            markup.split(f"<legend>{title}", 1)[1].split("</fieldset>", 1)[0].split("</legend>", 1)
+        )
+        assert f'aria-describedby="{help_id}"' in legend
+        assert f'id="{help_id}"' in fields
+        return fields
+
+    time_group = group("时间", "time-hint")
     for identifier in ("time", "series-end", "series-step"):
         assert f'id="{identifier}"' in time_group
 
-    space_group = markup.split("<legend>空间</legend>", 1)[1].split("</fieldset>", 1)[0]
+    space_group = group("空间", "space-hint")
     for identifier in (
         "altitude",
         "resolution",
@@ -1571,7 +1597,7 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     assert "可选" in space_group
     assert "固定经度" in space_group and "固定纬度" in space_group
 
-    model_group = markup.split("<legend>模型与驱动模式</legend>", 1)[1].split("</fieldset>", 1)[0]
+    model_group = group("模型与驱动模式", "models-help")
     assert 'id="model-rows"' in model_group
     assert 'id="manual-box"' in model_group
     assert "可同时勾选多个模型" in model_group
@@ -1590,6 +1616,7 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
         "q-predicted",
     ):
         assert f'id="{identifier}"' in strategy
+        assert re.search(rf'<input\b(?=[^>]*\bid="{identifier}")[^>]*\schecked(?=[\s>])', strategy)
     assert "驱动时间插值" not in strategy and "driver-interpolation" not in strategy
 
 
@@ -1665,16 +1692,16 @@ def test_mode_help_is_shared_and_model_notes_are_specific() -> None:
 
 
 def test_simulation_script_renders_model_help_next_to_controls() -> None:
-    """Mode and option help are rendered under the selects and refresh on change."""
+    """Mode and option help share an accessible trigger and refresh on change."""
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
     script = (static / "app.js").read_text(encoding="utf-8")
     assert "mode_help" in script
     assert "mode_notes" in script
     assert "option_help" in script
-    assert 'class="field-help"' in script
-    assert "data-mode-help" in script
-    assert "data-model-note" in script
-    assert "model-note" in script
+    assert 'class="help-trigger"' in script
+    assert "aria-describedby" in script
+    assert "本模型：" in script
+    assert "modeField.setHelp(" in script and "optionField.setHelp(" in script
     assert "syncModeHelp" in script and "syncOptionHelp" in script
 
 

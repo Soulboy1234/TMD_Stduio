@@ -196,6 +196,30 @@ function applyBootstrap(data) {
 
 /* ------------------------------------------------------------------- models */
 
+// Keep the label and its help button separate so help never changes the selection.
+function modelSelect(parent, modelIndex, modelName, title) {
+  const field = document.createElement("div");
+  field.className = "model-field";
+  const id = `model-select-${modelIndex}-${parent.childElementCount}`;
+  field.innerHTML = `
+    <div class="field-name">
+      <label for="${id}">${escapeHtml(title)}</label>
+      <button type="button" class="help-trigger" aria-label="${escapeHtml(modelName)} ${escapeHtml(title)}说明" aria-describedby="${id}-help"></button>
+    </div>
+    <select id="${id}"></select>
+    <p id="${id}-help" hidden></p>`;
+  parent.appendChild(field);
+  const trigger = field.querySelector("button");
+  const help = field.querySelector("p");
+  return {
+    select: field.querySelector("select"),
+    setHelp(text) {
+      help.textContent = text;
+      trigger.hidden = !text;
+    },
+  };
+}
+
 function renderModelRows() {
   const container = $("model-rows");
   const previous = readSimulationModels();
@@ -218,17 +242,13 @@ function renderModelRows() {
         <span class="model-name">${escapeHtml(model.name)}</span>
         <span class="meta">${escapeHtml(model.status)} · ${escapeHtml(altitude)}</span>
       </label>
-      <div class="model-body">
-        <div class="model-field">
-          <span class="field-name">驱动模式</span>
-          <select data-mode="${escapeHtml(model.id)}" aria-label="${escapeHtml(model.name)} 驱动模式"></select>
-          <p class="field-help" data-mode-help="${escapeHtml(model.id)}"></p>
-          <p class="field-help model-note" data-model-note="${escapeHtml(model.id)}"></p>
-        </div>
-        <div class="options" data-options="${escapeHtml(model.id)}"></div>
-      </div>`;
+      <div class="model-body"></div>`;
     container.appendChild(row);
-    const select = row.querySelector(`[data-mode="${model.id}"]`);
+    const body = row.querySelector(".model-body");
+    const modeField = modelSelect(body, index, model.name, "驱动模式");
+    const select = modeField.select;
+    select.dataset.mode = model.id;
+    select.setAttribute("aria-label", `${model.name} 驱动模式`);
     for (const mode of model.modes) {
       const option = document.createElement("option");
       option.value = mode;
@@ -237,23 +257,18 @@ function renderModelRows() {
     }
     if (prior && model.modes.includes(prior.mode)) select.value = prior.mode;
     else if (model.modes.includes(model.default_mode)) select.value = model.default_mode;
-    const modeHelp = row.querySelector(`[data-mode-help="${model.id}"]`);
-    const modelNote = row.querySelector(`[data-model-note="${model.id}"]`);
     const syncModeHelp = () => {
       const text = (S.bootstrap.mode_help || {})[select.value] || "";
-      modeHelp.textContent = text;
-      modeHelp.hidden = !text;
       const note = (model.mode_notes || {})[select.value] || "";
-      modelNote.textContent = note ? `本模型：${note}` : "";
-      modelNote.hidden = !note;
+      modeField.setHelp([text, note && `本模型：${note}`].filter(Boolean).join("\n"));
     };
-    const optionBox = row.querySelector(`[data-options="${model.id}"]`);
     for (const [name, values] of Object.entries(model.options || {})) {
-      const field = document.createElement("div");
-      field.className = "model-field";
-      const label = document.createElement("label");
-      label.textContent = ({latitude_convention: "内核纬度", geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样", batch_rows: "推理批量上限（行）"})[name] || name;
-      const combo = document.createElement("select");
+      const title = ({
+        latitude_convention: "内核纬度", geomagnetic_activity: "地磁活动",
+        time_sampling: "模型时间取样", batch_rows: "推理批量上限（行）", current_gap: "窗口缺测处理",
+      })[name] || name;
+      const optionField = modelSelect(body, index, model.name, title);
+      const combo = optionField.select;
       combo.dataset.option = name;
       combo.innerHTML = '<option value="">模型默认</option>' +
         values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(name === "latitude_convention" ? ({geodetic: "大地纬度", geocentric: "地心纬度（敏感性分析）"})[value] || value : name === "time_sampling" ? ({strict: "严格整秒", previous_second: "使用当前整秒（时间差小于 1 秒）"})[value] || value : value)}</option>`).join("");
@@ -261,9 +276,6 @@ function renderModelRows() {
         const value = prior.options[name];
         if (value && [...combo.options].some((item) => item.value === value)) combo.value = value;
       }
-      label.appendChild(combo);
-      const help = document.createElement("p");
-      help.className = "field-help";
       const helpData = (model.option_help || {})[name] || {};
       const syncOptionHelp = () => {
         const texts = helpData.values || {};
@@ -275,15 +287,11 @@ function renderModelRows() {
         } else if (helpData.default && texts[helpData.default]) {
           text = `模型默认 = ${helpData.default}。${texts[helpData.default]}`;
         }
-        help.textContent = text;
-        help.hidden = !text;
+        optionField.setHelp(text);
       };
       combo.addEventListener("change", syncOptionHelp);
-      field.append(label, help);
-      optionBox.appendChild(field);
       syncOptionHelp();
     }
-    const body = row.querySelector(".model-body");
     const check = row.querySelector("[data-model]");
     const showConfig = () => {
       row.classList.toggle("selected", check.checked);
@@ -437,18 +445,18 @@ function updateOutputVisibility() {
   for (const node of document.querySelectorAll(".latitude-time-only")) setFieldActive(node, latitudeTime);
   for (const node of document.querySelectorAll(".longitude-time-only")) setFieldActive(node, longitudeTime);
   $("time-label").textContent = timeRange ? "起始时间 (UTC)" : "模拟时刻 (UTC)";
+  const timing = timeRange
+    ? "起止时刻都参与采样，时间差须能被步长整除，单次最多 10,000 个时刻。"
+    : "在指定的 UTC 时刻计算全球网格。";
+  $("time-hint").textContent = timing + "当天观测可能不全。如需完整观测，请选更早的日期。";
   if (series) {
-    $("time-hint").textContent = "起止时刻都参与采样，时间差须能被步长整除；单次最多 10,000 个点。";
-    $("space-hint").textContent = "经纬度为可选参数，仅定点时间序列使用。";
+    $("space-hint").textContent = "用 WGS84 地理纬度、经度和几何高度指定固定位置，逐时刻计算该点的密度。";
   } else if (latitudeTime) {
-    $("time-hint").textContent = "起止时刻都参与采样；每个时刻计算固定经度上的一条纬度剖面。";
-    $("space-hint").textContent = "固定经度决定剖面所在经线；剖面格点按所选分辨率覆盖 −90° 至 +90°。";
+    $("space-hint").textContent = "每个时刻沿固定经度计算一条纬度剖面，格点按所选分辨率覆盖 −90° 至 +90°。";
   } else if (longitudeTime) {
-    $("time-hint").textContent = "起止时刻都参与采样；每个时刻计算固定纬度上的一条经度剖面。";
-    $("space-hint").textContent = "固定纬度决定剖面所在纬线；剖面格点按所选分辨率覆盖 −180° 至 +180°。";
+    $("space-hint").textContent = "每个时刻沿固定纬度计算一条经度剖面，格点按所选分辨率覆盖 −180° 至 +180°。";
   } else {
-    $("time-hint").textContent = "";
-    $("space-hint").textContent = "按选定分辨率计算全球网格。";
+    $("space-hint").textContent = "在同一几何高度按所选经纬度间隔计算全球网格。角度越小，格点越密，计算量越大。";
   }
   $("start").textContent = series ? "计算时间序列" : section ? "计算时变剖面" : "开始计算";
   updateManualVisibility();
@@ -2476,8 +2484,7 @@ function updateSyncScopes() {
   $("sync-all-fill-scope").textContent =
     `${allLabel} · ${enabledProducts.length} 个产品\n${range}`;
   $("sync-action-hint").textContent =
-    "标有“全量”的按钮会重新请求整段区间并覆盖同键记录，开始前会确认；" +
-    "补全与检查只读取缺口，不重复下载已有可用样本。" +
+    "全量下载会覆盖同键记录，开始前需确认。" +
     (syncSourceDisabled(source) ? ` 当前数据源 ${source} 已停用，需先启用才能下载。` : "");
 }
 
@@ -3554,6 +3561,7 @@ function bindEvents() {
 
   $("comparison-kind").addEventListener("change", () => {
     S.compare.kind = $("comparison-kind").value;
+    $("comparison-help").setAttribute("aria-describedby", `comparison-${S.compare.kind}-help`);
     loadComparison();
   });
   $("comparison-a").addEventListener("change", () => {
