@@ -19,6 +19,7 @@ from thermodensity.orbit.naming import simulation_name
 from thermodensity.orbit.time_system import OrbitClock, utc
 
 OrbitTimestamp = Annotated[datetime, BeforeValidator(utc)]
+SYNTHETIC_DRIVER_SOURCE = "合成假设，可编辑"
 
 
 class FrozenInput(BaseModel):
@@ -165,7 +166,7 @@ class EnvironmentConfig(FrozenInput):
         if self.kind == "constant" and self.scenario != "hypothetical":
             raise ValueError("environment: constant density is a synthetic hypothetical scenario")
         if self.scenario != "hypothetical" and any(
-            part.source == "合成假设，可编辑" for _, parts in self.drivers for part in parts
+            part.source == SYNTHETIC_DRIVER_SOURCE for _, parts in self.drivers for part in parts
         ):
             raise ValueError(
                 "environment: 历史回算/导入预报不能使用界面生成的合成默认驱动；"

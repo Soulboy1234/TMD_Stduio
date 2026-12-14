@@ -71,7 +71,19 @@
     el("input-notes").hidden=!model||period;
     el("environment-window").hidden=!model||period||scenario==="hypothetical";
     el("issued-label").hidden=scenario!=="forecast";
-    el("scenario-status").textContent=!model?"合成恒密度只支持假设情景。":period?`使用 ${env.driver_mode} 的对应时段环境变化；${env.snapshot?.length?"本配置已有冻结快照，切换输入来源可重新取数。":"预检和运行会检查真实模型驱动覆盖。"}`:scenario==="hypothetical"?"请上传自定义模型驱动序列，用于合成对照实验。":scenario==="historical"?"请上传历史驱动并核对来源、模型时标与覆盖。":"请上传预报驱动并填写签发时间及有效期；不支持自动预报或外推。";
+    const legacyForecast=period&&env.scenario==="forecast";
+    el("use-historical").hidden=!legacyForecast;
+    const status=el("scenario-status");
+    if (legacyForecast) {
+      status.textContent=`此配置使用 ${env.driver_mode}，无法核验签发时（${env.issued_at}）的驱动可得性，不能用于预报。可将当前配置改为历史回算，或选择“给定空间环境输入序列”并提供外部预报。原记录保持不变。`;
+    } else if (period) {
+      status.textContent=`使用 ${env.driver_mode} 的对应时段环境变化进行历史回算。${env.snapshot?.length?"本配置已有冻结快照，切换输入来源可重新取数。":"预检和运行会检查真实模型驱动覆盖。"}`;
+    } else {
+      status.textContent=!model?"合成恒密度只支持假设情景。":
+        scenario==="hypothetical"?"请上传自定义模型驱动序列，用于合成对照实验。":
+        scenario==="historical"?"请上传历史驱动并核对来源、模型时标与覆盖。":
+        "请提供预报驱动并填写签发时间及有效期。来源与签发时间由用户声明，软件不自动预报或外推。";
+    }
     el("driver-summary").textContent=model?"当前驱动（完整值及来源见配置 JSON）：\n"+(env.drivers||[]).map(([name,parts])=>`${name}: ${parts.map(p=>p.mode==="series"?`${p.samples.length} 点时序 · ${p.interpolation}`:`${p.value} ${p.unit}`).join(" / ")} · ${[...new Set(parts.map(p=>p.source))].join("；")}`).join("\n"):"";
   }
   function heightDisplay(summary) {
@@ -102,7 +114,10 @@
       d.environment.scenario=el("scenario").value;
     }
     if(d.environment.kind==="model"&&d.environment.driver_mode!=="manual") {
-      d.environment.valid_start=i.epoch;d.environment.valid_end=d.end;d.environment.issued_at=null;
+      // Keep a legacy forecast intact for inspection and explicit conversion.
+      if(d.environment.scenario!=="forecast") {
+        d.environment.valid_start=i.epoch;d.environment.valid_end=d.end;d.environment.issued_at=null;
+      }
     } else if(d.environment.kind==="model"&&d.environment.scenario!=="hypothetical") {
       d.environment.valid_start=el("valid-start").value;d.environment.valid_end=el("valid-end").value;
       d.environment.issued_at=d.environment.scenario==="forecast"?(el("issued").value.trim()||null):null;
@@ -622,6 +637,16 @@
     el("name").addEventListener("input",dirty);
     el("config").addEventListener("input",()=>{O.configDirty=true;dirty();});
     el("scenario").addEventListener("change",scenarioInfo);
+    el("use-historical").onclick=attempt(()=>{
+      const d=read(), env=d.environment;
+      if(env.kind!=="model"||env.driver_mode==="manual"||env.scenario!=="forecast")return;
+      env.scenario=el("scenario").value="historical";
+      env.issued_at=null;
+      el("issued").value="";
+      env.valid_start=el("valid-start").value=d.initial_state.epoch;
+      env.valid_end=el("valid-end").value=d.end;
+      scenarioInfo();syncJSON();dirty();
+    });
     el("context-load").onclick=attempt(()=>loadContext(true));
     el("averages-load").onclick=attempt(()=>loadAverages(true));
     el("template").addEventListener("change",attempt(async()=>{const d=read(),r=await api("/api/orbit/initial-preset",{template:el("template").value,epoch:d.initial_state.epoch});O.draft.initial_state=r.initial_state;el("height-sso").checked=el("template").value==="sso";fill();heightDisplay(r.summary);}));

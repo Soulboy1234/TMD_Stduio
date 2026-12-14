@@ -315,6 +315,8 @@ sdist/wheel构建全部通过。真实权重验证单独运行，普通自动化
 离线 fixture 或 mock 分别验证 Automatic 原生调用、Database 读取和缺口同步、
 Manual 输入错误拦截、模式隔离、来源追溯及网络异常时保持原始库完整。
 
+轨道[外部预报](ORBIT_DYNAMICS.md#外部预报的签发与可得性)用两组合成驱动对照。只改中心日后 40 日的 F10.7，历史回算须按既有 81 日窗口改变，预报须在查询 Database 或 Automatic 前失败。核对 Manual 正例、冻结快照、无阻力、同轨重新求值和旧文件导出。[驱动测试](../tests/orbit/test_environment_drivers.py) · [Manual 测试](../tests/orbit/test_msis_time_sampling.py) · [HTTP 与历史](../tests/web/test_orbit.py)
+
 ### 模型回归测试
 
 每个正式模型至少准备若干固定基准点，每点具备以下信息。

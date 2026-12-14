@@ -2,13 +2,16 @@
 
 import json
 import time
+from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from urllib.request import urlopen
+from uuid import uuid4
+from zipfile import ZipFile
 
 import pytest
-from conftest import wait_job
+from conftest import ExampleAdapter, wait_job
 from PIL import Image
 
 
@@ -19,6 +22,142 @@ def payload():
     data["end"] = "2025-01-01T00:10:23Z"
     data["forces"]["drag"] = True
     return data
+
+
+@pytest.fixture
+def forecast_console(console_factory):
+    """A synthetic provider and kernel, never a real forecast or a network source."""
+    adapter = ExampleAdapter("synthetic", delay=0)
+    adapter.metadata = replace(adapter.metadata, orbit_supported=True, orbit_driver_cadence_s=3600)
+    return console_factory(adapters=[adapter])
+
+
+def forecast_request(mode):
+    data = payload()
+    data["end"] = "2025-01-01T00:00:30Z"
+    data["environment"].update(
+        kind="model",
+        model="synthetic",
+        density_kg_m3=None,
+        driver_mode=mode,
+        scenario="forecast",
+        issued_at="2024-12-31T18:00:00Z",
+        source="synthetic HTTP driver fixture",
+    )
+    return data
+
+
+def orbit_job(client, endpoint, data):
+    code, job = client.post(f"/api/orbit/{endpoint}", data)
+    assert code == 202, job
+    return wait_job(client, job["id"])
+
+
+@pytest.mark.parametrize("mode", ["database", "automatic"])
+@pytest.mark.parametrize("endpoint", ["validate", "run"])
+def test_period_forecast_fails_before_resolution_and_history(forecast_console, mode, endpoint):
+    client = forecast_console.client
+    job = orbit_job(client, endpoint, forecast_request(mode))
+    assert job["status"] == "failed", job
+    assert all(term in job["error"] for term in ("forecast", "签发", "Manual"))
+    assert forecast_console.state.workspace.simulation.models.resolver.modes == []
+    assert client.get("/api/orbit/history")[1]["runs"] == []
+
+
+def test_manual_forecast_preserves_upload_and_rejects_synthetic_defaults(forecast_console):
+    import base64
+
+    client = forecast_console.client
+    data = forecast_request("manual")
+    csv = b"time_utc,flux (sfu)\n2025-01-01T00:00:00Z,120\n2025-01-01T00:00:30Z,140\n"
+    code, uploaded = client.post(
+        "/api/orbit/environment-import",
+        {
+            "model": "synthetic",
+            "content_base64": base64.b64encode(csv).decode(),
+            "source": data["environment"]["source"],
+            "interpolation": "step",
+        },
+    )
+    assert code == 200, uploaded
+    data["environment"]["drivers"] = uploaded["drivers"]
+    job = orbit_job(client, "run", data)
+    assert job["status"] == "completed", job
+    run_id = job["result"]["run_id"]
+    saved = client.get(f"/api/orbit/request?run_id={run_id}")[1]["environment"]
+    assert saved["scenario"] == "forecast" and saved["driver_mode"] == "manual"
+    assert saved["issued_at"].startswith("2024-12-31T18:00:00")
+    assert dict(saved["drivers"])["flux"][0]["file_sha256"] == sha256(csv).hexdigest()
+    dict(data["environment"]["drivers"])["flux"][0]["source"] = "合成假设，可编辑"
+    rejected = orbit_job(client, "run", data)
+    assert rejected["status"] == "failed" and "合成默认驱动" in rejected["error"]
+    assert [r["run_id"] for r in client.get("/api/orbit/history")[1]["runs"]] == [run_id]
+
+
+def legacy_forecast(forecast_console, mode):
+    """Model an old forecast in a separate fixture, preserving the historical control."""
+    from thermodensity.services.orbit_store import write_json
+
+    client, service = forecast_console.client, forecast_console.state.workspace.orbit
+    request = forecast_request(mode)
+    issued = request["environment"].pop("issued_at")
+    request["environment"]["scenario"] = "historical"
+    control = orbit_job(client, "run", request)
+    assert control["status"] == "completed", control
+    manifest = control["result"]["manifest"]
+    control_id = manifest["run_id"]
+    original = service.store.directory(control_id)
+    run_id = str(uuid4())
+    directory = service.store.directory(run_id)
+    directory.mkdir()
+    manifest.update(run_id=run_id, scenario="forecast")
+    for name in manifest["sha256"]:
+        data = (original / name).read_bytes()
+        if name in {"request.json", "environment_snapshot.json"}:
+            content = json.loads(data)
+            key = "environment" if name == "request.json" else "environment_snapshot"
+            content[key].update(scenario="forecast", issued_at=issued)
+            data = json.dumps(content).encode()
+        (directory / name).write_bytes(data)
+        manifest["sha256"][name] = sha256(data).hexdigest()
+    write_json(directory / "manifest.json", manifest)
+    service.store.repository.record(manifest)
+    return control_id, run_id
+
+
+@pytest.mark.parametrize("mode", ["database", "automatic"])
+def test_legacy_forecast_is_readable_and_exportable_but_cannot_recompute(forecast_console, mode):
+    client, service = forecast_console.client, forecast_console.state.workspace.orbit
+    control_id, run_id = legacy_forecast(forecast_console, mode)
+    directory = service.store.directory(run_id)
+    before = {path: path.read_bytes() for path in directory.iterdir()}
+    code, saved = client.get(f"/api/orbit/request?run_id={run_id}")
+    assert code == 200 and saved["environment"]["issued_at"] == "2024-12-31T18:00:00Z"
+    assert saved["environment"]["snapshot"]
+    code, normalized = client.post("/api/orbit/normalize", saved)
+    assert code == 200 and normalized["environment"]["snapshot"] == saved["environment"]["snapshot"]
+    assert normalized["environment"]["scenario"] == "forecast"
+    code, view = client.get(f"/api/orbit/trajectory?run_id={run_id}&budget=auto")
+    assert code == 200 and view["manifest"]["scenario"] == "forecast"
+    _, historical = client.get(f"/api/orbit/trajectory?run_id={control_id}&budget=auto")
+    assert view["columns"]["density_kg_m3"] == historical["columns"]["density_kg_m3"]
+    exported = orbit_job(client, "export", {"run_id": run_id})
+    assert exported["status"] == "completed", exported
+    with ZipFile(service.download(run_id, exported["result"]["export_id"])) as archive:
+        for name in view["manifest"]["sha256"]:
+            assert archive.read(name) == before[directory / name]
+    pair = {"a": run_id, "b": control_id}
+    assert orbit_job(client, "compare", pair)["status"] == "completed"
+    jobs = [
+        orbit_job(client, "rerun", {"run_id": run_id}),
+        orbit_job(client, "compare", {**pair, "mode": "same_trajectory"}),
+    ]
+    assert [job["status"] for job in jobs] == ["failed", "failed"]
+    for job in jobs:
+        assert "签发" in job["error"]
+    assert len(client.get("/api/orbit/history")[1]["runs"]) == 2
+    for path, data in before.items():
+        assert path.read_bytes() == data
 
 
 def test_orbit_offline_geography_assets(console_factory):
@@ -170,8 +309,6 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     exported = wait_job(client, job["id"])
     assert exported["status"] == "completed", exported
     path = console.state.workspace.orbit.download(run_id, exported["result"]["export_id"])
-    from zipfile import ZipFile
-
     with ZipFile(path) as archive:
         assert {
             "trajectory.nc",
@@ -343,7 +480,6 @@ def test_average_http_recompute_option_reaches_service(console_factory, monkeypa
 def test_resnet_display_preserves_dense_minute_boundaries_across_pages(console_factory, step):
     """Synthetic saved samples model ResNet's minute cadence without running a kernel."""
     from datetime import UTC, datetime, timedelta
-    from uuid import uuid4
 
     from thermodensity.services.orbit_store import OrbitWriter, write_json
 

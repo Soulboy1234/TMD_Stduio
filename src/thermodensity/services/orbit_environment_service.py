@@ -24,13 +24,49 @@ from thermodensity.orbit.atmosphere import (
     ConstantEnvironment,
     PreparedEnvironment,
 )
-from thermodensity.orbit.schemas import DriverSnapshot, EnvironmentConfig, Parameter
+from thermodensity.orbit.schemas import (
+    SYNTHETIC_DRIVER_SOURCE,
+    DriverSnapshot,
+    EnvironmentConfig,
+    Parameter,
+)
 from thermodensity.orbit.spacecraft import ParameterSampler, sample
 from thermodensity.orbit.time_system import utc
 from thermodensity.services.model_service import PreparedModel
 
 if TYPE_CHECKING:
     from thermodensity.services.model_service import ModelService
+
+
+def validate_forecast(config: EnvironmentConfig, window: tuple[datetime, datetime]) -> None:
+    """Enforce issue-time policy on new computations, keeping legacy files readable."""
+    if config.scenario != "forecast":
+        return
+    if config.driver_mode != "manual":
+        # Freezing values today cannot prove they were available at issue time.
+        raise ValueError(
+            f"environment.forecast: {config.driver_mode} 无法核验签发时的驱动可得性，"
+            "包括已冻结的快照。请提供 Manual 外部预报输入，或明确选择历史回算"
+        )
+    start, end = utc(window[0]), utc(window[1])
+    if not config.valid_start <= start <= end <= config.valid_end:
+        raise ValueError("environment.forecast: 预报有效期未覆盖请求的 UTC 窗口")
+    if not config.drivers or any(not parts for _, parts in config.drivers):
+        raise ValueError("environment.forecast: 请提供明确的 Manual 预报驱动")
+    invalid_sources = {"", SYNTHETIC_DRIVER_SOURCE}
+    if config.source.strip() in invalid_sources:
+        raise ValueError("environment.forecast: 请填写外部预报来源，不能使用合成默认驱动")
+    for name, parts in config.drivers:
+        for part in parts:
+            if part.source.strip() in invalid_sources:
+                raise ValueError(f"environment.forecast: {name} 缺少来源或使用了合成默认驱动")
+            if not part.unit.strip():
+                raise ValueError(f"environment.forecast: {name} 缺少驱动单位")
+            if (
+                part.mode == "series"
+                and not part.samples[0][0] <= start <= end <= part.samples[-1][0]
+            ):
+                raise ValueError(f"environment.forecast: {name} 序列未覆盖请求的 UTC 窗口")
 
 
 class PreparedModelEnvironment:
@@ -43,6 +79,7 @@ class PreparedModelEnvironment:
     ) -> None:
         self.models = models
         config = EnvironmentConfig.model_validate(config.model_dump())
+        validate_forecast(config, window)
         assert config.model is not None
         self.cancelled = cancelled or Event()
         # SimulationRequest has a custom constructor; dataclasses.replace would

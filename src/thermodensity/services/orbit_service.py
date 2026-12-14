@@ -39,6 +39,7 @@ from thermodensity.services.data_service import DataService
 from thermodensity.services.model_service import ModelService, _git_commit
 from thermodensity.services.orbit_comparison import ComparisonTrackWindows, evolution_comparison
 from thermodensity.services.orbit_context import observation_context
+from thermodensity.services.orbit_environment_service import validate_forecast
 from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, write_json
 
 
@@ -238,6 +239,7 @@ class OrbitService:
     ) -> tuple[dict[str, Any], PreparedEnvironment]:
         clock = OrbitClock(request.initial_state.epoch)
         duration = clock.validate_window(request.end)
+        validate_forecast(request.environment, (clock.epoch, request.end))
         eop = request.eop.provider()
         eop.check_stencil(clock.epoch, request.end)
         spacecraft = SpacecraftProvider(request.spacecraft, clock.epoch, request.end)
@@ -266,6 +268,8 @@ class OrbitService:
             warnings.append("显式简化 EOP：UT1−UTC、极移取零；未验证实际位置误差")
         if eop.predicted:
             warnings.append("EOP 包含预报值")
+        if request.environment.scenario == "forecast":
+            warnings.append("外部预报来源与签发时间由用户声明，未独立核验签发时的驱动可得性")
         if request.environment.kind == "model" and request.forces.drag:
             warnings.append("当前未完成沿轨原生双模型 V06 验收")
             warnings.append(
@@ -470,6 +474,7 @@ class OrbitService:
         payload = self._read_request(run_id, manifest["name"])
         request = OrbitSimulationRequest.model_validate(payload)
         config = request.environment
+        validate_forecast(config, (request.initial_state.epoch, request.end))
         if request.forces.drag and config.kind == "model":
             assert config.model is not None
             meta = self.models.registry.get(config.model).get_metadata()

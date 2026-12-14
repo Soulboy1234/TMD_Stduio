@@ -71,6 +71,8 @@
   function showRun({manifest:m, columns, total, display_sampling}) {
     const warnings = m.warnings || [];
     const {quality, other, alerts} = notes(warnings);
+    // Old manifests lack driver_mode. Even uploaded forecasts rely on the user's declaration.
+    if (m.scenario === "forecast") alerts.push("未独立核验签发时的驱动可得性");
     const partial = m.partial || ["stopped", "failed", "cancelled"].includes(m.status);
     const reason = m.termination_reason || "";
     const code = reason.split(";")[0];

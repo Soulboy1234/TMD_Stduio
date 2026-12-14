@@ -102,6 +102,77 @@ def test_research_scenarios_use_explicit_manual_inputs(workspace, orbit_request,
     )
 
 
+def test_manual_forecast_preserves_supplied_series_and_user_declaration(workspace, orbit_request):
+    workspace, _ = workspace
+    start = orbit_request.initial_state.epoch
+    end = start + timedelta(seconds=30)
+    cfg = config(start, end).model_dump(mode="json")
+    cfg.update(scenario="forecast", issued_at=start.isoformat())
+    flux = dict(cfg["drivers"])["F10.7"][0]
+    flux.update(
+        mode="series",
+        value=None,
+        interpolation="linear",
+        samples=[[start.isoformat(), 100], [end.isoformat(), 120]],
+    )
+    payload = orbit_request.model_dump(mode="json")
+    payload.update(environment=cfg, end=end.isoformat(), output_step_s=15)
+    payload["forces"]["drag"] = True
+    service = workspace.orbit
+    preflight = service.preflight(payload)
+    run = service.run(payload, Event(), lambda _: None)
+    assert run["manifest"]["status"] == "completed"
+    saved = service.request_snapshot(run["run_id"])["environment"]
+    assert saved["source"] == cfg["source"]
+    assert utc(saved["issued_at"]) == start
+    rows = service.results(run["run_id"])["columns"]["drivers_json"]
+    traces = [json.loads(row)["F10.7"] for row in rows]
+    assert [trace["value"] for trace in traces] == [100, 110, 120]
+    assert all("predicted" in trace["quality"] for trace in traces)
+    for result in (preflight, run["manifest"]):
+        assert any("用户声明" in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize(
+    "error", ["empty", "source", "default", "driver_source", "unit", "validity", "series"]
+)
+def test_manual_forecast_declaration_checked_without_drag(workspace, orbit_request, error):
+    workspace, calls = workspace
+    start = orbit_request.initial_state.epoch
+    end = start + timedelta(seconds=30)
+    cfg = config(start, end).model_dump(mode="json")
+    cfg.update(scenario="forecast", issued_at=start.isoformat())
+    part = cfg["drivers"][0][1][0]
+    if error == "empty":
+        cfg["drivers"] = []
+    elif error == "source":
+        cfg["source"] = "  "
+    elif error == "default":
+        part["source"] = " 合成假设，可编辑 "
+    elif error == "driver_source":
+        part["source"] = " "
+    elif error == "unit":
+        part["unit"] = " "
+    elif error == "validity":
+        cfg["valid_end"] = (end - timedelta(seconds=1)).isoformat()
+    else:
+        part.update(
+            mode="series",
+            value=None,
+            samples=[[start.isoformat(), 100], [(end - timedelta(seconds=1)).isoformat(), 120]],
+        )
+    payload = orbit_request.model_dump(mode="json")
+    payload.update(environment=cfg, end=end.isoformat())
+    assert not payload["forces"]["drag"]
+    with pytest.raises(ValueError, match="forecast"):
+        workspace.orbit.preflight(payload)
+    with pytest.raises(ValueError, match="forecast"):
+        workspace.simulation.models.prepare_orbit_evaluator(
+            EnvironmentConfig.model_validate(cfg), (start, end)
+        )
+    assert not calls
+
+
 def test_scenarios_reject_default_synthetic_inputs_and_invalid_forecast():
     start, end = utc("2025-01-01T00:00:00Z"), utc("2025-01-02T00:00:00Z")
     payload = config(start, end).model_dump(mode="json")

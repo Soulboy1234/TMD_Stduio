@@ -1,5 +1,14 @@
 # 开发日志
 
+## 2026-12-14 审计整改 F01 轨道预报输入
+
+从干净的 `fix/ui-orbit-result-summary`（`e51ad09`）建 `fix/phase1-forecast-and-coordinates`，保留当前控制台基线。第一阶段限定 F01、F02，先在旧代码复现两项问题，再分别修复、回归和提交。使用 macOS arm64、Python 3.11.18、锁定依赖、隔离临时数据根和离线合成输入。未读取用户工作区数据或运行真实模型。
+
+1. 原代码的两份合成 OMNI 库只改变中心日后 40 天的通量。签发为 2024-12-31 18:00 UTC，运行从 2025-01-01 00:00 UTC 开始。两份预报都通过，TMD 输入的 81 日均值从 120 变为 160 sfu。使用回显替身，只验证输入。另以合成 GFZ 行检验 NRLMSIS 的实际驱动解析。预报专项最终用例在旧版服务层 17 失败、2 通过，HTTP 层 6 失败、1 通过。
+2. [共享校验](../src/thermodensity/services/orbit_environment_service.py)和[轨道服务](../src/thermodensity/services/orbit_service.py)在求值前执行[预报规则](ORBIT_DYNAMICS.md#外部预报的签发与可得性)。旧版配置仍可解析，提示来源限制，转为历史回算须显式操作。未改数据库结构、计算公式或文件格式。Manual 仍需用户核实来源，[预报产品核查](OPEN_ISSUES.md)保留。
+3. 在两个原始临时库中重新打开并导出 4 条旧运行。ZIP 内 24 个原制品均与清单哈希相符，28 个原轨道文件（含清单）逐字节未变。带或不带快照的违规预报均被拦截。重新历史回算的均值仍为 120 和 160 sfu，每次 3 个合成输出点均与基线一致。此项验证不涉及真实观测误差。
+4. `pytest -q -m "not native_model" tests/orbit/test_environment_drivers.py tests/orbit/test_msis_time_sampling.py tests/web/test_orbit.py -k forecast` 26 通过。扩大至 `tests/orbit tests/web/test_orbit*.py tests/integration/test_tmd_resnet_manual.py tests/unit/test_document_links.py` 共 185 通过。Node 单轨界面 20 组通过。Chrome 验证两种旧快照的摘要、复制、拒绝预检与显式转换。切换记录时，载入完成前点复制可能取得上一条已显示的记录，须待目标记录加载后再复制，此并发边界留待单独处理。Ruff、格式、mypy 和 `git diff --check` 通过。
+
 ## 2026-12-14 轨道结果摘要与按需查看
 
 从干净的 `feat/ui-contextual-help-and-driver-defaults`（`3e326e6`）建立 `fix/ui-orbit-result-summary`。原页面将存储名、状态、时段、结束代码、整组告警和采样拼成一个段落。底部的两段原始字段分别来自游标处的轨道样本和本次积分诊断，后续任务日志还会覆盖诊断。

@@ -104,13 +104,14 @@
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
             <p id="orbit-scenario-status" class="hint" aria-live="polite"></p>
+            <button id="orbit-use-historical" type="button" hidden>将当前配置改为历史回算</button>
             <details id="orbit-input-notes" hidden><summary>输入文件说明（可选）</summary>
             <div class="orbit-field-title">
               <label for="orbit-scenario">上传数据用途</label>
               <button type="button" class="help-trigger" aria-label="上传数据用途与来源备注说明" aria-describedby="orbit-scenario-help orbit-source-help"></button>
             </div>
             <select id="orbit-scenario" aria-describedby="orbit-scenario-help"><option value="hypothetical">自定义 / 合成输入</option><option value="historical">历史数据</option><option value="forecast">外部预报数据</option></select>
-            <p id="orbit-scenario-help" hidden>用途标记不会获取或替换输入序列，相同驱动值使用相同模型计算。选择外部预报时须填写签发 UTC 和有效期，软件会校验预报数据，不自行生成预报。</p>
+            <p id="orbit-scenario-help" hidden>用途标记不会获取或替换输入序列。外部预报须提供 Manual 驱动、签发 UTC 和有效期。软件校验输入字段与时段覆盖，来源及签发时能否取得这些数据需由你核实。</p>
             <label>来源备注（可选，仅用于记录）<input id="orbit-source" value="合成恒密度示例，非观测" aria-describedby="orbit-source-help"></label>
             <p id="orbit-source-help" hidden>来源备注可记录文件提供方或版本，不参与密度计算，也不会切换数据版本。上传文件的名称和 SHA-256 自动保存。对应时段环境的实际来源与版本由数据读取结果记录。</p>
             <div id="orbit-environment-window">

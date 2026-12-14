@@ -32,6 +32,7 @@ class SyntheticReader:
         self.calls = []
         self.fail = False
         self.predicted = False
+        self.future_flux = None
 
     def read(self, product, parameter, times, unit, *, synchronize):
         assert not synchronize
@@ -48,6 +49,8 @@ class SyntheticReader:
                 value = 4 if day < 1 else 150
             elif parameter == "dTc":
                 value = 100 + int((tag - START).total_seconds() / 3600) * 3
+            elif parameter == "F10.7" and self.future_flux is not None:
+                value = 120 if day <= 0 else self.future_flux
             else:
                 value = 150 + day
             values[tag] = value
@@ -110,6 +113,107 @@ def configuration(model="nrlmsis21", mode="database", activity="storm"):
         valid_end=END,
         model_options=(("geomagnetic_activity", activity),) if model == "nrlmsis21" else (),
     )
+
+
+def forecast_payload(orbit_request, mode="database", *, drag=True):
+    start = orbit_request.initial_state.epoch
+    end = start + timedelta(seconds=30)
+    payload = orbit_request.model_dump(mode="json")
+    payload.update(end=end.isoformat(), output_step_s=15)
+    payload["forces"]["drag"] = drag
+    payload["environment"] = configuration(mode=mode, activity="daily").model_dump(mode="json") | {
+        "valid_start": start.isoformat(),
+        "valid_end": end.isoformat(),
+        "scenario": "forecast",
+        "issued_at": (start - timedelta(hours=6)).isoformat(),
+    }
+    return payload
+
+
+@pytest.mark.parametrize(("future", "expected"), [(120, 120), (201, 160)])
+def test_forecast_excludes_post_issue_data_but_history_keeps_centered_flux(
+    setup_models, orbit_request, future, expected
+):
+    """Only synthetic days +1..+40 vary. Historical F10.7a = (41*120 + 40*future)/81."""
+    workspace, reader = setup_models
+    reader.future_flux = future
+    service = workspace.orbit
+    payload = forecast_payload(orbit_request)
+    historical = payload | {
+        "environment": payload["environment"] | {"scenario": "historical", "issued_at": None}
+    }
+    run = service.run(historical, Event(), lambda _: None)
+    assert run["manifest"]["status"] == "completed"
+    assert run["manifest"]["scenario"] == "historical"
+    traces = service.results(run["run_id"])["columns"]["drivers_json"]
+    assert len(traces) == 3
+    for row in traces:
+        drivers = json.loads(row)
+        assert drivers["F10.7"]["value"] == 120
+        assert drivers["F10.7_81d"]["value"] == expected
+    reader.calls.clear()
+    with pytest.raises(ValueError, match="签发"):
+        service.run(payload, Event(), lambda _: None)
+    assert not reader.calls
+    assert [r["run_id"] for r in service.history()["runs"]] == [run["run_id"]]
+    assert list(service.store.root.iterdir()) == [service.store.directory(run["run_id"])]
+
+
+@pytest.mark.parametrize("mode", ["database", "automatic"])
+@pytest.mark.parametrize("drag", [True, False])
+def test_forecast_preflight_rejects_period_before_provider_access(
+    setup_models, orbit_request, mode, drag
+):
+    workspace, reader = setup_models
+    payload = forecast_payload(orbit_request, mode, drag=drag)
+    with pytest.raises(ValueError, match="签发"):
+        workspace.orbit.preflight(payload)
+    with pytest.raises(ValueError, match="签发"):
+        workspace.orbit.run(payload, Event(), lambda _: None)
+    assert not reader.calls
+    assert not workspace.orbit.history()["runs"]
+    assert not list(workspace.orbit.store.root.glob("*"))
+
+
+@pytest.mark.parametrize("mode", ["database", "automatic"])
+def test_forecast_evaluator_rejects_live_and_frozen_period(setup_models, mode):
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    historical = configuration(mode=mode)
+    frozen = models.prepare_orbit_evaluator(historical, (START, END)).config
+    reader.calls.clear()
+    for cfg in (historical, frozen):
+        legacy = EnvironmentConfig.model_validate(
+            cfg.model_dump() | {"scenario": "forecast", "issued_at": START}
+        )
+        with pytest.raises(ValueError, match="签发"):
+            models.prepare_orbit_evaluator(legacy, (START, END))
+    assert not reader.calls
+
+
+def test_legacy_period_forecast_cannot_be_recomputed(setup_models, orbit_request, monkeypatch):
+    workspace, reader = setup_models
+    service = workspace.orbit
+    payload = forecast_payload(orbit_request)
+    historical = payload | {
+        "environment": payload["environment"] | {"scenario": "historical", "issued_at": None}
+    }
+    run_id = service.run(historical, Event(), lambda _: None)["run_id"]
+    # Simulate a legacy reader returning a period forecast with an intact frozen snapshot.
+    # The HTTP integration test exercises the complete old file format and export.
+    legacy = service.request_snapshot(run_id)
+    legacy["environment"].update(scenario="forecast", issued_at=payload["environment"]["issued_at"])
+    monkeypatch.setattr(service, "_read_request", lambda *_: legacy)
+    reader.calls.clear()
+    assert service.normalize(legacy)["environment"]["snapshot"]
+    with pytest.raises(ValueError, match="签发"):
+        service.compare_density(run_id, run_id, Event(), lambda _: None)
+    with pytest.raises(ValueError, match="签发"):
+        service.rerun_payload(run_id)
+    with pytest.raises(ValueError, match="签发"):
+        service.run(legacy, Event(), lambda _: None)
+    assert not reader.calls
+    assert [r["run_id"] for r in service.history()["runs"]] == [run_id]
 
 
 @pytest.mark.parametrize("mode", ["database", "automatic"])

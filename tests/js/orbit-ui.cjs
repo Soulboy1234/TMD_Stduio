@@ -90,6 +90,7 @@ const api=async(url,payload)=>{
     comparisons.push({job,payload});return job;
   }
   if(url==="/api/job/cancel"){cancelled.push(payload.id);return {};}
+  if(url==="/api/orbit/normalize")return structuredClone(payload);
   if(url.startsWith("/api/orbit/request"))return {name:"Synthetic source",forces:{drag:true}};
   if(url==="/api/orbit/run"){
     const job={id:`aux-${++jobNumber}`,kind:"orbit_run",status:"running"};
@@ -151,6 +152,36 @@ loadScript("orbit.js");
   assert.equal(el("orbit-period-source").value,"database");
   assert.equal(el("orbit-period-source").options[1].disabled,true);
   assert.match(el("orbit-model-options").markup,/value="30" selected/);
+  const draft=()=>JSON.parse(el("orbit-config").value);
+  assert.equal(draft().environment.scenario,"historical");
+  // A legacy input must keep its declared issue time until explicitly converted.
+  const legacy=draft(),issued="2028-02-28T18:00:00Z";
+  Object.assign(legacy.environment,{scenario:"forecast",issued_at:issued,valid_start:issued,
+    snapshot:[{name:"synthetic"}],snapshot_provider:"fixture"});
+  el("orbit-config").value=JSON.stringify(legacy);
+  await el("orbit-apply-json").onclick();
+  await el("orbit-form").fire("change");
+  assert.equal(draft().environment.scenario,"forecast");
+  assert.equal(draft().environment.issued_at,issued);
+  assert.equal(draft().environment.valid_start,issued);
+  assert.match(el("orbit-scenario-status").textContent,/签发.*可得/);
+  assert.equal(el("orbit-use-historical").hidden,false);
+  await el("orbit-use-historical").onclick();
+  assert.equal(el("orbit-use-historical").hidden,true);
+  assert.equal(draft().environment.scenario,"historical");
+  assert.equal(draft().environment.issued_at,null);
+  assert.equal(draft().environment.valid_start,defaults.time);
+  assert.deepEqual(draft().environment.snapshot,legacy.environment.snapshot);
+  el("orbit-driver-input").value="manual";
+  await el("orbit-driver-input").fire("change");
+  el("orbit-scenario").value="forecast";
+  await el("orbit-scenario").fire("change");
+  el("orbit-issued").value=issued;
+  await el("orbit-form").fire("change");
+  assert.equal(draft().environment.scenario,"forecast");
+  assert.equal(draft().environment.issued_at,issued);
+  assert.equal(el("orbit-use-historical").hidden,true);
+  assert.match(el("orbit-scenario-status").textContent,/用户声明/);
   el("orbit-density-mode").value="constant";
   await el("orbit-density-mode").fire("change");
   assert.ok(calls.includes("/api/orbit/history?limit=500&offset=500"));
@@ -313,6 +344,14 @@ loadScript("orbit.js");
   synthetic.manifest.warnings=["ap_history 驱动：插值、预报","EOP 包含预报值"];
   await reload();
   assert.match(summary.textContent,/插值、预报/);
+  assert.doesNotMatch(summary.textContent,/签发/);
+  synthetic.manifest.scenario="forecast";
+  await reload();
+  assert.match(summary.textContent,/预报情景.*签发.*可得/);
+  assert.equal(el("orbit-export").disabled,false);
+  synthetic.manifest.scenario="historical";
+  await reload();
+  assert.doesNotMatch(summary.textContent,/签发/);
   assert.doesNotMatch(summary.textContent,/补缺|补齐/);
   assert.equal(el("orbit-diagnostics").textContent,"");
   synthetic.manifest.warnings=["Manual 值须已按模型时标准备，不补缺或外推","输出间隔每圈少于 30 点，轨迹连线和分析曲线可能混叠"];
@@ -401,5 +440,5 @@ loadScript("orbit.js");
   await finish(oldAuxiliary,"completed",{run_id:"no-drag"});assert.equal(calls.length,openCalls,"old auxiliary cannot open records in a new workspace");
   assert.ok(pickers.every(p=>p.disabled&&p.options.length===0));
   assert.equal(el("orbit-comparison-download").disabled,true);
-  console.log("18 check groups passed: keyboard navigation and tab semantics; empty views and control availability; comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle; run summary and diagnostics; partial results and sampling; preview reset and export");
+  console.log("20 check groups passed: legacy forecast preservation and explicit historical conversion; external forecast inputs and saved availability warnings; keyboard navigation and tab semantics; empty views and control availability; comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle; run summary and diagnostics; partial results and sampling; preview reset and export");
 })().catch(error=>{console.error(error);process.exitCode=1;});
