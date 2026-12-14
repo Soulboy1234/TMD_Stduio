@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
+const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
 const { chromium } = require("playwright");
@@ -175,6 +176,40 @@ async function checkOrbitPlots(page) {
   assert.equal(await chart.getAttribute("viewBox"),"0 0 800 230");
 }
 
+async function checkFigureBackground(page, globe) {
+  const frame = page.locator(globe ? "#globe-stages .globe-stage" : "#simulation-results > .figure-frame").first();
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    let src;
+    if (globe) {
+      const [png] = await Promise.all([
+        page.waitForEvent("download"),
+        page.locator("#globe-stages .result-downloads").first().getByText("下载图片 PNG").click(),
+      ]);
+      src = "data:image/png;base64," + await readFile(await png.path(), "base64");
+    }
+    const [background, corner] = await frame.evaluate(async (node, src) => {
+      const image = src ? new Image() : node.querySelector("#map-image");
+      if (src) image.src = src;
+      await image.decode();
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.fillStyle = getComputedStyle(node).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      const pixel = () => [...ctx.getImageData(0, 0, 1, 1).data];
+      const background = pixel();
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.drawImage(image, 0, 0);
+      return [background, pixel()];
+    }, src);
+    assert.equal(background[3], 255);
+    const rgb = background.slice(0, 3);
+    if (globe) assert.ok(Math.max(...rgb) < 64, "globe background should be dark");
+    else assert.ok(Math.min(...rgb) > 200 && Math.max(...rgb) < 255
+      && Math.max(...rgb) - Math.min(...rgb) < 4, "map paper should be neutral gray");
+    assert.deepEqual(corner, background, `${colorScheme} PNG should match the frame`);
+  }
+}
+
 async function checkGlobe(page) {
   await page.selectOption("#map-projection","globe");
   const first = page.locator("#globe-canvas"), other = page.locator("#globe-canvas-1");
@@ -201,6 +236,7 @@ async function checkGlobe(page) {
   }
   await page.click("#globe-reset");
   await page.locator('#globe-canvas + [data-zoom="100%"]').waitFor();
+  await checkFigureBackground(page, true);
   await page.setViewportSize({width:390,height:844});
   const a = await first.boundingBox(), b = await other.boundingBox();
   assert.ok(b.y >= a.y+a.height && b.width <= 390, "narrow paired globes stack");
@@ -246,7 +282,55 @@ async function checkSimulation(page) {
   await page.locator("#sample-table tbody tr").first().waitFor();
   assert.equal(await page.locator("#sample-table tbody tr").count(), 2);
   await checkGlobe(page);
+  await checkRetainedGrid(page);
+}
+
+async function checkRetainedGrid(page) {
+  const group = await page.inputValue("#density-group");
+  assert.ok(group);
+  const requests = [];
+  const collect = request => {
+    const { pathname } = new URL(request.url());
+    if (["/api/results", "/api/results/select", "/api/map", "/api/globe"].includes(pathname)) {
+      requests.push(request.url());
+    }
+  };
+  page.on("request", collect);
+  await page.reload();
+  await page.locator("#density-picker").waitFor();
+  await page.locator("#density-welcome").waitFor();
+  assert.equal(await page.inputValue("#density-group"), "");
+  assert.ok(await page.isEnabled("#density-group"));
+  assert.ok(await page.isDisabled("#density-switch"));
+  assert.ok(await page.isDisabled("#density-delete"));
+  assert.ok(await page.isHidden("#map-image"));
+  assert.deepEqual(requests, [], "reload should only list saved groups");
+  await page.selectOption("#density-group", group);
+  await page.click("#density-switch");
+  await page.locator("#map-image").waitFor();
+  assert.equal(await page.inputValue("#density-group"), group);
+  await checkFigureBackground(page, false);
+
+  requests.length = 0;
   await page.click('[data-page="comparison"]');
+  await page.locator("#comparison-a optgroup option").first().waitFor({ state: "attached" });
+  assert.equal(await page.inputValue("#comparison-a"), "");
+  assert.equal(await page.inputValue("#comparison-b"), "");
+  assert.ok(await page.isVisible("#comparison-empty"));
+  assert.ok(await page.isDisabled("#comparison-sample"));
+  // The number of groups allowed for an overlay must never become a grid color limit.
+  for (const kind of ["series", "section"]) {
+    await page.selectOption("#comparison-kind", kind);
+    await page.locator(`#comparison-${kind}-picker .empty`).waitFor();
+  }
+  await page.selectOption("#comparison-kind", "grid");
+  assert.deepEqual(requests, [], "opening comparison should not render an implicit pair");
+  page.off("request", collect);
+  await page.selectOption("#comparison-a", `${group}:synthetic-a`);
+  await page.locator("#comparison-image").waitFor();
+  assert.equal(await page.inputValue("#comparison-b"), "");
+  assert.equal(await page.inputValue("#comparison-view"), "0");
+  await page.selectOption("#comparison-b", `${group}:synthetic-b`);
   await page.locator("#comparison-image").waitFor();
   await page.selectOption("#comparison-view", "diff:absolute");
   await page.click("#comparison-sample");
@@ -348,7 +432,7 @@ async function run() {
     await browser?.close();
     assert.equal((await stopped)[0], 0, "Synthetic console failed");
   }
-  console.log("Studio navigation, keyboard, layout, synthetic maps, sampling, WebGL globes and orbit gestures passed");
+  console.log("Studio navigation, keyboard, layout, empty startup, retained maps, sampling, WebGL globes, PNG backgrounds and orbit gestures passed");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

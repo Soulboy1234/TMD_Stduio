@@ -1,5 +1,28 @@
 # 开发日志
 
+## 2026-12-14 启动空界面与图面配色
+
+从干净的 `fix/figure-pan-zoom`（`c8e730e`）建立 `fix/empty-start-and-figure-colors`。先用隔离工作区保存四种合成输出并重开。原页面会请求当前结果，切换输出时又回退到首组，比较页自动选网格或勾选最近两组。平面图的白色边缘、浅蓝展示框和球面下载的浅色填充分属三个绘制环节。
+
+### 方案与实施
+
+1. 按[密度模拟](REQUIREMENTS.md#密度模拟)和[多模型比较](REQUIREMENTS.md#多模型比较)分开处理列表与选择。保留服务端恢复、校验和旧接口。浏览器初始只读列表，任务完成、手动选组与历史打开才显示结果。更换数据根立即清空选择和图。修复单独选 A 时按两个标签拼接诊断导致请求失败，以及将时序和剖面选组数量上限当作地图色标上下限的问题。
+2. 在 `app.css` 和 `web/render.py` 统一平面预览外缘与展示框为 `#edeeed`。球面使用 `#070d18`，图例区使用 `#101927`。`result-controls.js` 按展示区实际颜色合成 PNG。未改模型、驱动、数据色标、图轴与科学文件导出。使用方法见[用户指南](USER_GUIDE.md#控制台布局与动效)。
+
+2026-12-14 查阅下列在线资料，仅参考设计原则，未引入第三方代码或素材。
+
+- [IBM Carbon 色彩说明](https://carbondesignsystem.com/elements/color/overview/)与 [CesiumJS Scene](https://cesium.com/learn/cesiumjs/ref-doc/Scene.html) 在线版，页面未标单独版本号。参考中性灰层次和无天空盒时的黑色场景底色。两项目代码分别见 [Carbon 许可](https://raw.githubusercontent.com/carbon-design-system/carbon/main/LICENSE)和 [Cesium 许可](https://raw.githubusercontent.com/CesiumGS/cesium/main/LICENSE.md)，均以 Apache 2.0 为主。
+- [Matplotlib 3.11.2 色图说明](https://matplotlib.org/stable/users/explain/colors/colormaps.html)和[许可](https://matplotlib.org/stable/project/license.html)，区分数据编码与背景。[WCAG 2.2 SC 1.4.3](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)及 [W3C 文档许可](https://www.w3.org/copyright/document-license/)，普通文字对比度参照 4.5∶1。
+
+### 本机检查
+
+macOS arm64，Python 3.11.18，Node 26.13.0，Playwright 1.62.1 和 Chrome。只用临时数据根与离线合成模型。
+
+- 依次进入四种输出与三类比较，网络记录只有初始化、任务状态和列表请求。手动选组、清空、同一页面内切回、打开运行历史、在有记录和空工作区之间往返均通过。核对 1480 像素桌面与 390 像素窄窗、单球、双球、时序、两种剖面和扰动输入。浅深主题下，平面图边缘、球面下载 PNG 的角像素分别与对应背景相同。按相对亮度计算，地图提示文字对比度 6.20∶1，球面图例文字 10.41∶1。
+- `python -m pytest -q -p no:cacheprovider -m 'not native_model'` 初次回归 682 通过，0 失败，28 项原生测试未选。补测先选 A 后选 B，单独选 A 的地图曾返回 HTTP 400。修复后新增测试通过，复跑 `tests/web` 133 通过，0 失败。
+- `node --check` 和 [README](../README.md#测试与构建) 列出的 10 个 JS 测试入口均通过，含 [结果选择](../tests/js/density-results.cjs)和 [Chrome 实测](../tests/js/studio-interface.cjs)。既有 Three.js 传统脚本弃用提示仍在。回环服务 `verify_web_console.py --clean` 12 项通过，0 失败。
+- `pre-commit run --all-files` 三项通过，`uv lock --check --offline`、`uv pip check` 和 `git diff --check` 通过。`python -m build --no-isolation` 成功构建源码包和 wheel，wheel 内 20 个静态文件逐字节核对通过。本次未在其他系统或实体触屏上复核。既有[未决问题](OPEN_ISSUES.md)仍保留。
+
 ## 2026-12-14 图面拖动与缩放
 
 从干净的 `feat/5.0-studio-interface`（`d2aaba2`）建立 `fix/figure-pan-zoom`。先核对[图面要求](REQUIREMENTS.md#地图)，再用合成位图、SVG 和随包 Three.js 复现。原先双指平移在放大前就被边界截断，1 倍下将右指从 200 移到 300 像素，左指 100 像素处的内容偏移了 100 像素。三维视图丢弃缩放中心，固定的旋转步长又随相机靠近而被放大。在 800×440 的离线轨道场景，偏心目标放大到 2 倍后偏离指针 232.8 像素。

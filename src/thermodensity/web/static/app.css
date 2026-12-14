@@ -1,17 +1,16 @@
 :root {
   color-scheme: light dark;
-  --bg: #eef2f8;
+  --bg: #ebedee;
   --surface: #fff;
-  --surface-2: #f3f5f9;
-  --chrome: rgb(249 251 255 / 74%);
-  --wash: #d9e9ff;
-  --line: #e1e5ed;
-  --line-strong: #c7cdd8;
-  --text: #191c24;
-  --muted: #596273;
-  --accent: #0563cf;
-  --accent-soft: #dfedff;
-  --primary: #0869df;
+  --surface-2: #f2f3f3;
+  --chrome: rgb(248 249 249 / 82%);
+  --line: #dde0e1;
+  --line-strong: #c4c9ce;
+  --text: #1a1e23;
+  --muted: #565f68;
+  --accent: #195eaf;
+  --accent-soft: #e2edf9;
+  --primary: #1663bd;
   --on-accent: white;
   --danger: #b82b31;
   --danger-soft: #fff0ee;
@@ -19,6 +18,9 @@
   --ok-soft: #e3f6ec;
   --plot-bg: #f7f9fc;
   --plot-text: #213248;
+  /* Match the opaque margins of the console PNGs in web/render.py. */
+  --figure-paper: #edeeed;
+  --space: #070d18;
   --shadow: 0 2px 5px #17294f06, 0 6px 22px #17294f05;
   --lift: 0 1px 3px #16294f16, 0 0 0 0.5px #142a500c;
   --radius: 12px;
@@ -35,13 +37,12 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #11141b;
-    --surface: #1e222b;
-    --surface-2: #292e39;
-    --chrome: rgb(30 35 45 / 76%);
-    --wash: #193057;
-    --line: #373d48;
-    --line-strong: #515967;
+    --bg: #121416;
+    --surface: #202327;
+    --surface-2: #2b2f34;
+    --chrome: rgb(31 34 38 / 82%);
+    --line: #3a3e43;
+    --line-strong: #565d66;
     --text: #f2f4f9;
     --muted: #b4bdcc;
     --accent: #86bfff;
@@ -70,7 +71,7 @@ html, body { height: 100%; margin: 0; }
 
 body {
   height: 100dvh;
-  background: radial-gradient(ellipse at top left, var(--wash), transparent 58%), var(--bg);
+  background: var(--bg);
   color: var(--text);
   font: 14px/1.5 var(--sans);
   font-variant-numeric: tabular-nums;
@@ -585,7 +586,7 @@ button.link:hover:not(:disabled) { text-decoration: underline; text-underline-of
   text-align: center;
   padding: 24px;
   border-radius: var(--radius);
-  background: radial-gradient(ellipse at 50% 36%, var(--accent-soft), transparent 65%), var(--surface-2);
+  background: var(--surface-2);
 }
 .welcome { min-height: clamp(320px, 54vh, 640px); }
 .welcome::before, .orbit-empty::before {
@@ -614,6 +615,16 @@ button.link:hover:not(:disabled) { text-decoration: underline; text-underline-of
 }
 .figure-frame.short { min-height: 150px; }
 .figure-frame img { max-width: 100%; height: auto; display: block; cursor: crosshair; }
+.figure-frame:has(img:not([hidden])), .perturb-chart-box:has(canvas:not([hidden])) {
+  background: var(--figure-paper);
+}
+.map-view .hint { color: #505861; }
+.comparison-pane .figure-frame > .empty {
+  font-size: 14px;
+  text-align: center;
+  text-wrap: balance;
+  padding: 18px;
+}
 .empty { color: var(--muted); font-size: 12px; }
 
 /* ------------------------------------------------- perturbation panel */
@@ -678,7 +689,7 @@ button.link:hover:not(:disabled) { text-decoration: underline; text-underline-of
   border-radius: var(--control-radius);
   background: var(--surface);
 }
-.perturb-chart-box canvas { background: var(--plot-bg); display: block; width: 100%; }
+.perturb-chart-box canvas { background: var(--figure-paper); display: block; width: 100%; }
 .perturb-chart-box .empty { margin: 12px 6px; }
 
 .perturb-forms {
@@ -1321,7 +1332,7 @@ body.param-dragging * { cursor: grabbing !important; }
   margin: 0;
   padding: 10px;
   min-height: 300px;
-  background: var(--surface);
+  background: var(--figure-paper);
   border: 1px solid var(--line);
   border-radius: var(--control-radius);
 }
@@ -1434,6 +1445,23 @@ body.param-dragging * { cursor: grabbing !important; }
 
 /* ------------------------------------------------------- interactive globe */
 
+/* The WebGL canvas is transparent. Keep its surround and controls dark in both themes. */
+.figure-frame:has(> .globe-view:not([hidden])) {
+  color-scheme: dark;
+  --text: #edf3fc;
+  --muted: #bbc8da;
+  --surface: #1c293b;
+  --surface-2: #253449;
+  --line: #344359;
+  --line-strong: #647791;
+  --accent: #99cbff;
+  --accent-soft: #23466b;
+  background: #101927;
+  border-color: var(--line);
+  color: var(--text);
+  padding: 10px;
+}
+
 .globe-view {
   container: globe / inline-size;
   flex: 1 1 100%;
@@ -1465,7 +1493,7 @@ body.param-dragging * { cursor: grabbing !important; }
   width: 100%;
   height: clamp(320px, 52vh, 560px);
   overflow: hidden;
-  background: radial-gradient(circle at 50% 42%, #f5f9fd 0%, #e8eff7 58%, #dbe5f0 100%);
+  background: var(--space);
   border: 1px solid var(--line);
   border-radius: var(--control-radius);
 }
@@ -1505,7 +1533,7 @@ body.param-dragging * { cursor: grabbing !important; }
   font-size: 9.5px;
   white-space: nowrap;
   color: #fff;
-  background: rgba(14, 22, 34, .56);
+  background: rgb(7 13 24 / 76%);
   box-shadow: 0 1px 2px rgba(9, 16, 26, .28);
   font-variant-numeric: tabular-nums;
   will-change: transform, opacity;
@@ -1514,7 +1542,6 @@ body.param-dragging * { cursor: grabbing !important; }
 .globe-label--parallel {
   font-size: 9px;
   padding: 0 4px;
-  background: rgba(14, 22, 34, .44);
 }
 
 .globe-caption {
@@ -1545,7 +1572,7 @@ body.param-dragging * { cursor: grabbing !important; }
   font-size: 12.5px;
   color: var(--muted);
   text-align: center;
-  background: var(--surface);
+  background: var(--space);
 }
 
 .globe-actions {
@@ -1606,6 +1633,12 @@ body.param-dragging * { cursor: grabbing !important; }
   display: flex;
   flex-direction: column;
   gap: 9px;
+}
+
+/* Keep the selectors available while the chart and its controls are empty. */
+#comparison-grid-pane:not(:has(#comparison-view option)) > :is(.toolbar, .hint),
+.comparison-pane:has(.result-picker):not(:has(input:checked)) > :is(.compare-pickers, .toolbar:not(.result-selection)) {
+  display: none;
 }
 
 .compare-pickers {

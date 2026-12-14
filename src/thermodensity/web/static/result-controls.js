@@ -101,18 +101,22 @@
     const canvas=document.createElement("canvas");
     canvas.width=Math.max(w,800);
     const ctx=canvas.getContext("2d");
+    // Composite transparent canvases and their captions on the same paper as the preview.
+    const frame=target.closest(".globe-stage,.figure-frame,.chart-frame,.perturb-chart-box");
+    const style=frame && getComputedStyle(frame);
+    const ink=frame?.matches(".globe-stage") ? style.color : "#263847";
     function caption(measureOnly) {
-      ctx.font="13px system-ui";ctx.fillStyle="#263847";
+      ctx.font="13px system-ui";ctx.fillStyle=ink;
       let y=wrapText(ctx,heading,12,h+24,canvas.width-24,measureOnly);
       if(readout)y=wrapText(ctx,readout,12,y,canvas.width-24,measureOnly);
       for(const item of orbitLegend){
         if(!measureOnly){ctx.fillStyle=item.color;ctx.fillRect(12,y-10,18,3);}
-        ctx.fillStyle="#263847";y=wrapText(ctx,item.text,38,y,canvas.width-50,measureOnly)+6;
+        ctx.fillStyle=ink;y=wrapText(ctx,item.text,38,y,canvas.width-50,measureOnly)+6;
       }
       return y;
     }
     canvas.height=chart?wrapText(ctx,orbitNote.slice(0,650),12,caption(true),canvas.width-24,true):h+330;
-    ctx.fillStyle="#f6f9fc";ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle=style?.backgroundColor || "#f6f9fc";ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.drawImage(source,x*w,yTop*h,spanX*w,spanY*h,0,0,w,h);
     if(target.tagName==="CANVAS"){
       const stage=target.parentElement,rect=target.getBoundingClientRect(),scale=w/rect.width;
@@ -138,7 +142,7 @@
     if(legend?.colors.length){
       const x=12,width=canvas.width-24,gradient=ctx.createLinearGradient(x,0,x+width,0);
       legend.colors.forEach((color,index)=>gradient.addColorStop(index/Math.max(1,legend.colors.length-1),color));
-      ctx.fillStyle=gradient;ctx.fillRect(x,y,width,12);y+=30;ctx.fillStyle="#263847";ctx.font="11px system-ui";
+      ctx.fillStyle=gradient;ctx.fillRect(x,y,width,12);y+=30;ctx.fillStyle=ink;ctx.font="11px system-ui";
       legend.ticks.forEach((tick,index)=>{ctx.textAlign=index===0?"left":index===legend.ticks.length-1?"right":"center";ctx.fillText(tick,x+width*index/Math.max(1,legend.ticks.length-1),y);});ctx.textAlign="left";y+=20;
       ctx.font="13px system-ui";y=wrapText(ctx,legend.label,12,y,canvas.width-24);
       y=wrapText(ctx,globePanel.note.textContent,12,y,canvas.width-24);

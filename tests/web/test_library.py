@@ -85,6 +85,21 @@ def test_each_kind_retains_at_least_five_groups(
     assert status == 400 and "未知结果类型" in body["error"]
 
 
+def test_comparison_map_while_only_a_is_selected(console_factory: Callable[..., Console]) -> None:
+    console = console_factory()
+    run(console, grid_payload())
+    entry = library(console)["results"][0]
+    a = ref(entry, "second")
+    status, view = console.client.get(f"/api/map?page=comparison&view=0&a={a}")
+    assert status == 200, view
+    assert view["selection"] == {"a": a, "b": ""}
+    assert [axis["title"] for axis in view["axes"]] == ["second"]
+    assert len(view["sample_run_ids"]) == 1
+    assert [line for line in view["diagnostics"] if "结果组：" in line] == [
+        f"A 结果组：{entry['label']}"
+    ]
+
+
 def test_comparison_uses_manually_selected_groups(
     console_factory: Callable[..., Console],
 ) -> None:

@@ -143,7 +143,7 @@ async function boot() {
     applyBootstrap(data);
     status("工作区已就绪，可运行模拟或查询历史");
     await resumeJob();
-    await refreshResults("simulation");
+    await refreshResults();
   } catch (error) {
     status("无法连接本地服务", "offline");
     toast(`启动失败：${error.message}`, true);
@@ -700,10 +700,10 @@ let pendingSelection = Promise.resolve();
 
 function updateDensityButtons() {
   const picker = $("density-group");
-  const blocked = selectingDensity || S.job?.status === "running" || !picker.value;
+  const blocked = selectingDensity || S.job?.status === "running" || !picker.options.length;
   picker.disabled = blocked;
-  $("density-switch").disabled = blocked || picker.value === S.densityId;
-  $("density-delete").disabled = blocked || picker.value !== S.densityId;
+  $("density-switch").disabled = blocked || !picker.value || picker.value === S.densityId;
+  $("density-delete").disabled = blocked || !picker.value || picker.value !== S.densityId;
 }
 
 function densityOutput(result) {
@@ -718,9 +718,10 @@ async function refreshResults(page = "", requestedId = "") {
   S.results = null;
   S.densityId = "";
   picker.replaceChildren();
-  renderSimulation();
+  const opening = page || requestedId || densitySelections.has($("output").value);
+  renderSimulation(opening ? "loading" : "ready");
   try {
-    // On startup, simulation completion or history open, follow the server's active group.
+    // Only a completed job (including a history open) should choose the output for us.
     const current = page ? await api(`/api/results?page=${encodeURIComponent(page)}`) : null;
     if (revision !== densityRevision) return;
     if (current?.kind) {
@@ -733,12 +734,17 @@ async function refreshResults(page = "", requestedId = "") {
     const library = await api(`/api/library?kind=${kind}`);
     if (revision !== densityRevision) return;
     const groups = library.results.filter(group => densityOutput(group) === output);
-    for (const group of groups) {
-      picker.add(new Option(`${group.label} · ${group.id.slice(-8)}`, group.id));
+    const preferred = requestedId || (current?.kind
+      ? current.result_id || library.current_id : densitySelections.get(output));
+    const group = groups.find(item => item.id === preferred);
+    if (!group) {
+      densitySelections.delete(output);
+      if (groups.length) picker.add(new Option("请选择已有结果组", ""));
     }
-    const preferred = requestedId || (current?.kind ? library.current_id : densitySelections.get(output));
-    const group = groups.find(g => g.id === preferred) || groups[0];
-    if (requestedId && requestedId !== group?.id) throw new Error("所选结果组已失效，请重新选择");
+    for (const item of groups) {
+      picker.add(new Option(`${item.label} · ${item.id.slice(-8)}`, item.id));
+    }
+    if (!group && (requestedId || current?.kind)) throw new Error("所选结果组已失效，请重新选择");
     if (group) {
       picker.value = group.id;
       let result = current;
@@ -754,8 +760,6 @@ async function refreshResults(page = "", requestedId = "") {
       S.results = result;
       S.densityId = group.id;
       densitySelections.set(output, group.id);
-    } else {
-      picker.add(new Option("暂无结果组", ""));
     }
     renderSimulation("ready");
   } catch (error) {
@@ -795,7 +799,9 @@ function renderSimulation(phase = "loading") {
   $("sample-table").hidden = true;
   $("sample-message").textContent = "";
   $("map-diagnostics").textContent = "";
-  $("density-picker").hidden = !result;
+  $("density-picker").hidden = !$("density-group").options.length;
+  $("density-switch").textContent = result ? "切换结果" : "打开结果";
+  $("density-delete").hidden = !result;
   $("density-welcome").hidden = Boolean(result) || phase !== "ready";
   $("empty-figure").textContent = result ? "无法显示图表，请查看诊断信息。" :
     phase === "failed" ? "结果读取失败，请检查运行记录。" : "正在读取结果…";
@@ -1863,8 +1869,8 @@ function formatBrowseValue(value) {
 const PERTURB_COLORS = ["#1f5f8b", "#a63a33", "#226b5c", "#8a6417", "#5b4b8a", "#0f6d8c"];
 const PERTURB_INK = "#1b2430";
 const PERTURB_MUTED = "#5f6b7a";
-const PERTURB_LINE = "#d9dee5";
-const PERTURB_GRID = "#eef1f4";
+const PERTURB_LINE = "#bfc4c6";
+const PERTURB_GRID = "#d9dcdd";
 
 function perturbColor(index) {
   return PERTURB_COLORS[index % PERTURB_COLORS.length];
@@ -2943,8 +2949,30 @@ function showSettingsTab(tab) {
   else loadOverview();
 }
 
-/* 「多模型比较」按结果类型分三个面板：全球网格用手选的 A/B，时序与剖面用多选
-   结果组。默认值只是起点，任何保留的结果组都可以手动换成比较对象。 */
+/* 比较对象只来自本页的选择。结果库更新时保留仍然有效的引用。 */
+
+function resetComparison() {
+  // Clear the old workspace synchronously, even if the next library request fails.
+  mapToken += 1;
+  S.comparison = null;
+  S.compare.a = S.compare.b = "";
+  clearGridView(true);
+  hideGlobe("comparison");
+  renderComparisonAnalysis(null);
+  fillResultSelect($("comparison-a"), [], "");
+  fillResultSelect($("comparison-b"), [], "");
+  fillViewSelect($("comparison-view"), []);
+  $("comparison-empty").hidden = false;
+  $("comparison-diagnostics").textContent = "";
+  $("comparison-retention").textContent = "";
+  for (const kind of ["series", "section"]) {
+    S.compare[kind] = [];
+    S.compare[`${kind}Entries`] = [];
+    renderResultPicker($(`comparison-${kind}-picker`), []);
+  }
+  onSeriesSelectionChange();
+  onSectionSelectionChange();
+}
 
 async function loadComparison() {
   const kind = S.compare.kind;
@@ -2962,7 +2990,7 @@ async function loadComparison() {
 }
 
 function fillResultSelect(select, entries, value) {
-  fillModelSelect(select, entries, value, "（默认：最新结果组）");
+  fillModelSelect(select, entries, value, entries.length ? "请选择结果组和模型" : "暂无全球网格结果");
 }
 
 /* A/B 模型下拉框的数据源与网格比较相同：按结果组分组，值为「结果组:模型」。
@@ -2971,7 +2999,8 @@ function fillModelSelect(select, entries, value, placeholder) {
   select.replaceChildren();
   const fallback = document.createElement("option");
   fallback.value = "";
-  fallback.textContent = entries.length ? placeholder : "（当前数据根没有已保存的结果）";
+  fallback.textContent = placeholder;
+  select.disabled = !entries.length;
   select.appendChild(fallback);
   for (const entry of entries) {
     const group = document.createElement("optgroup");
@@ -2986,6 +3015,21 @@ function fillModelSelect(select, entries, value, placeholder) {
   }
   const known = [...select.options].some((option) => option.value === value);
   select.value = value && known ? value : "";
+}
+
+// A/B choices belong to the checked groups. Keep valid references when the list changes.
+function fillComparisonModels(kind) {
+  const entries = S.compare[`${kind}Entries`];
+  const selected = S.compare[kind].map(id => entries.find(entry => entry.id === id)).filter(Boolean);
+  const references = new Set(selected.flatMap(entry =>
+    entry.models.map(model => `${entry.id}:${model.model_id}`)));
+  for (const side of ["a", "b"]) {
+    const key = kind + side.toUpperCase();
+    if (!references.has(S.compare[key])) S.compare[key] = "";
+    const label = side === "a" ? "自动选择模型" : "自动配对";
+    fillModelSelect($(`comparison-${kind}-${side}`), selected, S.compare[key],
+      selected.length ? label : "请先选择结果组");
+  }
 }
 
 function renderResultPicker(container, entries, state, limit, onChange) {
@@ -3115,18 +3159,23 @@ async function loadComparisonGrid() {
   $("comparison-retention").textContent = library.note;
   // Never turn a stale pair into an implicit request for the newest group.
   const expired = ["a", "b"].filter(key => S.compare[key] && !references.has(S.compare[key]));
-  if (expired.length) {
-    for (const key of expired) S.compare[key] = "";
-    fillResultSelect($("comparison-a"), entries, S.compare.a);
-    fillResultSelect($("comparison-b"), entries, S.compare.b);
+  for (const key of expired) S.compare[key] = "";
+  fillResultSelect($("comparison-a"), entries, S.compare.a);
+  fillResultSelect($("comparison-b"), entries, S.compare.b);
+  $("comparison-swap").disabled = !S.compare.a || !S.compare.b;
+  if (expired.length || !S.compare.a) {
     fillViewSelect($("comparison-view"), []);
     $("comparison-empty").hidden = false;
-    $("comparison-diagnostics").textContent = `结果 ${expired.join("、").toUpperCase()} 已失效，请重新选择`;
+    $("comparison-empty").textContent = entries.length
+      ? "选择结果 A 查看地图，再选择结果 B 进行比较。"
+      : "请先计算全球网格或从运行历史打开结果。";
+    $("comparison-diagnostics").textContent = expired.length
+      ? `结果 ${expired.join("、").toUpperCase()} 已失效，请重新选择` : "";
     return;
   }
 
-  const params = new URLSearchParams({ page: "comparison" });
-  if (S.compare.a) params.set("a", S.compare.a);
+  $("comparison-empty").textContent = "暂无比较结果";
+  const params = new URLSearchParams({ page: "comparison", a: S.compare.a });
   if (S.compare.b) params.set("b", S.compare.b);
   try {
     const data = await api(`/api/results?${params.toString()}`);
@@ -3134,8 +3183,6 @@ async function loadComparisonGrid() {
     S.comparison = data;
     S.compare.a = (data.selection && data.selection.a) || "";
     S.compare.b = (data.selection && data.selection.b) || "";
-    fillResultSelect($("comparison-a"), entries, S.compare.a);
-    fillResultSelect($("comparison-b"), entries, S.compare.b);
     fillViewSelect($("comparison-view"), data.views, S.compare.view);
     S.compare.view = $("comparison-view").value;
     $("comparison-diagnostics").textContent = (data.messages || []).join("\n")
@@ -3162,40 +3209,25 @@ async function loadComparisonGrid() {
 }
 
 async function loadComparisonSeries() {
+  const token = mapToken;
   const library = await api("/api/library?kind=series");
+  if (token !== mapToken) return;
   const entries = library.results || [];
   const known = new Set(entries.map((entry) => entry.id));
   S.compare.series = S.compare.series.filter((id) => known.has(id));
-  if (!S.compare.series.length) S.compare.series = entries.slice(0, 2).map((entry) => entry.id);
   $("comparison-retention").textContent = library.note;
-  S.compare.limits = library.limits || null;
+  S.compare.groupLimits = library.limits || null;
   const limit = (library.limits && library.limits.max_series_groups) || 4;
-  const selected = S.compare.series
-    .map((id) => entries.find((entry) => entry.id === id))
-    .filter(Boolean);
   S.compare.seriesEntries = entries;
-  const references = new Set(
-    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
-  );
-  /* 被新运行挤出保留窗口的 A/B 引用只剔除自身，其余选择保持不变。 */
-  if (S.compare.seriesA && !references.has(S.compare.seriesA)) S.compare.seriesA = "";
-  if (S.compare.seriesB && !references.has(S.compare.seriesB)) S.compare.seriesB = "";
   renderResultPicker(
     $("comparison-series-picker"), entries, S.compare.series, limit, onSeriesSelectionChange,
   );
-  fillModelSelect(
-    $("comparison-series-a"), selected, S.compare.seriesA, "（默认：最新模型）",
-  );
-  fillModelSelect(
-    $("comparison-series-b"), selected, S.compare.seriesB, "（默认：配对模型）",
-  );
-  updateSeriesNote();
-  await loadComparisonSeriesImage();
+  await onSeriesSelectionChange();
 }
 
 function updateSeriesNote() {
   const count = S.compare.series.length;
-  const limit = (S.compare.limits && S.compare.limits.max_series_groups) || 4;
+  const limit = S.compare.groupLimits?.max_series_groups || 4;
   if (!count) {
     $("comparison-series-note").textContent = "";
     return;
@@ -3208,23 +3240,9 @@ function updateSeriesNote() {
 }
 
 function onSeriesSelectionChange() {
-  const entries = S.compare.seriesEntries || [];
-  const selected = S.compare.series
-    .map((id) => entries.find((entry) => entry.id === id))
-    .filter(Boolean);
-  const references = new Set(
-    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
-  );
-  if (S.compare.seriesA && !references.has(S.compare.seriesA)) S.compare.seriesA = "";
-  if (S.compare.seriesB && !references.has(S.compare.seriesB)) S.compare.seriesB = "";
-  fillModelSelect(
-    $("comparison-series-a"), selected, S.compare.seriesA, "（默认：最新模型）",
-  );
-  fillModelSelect(
-    $("comparison-series-b"), selected, S.compare.seriesB, "（默认：配对模型）",
-  );
+  fillComparisonModels("series");
   updateSeriesNote();
-  loadComparisonSeriesImage();
+  return loadComparisonSeriesImage();
 }
 
 function syncSeriesPairSelects() {
@@ -3258,6 +3276,7 @@ async function loadComparisonSeriesImage() {
   const image = $("comparison-series-image");
   const empty = $("comparison-series-empty");
   if (!S.compare.series.length) {
+    $("comparison-series-view").replaceChildren();
     image.hidden = true;
     empty.hidden = false;
     empty.textContent = "选择至少一组保留的时间序列结果";
@@ -3338,40 +3357,25 @@ async function loadSeriesOrSectionImage(config) {
 }
 
 async function loadComparisonSection() {
+  const token = mapToken;
   const library = await api("/api/library?kind=section");
+  if (token !== mapToken) return;
   const entries = library.results || [];
   const known = new Set(entries.map((entry) => entry.id));
   S.compare.section = S.compare.section.filter((id) => known.has(id));
-  if (!S.compare.section.length) S.compare.section = entries.slice(0, 2).map((entry) => entry.id);
   $("comparison-retention").textContent = library.note;
-  S.compare.limits = library.limits || null;
+  S.compare.groupLimits = library.limits || null;
   const limit = (library.limits && library.limits.max_compare_groups) || 2;
-  const selected = S.compare.section
-    .map((id) => entries.find((entry) => entry.id === id))
-    .filter(Boolean);
   S.compare.sectionEntries = entries;
-  const references = new Set(
-    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
-  );
-  /* 被新运行挤出保留窗口的 A/B 引用只剔除自身，其余选择保持不变。 */
-  if (S.compare.sectionA && !references.has(S.compare.sectionA)) S.compare.sectionA = "";
-  if (S.compare.sectionB && !references.has(S.compare.sectionB)) S.compare.sectionB = "";
   renderResultPicker(
     $("comparison-section-picker"), entries, S.compare.section, limit, onSectionSelectionChange,
   );
-  fillModelSelect(
-    $("comparison-section-a"), selected, S.compare.sectionA, "（默认：最新模型）",
-  );
-  fillModelSelect(
-    $("comparison-section-b"), selected, S.compare.sectionB, "（默认：配对模型）",
-  );
-  updateSectionNote();
-  await loadComparisonSectionImage();
+  await onSectionSelectionChange();
 }
 
 function updateSectionNote() {
   const count = S.compare.section.length;
-  const limit = (S.compare.limits && S.compare.limits.max_compare_groups) || 2;
+  const limit = S.compare.groupLimits?.max_compare_groups || 2;
   if (!count) {
     $("comparison-section-note").textContent = "";
     return;
@@ -3385,23 +3389,9 @@ function updateSectionNote() {
 }
 
 function onSectionSelectionChange() {
-  const entries = S.compare.sectionEntries || [];
-  const selected = S.compare.section
-    .map((id) => entries.find((entry) => entry.id === id))
-    .filter(Boolean);
-  const references = new Set(
-    selected.flatMap((entry) => (entry.models || []).map((model) => `${entry.id}:${model.model_id}`)),
-  );
-  if (S.compare.sectionA && !references.has(S.compare.sectionA)) S.compare.sectionA = "";
-  if (S.compare.sectionB && !references.has(S.compare.sectionB)) S.compare.sectionB = "";
-  fillModelSelect(
-    $("comparison-section-a"), selected, S.compare.sectionA, "（默认：最新模型）",
-  );
-  fillModelSelect(
-    $("comparison-section-b"), selected, S.compare.sectionB, "（默认：配对模型）",
-  );
+  fillComparisonModels("section");
   updateSectionNote();
-  loadComparisonSectionImage();
+  return loadComparisonSectionImage();
 }
 
 function syncSectionPairSelects() {
@@ -3421,6 +3411,7 @@ async function loadComparisonSectionImage() {
   const axes = new Set((S.compare.sectionEntries || [])
     .filter(entry => S.compare.section.includes(entry.id)).map(entry => entry.axis));
   if (!S.compare.section.length || axes.size > 1) {
+    $("comparison-section-view").replaceChildren();
     image.hidden = true;
     empty.hidden = false;
     empty.textContent = axes.size > 1
@@ -3754,12 +3745,11 @@ function bindEvents() {
       applyBootstrap(await api("/api/workspace", { data_root: value.trim() }));
       $("history-table").querySelector("tbody").replaceChildren();
       historyBar.update();
-      S.results = null;
       S.syncOverview = null;
       resetBrowse();
-      renderSimulation();
       densitySelections.clear();
-      await refreshResults("simulation");
+      resetComparison();
+      await refreshResults();
       toast("已切换数据根");
     } catch (error) {
       toast(error.message, true);

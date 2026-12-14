@@ -22,14 +22,16 @@ const groups = [
   { kind: "section", axis: "longitude", id: "lon" },
 ];
 const state = {};
+const requests = [];
 let delay;
 const context = vm.createContext({
   S: state, $: id => elements[id],
   Option: function(label, value) { this.value = value; },
   renderSimulation() {}, updateOutputVisibility() {}, toast: assert.fail,
   async api(url, body) {
+    requests.push(url);
     if (url === "/api/results/select") return groups.find(g => g.id === body.result_id);
-    if (url === "/api/results?page=simulation") return groups[0];
+    if (url === "/api/results?page=grid") return groups[0];
     const kind = url.split("=")[1];
     if (kind === "series" && delay) await delay;
     return { current_id: "new", results: groups.filter(g => g.kind === kind) };
@@ -41,7 +43,19 @@ function show(value) {
   return context.refreshResults();
 }
 (async () => {
-  await context.refreshResults("simulation");
+  const modes = [["time_series", "point"], ["longitude_time", "lon"], ["latitude_time", "lat"]];
+  for (const [output, ...ids] of [["global_grid", "new", "old"], ...modes]) {
+    await show(output);
+    assert.deepEqual(picker.options.map(o => o.value), ["", ...ids]);
+    assert.equal(picker.value, "");
+    assert.equal(state.results, null);
+    assert.equal(picker.disabled, false);
+    assert.equal(elements["density-delete"].disabled, true);
+    assert.equal(elements["density-switch"].disabled, true);
+  }
+  assert.ok(requests.every(url => url.startsWith("/api/library?")));
+  // A just-finished job should switch to its own output and show that result.
+  await context.refreshResults("grid");
   assert.equal(elements.output.value, "global_grid");
   assert.equal(picker.value, "new");
   picker.value = "old";
@@ -49,8 +63,10 @@ function show(value) {
   assert.equal(elements["density-delete"].disabled, true);
   assert.equal(elements["density-switch"].disabled, false);
   await context.refreshResults("", "old");
-  for (const [output, id] of [["time_series", "point"], ["longitude_time", "lon"], ["latitude_time", "lat"]]) {
+  for (const [output, id] of modes) {
     await show(output);
+    assert.equal(state.results, null);
+    await context.refreshResults("", id);
     assert.deepEqual(picker.options.map(o => o.value), [id]);
     assert.equal(state.results.id, id);
   }
@@ -67,6 +83,10 @@ function show(value) {
   await show("longitude_time");
   assert.equal(state.results, null);
   assert.equal(elements["density-delete"].disabled, true);
+  groups.splice(1, 1);
+  await show("global_grid");
+  assert.equal(state.results, null, "removing a selected group must not select its neighbour");
+  assert.equal(picker.disabled, false);
   console.log("Density output, group switching, stale response and empty panel checks passed");
 })();
 
@@ -129,6 +149,16 @@ async function checkGridViews() {
   assert.match(get("comparison-diagnostics").textContent, /已失效/);
   assert.equal(S.compare.meta, null);
   assert.equal(get("comparison-sample").disabled, true, "an expired pair cannot be sampled");
+  await browser.loadComparisonGrid();
+  assert.equal(get("comparison-empty").hidden, false);
+  browser.api = async url => {
+    assert.equal(url, "/api/library?kind=grid");
+    return {results: [{id: "g", models: [{model_id: "B"}]}]};
+  };
+  S.compare.b = "g:B";
+  await browser.loadComparisonGrid();
+  assert.equal(S.compare.b, "g:B", "choosing B first must not invent an A");
+  assert.equal(get("comparison-empty").hidden, false);
   console.log("Explicit flat-map pair, retained group, sample identity, expiry and late reply checks passed");
 }
 checkGridViews().catch(error => { console.error(error); process.exitCode = 1; });
@@ -137,7 +167,7 @@ checkGridViews().catch(error => { console.error(error); process.exitCode = 1; })
 function controls(S) {
   const nodes = {};
   const $ = name => nodes[name] ||= {
-    value: "", style: {}, classList: { add() {}, remove() {} },
+    value: "", style: {}, classList: { add() {}, remove() {} }, replaceChildren() {},
     addEventListener(event, fn) { this[event] = fn; },
   };
   const browser = vm.createContext({
@@ -146,6 +176,34 @@ function controls(S) {
   });
   const include = (from, to) => vm.runInContext(script.slice(script.indexOf(from), script.indexOf(to)), browser);
   return { $, browser, include };
+}
+
+async function checkEmptyComparisons() {
+  const S = { compare: { series: [], section: [] } };
+  const { $, browser, include } = controls(S);
+  const entries = ["new", "old"].map(id => ({ id, models: [{ model_id: "A" }] }));
+  Object.assign(browser, {
+    mapToken: 0,
+    async api(url) {
+      assert.match(url, /^\/api\/library\?kind=(series|section)$/);
+      return { results: entries };
+    },
+    fillModelSelect() {}, renderResultPicker() {}, renderDeviationAnalysis() {},
+  });
+  include("function fillComparisonModels(", "function renderResultPicker(");
+  include("async function loadComparisonSeries(", "let perturbViewport;");
+  for (const kind of ["series", "section"]) {
+    const load = kind === "series" ? browser.loadComparisonSeries : browser.loadComparisonSection;
+    await load();
+    assert.equal(S.compare[kind].length, 0);
+    assert.equal($(`comparison-${kind}-empty`).hidden, false);
+    assert.equal($(`comparison-${kind}-image`).hidden, true);
+    S.compare[kind] = ["expired"];
+    S.compare[kind + "A"] = "expired:A";
+    await load();
+    assert.equal(S.compare[kind].length, 0);
+    assert.equal(S.compare[kind + "A"], "");
+  }
 }
 
 async function checkQuickSwap() {
@@ -231,6 +289,6 @@ async function checkExportControls() {
   assert.match($("export-status").textContent, /无法确认/);
 }
 
-Promise.all([checkQuickSwap(), checkExportControls()]).then(() => {
-  console.log("Rapid swap/view/apply and export publication/cancellation checks passed");
+Promise.all([checkEmptyComparisons(), checkQuickSwap(), checkExportControls()]).then(() => {
+  console.log("Empty comparisons, rapid swap/view/apply and export publication/cancellation checks passed");
 }).catch(error => { console.error(error); process.exitCode = 1; });

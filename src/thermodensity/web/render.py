@@ -90,7 +90,8 @@ LOCAL_TIME_NOTE = (
 
 def png_data_url(figure: Figure) -> tuple[str, int, int]:
     buffer = BytesIO()
-    figure.savefig(buffer, format="png", dpi=PNG_DPI)
+    # Only the console preview's paper matches --figure-paper. Keep axes and data colors intact.
+    figure.savefig(buffer, format="png", dpi=PNG_DPI, facecolor="#edeeed")
     png = buffer.getvalue()
     encoded = base64.b64encode(png).decode("ascii")
     # Read actual pixel dimensions from PNG IHDR (Agg can truncate fractional sizes).

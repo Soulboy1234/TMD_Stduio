@@ -385,9 +385,9 @@
 
           <p id="driver-fill-note" class="diagnostics" role="status" hidden></p>
           <p id="map-diagnostics" class="diagnostics"></p>
-          <div id="density-welcome" class="welcome" hidden>
-            <strong>还没有这类模拟结果</strong>
-            <p>设置时间、空间和模型后开始计算，或从运行历史打开已有结果。</p>
+          <div id="density-welcome" class="welcome">
+            <strong>准备开始模拟</strong>
+            <p>设置时间、空间和模型后开始计算，或打开已有结果。</p>
             <button id="open-history" type="button"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#history"/></svg>打开运行历史</button>
           </div>
           <div class="figure-frame">
@@ -538,8 +538,8 @@
             </label>
             <button id="comparison-apply" type="button">应用</button>
           </div>
-          <p class="hint">同一结果组内的两个模型可看并列图、绝对差、相对差与对数比，并按模型列出绝对偏差与相对偏差（参照 B）；跨结果组只提供并列图，A 与 B 各自保留其 UTC 与几何高度。</p>
-          <p id="comparison-diagnostics" class="diagnostics">比较需要同一网格、时刻和高度下的两份结果</p>
+          <p class="hint">网格、UTC 和高度一致时可比较绝对差、相对差和对数比，以 B 为参照。网格相同但时刻或高度不同时仅可并列查看。</p>
+          <p id="comparison-diagnostics" class="diagnostics"></p>
           <div class="figure-frame">
             <div class="map-view">
               <div class="toolbar"><button type="button" data-map-reset="comparison-image">全球视图</button><span class="hint">单击图像解锁 · 滚轮 / 双指缩放 · 拖拽移动 · 双击复位</span></div>
@@ -570,7 +570,7 @@
                 <button class="globe-reset" type="button" data-globe-reset>复位视角</button>
               </div>
             </div>
-            <p id="comparison-empty" class="empty">暂无比较结果</p>
+            <p id="comparison-empty" class="empty">请选择要比较的结果</p>
           </div>
           <div id="comparison-analysis" class="comparison-analysis" hidden>
             <div class="analysis-head">

@@ -678,8 +678,8 @@ class StudioState:
             "retention": self.library.retention,
             "results": [entry.payload() for entry in entries],
             "note": (
-                f"重启后按类型恢复最近 {self.library.retention} 组结果；"
-                "长期记录仍见 Studio设置 → 运行历史。"
+                f"每类列出最近 {self.library.retention} 组结果。"
+                "更早的记录见 Studio设置 → 运行历史。"
             ),
             "limits": {
                 "max_compare_groups": MAX_COMPARISON_GROUPS,
@@ -1424,6 +1424,11 @@ class StudioState:
             return self._section_payload()
         return self._grid_payload()
 
+    @staticmethod
+    def _comparison_group_labels(entries: Sequence[ResultEntry]) -> list[str]:
+        # While the user is picking B, the map and its provenance refer only to A.
+        return [f"{'AB'[index]} 结果组：{entry.label}" for index, entry in enumerate(entries)]
+
     def _comparison_payload(self, query: Mapping[str, str]) -> dict[str, Any]:
         fields, entries, selection, notes = self._comparison_selection(query)
         if not fields:
@@ -1440,9 +1445,6 @@ class StudioState:
             record_for(entry.outcome, field.run_id) or {}
             for field, entry in zip(fields, entries, strict=True)
         ]
-        selected = [
-            f"{label} 结果组：{entry.label}" for label, entry in zip("AB", entries, strict=False)
-        ]
         return {
             "kind": "grid",
             "fields": [
@@ -1453,7 +1455,7 @@ class StudioState:
             "selection": selection,
             "aligned": self._aligned(fields),
             "analysis": self._comparison_analysis(fields),
-            "messages": [*notes, *selected],
+            "messages": [*notes, *self._comparison_group_labels(entries)],
         }
 
     def _comparison_analysis(self, fields: Sequence[DensityField]) -> dict[str, Any] | None:
@@ -1610,9 +1612,7 @@ class StudioState:
         if comparison:
             payload["selection"] = selection
             payload["diagnostics"].extend(notes)
-            payload["diagnostics"].extend(
-                f"{label} 结果组：{entry.label}" for label, entry in zip("AB", entries, strict=True)
-            )
+            payload["diagnostics"].extend(self._comparison_group_labels(entries))
         shown = fields if view == "both" or view.startswith("diff:") else (fields[int(view)],)
         payload["sample_run_ids"] = self._sample_ids(comparison, shown)
         return payload
