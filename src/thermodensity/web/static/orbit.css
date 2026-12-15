@@ -224,7 +224,7 @@
 }
 .orbit-compare-b-card { border-top-color: #c06e30; }
 .orbit-compare-card label { font-weight: 600; }
-.orbit-compare-card .hint, #orbit-no-drag-source-info { white-space: pre-line; margin-bottom: 0; }
+.orbit-compare-card .hint, #orbit-no-drag-source-info { overflow-wrap: anywhere; white-space: pre-line; margin-bottom: 0; }
 .orbit-compare-card label, #orbit-reference-inputs > label, .orbit-compare-auxiliary > label {
   display: grid;
   gap: 6px;
@@ -246,7 +246,7 @@
 #orbit-compare-progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .orbit-compare-auxiliary, .orbit-comparison-details { border-top: 1px solid var(--line); padding: 12px 0; }
 #orbit-view-compare summary { cursor: pointer; font-size: 13px; font-weight: 600; }
-.orbit-comparison-result { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.orbit-comparison-result { overflow-wrap: anywhere; margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
 .orbit-comparison-heading { justify-content: space-between; gap: 8px; }
 #orbit-view-compare .orbit-comparison-heading h3 { margin: 0; }
 .orbit-comparison-warning {

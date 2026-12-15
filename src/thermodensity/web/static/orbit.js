@@ -166,7 +166,7 @@
   }
   function recordInfo(id){
     const r=O.history.find(r=>r.run_id===id);
-    return r?`${r.name} · ${r.model||"未记录模型"} · ${r.status||"未记录状态"}\n${r.epoch||"未记录起点"} → ${r.actual_end||"未记录终点"}`:"尚未选择记录。";
+    return r?`${r.name} · ${results.model(r)} · ${results.status(r)}\n${r.epoch||"未记录起点"} → ${r.actual_end||"未记录终点"}`:"尚未选择记录。";
   }
   function syncComparison(){
     const ref=referenceMode(),single=singleReference(),pending=O.compareSubmitted;
@@ -176,7 +176,9 @@
     el("compare-b-label").textContent=ref?"B · 评估轨道":"B · 差值基准";
     el("compare-b-card").hidden=single;el("compare-swap").hidden=single;
     el("compare-help").textContent=ref?"上传有来源与用途的参考轨道，评估所选模拟在精确共同 UTC 上的位置残差。":"选择同一卫星在不同密度背景下的两条模拟，核对控制条件后比较轨道演化。";
-    el("compare-direction").textContent=ref?"评估残差为模拟 − 参考；不插值、不外推。位置残差不能直接认定为密度模型误差。":"差值为 A − B；RTN 基于 B 的 GCRS 状态。控制条件不一致时，差异不能单独归因于密度模型。";
+    const pair=["a","b"].map(key=>O.history.find(run=>run.run_id===el(`compare-${key}`).value));
+    const [left,right]=pair.every(Boolean)?results.comparisonModels(pair):["A","B"];
+    el("compare-direction").textContent=ref?"评估残差为模拟 − 参考；不插值、不外推。位置残差不能直接认定为密度模型误差。":`差值为 ${left} − ${right}，RTN 基于 ${right} 的 GCRS 状态。控制条件不一致时，差异不能单独归因于密度模型。`;
     document.querySelectorAll("[data-orbit-compare-mode]").forEach(button=>button.setAttribute("aria-pressed",String(button.dataset.orbitCompareMode===el("compare-mode").value)));
     ["a","b"].forEach(key=>{el(`compare-${key}-info`).textContent=recordInfo(el(`compare-${key}`).value);el(`compare-${key}`).disabled=!O.history.length;});
     const problem=comparisonProblem();
@@ -330,7 +332,7 @@
       const label = repeated.has(labels[index]) ? `${results.recordLabel(r)} · ${r.run_id.slice(0,8)}` : labels[index];
       return `<option value="${escapeHtml(r.run_id)}">${escapeHtml(label)}</option>`;
     }).join("");
-    const comparisonOptions=O.history.map(r=>`<option value="${escapeHtml(r.run_id)}">${escapeHtml(`${r.name} · ${r.model||"未记录模型"} · ${r.run_id.slice(0,8)}`)}</option>`).join("");
+    const comparisonOptions=O.history.map(r=>`<option value="${escapeHtml(r.run_id)}">${escapeHtml(`${r.name} · ${results.model(r)} · ${r.run_id.slice(0,8)}`)}</option>`).join("");
     ["history","compare-a","compare-b","no-drag-source"].forEach(id=>{
       const select=el(id), previous=select.value;
       select.innerHTML=id==="history"?markup:comparisonOptions;

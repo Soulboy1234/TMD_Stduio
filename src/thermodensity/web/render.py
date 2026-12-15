@@ -26,6 +26,12 @@ from thermodensity.core.grid import GridRequest
 from thermodensity.core.schemas import DensityField, FloatArray
 from thermodensity.data.types import TimeWindow
 from thermodensity.services.desktop_data import BrowseResult, Series
+from thermodensity.visualization.comparison_labels import (
+    formula_title,
+    model_labels,
+    model_name,
+    named_formula,
+)
 from thermodensity.visualization.density_map import (
     MAP_COLORMAP,
     ColorLimits,
@@ -57,18 +63,17 @@ from thermodensity.web.view_options import (
 )
 
 PNG_DPI = 110
-#: 差值纵轴说明：绝对值与百分比、对数比各自的语义不同，图与诊断行共用。
-#: 图内文字只用拉丁字符与单位符号：matplotlib 默认字体没有中文字形，
-#: 写入中文会在 PNG 上变成方框，中文解释统一放在诊断行里。
+# The full formula belongs in the horizontal title or legend. Keep vertical
+# axes short enough for the plotted range, including long model names.
 DIFFERENCE_AXIS_LABELS = {
-    "absolute": "Δρ = A − B [kg m⁻³]",
-    "relative": "100 × (A − B) / B [%]",
-    "log10": "log10(A / B) [1]",
+    "absolute": "Density difference [kg m⁻³]",
+    "relative": "Relative difference [%]",
+    "log10": "Log10 density ratio [1]",
 }
 PERTURBATION_DIFFERENCE_AXIS_LABELS = {
-    "absolute": "Δρ_A − Δρ_B [kg m⁻³]",
-    "relative": "100 × (Δρ_A − Δρ_B) / |Δρ_B| [%]",
-    "log10": "log10(|Δρ_A| / |Δρ_B|) [1]",
+    "absolute": "Δρ difference [kg m⁻³]",
+    "relative": "Relative Δρ difference [%]",
+    "log10": "Log10 |Δρ| ratio [1]",
 }
 #: 扰动值差值的屏蔽原因（键与 ``compare_perturbations()`` 的 ``invalid`` 一致）。
 PERTURBATION_MASK_LABELS = {
@@ -187,16 +192,15 @@ def map_view(
         titles=panel_titles,
         heading=heading,
     )
-    names = [str(field.calculation_metadata.get("model_name", field.model_id)) for field in shown]
-    labels = list(panel_titles) if panel_titles is not None else names
-    if page == "comparison" and len(labels) == 2:
-        diagnostics.append(f"A = {labels[0]}，B = {labels[1]}")
+    if page == "comparison" and len(shown) == 2:
+        labels = model_labels(shown)
         if difference is not None:
-            diagnostics.append(
-                f"{difference.formula} · {difference.unit} · 屏蔽 {difference.masked_count} 点"
-            )
-        elif not _same_time_and_altitude(fields[0], fields[1]):
-            diagnostics.append("两份结果的 UTC 或高度不同，只提供并列图，不计算差值")
+            formula = named_formula(difference.formula, labels)
+            diagnostics.append(f"{formula} · {difference.unit} · 屏蔽 {difference.masked_count} 点")
+        else:
+            diagnostics.append(" 与 ".join(panel_titles or labels))
+            if not _same_time_and_altitude(fields[0], fields[1]):
+                diagnostics.append("两份结果的 UTC 或高度不同，只提供并列图，不计算差值")
     elif difference is None:
         diagnostics.append(
             f"{request.grid.shape[0]}×{request.grid.shape[1]}"
@@ -346,10 +350,10 @@ class GlobeTextureItem:
     run_id: str | None
 
 
-def _texture_item(texture: Any, field: DensityField) -> GlobeTextureItem:
+def _texture_item(texture: Any, field: DensityField, name: str | None = None) -> GlobeTextureItem:
     return GlobeTextureItem(
         texture="data:image/png;base64," + base64.b64encode(texture.png).decode("ascii"),
-        model=str(field.calculation_metadata.get("model_name", field.model_id)),
+        model=name or str(field.calculation_metadata.get("model_name", field.model_id)),
         model_id=field.model_id,
         run_id=field.run_id,
     )
@@ -403,10 +407,10 @@ def globe_compare_view(
             lower, upper = lower - padding, upper + padding
     textures = []
     warnings: list[str] = []
-    for field in fields:
+    for field, name in zip(fields, model_labels(fields), strict=True):
         texture = render_texture(request, field, scale=scale, color_limits=(lower, upper))
         warnings.extend(texture.warnings)
-        textures.append(_texture_item(texture, field))
+        textures.append(_texture_item(texture, field, name))
     label = "log₁₀(ρ / kg m⁻³)" if scale == "log10" else "ρ / kg m⁻³"
     payload = _globe_payload(
         request,
@@ -425,22 +429,24 @@ def globe_compare_view(
 def globe_difference_view(
     request: GridRequest,
     difference: Difference,
+    fields: Sequence[DensityField],
 ) -> dict[str, Any]:
     """One globe whose texture is a two-model difference with a symmetric range."""
+    formula = named_formula(difference.formula, model_labels(fields))
     texture = render_difference_texture(request, difference)
     payload = _globe_payload(
         request,
         [
             GlobeTextureItem(
                 texture="data:image/png;base64," + base64.b64encode(texture.png).decode("ascii"),
-                model=difference.name,
+                model=formula,
                 model_id="difference",
                 run_id=None,
             )
         ],
         vmin=texture.vmin,
         vmax=texture.vmax,
-        label=f"{difference.formula} [{difference.unit}]",
+        label=f"{formula} [{difference.unit}]",
         kind="difference",
         difference=difference,
     )
@@ -473,19 +479,25 @@ def series_compare_view(
     items: Sequence[tuple[str, DensityField]],
     *,
     scale: TimeSeriesScale,
+    pair: tuple[DensityField, DensityField] | None = None,
 ) -> dict[str, Any]:
     """Overlay retained series groups; each curve keeps its own UTC samples."""
     if not items:
         raise ValueError("当前没有可比较的时间序列")
     model_order: list[str] = []
     curves: list[SeriesCurve] = []
+    # All selected groups stay visible. Only the two chosen fields may carry
+    # A/B suffixes, even when the selection order differs from the list order.
+    picked = {}
+    if pair is not None and pair[0] is not pair[1]:
+        picked = {id(field): name for field, name in zip(pair, model_labels(pair), strict=True)}
     for group, (group_label, field) in enumerate(items):
         if field.model_id not in model_order:
             model_order.append(field.model_id)
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
+        name = picked.get(id(field)) or model_name(field)
         curves.append(
             SeriesCurve(
-                label=f"{group_label} · {name}",
+                label=f"{name} · {group_label}",
                 times=field.time_utc.reshape(-1).tolist(),
                 values=np.asarray(field.density_kg_m3),
                 group=group,
@@ -512,12 +524,11 @@ def series_compare_view(
     diagnostics = [
         f"{len(items)} 条曲线 · {len(groups)} 组结果 · 各自保留原始 UTC 采样，未插值对齐"
     ]
-    for label, field in items:
+    for curve, (_, field) in zip(curves, items, strict=True):
         times = field.time_utc.reshape(-1)
         values = np.asarray(field.density_kg_m3)
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
         diagnostics.append(
-            f"{label} · {name} · {cast(datetime, times[0]).isoformat()} 至 "
+            f"{curve.label} · {cast(datetime, times[0]).isoformat()} 至 "
             f"{cast(datetime, times[-1]).isoformat()} · 最小 {values.min():.6g} · "
             f"最大 {values.max():.6g}"
         )
@@ -549,13 +560,13 @@ def series_perturbation_view(
         raise ValueError("当前没有可比较的扰动值")
     model_order: list[str] = []
     curves: list[SeriesCurve] = []
+    names = model_labels([field for _, field, _ in items])
     for group, (group_label, field, delta) in enumerate(items):
         if field.model_id not in model_order:
             model_order.append(field.model_id)
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
         curves.append(
             SeriesCurve(
-                label=f"{group_label} · {name} · Δρ",
+                label=f"{names[group]} · {group_label} · Δρ",
                 times=field.time_utc.reshape(-1).tolist(),
                 values=np.asarray(delta, dtype=float),
                 group=group,
@@ -589,9 +600,8 @@ def series_perturbation_view(
         "每条曲线保留自身 UTC 采样，未插值对齐",
         *notes,
     ]
-    for _label, field, delta in items:
+    for name, (_, _, delta) in zip(names, items, strict=True):
         values = np.asarray(delta, dtype=float)
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
         diagnostics.append(
             f"{name} · Δρ 最小 {values.min():.6g} · 最大 {values.max():.6g} · "
             f"均值 {values.mean():.6g} kg/m³"
@@ -625,15 +635,15 @@ def section_perturbation_view(
         raise ValueError("当前没有可比较的扰动值")
     fields = [field for _label, field, _delta in items]
     deltas = [np.asarray(delta, dtype=float) for _label, _field, delta in items]
+    names = model_labels(fields)
     figure = draw_perturbation_deltas(fields, deltas, axis=axis)
     diagnostics = [
         f"{len(items)} 个 Δρ 剖面分面 · 共用对称发散色标 · 零值居中 · "
         "可切到 Δρ 的绝对差、相对差与对数比视图",
         *notes,
     ]
-    for _label, field, delta in items:
+    for name, (_, _, delta) in zip(names, items, strict=True):
         values = np.asarray(delta, dtype=float)
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
         diagnostics.append(
             f"{name} · Δρ 最小 {values.min():.6g} · 最大 {values.max():.6g} · "
             f"均值 {values.mean():.6g} kg/m³"
@@ -653,6 +663,7 @@ def section_perturbation_view(
 def _perturbation_difference_diagnostics(
     difference: Difference,
     *,
+    formula: str,
     label_a: str,
     label_b: str,
     surface: str,
@@ -665,9 +676,9 @@ def _perturbation_difference_diagnostics(
         for reason, count in sorted(difference.invalid.items())
     )
     lines = [
-        f"A = {label_a}，B = {label_b}；{difference.formula} [{difference.unit}]",
+        f"{formula} [{difference.unit}] · {label_a} 与 {label_b}",
         f"{surface}差值对象是两侧已保存的 Δρ，不是密度本身；"
-        "绝对差保留全部有限配对，相对差以 |ΔρB| 为分母，对数比取幅度比。",
+        "绝对差保留全部有限配对，相对差以参照扰动的绝对值为分母，对数比取幅度比。",
         f"屏蔽 {difference.masked_count:,} 点" + (f"（{reasons}）" if reasons else ""),
     ]
     if valid.size:
@@ -689,10 +700,9 @@ def series_perturbation_difference_view(
     label_b: str,
 ) -> dict[str, Any]:
     """One curve: the chosen difference of two saved Δρ series."""
-    name_a = str(field_a.calculation_metadata.get("model_name", field_a.model_id))
-    name_b = str(field_b.calculation_metadata.get("model_name", field_b.model_id))
+    formula = named_formula(difference.formula, model_labels((field_a, field_b)))
     curve = SeriesCurve(
-        label=f"{name_a} − {name_b}",
+        label=formula,
         times=field_a.time_utc.reshape(-1).tolist(),
         values=np.asarray(difference.values),
         group=0,
@@ -711,6 +721,7 @@ def series_perturbation_difference_view(
     )
     diagnostics = _perturbation_difference_diagnostics(
         difference,
+        formula=formula,
         label_a=label_a,
         label_b=label_b,
         surface="两侧 UTC 采样、位置与高度一致，",
@@ -742,13 +753,12 @@ def section_perturbation_difference_view(
     """One panel: the chosen difference of two saved Δρ sections."""
     where = "longitude" if axis == "latitude" else "latitude"
     fixed = float(field_a.longitude_deg[0, 0] if axis == "latitude" else field_a.latitude_deg[0, 0])
-    name_a = str(field_a.calculation_metadata.get("model_name", field_a.model_id))
-    name_b = str(field_b.calculation_metadata.get("model_name", field_b.model_id))
+    formula = named_formula(difference.formula, model_labels((field_a, field_b)))
     heading = (
-        f"A = {label_a}   |   B = {label_b}   |   saved Δρ   |   "
+        "Saved Δρ   |   "
         f"{fixed:.4f}° {where}, {float(field_a.altitude_km.flat[0]):g} km geometric altitude"
     )
-    titles = [f"{name_a} − {name_b} · Δρ difference {axis}–time section"]
+    titles = [formula_title(formula)]
     figure = draw_section_difference(
         [field_a],
         [np.asarray(difference.values)],
@@ -759,6 +769,7 @@ def section_perturbation_difference_view(
     )
     diagnostics = _perturbation_difference_diagnostics(
         difference,
+        formula=formula,
         label_a=label_a,
         label_b=label_b,
         surface="两条剖面同轴、同线、同高度，",
@@ -801,15 +812,16 @@ def _difference_pairs(
 def _difference_diagnostics(
     pairs: Sequence[tuple[DensityField, Difference]],
     *,
+    formula: str,
     label_a: str,
     label_b: str,
     surface: str,
 ) -> list[str]:
     first = pairs[0][1]
     lines = [
-        f"A = {label_a}，B = {label_b}；{first.formula} [{first.unit}]",
+        f"{formula} [{first.unit}] · {label_a} 与 {label_b}",
         f"{surface}复用同一差值掩膜：非有限或负密度、"
-        f"B = 0 的分母与溢出的百分比均不计入；差值图纵轴固定线性。",
+        "分母为 0 与溢出的百分比均不计入；差值图纵轴固定线性。",
     ]
     for field, difference in pairs:
         name = str(field.calculation_metadata.get("model_name", field.model_id))
@@ -818,8 +830,7 @@ def _difference_diagnostics(
         reasons = "、".join(
             f"{reason} {count:,}" for reason, count in sorted(first.invalid.items())
         )
-        role = "A 模型" if len(pairs) == 1 else "A 组首模型"
-        lines.append(f"屏蔽原因（{role}）：{reasons}")
+        lines.append(f"屏蔽原因（{label_a}）：{reasons}")
     return lines
 
 
@@ -835,7 +846,7 @@ def series_difference_view(
     """Absolute, relative or log difference of two aligned series results.
 
     ``single_pair`` compares one explicitly chosen A/B model pair and labels the
-    curve ``model A − model B``. Without it, two groups are paired model by
+    curve with the selected formula. Without it, two groups are paired model by
     model, which is the retained behaviour for callers that do not pass picks.
     """
     pairs = _difference_pairs(fields_a, fields_b, key=key, require_same_model=not single_pair)
@@ -843,9 +854,7 @@ def series_difference_view(
     for index, (field, difference) in enumerate(pairs):
         name = str(field.calculation_metadata.get("model_name", field.model_id))
         if single_pair:
-            other = fields_b[index]
-            other_name = str(other.calculation_metadata.get("model_name", other.model_id))
-            label = f"{name} − {other_name}"
+            label = named_formula(difference.formula, model_labels((field, fields_b[index])))
         else:
             label = f"{name} · {difference.name}"
         curves.append(
@@ -870,7 +879,11 @@ def series_difference_view(
         ylabel=DIFFERENCE_AXIS_LABELS[key],
     )
     diagnostics = _difference_diagnostics(
-        pairs, label_a=label_a, label_b=label_b, surface="两组 UTC 采样与位置一致，"
+        pairs,
+        formula=curves[0].label if single_pair else pairs[0][1].formula,
+        label_a=label_a,
+        label_b=label_b,
+        surface="两组 UTC 采样与位置一致，",
     )
     image, width, height = png_data_url(figure)
     return {
@@ -899,7 +912,7 @@ def section_difference_view(
     """Absolute, relative or log difference of two aligned section results.
 
     ``single_pair`` compares one explicitly chosen A/B model pair, mirroring the
-    time-series pane: the panel is titled ``model A − model B`` and the two
+    time-series pane: the panel shows the selected formula and the two
     fields need not come from a model-by-model pairing of two result groups.
     """
     pairs = _difference_pairs(fields_a, fields_b, key=key, require_same_model=not single_pair)
@@ -911,14 +924,13 @@ def section_difference_view(
         reference.longitude_deg[0, 0] if axis == "latitude" else reference.latitude_deg[0, 0]
     )
     heading = (
-        f"A = {label_a}   |   B = {label_b}   |   "
-        f"{fixed:.4f}° {where}, {float(reference.altitude_km.flat[0]):g} km geometric altitude"
+        f"{axis.capitalize()}–time section   |   {fixed:.4f}° {where}, "
+        f"{float(reference.altitude_km.flat[0]):g} km geometric altitude"
     )
-    titles = None
+    formula = pairs[0][1].formula
     if single_pair:
-        name_a = str(fields_a[0].calculation_metadata.get("model_name", fields_a[0].model_id))
-        name_b = str(fields_b[0].calculation_metadata.get("model_name", fields_b[0].model_id))
-        titles = [f"{name_a} − {name_b} · difference {axis}–time section"]
+        formula = named_formula(formula, model_labels((fields_a[0], fields_b[0])))
+    titles = [formula_title(formula)] if single_pair else None
     figure = draw_section_difference(
         fields,
         differences,
@@ -928,7 +940,11 @@ def section_difference_view(
         titles=titles,
     )
     diagnostics = _difference_diagnostics(
-        pairs, label_a=label_a, label_b=label_b, surface="两组剖面同轴、同线、同高度，"
+        pairs,
+        formula=formula,
+        label_a=label_a,
+        label_b=label_b,
+        surface="两组剖面同轴、同线、同高度，",
     )
     image, width, height = png_data_url(figure)
     return {
@@ -966,9 +982,9 @@ def section_view(
         f"{times.size:,} 个 UTC 采样点 · {first.isoformat()} 至 {last.isoformat()}"
         f" · {count} 个{coordinate}格点 · kg/m³"
     ]
-    for field in fields:
+    for index, field in enumerate(fields):
         values = np.asarray(field.density_kg_m3)
-        name = field.calculation_metadata.get("model_name", field.model_id)
+        name = titles[index].splitlines()[0] if titles else model_name(field)
         diagnostics.append(
             f"{name} · 最小 {values.min():.6g} · 最大 {values.max():.6g} · 均值 {values.mean():.6g}"
         )

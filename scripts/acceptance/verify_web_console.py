@@ -300,7 +300,7 @@ def check_grid_workflow(client: Client, root: Path) -> dict[str, Any]:
     )
     assert status == 200, sample
     assert all(len(row) == 5 for row in sample["rows"]), sample["rows"]
-    assert "偏差参照 B" in sample["message"], sample["message"]
+    assert "偏差参照 · synthetic-b" in sample["message"], sample["message"]
 
     status, body = client.get("/api/map?page=grid&view=0&min=1&max=0")
     assert status == 400 and "色标" in str(body.get("error", "")), body
@@ -382,7 +382,7 @@ def check_series_workflow(client: Client) -> dict[str, Any]:
     assert [row["role"] for row in rows] == ["A", "B"], rows
     assert [row["result_id"] for row in rows] == [previous["id"], newest["id"]], rows
     assert forward["analysis"]["reference"]["result_id"] == newest["id"], forward["analysis"]
-    assert forward["diagnostics"][0].startswith("A = synthetic-a"), forward["diagnostics"]
+    assert forward["diagnostics"][0].startswith("synthetic-a − synthetic-b"), forward["diagnostics"]
 
     status, swapped = client.get(
         f"/api/series?scale=log&results={pair}&a={ref_b}&b={ref_a}&view=diff:absolute"
@@ -392,7 +392,7 @@ def check_series_workflow(client: Client) -> dict[str, Any]:
         newest["id"],
         previous["id"],
     ], swapped["analysis"]
-    assert swapped["diagnostics"][0].startswith("A = synthetic-b"), swapped["diagnostics"]
+    assert swapped["diagnostics"][0].startswith("synthetic-b − synthetic-a"), swapped["diagnostics"]
     mean_forward = float(forward["analysis"]["rows"][0]["absolute"]["mean"])
     mean_swapped = float(swapped["analysis"]["rows"][0]["absolute"]["mean"])
     assert mean_forward != 0 and abs(mean_forward + mean_swapped) <= abs(mean_forward) * 1e-12, (
@@ -464,7 +464,7 @@ def check_section_workflow(client: Client) -> dict[str, Any]:
     assert relative["formula"] == "100 × (A − B) / B" and relative["unit"] == "%", relative
     assert image_bytes(relative).startswith(PNG_SIGNATURE)
     lines = "\n".join(relative["diagnostics"])
-    assert "A = synthetic-a" in lines and "B = synthetic-b" in lines, relative["diagnostics"]
+    assert "100 × (synthetic-a − synthetic-b) / synthetic-b" in lines, relative["diagnostics"]
 
     status, swapped = client.get(
         f"/api/section?scale=log10&results={pair}&a={ref_b}&b={ref_a}&view=diff:relative"

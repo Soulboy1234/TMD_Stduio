@@ -45,6 +45,7 @@ def test_evolution_full_metrics_coordinates_controls_and_immutable_sources(compa
     before = [service.store.manifest(run)["sha256"] for run in (a, b)]
     result = service.compare(dict(a=a, b=b), Event(), lambda _: None)
     assert result["mode"] == "evolution"
+    assert [run["model_name"] for run in result["runs"]] == ["恒定密度", "恒定密度"]
     assert result["shared_samples"] == 11
     assert result["source_samples"] == [11, 11]
     assert result["density_only_controls"]

@@ -12,7 +12,12 @@
     bx:"行星际磁场 X 分量", by:"行星际磁场 Y 分量", bz:"行星际磁场 Z 分量",
     sw_n:"太阳风质子密度", sw_v:"太阳风速度", sw_t:"太阳风质子温度",
   };
-  const model = m => m.model_name || (m.model === "synthetic constant" ? "恒定密度" : m.model);
+  const model = m => m.model_name || (m.model === "synthetic constant" ? "恒定密度" : m.model) || "未记录模型";
+  function comparisonModels(runs) {
+    const labels = runs.map(model);
+    if (labels.length === 2 && labels[0] === labels[1]) return [`${labels[0]} (A)`, `${labels[1]} (B)`];
+    return labels;
+  }
   const status = m => states[m.status] || m.status || "状态未记录";
   // Keep fractional seconds. Date would silently drop the microseconds in a saved endpoint.
   const utc = value => value ? value.replace("T", " ").replace(/(Z|\+00:00)$/, "") : "未记录";
@@ -163,5 +168,5 @@
     el("sample").replaceChildren(...rows);
   }
 
-  window.OrbitResults = {recordLabel, reset, showRun, showPreview, showSample, showDiagnostics};
+  window.OrbitResults = {model, status, comparisonModels, recordLabel, reset, showRun, showPreview, showSample, showDiagnostics};
 })();

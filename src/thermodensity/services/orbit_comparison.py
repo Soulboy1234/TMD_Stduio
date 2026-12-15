@@ -447,13 +447,14 @@ def evolution_comparison(
                 "run_id": run_id,
                 "name": manifest["name"],
                 "model": manifest["model"],
+                "model_name": manifest.get("model_name") if uses_drag else "未计算密度",
                 "epoch": manifest["epoch"],
                 "actual_end": manifest["actual_end"],
                 "status": manifest["status"],
                 "warnings": manifest.get("warnings", []),
                 "trajectory_sha256": manifest["sha256"]["trajectory.nc"],
             }
-            for run_id, manifest in zip((a_id, b_id), manifests, strict=True)
+            for run_id, manifest, uses_drag in zip((a_id, b_id), manifests, drag, strict=True)
         ],
         "shared_samples": len(common),
         "source_samples": source_samples,

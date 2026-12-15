@@ -148,6 +148,7 @@ def test_comparison_requires_drag_and_actual_density_change(service, orbit_reque
     off = compare(a, b)
     assert off["maximum_distance_m"] == 0 and not off["density_only_controls"]
     assert "均关闭阻力" in off["warning"]
+    assert [run["model_name"] for run in off["runs"]] == ["未计算密度", "未计算密度"]
     c = submit(True, 4e-12, "synthetic")
     assert "forces" in compare(a, c)["confounding_controls"]
     assert not compare(c, submit(True, 4e-12, "metadata only"))["density_only_controls"]

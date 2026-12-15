@@ -14,6 +14,7 @@ from matplotlib.figure import Figure
 from numpy.typing import NDArray
 
 from thermodensity.core.schemas import DensityField
+from thermodensity.visualization.comparison_labels import model_labels
 from thermodensity.visualization.density_section import (
     DIVERGING_COLORMAP,
     SectionAxis,
@@ -99,10 +100,9 @@ def _section(
     panels: list[Axes] = []
     mesh = None
     colormap = colormaps[PERTURBATION_COLORMAP]
-    for index, (field, delta) in enumerate(zip(fields, deltas, strict=True), start=1):
+    for index, (name, delta) in enumerate(zip(model_labels(fields), deltas, strict=True), start=1):
         panel = figure.add_subplot(1, len(fields), index)
         panels.append(panel)
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
         panel.set_title(f"{name} · Δρ {axis}–time section")
         mesh = panel.pcolormesh(stamps, edges, delta.T, cmap=colormap, norm=norm, shading="flat")
         _configure_section_axes(panel, axis, stamps, edges)

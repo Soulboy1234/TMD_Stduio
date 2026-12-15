@@ -201,6 +201,36 @@ def test_section_difference_panel_titles_name_the_explicit_pair():
         )
 
 
+def test_long_same_model_formula_fits_section_png(monkeypatch):
+    """Synthetic arrays only. Check the text bounds at the actual PNG resolution."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from thermodensity.compute.comparison import compare_perturbations
+    from thermodensity.web import render
+
+    first = field(request(), "TMD_ResNetModel")
+    second = field(request(), "TMD_ResNetModel", factor=1.5)
+    relative = compare_perturbations(first.density_kg_m3, second.density_kg_m3)[1]
+    save = render.png_data_url
+
+    def inspect(figure):
+        figure.set_dpi(render.PNG_DPI)
+        FigureCanvasAgg(figure).draw()
+        title = figure.axes[0].title
+        assert title.get_text().replace("\n", " ") == (
+            "100 × (Δρ(TMD_ResNetModel (A)) − Δρ(TMD_ResNetModel (B))) / |Δρ(TMD_ResNetModel (B))|"
+        )
+        box = title.get_window_extent()
+        assert 0 <= box.x0 < box.x1 <= figure.bbox.width
+        assert 0 <= box.y0 < box.y1 <= figure.bbox.height
+        return save(figure)
+
+    monkeypatch.setattr(render, "png_data_url", inspect)
+    render.section_perturbation_difference_view(
+        first, second, relative, axis="latitude", key="relative", label_a="one", label_b="two"
+    )
+
+
 def test_section_difference_figure_rejects_mismatched_models():
     first = field(request(), "First")
     difference = np.zeros_like(np.asarray(first.density_kg_m3))

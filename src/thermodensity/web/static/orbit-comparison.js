@@ -12,58 +12,67 @@
     code_revision:"代码修订", code_sha256:"代码内容",
   };
   const metrics = [
-    ["distance_m","A、B 空间分离","m"],
-    ["difference_altitude_m","椭球高差 A − B","m"],
-    ["difference_longitude_deg","最短经度差 A − B","°"],
-    ["difference_latitude_deg","纬度差 A − B","°"],
-    ["semimajor_difference_m","半长轴差 A − B","m"],
-    ["radial_m","径向 R 差 A − B","m"],
-    ["transverse_m","沿轨 T 差 A − B","m"],
-    ["normal_m","法向 N 差 A − B","m"],
+    ["distance_m","空间分离","m"],
+    ["difference_altitude_m","椭球高差","m"],
+    ["difference_longitude_deg","最短经度差","°"],
+    ["difference_latitude_deg","纬度差","°"],
+    ["semimajor_difference_m","半长轴差","m"],
+    ["radial_m","径向 R 差","m"],
+    ["transverse_m","沿轨 T 差","m"],
+    ["normal_m","法向 N 差","m"],
   ];
   const referenceKinds = {observed:"实测轨道（用户声明）",numerical:"数值参考（非观测）",synthetic:"合成验证样本（非观测）"};
   const catalog = result => result.quantities || window.OrbitPlots.quantities.filter(q=>!q.context&&!q.driver&&!q.average).map(q=>({...q,group:"轨道叠加与密度"}));
 
-  function panels(result, single=false) {
-    const names=result.runs.map((run,i)=>`${i?"B":"A"} · ${run.name}`);
+  // Use the saved pair even when the form is already editing the next comparison.
+  function comparisonLabels(result,single) {
+    const runs=single?result.runs.slice(0,1):result.runs;
+    const models=window.OrbitResults.comparisonModels(runs);
+    const names=runs.map((run,i)=>`${models[i]} · ${run.name}`);
+    return {runs,models,names,difference:models.join(" − "),ratio:models.join(" / "),distance:models.join(" ↔ ")};
+  }
+
+  function panels(result, single=false, labels=comparisonLabels(result,single)) {
+    const {names,models,difference,ratio,distance}=labels;
+    const simulationCurves=key=>names.map((name,i)=>[`${i?"b":"a"}_${key}`,name,models[i]]);
     const overlay = catalog(result).map(q => ({
       ...q,group:`叠加 · ${q.group}`,
-      curves:[[`a_${q.key}`,names[0]],...(!single?[[`b_${q.key}`,names[1]]]:[]),
-        ...(result.reference && ["altitude_m","longitude_deg","latitude_deg"].includes(q.key) ? [[`reference_${q.key}`,referenceKinds[result.reference.kind]]] : [])],
+      curves:[...simulationCurves(q.key),
+        ...(result.reference && ["altitude_m","longitude_deg","latitude_deg"].includes(q.key) ? [[`reference_${q.key}`,referenceKinds[result.reference.kind],"参考"]] : [])],
     }));
     const averages=window.OrbitPlots.quantities.filter(q=>q.average).map(q=>({
       ...q,group:"逐圈统计 · 各自完整圈叠加",
-      curves:[[`a_${q.key}`,names[0]],...(!single?[[`b_${q.key}`,names[1]]]:[])],
+      curves:simulationCurves(q.key),
     }));
     const differences=single?[]:catalog(result).filter(q=>!["altitude_m","longitude_deg","latitude_deg","semimajor_axis_m"].includes(q.key)).map(q=>({
-      ...q,key:`difference_${q.key}`,label:`${q.label}差 A − B`,group:`差值 · ${q.group}`,log:false,
-      curves:[[`difference_${q.key}`,"A − B"]],
+      ...q,key:`difference_${q.key}`,label:`${q.label}差`,group:`差值 · ${q.group}`,log:false,
+      curves:[[`difference_${q.key}`,difference]],
     }));
-    if(!single)differences.push({key:"density_ratio",label:"沿轨密度比 A / B",unit:"1",group:"差值 · 密度、阻力与能量",curves:[["density_ratio","A / B"]]});
+    if(!single)differences.push({key:"density_ratio",label:"沿轨密度比",unit:"1",group:"差值 · 密度、阻力与能量",curves:[["density_ratio",ratio]]});
     const residuals = result.reference ? [
       ["distance_m","相对参考轨道的三维位置距离","m"],
       ["altitude_m","相对参考轨道的椭球高残差","m"],
       ["longitude_deg","相对参考轨道的最短经度残差","°"],
       ["latitude_deg","相对参考轨道的纬度残差","°"],
     ].map(([key,label,unit]) => ({key:`reference_${key}`,label,unit,group:"相对参考的残差",wrap:key==="longitude_deg",
-      curves:[[`a_reference_${key}`,`${names[0]} − 参考`],...(!single?[[`b_reference_${key}`,`${names[1]} − 参考`]]:[])],
+      curves:[[`a_reference_${key}`,`${models[0]} − 参考`],...(!single?[[`b_reference_${key}`,`${models[1]} − 参考`]]:[])],
     })) : [];
     return [...overlay,...averages,...residuals,...(!single?metrics:[]).map(([key,label,unit]) => ({
-      key,label,unit,group:["radial_m","transverse_m","normal_m"].includes(key)?"RTN 分量":"模拟间差值",wrap:key==="difference_longitude_deg",curves:[[key,"A − B"]],
+      key,label,unit,group:["radial_m","transverse_m","normal_m"].includes(key)?"RTN 分量":"模拟间差值",wrap:key==="difference_longitude_deg",curves:[[key,key==="distance_m"?distance:difference]],
     })),...differences];
   }
 
-  function groundLines(result,single) {
+  function groundLines(result,{names,models}) {
     return [
-      {key:"a",label:`A · ${result.runs[0].name}`,color:"#237fae",dash:""},
-      ...(!single?[{key:"b",label:`B · ${result.runs[1].name}`,color:"#c06e30",dash:"7 3"}]:[]),
-      ...(result.reference?[{key:"reference",label:referenceKinds[result.reference.kind],color:"#7962b1",dash:"3 3"}]:[]),
+      {key:"a",label:names[0],short:models[0],color:"#237fae",dash:""},
+      ...(names.length>1?[{key:"b",label:names[1],short:models[1],color:"#c06e30",dash:"7 3"}]:[]),
+      ...(result.reference?[{key:"reference",label:referenceKinds[result.reference.kind],short:"参考",color:"#7962b1",dash:"3 3"}]:[]),
     ];
   }
 
-  function createGround(container,result,single,onSelect,view={},getWindow=()=>null,onRange=()=>{}) {
+  function createGround(container,result,lines,onSelect,view={},getWindow=()=>null,onRange=()=>{}) {
     const svg=container.querySelector("[data-comparison-ground]"), c=result.columns;
-    const lines=groundLines(result,single), hidden=new Set(view.hiddenTracks||[]);
+    const hidden=new Set(view.hiddenTracks||[]);
     let current=0,range=view.groundRange==="recent"?"recent":"all",windowKey="all";
     svg.innerHTML=window.OrbitPlots.groundBackground()+lines.map(line=>{
       const track=result.ground_tracks?.[line.key];
@@ -105,7 +114,7 @@
         if(valid){const [x,y]=window.OrbitPlots.mapPoint(lon,lat);cursor.setAttribute("cx",x);cursor.setAttribute("cy",y);}
       });
       windowKey=key;
-      container.querySelector("[data-ground-readout]").textContent=lines.filter(line=>!hidden.has(line.key)).map(line=>`${line.key==="reference"?"参考":line.key.toUpperCase()}: 经度 ${angle(c[`${line.key}_longitude_deg`]?.[index])}° · 纬度 ${angle(c[`${line.key}_latitude_deg`]?.[index])}°`).join("；");
+      container.querySelector("[data-ground-readout]").textContent=lines.filter(line=>!hidden.has(line.key)).map(line=>`${line.short}: 经度 ${angle(c[`${line.key}_longitude_deg`]?.[index])}° · 纬度 ${angle(c[`${line.key}_latitude_deg`]?.[index])}°`).join("；");
       container.querySelector("[data-ground-window]").textContent=range==="all"?"全部路径由完整共同样本独立生成。":raw?`连续原始共同样本 ${raw.start_index+1}–${raw.stop_index} / ${raw.total}，共 ${raw.stop_index-raw.start_index} 点。`:"正在读取连续原始共同样本…";
     };
     container.querySelectorAll("[data-ground-toggle]").forEach(input=>{
@@ -140,14 +149,18 @@
 
   function render(container, result, options={}) {
     const c=result.columns, ref=result.reference, single=Boolean(options.single&&ref);
-    const runs=single?result.runs.slice(0,1):result.runs;
-    const referenceMetrics=ref ? (single?["a"]:["a","b"]).flatMap(label=>[
+    const labels=comparisonLabels(result,single), lines=groundLines(result,labels);
+    const {runs,models,names,difference}=labels;
+    const sides=single?["a"]:["a","b"];
+    const residual=side=>`${models[side==="a"?0:1]} − 参考`;
+    const referenceMetrics=ref ? sides.flatMap(label=>[
       ["distance_m","三维位置距离","m"], ["altitude_m","椭球高残差","m"],
       ["longitude_deg","最短经度残差","°"], ["latitude_deg","纬度残差","°"],
-    ].map(([key,title,unit])=>[`${label}_reference_${key}`,`${label.toUpperCase()} − 参考 · ${title}`,unit])) : [];
-    const available=panels(result,single);
-    const extraMetrics=available.filter(p=>(p.key.startsWith("difference_")&&!metrics.some(m=>m[0]===p.key))||p.key==="density_ratio").map(p=>[p.key,p.label,p.unit]);
-    const rows=[...referenceMetrics,...(single?[]:[...metrics,...extraMetrics])].filter(([key])=>result.metrics[key]).map(([key,title,unit])=>{
+    ].map(([key,title,unit])=>[`${label}_reference_${key}`,`${residual(label)} · ${title}`,unit])) : [];
+    const available=panels(result,single,labels);
+    const pairMetrics=available.filter(p=>p.curves.length===1 && p.curves[0][0]===p.key)
+      .map(p=>[p.key,`${p.label} · ${p.curves[0][1]}`,p.unit]);
+    const rows=[...referenceMetrics,...pairMetrics].filter(([key])=>result.metrics[key]).map(([key,title,unit])=>{
       const m=result.metrics[key];
       return `<tr><th scope="row">${escape(title)} (${unit})</th><td>${m.valid_samples}</td><td>${format(m.bias)}</td><td>${format(m.rmse)}</td><td>${format(m.maximum_absolute)}</td><td>${format(m.final)}</td></tr>`;
     }).join("");
@@ -156,15 +169,15 @@
       "非环境控制条件一致，可比较所选密度背景对轨道演化的影响。":"所选记录的密度背景相同，不能据此区分密度模型。";
     const card=(label,value,unit)=>`<div class="orbit-comparison-kpi"><span>${escape(label)}</span><strong>${format(value)} <small>${escape(unit)}</small></strong></div>`;
     const warnings=result.warnings.filter(w=>w!==attribution&&(!single||!w.startsWith("A 与 B 为同一条记录")));
-    const kpis=ref?(single?["a"]:["a","b"]).map(label=>card(`${label.toUpperCase()} − 参考 · 位置距离 RMSE`,result.metrics[`${label}_reference_distance_m`].rmse,"m")).join(""):
-      card("最大空间分离",result.metrics.distance_m.maximum_absolute,"m")+card("共同终点高度差 A − B",result.metrics.difference_altitude_m.final,"m");
+    const kpis=ref?sides.map(label=>card(`${residual(label)} · 位置距离 RMSE`,result.metrics[`${label}_reference_distance_m`].rmse,"m")).join(""):
+      card("最大空间分离",result.metrics.distance_m.maximum_absolute,"m")+card(`共同终点高度差 · ${difference}`,result.metrics.difference_altitude_m.final,"m");
     const defaults=ref?["reference_distance_m","reference_altitude_m"]:["altitude_m","difference_altitude_m","distance_m"];
     let selected=new Set(options.view?.selected||defaults), index=options.view?.index||0, chartViews=null, shown=[], ground=null,space=null;
     let spaceRange=options.view?.spaceRange==="recent"?"recent":"all",hiddenSpace=new Set(options.view?.hiddenSpaceTracks||[]);
     container.innerHTML=`
       <div class="orbit-comparison-summary">
-        <div class="orbit-comparison-records">${runs.map((run,i)=>`<p><strong>${i?"B":"A"} · ${escape(run.name)}</strong><br>${escape(run.model)} · ${escape(run.status)}<br>${escape(run.epoch)} → ${escape(run.actual_end)}</p>`).join("")}</div>
-        <p><strong>共同 UTC：${escape(result.start_utc)} → ${escape(result.end_utc)}</strong><br>共同样本 ${result.shared_samples} 个（${runs.map((_,i)=>`${i?"B":"A"} ${result.source_samples[i]}`).join(" / ")}${ref?` / 参考 ${ref.samples}`:""} 个原始样本）</p>
+        <div class="orbit-comparison-records">${runs.map((run,i)=>`<p><strong>${escape(names[i])}</strong><br>${escape(window.OrbitResults.status(run))}<br>${escape(run.epoch)} → ${escape(run.actual_end)}</p>`).join("")}</div>
+        <p><strong>共同 UTC：${escape(result.start_utc)} → ${escape(result.end_utc)}</strong><br>共同样本 ${result.shared_samples} 个（${runs.map((_,i)=>`${escape(models[i])} ${result.source_samples[i]}`).join(" / ")}${ref?` / 参考 ${ref.samples}`:""} 个原始样本）</p>
         <p class="${!single&&result.confounding_controls.length?"orbit-comparison-warning":"orbit-comparison-attribution"}">${escape(attribution)}</p>
         ${warnings.length?`<ul class="orbit-comparison-warning">${warnings.map(w=>`<li>${escape(w)}</li>`).join("")}</ul>`:""}
         ${ref?`<p><strong>${escape(referenceKinds[ref.kind])}</strong> · ${escape(ref.source)}</p>`:""}
@@ -179,7 +192,7 @@
       <section class="orbit-comparison-space">
         <h4>三维轨迹比较<button type="button" class="help-trigger" aria-label="三维轨迹比较说明" aria-describedby="globe-gestures orbit-compare-space-help"></button></h4>
         <p id="orbit-compare-space-help" hidden>地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。可取消勾选以查看重叠轨迹。</p>
-        <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-space-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
+        <div class="orbit-chart-legend">${lines.map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-space-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-space-range aria-label="三维比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-space-in>放大</button><button type="button" data-space-out>缩小</button><button type="button" data-space-reset>复位视角</button><button type="button" data-space-retry>重试加载</button></div>
         <p class="hint">单击图像解锁旋转与缩放</p>
         <div data-comparison-space class="orbit-comparison-globe"></div>
@@ -188,7 +201,7 @@
       <section class="orbit-comparison-ground">
         <h4>地面轨迹比较<button type="button" class="help-trigger" aria-label="地面轨迹比较说明" aria-describedby="map-gestures orbit-compare-ground-help"></button></h4>
         <p id="orbit-compare-ground-help" hidden>共同 UTC 原始点独立生成轨迹，在跨日界线、极区与稀疏处断线。解锁后点击地图可选取最近的显示样本，移动 UTC 游标会保留当前视野。可取消勾选以查看重叠轨迹。</p>
-        <div class="orbit-chart-legend">${groundLines(result,single).map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-ground-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
+        <div class="orbit-chart-legend">${lines.map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-ground-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-ground-range aria-label="地面比较显示窗口"><option value="all">全部点</option><option value="recent">近100个原始点</option></select></label><button type="button" data-ground-in>放大</button><button type="button" data-ground-out>缩小</button><button type="button" data-ground-reset>全球视图</button></div>
         <p class="hint"><span data-comparison-map-note>NASA/GSFC 静态合成底图</span> · 投影不含高度差，请结合高度与三维残差查看。</p>
         <p class="hint">单击图像解锁平移与缩放</p><div class="ground-viewport"><svg data-comparison-ground viewBox="0 0 820 450" role="img" aria-label="模拟与参考轨道的 WGS84 地面轨迹比较"></svg></div>
@@ -207,12 +220,12 @@
         <p class="hint">${escape(result.metric_method)}。距离为非负量，其均值表示平均距离；有符号差值的均值表示偏差。缺测显示“不可用”。</p>
         <div class="orbit-metric-table"><table><thead><tr><th>指标</th><th>有效样本</th><th>均值 / 偏差</th><th>RMSE</th><th>最大绝对值</th><th>共同终点值</th></tr></thead><tbody>${rows}</tbody></table></div>
       </details>
-      ${!single?`<details class="orbit-comparison-details"><summary>控制条件核对 · ${result.confounding_controls.length} 项非环境差异</summary><table><thead><tr><th>条件</th><th>A / B</th></tr></thead><tbody>${Object.entries(controls).map(([key,label])=>`<tr><th>${escape(label)}</th><td>${result.different_controls.includes(key)||result.confounding_controls.includes(key)?"存在差异":"一致"}</td></tr>`).join("")}</tbody></table></details>`:""}
+      ${!single?`<details class="orbit-comparison-details"><summary>控制条件核对 · ${result.confounding_controls.length} 项非环境差异</summary><table><thead><tr><th>条件</th><th>${escape(models.join(" 与 "))}</th></tr></thead><tbody>${Object.entries(controls).map(([key,label])=>`<tr><th>${escape(label)}</th><td>${result.different_controls.includes(key)||result.confounding_controls.includes(key)?"存在差异":"一致"}</td></tr>`).join("")}</tbody></table></details>`:""}
       <details class="orbit-comparison-details"><summary>来源、科学假设与计算口径</summary>
         <ul>${result.warnings.map(w=>`<li>${escape(w)}</li>`).join("")}</ul>
-        ${runs.map((run,i)=>`<p><strong>${i?"B":"A"} · ${escape(run.name)}</strong>：${escape((run.warnings||[]).join("；")||"未记录额外警告")}<br>轨迹 SHA-256：<code>${escape(run.trajectory_sha256||"未记录")}</code></p>`).join("")}
+        ${runs.map((run,i)=>`<p><strong>${escape(names[i])}</strong>：${escape((run.warnings||[]).join("；")||"未记录额外警告")}<br>轨迹 SHA-256：<code>${escape(run.trajectory_sha256||"未记录")}</code></p>`).join("")}
         ${ref?`<p>${escape(ref.verification)}<br>参考 CSV SHA-256：<code>${escape(ref.sha256)}</code></p><p class="hint">三维位置距离由同一 UTC 的 WGS84 地固坐标计算；参考轨道未提供速度，不计算参考 RTN。残差同时包含初始状态、卫星参数、其他力与参考误差，不能直接认定为密度模型误差。</p>`:""}
-        <p class="hint">${escape(result.alignment)}。${escape(result.display_sampling)}。${single?"":"差值为 A − B，RTN 以模拟 B 的 GCRS 状态定义。"}经度跨 ±180° 断线；不插值、不外推。模型间差异不是真实轨道误差或置信区间。</p>
+        <p class="hint">${escape(result.alignment)}。${escape(result.display_sampling)}。${single?"":`差值为 ${escape(difference)}，RTN 以 ${escape(models[1])} 的 GCRS 状态定义。`}经度跨 ±180° 断线；不插值、不外推。模型间差异不是真实轨道误差或置信区间。</p>
       </details>`;
     const cursor=container.querySelector("[data-comparison-cursor]");
     const recentLoader=window.OrbitPlots.createRecentWindowLoader(options.loadRecent||(async()=>{throw new Error("请重新比较以读取连续原始样本");}),()=>update(index));
@@ -223,8 +236,7 @@
       container.querySelector("[data-comparison-prev]").disabled=index===0;
       container.querySelector("[data-comparison-next]").disabled=index===c.elapsed_s.length-1;
       if(spaceRange==="recent"||ground?.snapshot().groundRange==="recent")recentLoader.request(index);
-      chartViews.update(index,i=>shown[i].curves.map(([key])=>{
-        const label=key.startsWith("a_")?"A":key.startsWith("b_")?"B":key.startsWith("reference_")?"参考":key==="density_ratio"?"A / B":"A − B";
+      chartViews.update(index,i=>shown[i].curves.map(([key,legend,label=legend])=>{
         if(shown[i].average){
           const row=result.averages?.[key.startsWith("a_")?"a":"b"]?.rows.find(r=>r.start_s<=c.elapsed_s[index]&&c.elapsed_s[index]<=r.end_s);
           return `${label}: ${format(row?.[shown[i].key])} ${shown[i].unit} · 所在完整圈`;
@@ -232,9 +244,9 @@
         return `${label}: ${format(c[key]?.[index])} ${shown[i].unit}`;
       }).join("；"));
       ground?.update(index);
-      const labels=ref?(single?["a"]:["a","b"]):["difference"];
-      container.querySelector("[data-comparison-separation]").textContent=labels.map(label=>{
-        const prefix=label==="difference"?"difference_":`${label}_reference_`,title=label==="difference"?"A − B":`${label.toUpperCase()} − 参考`;
+      const comparisons=ref?sides:["difference"];
+      container.querySelector("[data-comparison-separation]").textContent=comparisons.map(label=>{
+        const prefix=label==="difference"?"difference_":`${label}_reference_`,title=label==="difference"?difference:residual(label);
         const distance=label==="difference"?"distance_m":`${label}_reference_distance_m`;
         return `${title} · 当前经差 ${format(c[`${prefix}longitude_deg`]?.[index])}° · 纬差 ${format(c[`${prefix}latitude_deg`]?.[index])}° · 三维距离 ${format(c[distance]?.[index])} m；全区间最大绝对经差 ${format(result.metrics[`${prefix}longitude_deg`]?.maximum_absolute)}° · 纬差 ${format(result.metrics[`${prefix}latitude_deg`]?.maximum_absolute)}°`;
       }).join("；");
@@ -269,8 +281,8 @@
     cursor.addEventListener("input",()=>update(cursor.value));
     container.querySelector("[data-comparison-prev]").addEventListener("click",()=>update(index-1));
     container.querySelector("[data-comparison-next]").addEventListener("click",()=>update(index+1));
-    ground=createGround(container,result,single,update,options.view,i=>recentLoader.get(i),()=>update(index));
-    if(window.OrbitComparison3D)space=window.OrbitComparison3D.create(container.querySelector("[data-comparison-space]"),result,{lines:groundLines(result,single),view:options.view,ensureRuntime:options.ensureRuntime,onStatus:message=>container.querySelector("[data-space-status]").textContent=message});
+    ground=createGround(container,result,lines,update,options.view,i=>recentLoader.get(i),()=>update(index));
+    if(window.OrbitComparison3D)space=window.OrbitComparison3D.create(container.querySelector("[data-comparison-space]"),result,{lines,view:options.view,ensureRuntime:options.ensureRuntime,onStatus:message=>container.querySelector("[data-space-status]").textContent=message});
     const spaceSelector=container.querySelector("[data-space-range]");spaceSelector.value=spaceRange;spaceSelector.addEventListener("change",()=>{spaceRange=spaceSelector.value;update(index);});
     container.querySelectorAll("[data-space-toggle]").forEach(input=>{input.checked=!hiddenSpace.has(input.value);input.addEventListener("change",()=>{input.checked?hiddenSpace.delete(input.value):hiddenSpace.add(input.value);update(index);});});
     for(const [action,factor] of [["in",1.5],["out",1/1.5],["reset",0]])container.querySelector(`[data-space-${action}]`).addEventListener("click",()=>space?.zoom(factor));

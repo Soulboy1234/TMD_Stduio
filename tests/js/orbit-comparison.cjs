@@ -6,7 +6,7 @@ const vm = require("node:vm");
 (async()=>{
 const {ViewElement}=require("./view-fixtures.cjs");
 const context = {window:{}};
-for(const file of ["view-gestures.js","orbit-plots.js","orbit-comparison.js"]){
+for(const file of ["view-gestures.js","orbit-plots.js","orbit-results.js","orbit-comparison.js"]){
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
 }
 class Node extends ViewElement {
@@ -41,7 +41,7 @@ const container={
 };
 const c={elapsed_s:[0,60],time_utc:["2025-01-01T00:00:00+00:00","2025-01-01T00:01:00+00:00"]};
 const result={
-  columns:c,runs:[{name:"<script>unsafe</script>",model:"synthetic",status:"completed"},{name:"B",model:"synthetic",status:"completed"}],
+  columns:c,runs:[{name:"<script>unsafe</script>",model:"synthetic-a",model_name:"Test A",status:"completed"},{name:"run2",model:"synthetic-b",model_name:"Test B",status:"completed"}],
   source_samples:[2,2],shared_samples:2,start_utc:c.time_utc[0],end_utc:c.time_utc[1],
   confounding_controls:[],different_controls:["environment"],density_only_controls:true,
   warnings:["synthetic test"],metrics:{},metric_method:"full shared samples",alignment:"exact UTC",display_sampling:"display only",breaks:{},
@@ -70,7 +70,20 @@ assert.ok(!container.inputs.some(input=>/driver_|environment_/.test(input.value)
 assert.ok(container.markup.includes("&lt;script&gt;unsafe&lt;/script&gt;")&&!container.markup.includes("<script>"));
 assert.ok(container.markup.includes("均值 / 偏差")&&container.markup.includes("RMSE"));
 assert.ok(container.markup.includes("沿轨密度")&&container.markup.includes("非环境控制条件一致"));
-assert.ok(target.markup.includes("A · &lt;script&gt;unsafe&lt;/script&gt;"),"legend uses escaped saved names");
+assert.ok(target.markup.includes("Test A · &lt;script&gt;unsafe&lt;/script&gt;"),"legend uses the saved model and escaped run name");
+for(const kind of ["space","ground"]) {
+  assert.ok(container.markup.includes(`data-${kind}-toggle value="b" checked>Test B · run2`));
+}
+assert.match(container.querySelector("[data-ground-readout]").textContent,/Test A: 经度 .*Test B: 经度/);
+assert.match(target.charts[0].valueNode.textContent,/Test A: .*Test B: /);
+assert.match(target.charts.find(chart=>chart.key==="difference_altitude_m").valueNode.textContent,/Test A − Test B: /);
+assert.match(target.markup,/Test A ↔ Test B/);
+const curvesFor=(runs,key)=>context.window.OrbitComparison.panels({...result,runs}).find(p=>p.key===key).curves;
+assert.equal(curvesFor(result.runs,"density_ratio")[0][1],"Test A / Test B");
+assert.equal(curvesFor([...result.runs].reverse(),"difference_altitude_m")[0][1],"Test B − Test A");
+const same=[{name:"run",model:"legacy"},{name:"run",model:"legacy"}];
+assert.equal(curvesFor(same,"mean_altitude_m")[0][1],"legacy (A) · run");
+assert.equal(curvesFor(same,"difference_altitude_m")[0][1],"legacy (A) − legacy (B)");
 target.charts[0].fire("click",{clientX:776});
 assert.ok(container.querySelector("[data-comparison-time]").textContent.includes(c.time_utc[1]));
 assert.ok(target.charts.every(chart=>chart.cursor.d==="M776,30V185"));
@@ -139,6 +152,7 @@ for(const panel of context.window.OrbitComparison.panels(result))for(const [key]
 result.confounding_controls=["spacecraft"];
 controller=context.window.OrbitComparison.render(container,result);
 assert.equal(target.charts.length,2,"reference mode prioritizes residuals");
+assert.match(target.markup,/Test B − 参考/);
 assert.equal(container.inputs.length,evolutionCount+4);
 assert.ok(container.markup.includes("合成验证样本（非观测）")&&container.markup.includes("&lt;reference&gt;"));
 assert.ok(container.markup.includes("控制条件存在差异")&&container.markup.includes("不可用"));
@@ -150,7 +164,7 @@ context.window.OrbitComparison.render(container,result,{single:true});
 assert.equal(target.charts.length,2);assert.equal(container.inputs.length,result.quantities.length+7);
 map=container.querySelector("[data-comparison-ground]");
 assert.ok(map.innerHTML.includes('data-ground-line="reference"')&&!map.innerHTML.includes('data-ground-line="b"'),"single assessment maps A and reference only");
-assert.ok(!container.markup.includes("B − 参考")&&!container.markup.includes("RTN 分量"),"single assessment does not duplicate B or show zero A-B differences");
+assert.ok(!target.markup.includes("Test B")&&!container.markup.includes("B − 参考")&&!container.markup.includes("RTN 分量"),"single assessment does not duplicate B or show zero A-B differences");
 const overlay=container.inputs.find(input=>input.value==="altitude_m");overlay.checked=true;overlay.fire("change");
 assert.ok(target.markup.includes('stroke="#7962b1"'),"reference keeps purple in single assessment");
 let spaceUpdates=[],active=[],disposed=0;

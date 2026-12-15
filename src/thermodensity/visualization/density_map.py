@@ -15,6 +15,7 @@ from thermodensity.compute.comparison import Difference
 from thermodensity.core.grid import GlobalGrid, GridRequest
 from thermodensity.core.result import encode_json
 from thermodensity.core.schemas import DensityField, FloatArray
+from thermodensity.visualization.comparison_labels import formula_title, model_labels, named_formula
 
 if sys.platform == "darwin":
     # Initialize Cartopy's PROJ binding on the main thread. When pyproj 3.7.2
@@ -117,13 +118,13 @@ def draw_map(
     plates = ccrs.PlateCarree()
     map_crs = ccrs.Robinson() if projection == "robinson" else plates
     coastlines, warnings = _coastline()
-    names = [field.calculation_metadata.get("model_name", field.model_id) for field in fields]
+    names = model_labels(fields)
     timestamp = request.time_utc.isoformat().replace("+00:00", "Z")
 
     if difference is not None:
         values = [difference.values]
-        panel_titles = [f"{names[0]} (A) · {names[1]} (B)"]
-        label = f"{difference.formula} [{difference.unit}]"
+        panel_titles = [formula_title(named_formula(difference.formula, names))]
+        label = f"{difference.name.replace('_', ' ').capitalize()} [{difference.unit}]"
         finite = difference.values[np.isfinite(difference.values)]
         limit = float(np.max(np.abs(finite))) if finite.size else 0
         limit = limit or 1.0
@@ -145,7 +146,7 @@ def draw_map(
         if color_limits is not None:
             lower, upper = validate_color_limits(color_limits)
         norm = Normalize(lower, upper)
-    if titles is not None:
+    if titles is not None and difference is None:
         panel_titles = list(titles)
 
     figure = Figure(figsize=(7.6 * len(values), 4.9), layout="constrained")

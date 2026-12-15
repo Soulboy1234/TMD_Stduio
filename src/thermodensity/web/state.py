@@ -70,6 +70,7 @@ from thermodensity.services.perturbation_store import (
     StoredPerturbation,
 )
 from thermodensity.services.simulation_service import ManualDriversByModel
+from thermodensity.visualization.comparison_labels import model_labels, model_name, named_formula
 from thermodensity.visualization.density_map import (
     ColorLimits,
     Projection,
@@ -93,11 +94,10 @@ from thermodensity.web.preferences import Preferences
 from thermodensity.web.provenance import provenance_records
 from thermodensity.web.view_options import (
     DIFFERENCE_KEYS,
-    DIFFERENCE_LABELS,
     DIFFERENCE_VIEW_PREFIX,
-    PERTURBATION_DIFFERENCE_LABELS,
     SECTION_PANELS_VIEW,
     SERIES_OVERLAY_VIEW,
+    difference_views,
 )
 
 logger = logging.getLogger(__name__)
@@ -402,7 +402,11 @@ def _field_summary(field: DensityField, record: dict[str, Any]) -> dict[str, Any
 
 
 def _deviation_notes(
-    row: Mapping[str, Any], *, noun: str = "网格点", quantity: str = DENSITY_QUANTITY
+    row: Mapping[str, Any],
+    *,
+    noun: str = "网格点",
+    quantity: str = DENSITY_QUANTITY,
+    reference: str = "B",
 ) -> list[str]:
     """Explain which pairs each deviation family had to exclude, without guessing."""
     total = int(row.get("total_points", 0))
@@ -415,13 +419,13 @@ def _deviation_notes(
     absolute_reasons: tuple[tuple[str, str], ...]
     if quantity == PERTURBATION_QUANTITY:
         absolute_reasons = (("nonfinite_value", "非有限扰动值"),)
-        zero_reference = "Δρ_B = 0"
+        zero_reference = f"Δρ({reference}) = 0"
     else:
         absolute_reasons = (
             ("nonfinite_density", "非有限密度"),
             ("negative_density", "负密度"),
         )
-        zero_reference = "B = 0"
+        zero_reference = f"{reference} = 0"
     if absolute == 0:
         notes.append(f"没有可配对的{noun}，偏差指标留空。")
     elif absolute < total:
@@ -449,6 +453,28 @@ def _deviation_notes(
         suffix = f"（{'、'.join(reasons)}）" if reasons else ""
         notes.append(f"相对偏差比绝对偏差少 {absolute - relative} 点{suffix}。")
     return notes
+
+
+def _label_deviations(
+    analysis: dict[str, Any], labels: Sequence[str], *, noun: str = "网格点"
+) -> None:
+    """Label the rows and describe the same reference for all three comparison pages."""
+    analysis["reference"]["label"] = labels[1]
+    for row, label in zip(analysis["rows"], labels, strict=True):
+        row["label"] = label
+    formulas = analysis["formula"]
+    analysis["messages"].append(
+        f"参照模型 · {labels[1]}。绝对偏差 = {named_formula(formulas['absolute'], labels)}，"
+        f"相对偏差 = {named_formula(formulas['relative'], labels)}。"
+    )
+    analysis["messages"].extend(
+        _deviation_notes(
+            analysis["rows"][0],
+            noun=noun,
+            quantity=analysis.get("quantity", DENSITY_QUANTITY),
+            reference=labels[1],
+        )
+    )
 
 
 def _deviation_text(value: float | None, *, percent: bool = False) -> str:
@@ -1012,9 +1038,8 @@ class StudioState:
         )
 
     @staticmethod
-    def _field_caption(field: DensityField) -> str:
+    def _field_caption(field: DensityField, name: str) -> str:
         moment = cast(datetime, field.time_utc.flat[0])
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
         return f"{name}\n{moment:%Y-%m-%d %H:%M}Z · {float(field.altitude_km.flat[0]):g} km"
 
     def _comparison_titles(
@@ -1028,7 +1053,10 @@ class StudioState:
         if len(fields) < 2 or self._same_time_altitude(fields[0], fields[1]):
             return None, None
         return (
-            [self._field_caption(field) for field in fields],
+            [
+                self._field_caption(field, name)
+                for field, name in zip(fields, model_labels(fields), strict=True)
+            ],
             "Cross-group comparison · UTC and altitude per panel",
         )
 
@@ -1444,9 +1472,13 @@ class StudioState:
         return self._grid_payload()
 
     @staticmethod
-    def _comparison_group_labels(entries: Sequence[ResultEntry]) -> list[str]:
-        # While the user is picking B, the map and its provenance refer only to A.
-        return [f"{'AB'[index]} 结果组：{entry.label}" for index, entry in enumerate(entries)]
+    def _comparison_group_labels(
+        entries: Sequence[ResultEntry], fields: Sequence[DensityField]
+    ) -> list[str]:
+        return [
+            f"{name} · 结果组：{entry.label}"
+            for name, entry in zip(model_labels(fields), entries, strict=True)
+        ]
 
     def _comparison_payload(self, query: Mapping[str, str]) -> dict[str, Any]:
         fields, entries, selection, notes = self._comparison_selection(query)
@@ -1474,7 +1506,7 @@ class StudioState:
             "selection": selection,
             "aligned": self._aligned(fields),
             "analysis": self._comparison_analysis(fields),
-            "messages": [*notes, *self._comparison_group_labels(entries)],
+            "messages": [*notes, *self._comparison_group_labels(entries, fields)],
         }
 
     def _comparison_analysis(self, fields: Sequence[DensityField]) -> dict[str, Any] | None:
@@ -1487,7 +1519,8 @@ class StudioState:
         if len(fields) != 2:
             return None
         reference = fields[1]
-        reference_name = str(reference.calculation_metadata.get("model_name", reference.model_id))
+        reference_name = model_name(reference)
+        labels = model_labels(fields)
         aligned = self._aligned(fields)
         analysis: dict[str, Any] = {
             "reference": {
@@ -1507,7 +1540,8 @@ class StudioState:
         }
         if not aligned:
             analysis["messages"].append(
-                "A 与 B 的 UTC、几何高度、网格或密度单位不同，只并列展示，不计算偏差。"
+                f"{labels[0]} 与 {labels[1]} 的 UTC、几何高度、网格或密度单位不同，"
+                "只并列展示，不计算偏差。"
             )
             return analysis
         for role, field in zip("AB", fields, strict=True):
@@ -1522,25 +1556,17 @@ class StudioState:
                     **summary.payload(),
                 }
             )
-        analysis["messages"].append(
-            f"参照结果 B · {reference_name}：绝对偏差 = 模型 − B，相对偏差 = 100 × (模型 − B) / B。"
-        )
-        analysis["messages"].extend(_deviation_notes(analysis["rows"][0]))
+        _label_deviations(analysis, labels)
         return analysis
 
     def _comparison_views(self, fields: Sequence[DensityField]) -> list[dict[str, str]]:
         if not fields:
             return []
-        names = [
-            str(field.calculation_metadata.get("model_name", field.model_id)) for field in fields
-        ]
         if len(fields) == 1:
-            return [{"key": "0", "label": f"{names[0]}（仅 A）"}]
+            return [{"key": "0", "label": model_name(fields[0])}]
         views: list[dict[str, str]] = [{"key": "both", "label": "并列地图 · 统一色标"}]
         if self._aligned(fields):
-            views.extend(
-                {"key": f"diff:{key}", "label": label} for key, label in DIFFERENCE_LABELS.items()
-            )
+            views.extend(difference_views(fields))
         return views
 
     @staticmethod
@@ -1631,7 +1657,7 @@ class StudioState:
         if comparison:
             payload["selection"] = selection
             payload["diagnostics"].extend(notes)
-            payload["diagnostics"].extend(self._comparison_group_labels(entries))
+            payload["diagnostics"].extend(self._comparison_group_labels(entries, fields))
         shown = fields if view == "both" or view.startswith("diff:") else (fields[int(view)],)
         payload["sample_run_ids"] = self._sample_ids(comparison, shown)
         return payload
@@ -1692,9 +1718,9 @@ class StudioState:
             request = self._grid_request(fields[0])
             key: tuple[Any, ...] = ("difference", name, ids, limits)
             payload = (
-                self._cached_globe(key, lambda: globe_difference_view(request, difference))
+                self._cached_globe(key, lambda: globe_difference_view(request, difference, shown))
                 if cacheable
-                else globe_difference_view(request, difference)
+                else globe_difference_view(request, difference, shown)
             )
         elif requested == "both":
             if len(fields) < 2:
@@ -1732,7 +1758,7 @@ class StudioState:
             result["selection"] = selection
             result["groups"] = [entry.payload() for entry in entries]
             if len(shown) == 2 and not self._same_time_altitude(*shown):
-                result["captions"] = [self._field_caption(field) for field in shown]
+                result["captions"], _ = self._comparison_titles(shown)
         return result
 
     @staticmethod
@@ -1796,7 +1822,8 @@ class StudioState:
                         if len(items) >= MAX_SERIES_CURVES:
                             raise ApiError(f"时间序列比较最多绘制 {MAX_SERIES_CURVES} 条曲线")
                         items.append((entry.short_label, field))
-                payload = series_compare_view(items, scale=scale)
+                pair = (field_a, field_b) if field_a is not None and field_b is not None else None
+                payload = series_compare_view(items, scale=scale, pair=pair)
                 view = SERIES_OVERLAY_VIEW
             payload["selection"] = {
                 "results": list(ids),
@@ -1831,16 +1858,6 @@ class StudioState:
         name = str(field.calculation_metadata.get("model_name", field.model_id))
         entry = self._entry_of(entries, field)
         return f"{name}（{entry.short_label}）" if entry is not None else name
-
-    def _pair_figure_label(self, entries: Sequence[ResultEntry], field: DensityField) -> str:
-        """PNG 标题用的 A/B 标签：只用默认字体可渲染的字符。
-
-        ``short_label`` 含中文（例如「纬度剖面」），写进图里会变成方框；
-        ``figure_label`` 是同一结果组的 ASCII 版本，模型名本身也是拉丁字符。
-        """
-        name = str(field.calculation_metadata.get("model_name", field.model_id))
-        entry = self._entry_of(entries, field)
-        return f"{name} · {entry.figure_label}" if entry is not None else name
 
     @staticmethod
     def _default_pair(
@@ -1907,10 +1924,6 @@ class StudioState:
             return f"时序差值要求两个模型使用同一 UTC 轴、同一位置与高度：{error}"
         return None
 
-    def _difference_labels(self, quantity: str) -> Mapping[str, str]:
-        """差值视图的清单标签：密度与扰动值的公式不同，标签随之切换。"""
-        return DIFFERENCE_LABELS if quantity == DENSITY_QUANTITY else PERTURBATION_DIFFERENCE_LABELS
-
     def _series_difference_problem(
         self,
         field_a: DensityField | None,
@@ -1932,9 +1945,9 @@ class StudioState:
     ) -> list[dict[str, str]]:
         views = [{"key": SERIES_OVERLAY_VIEW, "label": "叠加曲线 · 各保留原始采样"}]
         if self._series_difference_problem(field_a, field_b, quantity) is None:
+            assert field_a is not None and field_b is not None
             views.extend(
-                {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
-                for key, label in self._difference_labels(quantity).items()
+                difference_views((field_a, field_b), perturbation=quantity == PERTURBATION_QUANTITY)
             )
         return views
 
@@ -2031,8 +2044,8 @@ class StudioState:
             return None
         entry_a = self._entry_of(entries, field_a)
         entry_b = self._entry_of(entries, field_b)
-        name_a = str(field_a.calculation_metadata.get("model_name", field_a.model_id))
-        name_b = str(field_b.calculation_metadata.get("model_name", field_b.model_id))
+        name_a, name_b = model_name(field_a), model_name(field_b)
+        labels = model_labels((field_a, field_b))
         formulas = (
             {"absolute": "Δρ_A − Δρ_B", "relative": "100 × (Δρ_A − Δρ_B) / |Δρ_B|"}
             if quantity == PERTURBATION_QUANTITY
@@ -2058,7 +2071,8 @@ class StudioState:
         except ValueError:
             analysis["aligned"] = False
             analysis["messages"].append(
-                f"A 与 B 的 UTC 轴、位置、高度或密度单位不同，{fallback}，不计算偏差。"
+                f"{labels[0]} 与 {labels[1]} 的 UTC 轴、位置、高度或密度单位不同，"
+                f"{fallback}，不计算偏差。"
             )
             return analysis
         if quantity == PERTURBATION_QUANTITY:
@@ -2089,13 +2103,7 @@ class StudioState:
                 **reference_summary.payload(),
             },
         ]
-        analysis["messages"].append(
-            f"参照 B 模型 · {name_b}：绝对偏差 = {formulas['absolute']}，"
-            f"相对偏差 = {formulas['relative']}。"
-        )
-        analysis["messages"].extend(
-            _deviation_notes(analysis["rows"][0], noun=noun, quantity=quantity)
-        )
+        _label_deviations(analysis, labels, noun=noun)
         return analysis
 
     def _perturbation_items(
@@ -2282,8 +2290,8 @@ class StudioState:
                         (field_b,),
                         key=view.removeprefix(DIFFERENCE_VIEW_PREFIX),
                         axis=axis,
-                        label_a=self._pair_figure_label(entries, field_a),
-                        label_b=self._pair_figure_label(entries, field_b),
+                        label_a=self._pair_label(entries, field_a),
+                        label_b=self._pair_label(entries, field_b),
                         single_pair=True,
                     )
                 except ValueError as error:
@@ -2293,11 +2301,23 @@ class StudioState:
                     fields = entries[0].fields
                     titles = None
                 else:
-                    fields = tuple(entry.fields[0] for entry in entries)
+                    # Keep one panel per group. When the pair spans both groups,
+                    # take the actual selected fields in comparison order.
+                    assert field_a is not None and field_b is not None
+                    entry_a = self._entry_of(entries, field_a)
+                    entry_b = self._entry_of(entries, field_b)
+                    panel_entries: Sequence[ResultEntry]
+                    if entry_a is not None and entry_b is not None and entry_a is not entry_b:
+                        fields = (field_a, field_b)
+                        panel_entries = (entry_a, entry_b)
+                        names = model_labels(fields)
+                    else:
+                        panel_entries = entries
+                        fields = tuple(entry.fields[0] for entry in panel_entries)
+                        names = [model_name(field) for field in fields]
                     titles = [
-                        f"{field.calculation_metadata.get('model_name', field.model_id)}\n"
-                        f"{entry.figure_label}"
-                        for field, entry in zip(fields, entries, strict=True)
+                        f"{name}\n{entry.figure_label}"
+                        for name, entry in zip(names, panel_entries, strict=True)
                     ]
                 try:
                     payload = section_view(
@@ -2387,9 +2407,9 @@ class StudioState:
     ) -> list[dict[str, str]]:
         views = [{"key": SECTION_PANELS_VIEW, "label": "并列分面 · 统一色标"}]
         if self._section_difference_problem(entries, field_a, field_b, quantity) is None:
+            assert field_a is not None and field_b is not None
             views.extend(
-                {"key": f"{DIFFERENCE_VIEW_PREFIX}{key}", "label": label}
-                for key, label in self._difference_labels(quantity).items()
+                difference_views((field_a, field_b), perturbation=quantity == PERTURBATION_QUANTITY)
             )
         return views
 
@@ -2473,8 +2493,8 @@ class StudioState:
                     difference,
                     key=key,
                     axis=axis,
-                    label_a=self._pair_figure_label(entries, field_a),
-                    label_b=self._pair_figure_label(entries, field_b),
+                    label_a=self._pair_label(entries, field_a),
+                    label_b=self._pair_label(entries, field_b),
                 )
             except ValueError as error:
                 raise ApiError(f"扰动值差值无法绘制：{error}") from error
@@ -2808,10 +2828,10 @@ class StudioState:
             float(np.asarray(reference.density_kg_m3)[index]) if aligned and reference else None
         )
         rows = []
-        for field, moment in zip(fields, moments, strict=True):
+        names = model_labels(fields)
+        for field, moment, name in zip(fields, moments, names, strict=True):
             record = self._record_for_field(field)
             sources = sorted({trace.data_source for trace in field.driver_metadata})
-            name = str(field.calculation_metadata.get("model_name", field.model_id))
             if mixed:
                 name = f"{name} · {moment.isoformat()} · {float(field.altitude_km.flat[0]):g} km"
             density = float(np.asarray(field.density_kg_m3)[index])
@@ -2841,11 +2861,9 @@ class StudioState:
             if reference is None:
                 tail += " · 选择结果 B 后可计算偏差"
             elif aligned:
-                reference_name = str(
-                    reference.calculation_metadata.get("model_name", reference.model_id)
-                )
                 tail += (
-                    f" · 偏差参照 B · {reference_name}（绝对偏差 = 模型 − B，相对偏差以 B 为分母）"
+                    f" · 偏差参照 · {names[1]}（绝对偏差 = 模型 − {names[1]}，"
+                    "相对偏差以参照密度为分母）"
                 )
             else:
                 tail += " · 两组结果未对齐，不计算偏差（差值需同一 UTC、高度与网格）"

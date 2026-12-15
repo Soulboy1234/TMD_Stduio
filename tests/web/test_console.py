@@ -120,10 +120,15 @@ def test_grid_run_map_sample_and_comparison(
     assert [item["key"] for item in comparison["views"]][0] == "both"
     assert len([item for item in comparison["views"] if item["key"].startswith("diff:")]) == 3
 
-    for key in ("absolute", "relative", "log10"):
+    for key, expression in (
+        ("absolute", "first − second"),
+        ("relative", "100 × (first − second) / second"),
+        ("log10", "log10(first / second)"),
+    ):
         status, difference = console.client.get(f"/api/map?page=comparison&view=diff:{key}")
         assert status == 200
-        assert difference["axes"]
+        assert difference["axes"][0]["title"] == expression
+        assert expression in difference["diagnostics"][0]
         assert "屏蔽 0 点" in "\n".join(difference["diagnostics"])
         assert image_bytes(difference).startswith(PNG_SIGNATURE)
 
@@ -473,6 +478,13 @@ def test_series_difference_views_switch_and_require_a_pair(
         "diff:log10",
     ]
 
+    status, reversed_pair = console.client.get(
+        f"/api/series?results={pair}&a={group_b}:first&b={group_a}:first"
+    )
+    assert status == 200
+    assert reversed_pair["diagnostics"][1].startswith("first (B) ·")
+    assert reversed_pair["diagnostics"][2].startswith("first (A) ·")
+
     expected = {
         "absolute": ("A − B", "kg m-3"),
         "relative": ("100 × (A − B) / B", "%"),
@@ -542,7 +554,7 @@ def test_series_comparison_pairs_explicit_models_and_reports_deviations(
     assert analysis["rows"][0]["absolute"]["mean"] == pytest.approx(-1e-15, rel=1e-9)
     assert analysis["rows"][1]["absolute"]["mean"] == pytest.approx(0.0, abs=1e-30)
     assert analysis["rows"][0]["total_points"] == 4
-    assert "参照 B 模型" in "\n".join(analysis["messages"])
+    assert f"参照模型 · {analysis['reference']['model_name']}" in analysis["messages"][0]
 
     status, view = console.client.get(
         f"/api/series?scale=log&results={group}&a={first}&b={second}&view=diff:absolute"
@@ -558,7 +570,8 @@ def test_series_comparison_pairs_explicit_models_and_reports_deviations(
     assert status == 200, swapped
     assert swapped["selection"]["a"] == second and swapped["selection"]["b"] == first
     assert swapped["analysis"]["rows"][0]["absolute"]["mean"] == pytest.approx(1e-15, rel=1e-9)
-    assert "A − B" in swapped["analysis"]["messages"][0]
+    assert "second − first" in swapped["analysis"]["messages"][0]
+    assert "log10(second / first)" in swapped["views"][-1]["label"]
 
     status, body = console.client.get(f"/api/series?results={group}&a={group}:missing&b={second}")
     assert status == 400 and "不包含该模型" in body["error"]
@@ -676,6 +689,7 @@ def test_series_comparison_offers_saved_perturbation_values(
     status, ratio = console.client.get(f"{url}&view=diff:log10")
     assert status == 200, ratio
     assert ratio["formula"] == "log10(|Δρ_A| / |Δρ_B|)" and ratio["unit"] == "1"
+    assert "log10(|Δρ(first)| / |Δρ(second)|)" in ratio["diagnostics"][0]
 
     # 换回密度后仍是密度的公式与统计，扰动值不改变原有行为。
     status, density = console.client.get(f"{url.replace('&quantity=perturbation', '')}")
@@ -801,7 +815,7 @@ def test_section_comparison_pairs_explicit_models_and_reports_deviations(
     assert analysis["rows"][0]["total_points"] == 4 * points
     assert analysis["rows"][0]["absolute"]["mean"] > 0
     assert analysis["rows"][1]["absolute"]["mean"] == pytest.approx(0.0, abs=1e-30)
-    assert "参照 B 模型" in "\n".join(analysis["messages"])
+    assert f"参照模型 · {analysis['reference']['model_name']}" in analysis["messages"][0]
 
     status, relative = console.client.get(
         f"/api/section?scale=log10&results={pair}&view=diff:relative"
@@ -810,7 +824,7 @@ def test_section_comparison_pairs_explicit_models_and_reports_deviations(
     assert relative["formula"] == "100 × (A − B) / B" and relative["unit"] == "%"
     assert image_bytes(relative).startswith(PNG_SIGNATURE)
     lines = "\n".join(relative["diagnostics"])
-    assert "A = second" in lines and "B = first" in lines
+    assert "100 × (second − first) / first" in lines
     assert "屏蔽 0 点" in lines
 
     # 交换 A/B：参照改为原来的 A，绝对偏差整行反号。
@@ -982,7 +996,7 @@ def test_section_perturbation_difference_views_use_saved_deltas(
     assert image_bytes(relative).startswith(PNG_SIGNATURE)
     lines = "\n".join(relative["diagnostics"])
     assert "差值对象是两侧已保存的 Δρ" in lines
-    assert "A = first" in lines and "B = second" in lines
+    assert "100 × (Δρ(first) − Δρ(second)) / |Δρ(second)|" in lines
 
     for key, formula, unit in (
         ("absolute", "Δρ_A − Δρ_B", "kg m-3"),

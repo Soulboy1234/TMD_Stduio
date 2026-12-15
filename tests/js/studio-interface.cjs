@@ -240,6 +240,31 @@ async function checkOrbitResultDetails(page) {
   await checkPage(page, "orbit");
   await page.click('[data-orbit-view="compare"]');
   for (const [id] of panels) assert.ok(await page.isHidden(`#orbit-${id}-details`), id);
+
+  // Two offline constant-density runs. Exercise disambiguation and stale-result labels.
+  const name = "SyntheticOrbit".repeat(7);
+  await page.fill("#orbit-name", name);
+  await page.click("#orbit-run");
+  await page.locator("#orbit-compare-a option").filter({hasText:name}).waitFor({state:"attached",timeout:30000});
+  await page.click('[data-orbit-view="compare"]');
+  await page.selectOption("#orbit-compare-a", {index:0});
+  await page.selectOption("#orbit-compare-b", {index:1});
+  await page.click("#orbit-compare");
+  const legend = page.locator("[data-comparison-charts] .orbit-chart-legend").first();
+  await legend.waitFor({timeout:30000});
+  const original = [`恒定密度 (A) · ${name}`, "恒定密度 (B) · 合成轨道测试"];
+  assert.deepEqual(await legend.locator("span").allTextContents(), original);
+  for (const kind of ["space","ground"]) {
+    assert.deepEqual(await page.locator(`[data-${kind}-toggle]`).evaluateAll(nodes=>nodes.map(n=>n.parentNode.textContent)), original);
+  }
+  await checkPage(page, "orbit");
+  await page.click("#orbit-compare-swap");
+  await page.locator("#orbit-comparison-stale").waitFor();
+  assert.deepEqual(await legend.locator("span").allTextContents(), original);
+  await page.click("#orbit-compare");
+  await legend.filter({hasText:"恒定密度 (A) · 合成轨道测试"}).waitFor({timeout:30000});
+  await page.setViewportSize({width:1440, height:900});
+  await checkPage(page, "orbit");
 }
 
 async function checkFigureBackground(page, globe) {
@@ -675,7 +700,21 @@ async function checkRetainedGrid(page) {
   await page.selectOption("#comparison-view", "diff:absolute");
   await checkSampleCoordinates(page, "comparison", "#comparison-sample");
   await page.locator("#comparison-table tbody tr").first().waitFor();
-  assert.match(await page.innerText("#comparison-diagnostics"), /A − B/);
+  assert.match(await page.innerText("#comparison-diagnostics"), /synthetic-a − synthetic-b/);
+  assert.match(await page.innerText("#comparison-analysis-note"), /参照模型 · synthetic-b/);
+  await page.click("#comparison-swap");
+  await page.locator("#comparison-diagnostics").filter({hasText:"synthetic-b − synthetic-a"}).waitFor();
+  assert.equal(await page.innerText("#comparison-analysis-table tbody tr:first-child td:first-child"), "synthetic-b");
+  assert.match(await page.innerText("#comparison-analysis-note"), /参照模型 · synthetic-a/);
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({width:390, height:844});
+  await checkPage(page, "comparison");
+  await page.setViewportSize(originalSize);
+  await page.selectOption("#comparison-projection", "globe");
+  await page.click("#comparison-apply");
+  const globe = page.locator("#comparison-globe-view");
+  await globe.locator("[data-globe-caption]").filter({hasText:"synthetic-b − synthetic-a"}).waitFor();
+  assert.match(await globe.innerText(), /synthetic-b − synthetic-a \[kg m-3\]/);
 }
 
 async function verify(browser, url) {

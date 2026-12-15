@@ -96,7 +96,7 @@ def test_comparison_map_while_only_a_is_selected(console_factory: Callable[..., 
     assert [axis["title"] for axis in view["axes"]] == ["second"]
     assert len(view["sample_run_ids"]) == 1
     assert [line for line in view["diagnostics"] if "结果组：" in line] == [
-        f"A 结果组：{entry['label']}"
+        f"second · 结果组：{entry['label']}"
     ]
 
 
@@ -222,7 +222,7 @@ def test_comparison_reports_per_model_deviations_against_b(
     assert second["absolute"]["mean"] == pytest.approx(0.0)
     assert second["absolute"]["maximum_absolute"] == pytest.approx(0.0)
     assert second["relative_percent"]["maximum_absolute"] == pytest.approx(0.0)
-    assert "参照结果 B" in "\n".join(analysis["messages"])
+    assert "参照模型 · second" in "\n".join(analysis["messages"])
 
     status, view = console.client.get(f"/api/map?page=comparison&view=both&a={a}&b={b}")
     assert status == 200, view
@@ -236,7 +236,7 @@ def test_comparison_reports_per_model_deviations_against_b(
     assert sample["rows"][0][3] == "-0.0995"
     assert sample["rows"][1][2] == "+0.000000e+00"
     assert sample["rows"][1][3] == "+0.0000"
-    assert "偏差参照 B · second" in sample["message"]
+    assert "偏差参照 · second" in sample["message"]
 
 
 def test_comparison_markup_lists_deviation_columns() -> None:
@@ -335,10 +335,23 @@ def test_section_comparison_uses_one_panel_per_group(
     assert selection["a"] == f"{groups[0]['id']}:first"
     assert selection["b"] == f"{groups[1]['id']}:first"
     assert view["titles"] and len(view["titles"]) == 2
+    assert [title.splitlines()[0] for title in view["titles"]] == ["first (A)", "first (B)"]
+    assert "first (A) − first (B)" in view["views"][1]["label"]
+    assert [row["label"] for row in view["analysis"]["rows"]] == ["first (A)", "first (B)"]
     # 分面标题进 PNG：matplotlib 默认字体没有中文字形，只放拉丁字符。
     assert "121.47°E latitude section" in view["titles"][0]
     assert not any(_has_cjk(title) for title in view["titles"])
     assert image_bytes(view).startswith(PNG_SIGNATURE)
+
+    # Select the second model in the older group as A. The left panel must plot
+    # that field, not merely relabel the first field of the newer group.
+    status, picked = console.client.get(
+        f"/api/section?results={groups[0]['id']},{groups[1]['id']}"
+        f"&a={ref(groups[1], 'second')}&b={ref(groups[0], 'first')}"
+    )
+    assert status == 200, picked
+    assert [title.splitlines()[0] for title in picked["titles"]] == ["second", "first"]
+    assert picked["diagnostics"][1].startswith("second ·")
 
     other = grid_payload(
         output="latitude_time",
@@ -389,6 +402,8 @@ def test_globe_marks_each_density_sphere_with_its_own_model(
     assert difference["kind"] == "difference"
     assert len(difference["textures"]) == 1
     assert difference["difference"]["formula"] == "A − B"
+    assert difference["label"] == "first − second [kg m-3]"
+    assert difference["textures"][0]["model"] == "first − second"
 
 
 def _series_payload(altitude: int = 400) -> dict[str, Any]:

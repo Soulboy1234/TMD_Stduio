@@ -1186,9 +1186,7 @@ function renderGlobeMeta(panel, data) {
   const lines = data.captions ? [...data.captions] : [
     `${textures.map((item) => item.model).join(" · ")} · 几何高度 ${data.altitude_km} km · ${data.time_utc}`,
   ];
-  if (data.difference && data.difference.formula) {
-    lines.push(`${data.difference.formula} [${data.difference.unit}]`);
-  }
+  if (data.difference) lines.push(`屏蔽 ${data.difference.masked_count} 点`);
   if (data.meridian_step_deg) {
     lines.push(`经纬网每 ${data.meridian_step_deg}° · ${data.local_time_note}`);
   }
@@ -1220,7 +1218,9 @@ async function loadGlobe(panel, token) {
     let ready = 0;
     textures.forEach((item, index) => {
       if (panel.captions[index]) {
-        panel.captions[index].textContent = data.captions?.[index] || item.model || "";
+        const caption = data.captions?.[index] || item.model || "";
+        panel.captions[index].textContent = caption;
+        if (isComparison) panel.canvases[index].setAttribute("aria-label", `${caption} 球面，拖动或方向键旋转`);
       }
       if (!panel.controllers[index]) {
         try {
@@ -3200,7 +3200,7 @@ function renderDeviationAnalysis(prefix, analysis) {
   const reference = analysis.reference || {};
   const quantity = analysis.quantity === "perturbation" ? " · 比较量 Δρ" : "";
   $(`${prefix}-analysis-note`).textContent =
-    `参照 B · ${reference.model_name || reference.model_id || "—"} · ${analysis.rows.length} 行统计${quantity}`;
+    `参照模型 · ${reference.label || reference.model_name || reference.model_id || "—"} · ${analysis.rows.length} 行统计${quantity}`;
   const head = `
     <thead>
       <tr>
@@ -3210,7 +3210,7 @@ function renderDeviationAnalysis(prefix, analysis) {
         <th colspan="3">相对偏差 %</th>
       </tr>
       <tr>
-        <th>平均（模型−B）</th><th>平均绝对</th><th>RMS</th><th>最大绝对</th>
+        <th>平均偏差</th><th>平均绝对</th><th>RMS</th><th>最大绝对</th>
         <th>平均</th><th>平均绝对</th><th>最大绝对</th>
       </tr>
     </thead>`;
@@ -3218,7 +3218,7 @@ function renderDeviationAnalysis(prefix, analysis) {
     const absolute = row.absolute || {};
     const relative = row.relative_percent || {};
     const suffix = row.is_reference ? "（参照）" : "";
-    const name = `${row.role} · ${row.model_name || row.model_id}${suffix}`;
+    const name = `${row.label || row.model_name || row.model_id}${suffix}`;
     return `<tr${row.is_reference ? ' class="reference"' : ""}>
       <td>${escapeHtml(name)}</td>
       <td>${Number(row.absolute_points).toLocaleString("zh-CN")} / ${Number(row.total_points).toLocaleString("zh-CN")}</td>
@@ -3325,8 +3325,8 @@ function updateSeriesNote() {
     return;
   }
   const detail = S.compare.seriesQuantity === "perturbation"
-    ? "当前量为扰动值 Δρ：叠加已保存的扰动曲线；A/B 都有记录时可切到 Δρ 的绝对差、相对差或对数比，未计算的模型不绘制。"
-    : "A/B 模型决定差值图与偏差统计的比较对象。";
+    ? "当前量为扰动值 Δρ：叠加已保存的扰动曲线；所选两个模型都有记录时可切到 Δρ 的绝对差、相对差或对数比，未计算的模型不绘制。"
+    : "差值图与偏差统计使用选定的两个模型。";
   $("comparison-series-note").textContent =
     `已选 ${count} 组结果（上限 ${limit} 组）；颜色区分模型，线型区分结果组。${detail}`;
 }
@@ -3412,6 +3412,8 @@ async function loadComparisonSeriesImage() {
 async function loadSeriesOrSectionImage(config) {
   const selection = config.ids.join(",");
   const current = startChartRequest(config.image, config.empty);
+  config.diagnostics.textContent = "";
+  renderDeviationAnalysis(`comparison-${config.kind}`, null);
   const stale = () => !current() || S.compare[config.kind].join(",") !== selection;
   const params = new URLSearchParams({ scale: config.scale, results: selection });
   if (config.params) {
@@ -3475,8 +3477,8 @@ function updateSectionNote() {
   $("comparison-section-note").textContent =
     `已选 ${count} 组结果（上限 ${limit} 组）；每组一个分面。${
       S.compare.sectionQuantity === "perturbation"
-        ? "当前量为扰动值 Δρ：并列已保存的扰动剖面；A/B 都有记录时可切到 Δρ 的绝对差、相对差或对数比，未计算的模型不绘制。"
-        : "A/B 决定差值图与偏差统计的比较对象。"
+        ? "当前量为扰动值 Δρ：并列已保存的扰动剖面；所选两个模型都有记录时可切到 Δρ 的绝对差、相对差或对数比，未计算的模型不绘制。"
+        : "差值图与偏差统计使用选定的两个模型。"
     }`;
 }
 
