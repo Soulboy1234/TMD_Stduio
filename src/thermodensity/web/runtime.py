@@ -30,10 +30,18 @@ from urllib.request import Request, urlopen
 
 from thermodensity.core.files import atomic_output, portable_path
 
+CONSOLE_HOST = "127.0.0.1"
 RUNTIME_ENV = "THERMODENSITY_RUNTIME"
 PROBE_TIMEOUT = 2.0
 INSTANCE_DIR = "instances"
 _lock = RLock()
+
+
+def console_host(host: str) -> str:
+    """Use one numeric bind address even for the conventional local alias."""
+    if not isinstance(host, str) or host.lower() not in (CONSOLE_HOST, "localhost"):
+        raise ValueError(f"--host must be {CONSOLE_HOST} or localhost")
+    return CONSOLE_HOST
 
 
 def installation_id() -> str:

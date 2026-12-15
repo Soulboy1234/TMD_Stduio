@@ -18,7 +18,7 @@ from uuid import UUID
 import numpy as np
 
 from thermodensity.core.exceptions import ThermoDensityError
-from thermodensity.web import orbit
+from thermodensity.web import orbit, runtime
 from thermodensity.web.state import ApiError, StudioState
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ class StudioServer(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], state: StudioState) -> None:
         self.state = state
-        super().__init__(address, StudioHandler)
+        super().__init__((runtime.console_host(address[0]), address[1]), StudioHandler)
 
 
 class StudioHandler(BaseHTTPRequestHandler):
@@ -303,7 +303,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         self._send_bytes(path.read_bytes(), content_type)
 
 
-def create_server(state: StudioState, host: str = "127.0.0.1", port: int = 0) -> StudioServer:
+def create_server(
+    state: StudioState, host: str = runtime.CONSOLE_HOST, port: int = 0
+) -> StudioServer:
     server = StudioServer((host, port), state)
 
     def shutdown() -> None:

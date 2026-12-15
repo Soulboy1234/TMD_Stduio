@@ -29,7 +29,7 @@ DEFAULT_PORT = 8765
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="thermodensity", description=APP_NAME)
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
-    parser.add_argument("--host", default="127.0.0.1", help="Loopback address for the console")
+    parser.add_argument("--host", default=runtime.CONSOLE_HOST, help="127.0.0.1 or localhost")
     parser.add_argument(
         "--port", type=int, default=DEFAULT_PORT, help="0 selects a free port (default: 8765)"
     )
@@ -49,6 +49,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return lifecycle.stop()
     if args.status:
         return lifecycle.status()
+
+    try:
+        args.host = runtime.console_host(args.host)
+    except ValueError as error:
+        parser.error(str(error))
 
     preferences = Preferences()
     state: StudioState | None = None

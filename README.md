@@ -68,7 +68,7 @@ uv run --locked python scripts/create_windows_shortcut.py
 
 脚本默认同时写入桌面与开始菜单的 `ThermoDensity Studio.lnk`（`--location desktop|start-menu|both` 可缩小范围），工作目录设为仓库根，窗口样式为最小化，图标默认取解释器自带的图标，可用 `--icon path\to\app.ico` 替换。`--dry-run` 只打印 JSON 格式的快捷方式配置，不改动系统。
 
-常用参数：`--host`、`--port`（`0` 表示随机）、`--no-browser`（只起服务）、`--data-root`（只在本次会话生效，不改写已记住的默认数据根）。三个入口从同一包元数据读取版本。
+常用参数包括 `--host`（仅接受 `127.0.0.1` 或规范化为该地址的 `localhost`）、`--port`（`0` 表示随机）、`--no-browser`（只起服务）、`--data-root`（只在本次会话生效，不改写已记住的默认数据根）。三个入口从同一包元数据读取版本。
 
 ```bash
 uv run --locked thermodensity --version

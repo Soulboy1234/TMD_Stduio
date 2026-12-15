@@ -1,5 +1,11 @@
 # 开发日志
 
+## 2026-12-15 审计整改 F11 本机启动范围
+
+按[浏览器页面](REQUIREMENTS.md#浏览器页面)明确的地址约束，前后台启动及 HTTP 构造共用 [console_host](../src/thermodensity/web/runtime.py)。保留本地别名，直接使用数字地址。其他输入在启动副作用前拒绝。状态查询与停止操作保持原行为。
+
+使用模拟绑定和实例复用，`tests/web/test_console_binding.py` 在旧代码 14 项失败。修复后 `pytest -q -m "not native_model" tests/web/test_console_binding.py tests/web/test_launcher.py` 29 项通过，包括默认端口冲突与指定端口行为。真实启动测试只使用回环地址和隔离配置。
+
 ## 2026-12-15 审计整改 F06 回收站恢复计数
 
 [恢复接口](ARCHITECTURE.md#结果下载与可恢复删除)按事务删除的标记确认恢复，沿用原有批次上限和已彻底删除时的整批拒绝。[控制台](../src/thermodensity/web/static/result-controls.js)按实际变更刷新，显示多批结果和跳过原因。无数据库迁移。

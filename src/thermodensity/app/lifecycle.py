@@ -40,6 +40,7 @@ def start(
     open_browser: bool,
 ) -> int:
     """Reuse or launch a background console. Returns a process exit code."""
+    runtime.console_host(args.host)
     existing = _reuse()
     if existing is not None:
         _say(f"{APP_NAME} 已在运行：{existing.url}")
@@ -172,7 +173,7 @@ def _child_command(args: argparse.Namespace) -> list[str]:
         "thermodensity",
         "--no-browser",
         "--host",
-        str(args.host),
+        runtime.console_host(args.host),
         "--port",
         str(args.port),
     ]
