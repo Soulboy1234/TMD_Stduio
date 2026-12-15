@@ -1,6 +1,14 @@
 /* Saved-sample maps and analysis panels. No model calculations or resampling. */
 "use strict";
 (() => {
+  const residuals = [
+    {key:"reference_distance_m", label:"参考三维位置误差", unit:"m", color:"#337ea4"},
+    {key:"reference_radial_m", label:"参考径向残差 R", unit:"m", color:"#7075b2"},
+    {key:"reference_along_m", label:"参考沿轨残差 T", unit:"m", color:"#ba703d"},
+    {key:"reference_normal_m", label:"参考法向残差 N", unit:"m", color:"#427e60"},
+    {key:"reference_height_difference_m", label:"参考椭球高差", unit:"m", color:"#896cad"},
+    {key:"reference_semimajor_difference_m", label:"参考半长轴差", unit:"m", color:"#317886"},
+  ];
   const quantities = [
     {key:"mean_altitude_m",label:"逐圈平均高度",unit:"m",color:"#24866d",average:true},
     {key:"mean_altitude_drop_m",label:"逐圈平均高度下降值",unit:"m",color:"#7162ae",average:true},
@@ -415,7 +423,7 @@
   }
 
   function createCharts(container, columns, selected, onSelect, context=null, averages=null, saved={}) {
-    const shown=quantities.filter(q=>selected.includes(q.key));
+    const shown=[...quantities,...residuals.filter(q=>columns[q.key])].filter(q=>selected.includes(q.key));
     const panels=shown.map(q=>({q,series:q.average?[{points:(averages?.rows||[]).filter(r=>r.complete).map((r,index,rows)=>({elapsed_s:r.elapsed_s,time_utc:r.time_utc,start_s:r.start_s,end_s:r.end_s,value:r[q.key],break_before:index>0&&Math.abs(r.start_s-rows[index-1].end_s)>1e-6,interval:`第 ${r.orbit} 圈 · ${r.start_utc} → ${r.end_utc}`}))}]:q.context?(context?.series||[]).filter(s=>s.parameter===q.context):null}));
     container.innerHTML=shown.length?panels.map(({q,series})=>{
       const lines=displayLines(columns,q,series);
@@ -445,5 +453,5 @@
       });
     }};
   }
-  window.OrbitPlots = {quantities, displayWindow, trailWindow, createRecentWindowLoader, createTrackWindows, createPlayback, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, comparisonMarker, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
+  window.OrbitPlots = {quantities,residuals, displayWindow, trailWindow, createRecentWindowLoader, createTrackWindows, createPlayback, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, comparisonMarker, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
 })();

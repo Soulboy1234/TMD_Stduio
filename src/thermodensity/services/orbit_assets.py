@@ -1,7 +1,13 @@
 """Local immutable orbit inputs. Only opaque IDs, never arbitrary server paths."""
 
 import base64
+import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from dataclasses import field as datafield
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -11,18 +17,35 @@ from uuid import uuid4
 
 from thermodensity.core.files import atomic_output
 from thermodensity.core.workspace_lock import workspace_lock
-from thermodensity.orbit.gravity_field import Harmonics, egm96
+from thermodensity.orbit.gravity_field import EGM96_SHA256, Harmonics, egm96
 from thermodensity.orbit.observed_density import DensitySeries
-from thermodensity.orbit.reference_orbit import ReferenceOrbit, check, parse_sp3, read_table
+from thermodensity.orbit.reference_orbit import ReferenceOrbit, Table, check, parse_sp3, read_table
 from thermodensity.orbit.schemas import EopConfig, Forces, OrbitSeries
 
 MAX_BYTES = 128 * 1024 * 1024
 
 
+@dataclass
+class _Batch:
+    references: dict[OrbitSeries, ReferenceOrbit] = datafield(default_factory=dict)
+    density: dict[OrbitSeries, Table] = datafield(default_factory=dict)
+    fields: dict[tuple[str, int], Harmonics] = datafield(default_factory=dict)
+
+
 class OrbitAssets:
     def __init__(self, root: Path):
+        self._batch: ContextVar[_Batch | None] = ContextVar("orbit_batch", default=None)
         self.workspace = root
         self.root = root / "orbit_inputs"
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """Keep parsed, verified inputs only within one validation job."""
+        token = self._batch.set(_Batch())
+        try:
+            yield
+        finally:
+            self._batch.reset(token)
 
     def _path(self, key: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{64}|upload-[a-f0-9]{32}", key):
@@ -83,11 +106,63 @@ class OrbitAssets:
             raise ValueError("轨道输入 SHA-256 不匹配")
         return data
 
+    def remember_fit(self, record: dict[str, Any]) -> str:
+        key = self.put(json.dumps(record, sort_keys=True, allow_nan=False, default=str).encode())
+        summary = {
+            "sha256": key,
+            "satellite": record["reference"]["satellite"],
+            **{k: v for k, v in record["fit"].items() if k != "curve"},
+        }
+        with workspace_lock(self.workspace):
+            with atomic_output(self.root / ("fit-" + key + ".json")) as tmp:
+                tmp.write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+        return key
+
+    def fits(self) -> list[dict[str, Any]]:
+        if self.root.is_symlink():
+            return []
+        result = []
+        for file in self.root.glob("fit-*.json"):
+            if file.is_symlink() or not file.is_file() or file.stat().st_size > 8192:
+                continue
+            try:
+                meta = json.loads(file.read_bytes())
+                if (
+                    file.name == "fit-" + meta["sha256"] + ".json"
+                    and self._path(meta["sha256"]).is_file()
+                    and "scale" in meta
+                    and "end" in meta
+                ):
+                    result.append(meta)
+            except (OSError, KeyError, TypeError, ValueError):
+                continue
+        return sorted(result, key=lambda f: str(f["end"]), reverse=True)
+
+    def available_gravity(self) -> str | None:
+        # The job revalidates the bytes before using the coefficients.
+        path = self.root / EGM96_SHA256
+        if not self.root.is_symlink() and not path.is_symlink() and path.is_file():
+            return EGM96_SHA256
+        return None
+
     def field(self, forces: Forces) -> Harmonics | None:
         model = forces.egm96
-        return egm96(self.read(model.sha256), model.degree) if model else None
+        if not model:
+            return None
+        batch = self._batch.get()
+        key = (model.sha256, model.degree)
+        if batch and key in batch.fields:
+            return batch.fields[key]
+        result = egm96(self.read(model.sha256), model.degree)
+        if batch:
+            batch.fields[key] = result
+        return result
 
     def reference(self, series: OrbitSeries, cancel: Event) -> ReferenceOrbit:
+        check(cancel)
+        batch = self._batch.get()
+        if batch and series in batch.references:
+            return batch.references[series]
         if series.kind == "density":
             raise ValueError("需提供位置和速度参考轨道")
         data = []
@@ -103,12 +178,22 @@ class OrbitAssets:
             if series.kind == "sp3"
             else read_table(data[0], "state", cancel)
         )
-        return ReferenceOrbit(series, table)
+        result = ReferenceOrbit(series, table)
+        if batch:
+            batch.references[series] = result
+        return result
 
     def density(
         self, source: OrbitSeries, start: datetime, end: datetime, cancel: Event
     ) -> DensitySeries:
-        table = read_table(self.read(source.files[0]), "density", cancel)
+        check(cancel)
+        batch = self._batch.get()
+        if batch and source in batch.density:
+            table = batch.density[source]
+        else:
+            table = read_table(self.read(source.files[0]), "density", cancel)
+            if batch:
+                batch.density[source] = table
         return DensitySeries(source, table, start, end)
 
     def ingest(self, payload: dict[str, Any], cancel: Event) -> dict[str, Any]:
@@ -120,14 +205,15 @@ class OrbitAssets:
             or sum(int(f["size"]) for f in files) > MAX_BYTES
         ):
             raise ValueError("检查上传文件数和总大小（≤128 MiB）")
-        keys = []
+        blobs = []
         for item in files:
             check(cancel)
             data = self.finish(str(item["upload"]), int(item["size"]))
             if kind == "gravity":
                 egm96(data, 90)
                 return {"kind": kind, "sha256": self.put(data)}
-            keys.append(self.put(data))
+            blobs.append(data)
+        keys = [sha256(blob).hexdigest() for blob in blobs]
         source = payload["source"].strip()
         if not source:
             raise ValueError("请填写来源与版本")
@@ -144,6 +230,7 @@ class OrbitAssets:
                 }
             )
             config.provider()
+            self.put(data)
             return {"kind": kind, "eop": config.model_dump(mode="json")}
         desc = OrbitSeries(
             kind=kind,
@@ -155,6 +242,7 @@ class OrbitAssets:
         )
         if kind == "density":
             times, v = read_table(data, "density", cancel)
+            self.put(data)
             env = {
                 "kind": "series",
                 "source": source,
@@ -170,4 +258,13 @@ class OrbitAssets:
                 "cadence_s": (times[1] - times[0]).total_seconds(),
                 "preview": [float(x) for x in v[:: max(1, len(v) // 200), 0]],
             }
-        return {"kind": kind, **self.reference(desc, cancel).summary()}
+        table = (
+            parse_sp3(blobs, desc.satellite, cancel)
+            if desc.kind == "sp3"
+            else read_table(data, "state", cancel)
+        )
+        result = ReferenceOrbit(desc, table).summary()
+        for blob in blobs:
+            check(cancel)
+            self.put(blob)
+        return {"kind": kind, **result}

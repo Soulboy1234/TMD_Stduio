@@ -70,3 +70,36 @@ def test_harmonics_not_added_twice(orbit_request):
     assert not np.any(b[-1]["j2_m_s2"])
     with pytest.raises(ValueError):
         Forces(egm96=f.egm96)
+
+
+def test_coefficient_parser_with_synthetic_pin(monkeypatch):
+    from hashlib import sha256
+
+    from thermodensity.orbit import gravity_field as gf
+
+    head = (
+        "modelname EGM96\ntide_system tide_free\nmax_degree 21\n"
+        f"radius {EARTH_RADIUS_M}\nearth_gravity_constant {MU}\nend_of_head\n"
+    )
+    terms = ["gfc 0 0 1 0"]
+    for i in range(2, 22):
+        for j in range(i + 1):
+            terms.append(f"gfc {i} {j} {-J2 / np.sqrt(5) if (i, j) == (2, 0) else 0} 0")
+    data = (head + "\n".join(terms)).encode()
+    with pytest.raises(ValueError, match="EGM96"):
+        gf.egm96(data, 20)
+
+    def pinned(blob):
+        monkeypatch.setattr(gf, "EGM96_SHA256", sha256(blob).hexdigest())
+        return gf.egm96(blob, 20)
+
+    field = pinned(data)
+    r = np.array([6800000.0, 0.0, 0.0])
+    np.testing.assert_allclose(field.acceleration(r), gravity(r) + j2(r), rtol=0, atol=5e-13)
+    for bad in (
+        data.replace(b"tide_free", b"zero_tide"),
+        head.encode(),
+        data.replace(b"0 0 1 0", b"0 0 0 0"),
+    ):
+        with pytest.raises(ValueError):
+            pinned(bad)

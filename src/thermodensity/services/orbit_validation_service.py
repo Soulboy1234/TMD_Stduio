@@ -1,8 +1,8 @@
 """Sequential science jobs. Fit only on the first arc, score new runs from the boundary."""
 
-import json
 from collections.abc import Callable
 from datetime import timedelta
+from statistics import median
 from threading import Event
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -63,6 +63,9 @@ def fit(
     cut = start + timedelta(hours=plan.fit_hours)
     if cut > req.end or (cut == req.end and plan.holdout):
         raise ValueError("模拟时长须覆盖标定窗口，并为检验留出后续时段")
+    if req.environment.sample_reference:
+        raise ValueError("请使用实时传播位置求值或密度序列进行标定")
+    ref = ref.through(cut)
     fit_req = request_for(
         req,
         initial_state=ref.initial(start),
@@ -85,9 +88,7 @@ def fit(
         "versions": _runtime_versions(),
         "warnings": preflight["warnings"],
     }
-    key = service.assets.put(
-        json.dumps(record, sort_keys=True, allow_nan=False, default=str).encode()
-    )
+    key = service.assets.remember_fit(record)
     return Calibration(sha256=key, scale=result["scale"]), {**result, "sha256": key}
 
 
@@ -194,11 +195,29 @@ def run_validation(
         "group_id": str(uuid4()),
         "experiment": plan.experiment,
         "daily": plan.daily,
+        "model_sampling": plan.path if plan.experiment in ("matrix", "density") else None,
+        "density": req.environment.series.model_dump(mode="json")
+        if req.environment.series
+        else None,
+        "gravity": req.forces.model_dump(mode="json"),
+        "output_step_s": req.output_step_s,
         "reference": ref.summary(),
         "runs": [],
     }
-    # Reject unavailable variants before launching the fit.
-    variants(service, plan, link)
+    # Preflight the complete target arc before fitting or publishing a partial group.
+    fitting = plan.experiment in ("calibration", "matrix")
+    cut = start + timedelta(hours=plan.fit_hours) if fitting else start
+    if plan.daily and (plan.holdout or not fitting) and (req.end - cut) % timedelta(days=1):
+        raise ValueError("每日重置请使用整天的检验时长")
+    checks = variants(service, plan, link)
+    if (plan.holdout or not fitting) and cut < req.end:
+        initial = ref.initial(cut)
+        for label, variant in checks:
+            check(cancel)
+            report(f"预检 · {label}")
+            service.prepare(request_for(variant, initial_state=initial, assessment=None), cancel)
+    if fitting and plan.holdout and cut >= req.end:
+        raise ValueError("需要在标定之后保留独立检验时段")
     if plan.experiment in ("calibration", "matrix"):
         link, details = fit(service, plan, ref, cancel, report)
         output["fit"] = details
@@ -211,8 +230,7 @@ def run_validation(
             raise ValueError("检验时段与原标定时段重叠，请调整起点")
     items = variants(service, plan, link)
     step = timedelta(days=1)
-    if plan.daily and (req.end - start) % step:
-        raise ValueError("每日重置请使用整天的检验时长")
+
     while start < req.end:
         stop = min(start + step, req.end) if plan.daily else req.end
         initial = ref.initial(start)
@@ -242,14 +260,33 @@ def run_validation(
                     f"{label} 未完整传播，已保留部分结果 {manifest['termination_reason']}"
                 )
             stats = manifest["diagnostics"]["assessment"]
+            if plan.daily:
+                # Raw samples remain in each NetCDF. Bound the batch display size.
+                stats = dict(stats, curve=[stats["curve"][0], stats["curve"][-1]])
             output["runs"].append(
                 {
                     "label": label,
                     "run_id": result["run_id"],
+                    "forces": run.forces.model_dump(mode="json"),
+                    "model": run.environment.model,
+                    "k_multiplier": run.spacecraft.calibration.scale
+                    if run.spacecraft.calibration
+                    else 1.0,
                     "start": start.isoformat(),
                     "end": stop.isoformat(),
                     **stats,
                 }
             )
         start = stop
+    if plan.daily:
+        output["daily_summary"] = [
+            {
+                "label": label,
+                "days": len(values),
+                "median_end_m": median(values),
+                "max_end_m": max(values),
+            }
+            for label, _ in items
+            if (values := [r["end_m"] for r in output["runs"] if r["label"] == label])
+        ]
     return output

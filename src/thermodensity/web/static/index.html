@@ -64,6 +64,17 @@
             <label class="result-check"><input id="orbit-height-sso" type="checkbox"> 调整高度时保持 J2 一阶太阳同步条件</label>
             <button id="orbit-apply-height" type="button">由高度更新轨道参数</button>
             <p id="orbit-height-info" class="hint" aria-live="polite"></p>
+            <details id="orbit-state-panel"><summary>导入精密参考轨道</summary>
+              <p class="hint">CSV 需含 UTC、位置 m 和速度 m/s。SP3-c/d 须含原生速度，可同时选择多个相邻文件，支持 gzip。仅在本地保存。</p>
+              <label>参考格式 <select id="orbit-state-format"><option value="GCRS">GCRS · 状态 CSV</option><option value="ITRS">ITRS · 状态 CSV</option><option value="sp3">SP3 · 地固 GPS / UTC</option></select></label>
+              <label>卫星编号 <input id="orbit-state-satellite" placeholder="SP3 例如 L06"></label>
+              <label>参考来源与版本 <input id="orbit-state-source" maxlength="500"></label>
+              <label>数据用途 <select id="orbit-state-purpose"><option value="observation">实测定轨</option><option value="numerical">数值参考</option><option value="synthetic">合成样本</option></select></label>
+              <input id="orbit-state-file" aria-label="参考状态文件" type="file" accept=".csv,.sp3,.gz" multiple>
+              <div class="toolbar"><button type="button" id="orbit-state-load">导入并检查</button><button type="button" id="orbit-state-template">状态模板</button></div>
+              <p id="orbit-state-info" class="hint" role="status"></p>
+              <button type="button" id="orbit-state-use" disabled>用首个参考状态和时段填入表单</button>
+            </details>
             <button id="orbit-convert" type="button">检查初值与转换</button>
             <button id="orbit-preview" type="button">一圈二体预览</button>
             <pre id="orbit-initial-info" class="code small"></pre>
@@ -72,13 +83,36 @@
             <label>参数化 <select id="orbit-parameterization"><option value="mass_area_cd">质量、迎风面积、Cd</option><option value="area_mass_ratio_cd">面质比、Cd</option><option value="ballistic_coefficient">弹道系数 B</option></select></label>
             <div id="orbit-spacecraft-fields" class="field-grid"></div>
             <p class="hint">Cd=2.2 仅为可编辑的合成假设。时变质量只改变气动响应，假设无推力。</p>
+            <label>弹道系数标定 <select id="orbit-fit-mode"><option value="off">不标定，使用输入参数</option><option value="auto">使用参考轨道自动标定</option><option value="reuse">使用已有标定结果</option></select></label>
+            <div id="orbit-fit-settings" hidden>
+              <p class="hint">使用「初始轨道」导入的参考位置与速度，以及当前密度、重力场。对首段沿轨残差做有界最小二乘拟合，原始参数不变。</p>
+              <div class="field-grid"><label>标定时长 (h)<input id="orbit-fit-hours" type="number" step="any" value="24"></label><label>采样间隔 (s)<input id="orbit-fit-step" type="number" value="60"></label></div>
+              <label class="result-check"><input type="checkbox" id="orbit-fit-holdout" checked> 检验后续时段</label>
+              <label class="result-check"><input type="checkbox" id="orbit-fit-control" checked> 保存未标定对照</label>
+              <label class="result-check"><input type="checkbox" id="orbit-fit-daily"> 每 24 小时重新初始化</label>
+              <button type="button" id="orbit-fit-start">开始标定</button>
+            </div>
+            <div id="orbit-fit-reuse" hidden>
+              <label>本地标定记录 <select id="orbit-fit-saved"></select></label>
+              <p class="hint">沿用原始卫星参数序列和标定倍率。用于其他密度或重力场时须核对适用性。</p>
+            </div>
+            <div id="orbit-fit-result" class="orbit-research" role="status"></div>
             <label>CSV 插值 <select id="orbit-interpolation"><option value="step">阶梯 · 左样本保持</option><option value="linear">线性</option></select></label>
             <label>导入卫星参数 CSV <input id="orbit-csv" type="file" accept=".csv,text/csv"></label>
             <button id="orbit-csv-template" type="button">下载 CSV 模板</button>
             <pre id="orbit-import-info" class="code small"></pre>
           </details>
           <details open><summary>密度模型与环境</summary>
-            <label>密度模式 <select id="orbit-density-mode"><option value="constant">恒定密度</option><option value="model">模型模拟密度</option></select></label>
+            <label>密度模式 <select id="orbit-density-mode"><option value="constant">恒定密度</option><option value="model">模型模拟密度</option><option value="series">实测密度序列 · 历史验证</option></select></label>
+            <div id="orbit-density-input" hidden>
+              <p class="hint">按 UTC 线性取样，模拟偏离后仍使用原路径密度。须连续等间隔，无缺测。仅在本地保存。</p>
+              <label>卫星编号 <input id="orbit-density-satellite"></label>
+              <label>来源与版本 <input id="orbit-density-source" maxlength="500"></label>
+              <label>密度用途 <select id="orbit-density-purpose"><option value="observation">观测反演密度</option><option value="numerical">数值参考</option><option value="synthetic">合成样本</option></select></label>
+              <label>密度 CSV · kg/m³ <input type="file" id="orbit-density-file" accept=".csv"></label>
+              <div class="toolbar"><button type="button" id="orbit-density-load">导入并检查</button><button type="button" id="orbit-density-template">密度模板</button></div>
+              <div id="orbit-density-info" role="status" class="hint orbit-research"></div>
+            </div>
             <div id="orbit-model-controls">
             <label>密度模型 <select id="orbit-model"><option value="">请选择模型</option></select></label>
             <div class="orbit-field-title">
@@ -136,8 +170,15 @@
           </details>
           <details><summary>动力学与积分</summary>
             <div class="orbit-field-title">
-              <label><input id="orbit-j2" type="checkbox" checked aria-describedby="orbit-j2-help"> J2</label>
+              <label>重力场模型 <select id="orbit-gravity" aria-describedby="orbit-j2-help"><option value="central">中心引力 · 二体</option><option value="j2" selected>J2 · 快速模式</option><option value="egm96">EGM96 · 高阶静态场（实验）</option></select></label>
               <button type="button" class="help-trigger" aria-label="J2 说明" aria-describedby="orbit-j2-help"></button>
+            </div>
+            <div id="orbit-gravity-input" hidden>
+              <label>最大阶次 <select id="orbit-gravity-degree"><option value="20">20 × 20</option><option value="40">40 × 40</option><option value="60" selected>60 × 60 · 推荐</option><option value="90">90 × 90</option></select></label>
+              <p class="hint">仅支持已核对的 ICGEM EGM96.gfc，包含中心项及 J2。耗时随阶次上升，建议导入 IERS 实测参数。</p>
+              <label>本地系数文件 <input id="orbit-gravity-file" type="file" accept=".gfc"></label>
+              <button id="orbit-gravity-load" type="button">校验并使用系数</button>
+              <p id="orbit-gravity-info" role="status" class="hint"></p>
             </div>
             <p id="orbit-j2-help" hidden>J2 是描述地球扁率的二阶带谐项，影响轨道平面进动和圈内振荡。总半长轴变化包含这些振荡。分析阻力衰减可选择「仅阻力累计半长轴变化」。</p>
             <div class="orbit-field-title">
@@ -168,6 +209,13 @@
             </div>
             <input id="orbit-stop" type="number" value="120" min="0" step="any" aria-describedby="orbit-stop-help">
             <p id="orbit-stop-help" hidden>默认 120 km。达到 WGS84 椭球高阈值或模型高度边界即停止并保留有效结果。停止时间不能视为精确再入时刻。</p>
+            <details><summary>地球定向参数 EOP</summary>
+              <label>IERS 来源与版本 <input id="orbit-eop-source" maxlength="500"></label>
+              <label>UTC 日值 CSV <input type="file" id="orbit-eop-file" accept=".csv"></label>
+              <label class="result-check"><input id="orbit-eop-predicted" type="checkbox"> 含预报值</label>
+              <div class="toolbar"><button id="orbit-eop-load" type="button">导入 IERS</button><button id="orbit-eop-template" type="button">EOP 模板</button><button type="button" id="orbit-eop-reset">改用简化 EOP</button></div>
+            </details>
+            <p id="orbit-eop-info" class="hint" role="status"></p>
             <p class="hint">模板显式采用简化 EOP（UT1−UTC 和极移取零）。可在完整配置中导入 IERS 样本，覆盖起止时间及两侧 0.5 秒。</p>
           </details>
           <details><summary>完整配置与时序 JSON</summary>
@@ -250,8 +298,26 @@
             <div class="toolbar orbit-compare-modes" role="group" aria-label="比较方式">
               <button type="button" data-orbit-compare-mode="evolution" aria-pressed="true">模拟间比较</button>
               <button type="button" data-orbit-compare-mode="reference" aria-pressed="false">参考轨道评估</button>
+              <button type="button" data-orbit-compare-mode="science" aria-pressed="false">科学验证</button>
             </div>
             <input id="orbit-compare-mode" type="hidden" value="evolution">
+            <section id="orbit-science" hidden class="orbit-research">
+              <p class="hint" id="orbit-science-ref"></p>
+              <p class="hint">沿用左侧模拟时段和动力学设置，以参考轨道状态起算。检验从标定终点重新初始化，每组另存轨迹。参考状态按 UTC 取样，不外推。</p>
+              <label>验证实验 <select id="orbit-experiment"><option value="gravity">重力场敏感性 · J2 / EGM96</option><option value="baseline">动力学基准 · 序列 / 无阻力</option><option value="calibration">弹道系数 · 标定前后</option><option value="density">密度模型对照 · 统一 K</option><option value="matrix">完整实验 · 首段标定与后续对照</option></select></label>
+              <div id="orbit-science-gravity"><label class="result-check"><input type="checkbox" id="orbit-degree-check"> 加入 60 / 90 阶收敛对照</label></div>
+              <p id="orbit-science-fit" class="hint"></p>
+              <div id="orbit-science-models" hidden>
+                <label>模型密度取样 <select id="orbit-science-path"><option value="coupled">按模拟位置实时求值</option><option value="reference">沿参考轨道求值</option></select></label>
+                <p class="hint">仅使用本地历史库。需已导入实测密度，并核对高度范围及驱动覆盖。停止高度需在所选模型的共同范围内，含 TMD 时建议设为 300 km。</p>
+                <div class="field-grid" id="orbit-science-list"></div>
+              </div>
+              <label class="result-check"><input type="checkbox" id="orbit-science-daily"> 每 24 小时重新初始化，检验时段须为整天</label>
+              <div class="toolbar"><button type="button" class="primary" id="orbit-science-start">运行科学验证</button><button type="button" id="orbit-science-cancel" hidden>取消任务</button><button type="button" id="orbit-science-export" disabled>导出验证 JSON</button></div>
+              <p id="orbit-science-status" role="status" class="hint"></p>
+              <div id="orbit-science-result"></div>
+            </section>
+            <div id="orbit-standard-comparison">
             <p id="orbit-compare-help" class="hint">选择同一卫星在不同密度背景下的两条模拟，核对控制条件后比较轨道演化。</p>
             <label id="orbit-reference-count-label" hidden>评估对象 <select id="orbit-reference-count"><option value="two">两条模拟</option><option value="one">单条模拟</option></select></label>
             <div class="orbit-comparison-inputs">
@@ -293,6 +359,7 @@
               <p id="orbit-comparison-stale" class="orbit-comparison-warning" hidden>比较条件已修改，以下为上次结果，待重新计算。</p>
               <div id="orbit-comparison"><p class="hint">完成比较后，在这里查看主要指标和曲线。</p></div>
             </section>
+            </div>
           </div>
           <div id="orbit-view-data" class="orbit-view" hidden>
             <div class="toolbar"><label>历史运行 <select id="orbit-history"></select></label><button id="orbit-history-refresh" type="button">刷新</button><button id="orbit-open" type="button">打开历史</button><button type="button" class="danger" id="orbit-delete" disabled>删除所选记录</button><button id="orbit-frozen-rerun" type="button">冻结输入重跑</button></div>
@@ -1130,6 +1197,7 @@
 <script src="/static/orbit-comparison-3d.js"></script>
 <script src="/static/orbit-comparison.js"></script>
 <script src="/static/orbit-results.js"></script>
+<script src="/static/orbit-science.js"></script>
 <script src="/static/orbit.js"></script>
 <script src="/static/result-controls.js"></script>
 </body>

@@ -47,6 +47,11 @@ def fit_drag(
     k0 = body.parameters_at(start).cd_area_over_mass_m2_kg
     if k0 <= 0:
         raise ValueError("起点气动响应为零，无法标定")
+    # Non-aligned native epochs (for example GPS SP3) can leave a short tail
+    # before the cut. Never invent a residual at the cut by extrapolation.
+    n = min(n, int((ref.end - start).total_seconds() // req.output_step_s))
+    if n < 3:
+        raise ValueError("标定窗口内可用参考点不足")
     eop = req.eop.provider()
     targets = {}
     for i in range(n + 1):
@@ -109,6 +114,7 @@ def fit_drag(
         "start": start.isoformat(),
         "end": end.isoformat(),
         "samples": n + 1,
+        "last_residual_utc": t.isoformat(),
         "method": "bounded least squares, reference T (m), scale in (0.1,3)",
         "sensitivity_m": sensitivity,
         "evaluations": calls,

@@ -613,3 +613,40 @@ def test_orbit_rejects_inconsistent_or_nonphysical_adapter_output(
     monkeypatch.setattr(adapter, "calculate", invalid)
     with pytest.raises(ValueError, match=message):
         environment.sample(START, 0, 0, 400_000)
+
+
+def test_reference_path_freeze_and_replay(setup_models, orbit_request):
+    """Real registry and driver services with synthetic reader, states, and kernel."""
+    workspace, reader = setup_models
+    svc = workspace.orbit
+    header = "time_utc,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s\n"
+    rows = [
+        f"{(START + timedelta(seconds=i)).isoformat()},6778137,{i * 7500},0,0,7500,0"
+        for i in (0, 30)
+    ]
+    digest = svc.assets.put((header + "\n".join(rows)).encode())
+    state = {
+        "kind": "state",
+        "frame": "GCRS",
+        "files": [digest],
+        "source": "synthetic",
+        "satellite": "synthetic",
+        "purpose": "synthetic",
+    }
+    env = configuration().model_dump(mode="json")
+    env["sample_reference"] = state
+    payload = orbit_request.model_dump(mode="json")
+    payload.update(
+        environment=env, output_step_s=10, end=(START + timedelta(seconds=30)).isoformat()
+    )
+    payload["initial_state"]["epoch"] = START.isoformat()
+    payload["forces"]["drag"] = True
+    first = svc.run(payload, Event(), lambda _: None)
+    assert first["manifest"]["status"] == "completed"
+    reader.fail = True
+    src = first["run_id"]
+    rerun = svc.run(svc.rerun_payload(src), Event(), lambda _: None, frozen_run_id=src)
+    assert rerun["manifest"]["status"] == "completed"
+    for run in [src, rerun["run_id"]]:
+        assert svc.request_snapshot(run)["environment"]["sample_reference"] == state
+        assert all(svc.results(run)["columns"]["density_kg_m3"] > 0)

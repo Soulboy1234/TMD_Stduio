@@ -600,3 +600,36 @@ def test_recent_raw_window_bypasses_single_track_display_decimation(console_fact
     for value in ("nan", "-1", "624"):
         assert client.get(f"/api/orbit/track-window?run_id={run_id}&at_s={value}")[0] == 400
     assert client.get("/api/orbit/compare-window?window_id=expired&index=0")[0] == 400
+
+
+def test_local_ingestion_and_science_rejection(console_factory):
+    import base64
+
+    client = console_factory().client
+    data = b"time_utc,density_kg_m3\n2025-01-01T00:00:00Z,1e-12\n2025-01-01T00:01:00Z,2e-12"
+    code, chunk = client.post(
+        "/api/orbit/input-chunk", {"offset": 0, "content_base64": base64.b64encode(data).decode()}
+    )
+    assert code == 200 and chunk["size"] == len(data)
+    result = orbit_job(
+        client,
+        "ingest",
+        dict(
+            kind="density",
+            source="synthetic fixture",
+            purpose="synthetic",
+            satellite="TEST",
+            files=[chunk],
+        ),
+    )
+    assert result["status"] == "completed"
+    assert result["result"]["count"] == 2
+    request = payload()
+    request["environment"] = result["result"]["environment"]
+    request["end"] = "2025-01-01T00:01:00Z"
+    assert orbit_job(client, "validate", request)["status"] == "completed"
+    series = request["environment"]["series"]
+    error = orbit_job(client, "science", dict(request=request, reference=series))
+    assert error["status"] == "failed"
+    assert "位置和速度" in error["error"]
+    assert client.get("/api/orbit/history")[1]["runs"] == []

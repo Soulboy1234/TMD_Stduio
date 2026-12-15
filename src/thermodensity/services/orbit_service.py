@@ -8,6 +8,7 @@ from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -25,7 +26,7 @@ from thermodensity.orbit.constants import EARTH_RADIUS_M, J2, MU
 from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
 from thermodensity.orbit.naming import storage_name
-from thermodensity.orbit.observed_density import ReferenceAtmosphere
+from thermodensity.orbit.observed_density import DensitySeries, ReferenceAtmosphere
 from thermodensity.orbit.presets import PRESETS, height_elements, preset
 from thermodensity.orbit.propagation import OrbitPropagator, output_schedule
 from thermodensity.orbit.schemas import (
@@ -79,6 +80,8 @@ class OrbitService:
     def options(self) -> dict[str, Any]:
         return {
             "next_name": self.store.repository.next_name(),
+            "calibrations": self.assets.fits(),
+            "egm96_sha256": self.assets.available_gravity(),
             "templates": [{"id": key, "label": value} for key, value in PRESETS.items()],
             "models": [
                 {
@@ -269,6 +272,14 @@ class OrbitService:
             "spacecraft"
         ] != params.model_dump(mode="json"):
             raise ValueError("卫星参数或倍率与原标定不符，请重新标定")
+        sat = record["reference"]["satellite"]
+        sources = (
+            request.environment.series,
+            request.environment.sample_reference,
+            request.assessment.reference if request.assessment else None,
+        )
+        if any(src and src.satellite != sat for src in sources):
+            raise ValueError("卫星编号与标定记录不一致")
         if request.environment.scenario == "forecast":
             raise ValueError("当前等效标定仅用于回算或假设验证")
         return record
@@ -278,7 +289,8 @@ class OrbitService:
     ) -> dict[str, Any]:
         from thermodensity.services.orbit_validation_service import run_validation
 
-        return run_validation(self, payload, cancelled, report)
+        with self.assets.batch():
+            return run_validation(self, payload, cancelled, report)
 
     def prepare(
         self, request: OrbitSimulationRequest, cancelled: Event | None = None
@@ -306,6 +318,8 @@ class OrbitService:
             raise ValueError("initial_state.altitude: already at/beyond a stop boundary")
         field = self.assets.field(request.forces)
         warnings = ["假想卫星科研模拟；数值容差不代表真实星历精度"]
+        if request.assessment or request.environment.series:
+            warnings[0] = "科研回算，数据用途与来源由用户声明，数值容差不代表真实星历精度"
         if field:
             warnings.append(
                 f"实验性 EGM96 {field.degree}×{field.degree}，静态场，密切根数以 WGS84 μ 定义"
@@ -322,6 +336,13 @@ class OrbitService:
             ):
                 warnings.append("本次密度条件与原标定不同，沿用同一倍率供对照")
         if request.assessment:
+            if request.environment.scenario == "forecast":
+                raise ValueError("参考验证只接受历史或合成输入")
+            if (
+                request.environment.series
+                and request.environment.series.satellite != request.assessment.reference.satellite
+            ):
+                raise ValueError("参考轨道与密度序列的卫星编号不一致")
             ref = self.assets.reference(request.assessment.reference, cancelled or Event())
             ref.coverage(clock.epoch, request.end)
             warnings.append("位置残差基于参考状态取样，含初值、摄动与观测误差。")
@@ -385,7 +406,30 @@ class OrbitService:
 
     def preflight(self, payload: dict[str, Any], cancelled: Event | None = None) -> dict[str, Any]:
         request = OrbitSimulationRequest.model_validate(payload)
-        return self.prepare(request, cancelled)[0]
+        with self.assets.batch():
+            result, env = self.prepare(request, cancelled)
+            field = self.assets.field(request.forces)
+            if field:
+                # A local benchmark for the gravity term only. DOP853 uses
+                # 12 stages plus 3 for dense output on each accepted step.
+                xyz = result["initial"]["itrs_si"][:3]
+                step = request.integration.max_step_s
+                if isinstance(env, DensitySeries):
+                    step = min(step, env.step)
+                begin = perf_counter()
+                for _ in range(32):
+                    field.acceleration(xyz)
+                per_call = (perf_counter() - begin) / 32
+                calls = (
+                    15 * int(np.ceil(result["duration_s"] / step))
+                    + result["estimated_output_points"]
+                )
+                result["gravity_estimate_s"] = calls * per_call
+                result["warnings"].append(
+                    f"本机单次传播的球谐求值粗估 {result['gravity_estimate_s']:.2f} 秒，"
+                    "按步长上限估算，未计缩步、标定迭代、环境求值及文件读写"
+                )
+            return result
 
     def preview(self, payload: dict[str, Any], cancelled: Event) -> dict[str, Any]:
         request = OrbitSimulationRequest.model_validate(payload)

@@ -2,6 +2,7 @@
 
 import csv
 import gzip
+from bisect import bisect_right
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
@@ -77,6 +78,8 @@ def read_table(data: bytes, kind: str, cancel: Event) -> Table:
 
 def _sp3_time(line: str, system: str) -> datetime:
     fields = line[1:].split()
+    if len(fields) != 6:
+        raise ValueError("SP3 历元不完整")
     micro = Decimal(fields[5]) * 1000000
     if micro != int(micro) or not 0 <= micro < 60000000:
         raise ValueError("SP3 时间超出微秒精度或含闰秒标签")
@@ -112,10 +115,14 @@ def parse_sp3(files: list[bytes], satellite: str, cancel: Event) -> Table:
         if len(lines) < 3 or not lines[0].startswith(("#cV", "#dV")):
             raise ValueError("需要含原生速度的 SP3-c/d V 文件")
         tokens = lines[0].split()
+        if len(tokens) < 8 or len(lines[1].split()) < 4:
+            raise ValueError("SP3 文件头不完整")
         frame = tokens[7]
         cadence = float(lines[1].split()[3])
         count = int(tokens[6])
-        system = next((row.split()[3] for row in lines if row.startswith("%c ")), "")
+        system = next(
+            (row.split()[3] for row in lines if row.startswith("%c ") and len(row.split()) >= 4), ""
+        )
         conventions.add((frame, cadence, system))
         if (
             len(conventions) > 1
@@ -162,6 +169,7 @@ def parse_sp3(files: list[bytes], satellite: str, cancel: Event) -> Table:
 class ReferenceOrbit:
     def __init__(self, source: OrbitSeries, table: Table):
         self.source = source
+        self.table = table
         t, v = table
         self.start, self.end = t[0], t[-1]
         self.step = (t[1] - t[0]).total_seconds()
@@ -174,6 +182,14 @@ class ReferenceOrbit:
         self.spline = CubicHermiteSpline(
             np.arange(len(t)) * self.step, v[:, :3], v[:, 3:], extrapolate=False
         )
+
+    def through(self, cut: datetime) -> "ReferenceOrbit":
+        # Never let a spline used by the estimator see later reference states.
+        times, values = self.table
+        count = bisect_right(times, cut)
+        if count < 2:
+            raise ValueError("标定窗口内参考轨道样本不足")
+        return ReferenceOrbit(self.source, (times[:count], values[:count]))
 
     def coverage(self, start: datetime, end: datetime) -> None:
         if not self.start <= start <= end <= self.end:
@@ -209,6 +225,9 @@ class ReferenceOrbit:
             "start": self.start.isoformat(),
             "end": self.end.isoformat(),
             "cadence_s": self.step,
+            "interpolation": "independent degree-7 splines of native P and V"
+            if self.sp3
+            else "cubic Hermite P,V",
             "reference": self.source.model_dump(mode="json"),
             "initial_state": self.initial(self.start).model_dump(mode="json"),
         }

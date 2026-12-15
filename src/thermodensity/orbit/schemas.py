@@ -237,6 +237,9 @@ class EarthGravity(FrozenInput):
 
 
 class Forces(FrozenInput):
+    j2: bool = True
+    drag: bool = True
+    corotation: bool = True
     egm96: EarthGravity | None = None
 
     @model_validator(mode="after")
@@ -244,10 +247,6 @@ class Forces(FrozenInput):
         if self.j2 and self.egm96:
             raise ValueError("EGM96 includes J2, disable the separate J2 term")
         return self
-
-    j2: bool = True
-    drag: bool = True
-    corotation: bool = True
 
 
 class Integration(FrozenInput):

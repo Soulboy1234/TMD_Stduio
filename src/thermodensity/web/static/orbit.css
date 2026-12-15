@@ -304,3 +304,26 @@ ul.orbit-comparison-warning { padding-left: 28px; }
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
   }
 }
+
+/* Scientific inputs and validation summaries */
+#orbit-gravity-input, #orbit-fit-settings, #orbit-density-input, .orbit-fit-card {
+  margin-top: 10px;
+  background: var(--surface-2);
+  border-radius: var(--control-radius);
+  padding: 6px 12px 12px;
+}
+#orbit-form #orbit-gravity, #orbit-state-file { max-width: 100%; }
+#orbit-form #orbit-gravity { width: 100%; }
+#orbit-form #orbit-state-panel > summary { font-size: 13px; }
+.orbit-research { min-width: 0; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; }
+.orbit-research p { margin: 6px 0; }
+.orbit-research svg { display: block; width: 100%; max-height: 200px; background: var(--surface); }
+.orbit-research small { font-size: 12px; color: var(--muted); }
+.orbit-research-legend { display: flex; gap: 16px; padding: 6px 0; }
+.orbit-research-legend span { border-left: 4px solid; padding-left: 6px; }
+#orbit-science label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+#orbit-science select { min-width: 0; flex: 1 1 220px; }
+#orbit-science input[type=checkbox] { width: auto; }
+#orbit-fit-result:not(:empty), .orbit-score { padding: 12px 0; border-top: 1px solid var(--line); margin-top: 10px; }
+#orbit-science-ref { border-left: 3px solid var(--accent); padding: 6px 12px; }
+#orbit-fit-saved { max-width: 100%; }

@@ -903,6 +903,66 @@ async function checkResultManagement(page) {
   assert.ok(await density.locator('[data-output="series"] input').count() > 0);
 }
 
+async function checkScience(browser,url) {
+  const page=await browser.newPage({viewport:{width:1280,height:850}});
+  page.setDefaultTimeout(18000);
+  const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.route("**/*",route=>new URL(route.request().url()).origin===url?route.continue():route.abort());
+  await page.goto(url);
+  await page.click('[data-page="orbit"]');
+  await page.waitForFunction(()=>document.querySelector("#orbit-model").options.length>1);
+  assert.equal(await page.inputValue("#orbit-gravity"),"j2");
+  await page.locator("#orbit-gravity").locator("xpath=ancestor::details/summary").click();
+  await page.selectOption("#orbit-gravity","egm96");
+  assert.ok(await page.isVisible("#orbit-gravity-file"));
+  await page.selectOption("#orbit-gravity","central");
+  await page.fill("#orbit-name","科学验证合成对照");
+  await page.fill("#orbit-epoch","2025-01-01T00:00:00Z");
+  await page.fill("#orbit-end","2025-01-01T00:40:00Z");
+  await page.fill("#orbit-density","1.5e-11");
+  await page.fill("#orbit-step","60");
+  await page.click("#orbit-run");
+  await page.locator("#orbit-run-info").filter({hasText:"科学验证合成对照"}).waitFor();
+  const id=await page.inputValue("#orbit-history");
+  const c=(await (await page.request.get(url+"/api/orbit/trajectory?run_id="+id)).json()).columns;
+  const csv=(name,body)=>({name,mimeType:"text/csv",buffer:Buffer.from(body)});
+  const state="time_utc,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s\n"+c.time_utc.map((t,i)=>[t,...c.position_gcrs_m[i],...c.velocity_gcrs_m_s[i]].join(",")).join("\n");
+  await page.click("#orbit-state-panel summary");
+  await page.fill("#orbit-state-source","Synthetic states");
+  await page.fill("#orbit-state-satellite","S01");
+  await page.selectOption("#orbit-state-purpose","synthetic");
+  await page.setInputFiles("#orbit-state-file",csv("state.csv",state));
+  await page.click("#orbit-state-load");
+  await page.locator("#orbit-state-info").filter({hasText:"Synthetic states"}).waitFor();
+  await page.click("#orbit-state-use");
+  await page.selectOption("#orbit-density-mode","series");
+  await page.selectOption("#orbit-density-purpose","synthetic");
+  await page.fill("#orbit-density-source","Synthetic test");
+  await page.setInputFiles("#orbit-density-file",csv("rho.csv","time_utc,density_kg_m3\n"+c.time_utc.map(t=>t+",1e-11").join("\n")));
+  await page.click("#orbit-density-load");
+  await page.locator("#orbit-density-info svg").waitFor();
+  await page.selectOption("#orbit-fit-mode","auto");
+  await page.fill("#orbit-fit-hours","0.5");
+  await page.click("#orbit-fit-start");
+  await page.locator("#orbit-fit-result").filter({hasText:"1.5000"}).waitFor({timeout:45000});
+  await page.click('[data-orbit-view="compare"]');
+  await page.click('[data-orbit-compare-mode="science"]');
+  assert.equal(await page.locator(".orbit-score").count(),2);
+  await page.locator(".orbit-score summary").last().click();
+  assert.ok(await page.locator(".orbit-score svg").last().isVisible());
+  await page.setViewportSize({width:390,height:844});
+  await checkPage(page,"orbit");
+  await page.setViewportSize({width:1280,height:850});
+  await page.click("#orbit-fit-result button");
+  assert.equal(await page.inputValue("#orbit-fit-mode"),"reuse");
+  await page.locator(".orbit-score button").last().click();
+  await page.locator("#orbit-view-analysis").waitFor();
+  await page.check('#orbit-quantities input[value="reference_along_m"]');
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
+
 async function verify(browser, url) {
   const page = await browser.newPage({
     viewport: { width: 1366, height: 840 }, colorScheme: "light", reducedMotion: "no-preference", hasTouch:true,
@@ -971,6 +1031,7 @@ async function verify(browser, url) {
   await checkOrbitPlots(page);
   await checkOrbitResultDetails(page);
   await checkResultManagement(page);
+  await checkScience(browser,url);
   assert.deepEqual(errors, []);
 }
 
