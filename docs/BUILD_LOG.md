@@ -9,6 +9,14 @@
 | 3.x | [轨道增量](#2026-12-08--v3-轨道开发增量) · [时变驱动](#2026-12-09--轨道时变环境驱动序列输入与分析分组) · [物理计算审查](#2026-12-10--310-物理计算审查与缺陷修复) |
 | 初始阶段与 1.x、2.x | [初始化](#2026-11-20--phase-0-项目初始化) · [1.0.0 基线](#2026-11-22--v100-本地开发基线) · [浏览器控制台](#2026-11-24--windows-迁移与浏览器控制台) · [2.1.0 基线](#2026-12-08--v210-本地开发基线与-github-同步) |
 
+## 2026-12-15 低轨卫星五天历史回算
+
+基于 `e4b92fa` 在隔离目录通过项目的轨道服务和比较函数进行本机科研试验。以定轨产品的首个共同历元位置和速度初始化，使用 IERS B 地球定向参数，连续传播五天。固定各段气动参数，采用相同的中心引力、J2 和共转大气假设。按共同 UTC 比较三维位置和参考轨道 RTN 分量，另核对分圈衰减、关闭阻力的对照及反演密度。未调整应用代码、数据库结构或模型注册状态。
+
+- 2026-12-15 查阅 [GFZ CHAMP RSO v01](https://doi.org/10.5880/GFZ_ORBIT/RSO/L06_G_v01)、[Sutton v2.3](https://doi.org/10.5281/zenodo.13287614)、[ESA Swarm 定轨](https://swarm-disc.github.io/product-catalogue-tools/SW_SP3xCOM_2_.html)和[密度](https://swarm-disc.github.io/product-catalogue-tools/SW_DNSxACC_2_.html)。Data provided by the European Space Agency (ESA). 原始数据、内部报告、统计和模型结果仅保留在本机，适用[既有研究与分发限制](RELEASE_RIGHTS.md)。
+- 研究脚本通过独立接口调用 NRLMSIS 2.1 和 JB2008 官方原版内核。NRLMSIS 有一段因居中窗口内的极端通量触发 GFZ 检查，整段改用冻结的 CelesTrak 历史驱动并交叉核对。TMD 使用本地权重和 OMNI 分钟数据，逐日核对小时档中 24 条相同的 F10.7 后标记为派生日值，显式记录线性补缺及其覆盖范围。
+- macOS arm64、Python 3.11.18 运行 `pytest -q -m "not native_model" tests/orbit tests/web/test_orbit.py tests/web/test_orbit_names_and_purge.py`，287 通过，0 失败。核对 SP3 的 GPS 时标、位置与速度单位、参考历元、地固与惯性系位置差范数、积分步长及输出指纹。复核[未决问题](OPEN_ISSUES.md#轨道验证)。本次本机研究没有扩展界面导入能力，原生沿轨验收、预报可得性和独立精度评估仍待完成。
+
 ## 2026-12-15 轨道比较播放和卫星标记
 
 从 `7302c67` 建立 `feat/ui-orbit-comparison-playback`。修改 [比较视图](../src/thermodensity/web/static/orbit-comparison.js)、[三维标记](../src/thermodensity/web/static/orbit-comparison-3d.js)和[共用播放逻辑](../src/thermodensity/web/static/orbit-plots.js)。单轨与比较分别计时。两图保留真实位置和原始点窗口，放大实心点、补齐白边并将外环线宽减半。传播、统计和导出未改动。
