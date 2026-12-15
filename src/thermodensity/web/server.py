@@ -193,6 +193,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "run",
                     "validate",
                     "rerun",
+                    "ingest",
+                    "science",
                     "compare",
                     "export",
                     "preview",

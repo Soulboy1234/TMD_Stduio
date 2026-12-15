@@ -109,7 +109,16 @@ class Parameter(FrozenInput):
         return self
 
 
+Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
+
+
+class Calibration(FrozenInput):
+    sha256: Digest
+    scale: Annotated[FiniteFloat, Field(gt=0.1, lt=3.0)]
+
+
 class SpacecraftConfig(FrozenInput):
+    calibration: Calibration | None = None
     parameterization: Literal["mass_area_cd", "area_mass_ratio_cd", "ballistic_coefficient"]
     mass_kg: Parameter | None = None
     area_m2: Parameter | None = None
@@ -123,9 +132,6 @@ class DriverSnapshot(FrozenInput):
     components: tuple[Parameter, ...]
     sources: tuple[SourceRecord, ...]
     method: str | None = None
-
-
-Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 
 
 class OrbitSeries(FrozenInput):
@@ -251,7 +257,16 @@ class Integration(FrozenInput):
     velocity_atol_m_s: Annotated[FiniteFloat, Field(gt=0, le=1)] = 1e-6
 
 
+class Assessment(FrozenInput):
+    reference: OrbitSeries
+    experiment: Literal["gravity", "baseline", "calibration", "density", "matrix"]
+    group_id: str = Field(max_length=50)
+    role: str = Field(max_length=100)
+    daily: bool = False
+
+
 class OrbitSimulationRequest(FrozenInput):
+    assessment: Assessment | None = None
     schema_version: Literal[1] = 1
     name: str = Field(min_length=1, max_length=200)
     parent_run_id: str | None = None

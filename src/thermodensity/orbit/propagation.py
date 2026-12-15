@@ -68,6 +68,8 @@ def output_schedule(
         if start < stamp < end
     }
     targets = boundaries | set(range(0, duration_us, interval_us)) | {duration_us}
+    if request.assessment:
+        targets.update(range(0, duration_us, 86400000000))
     if len(targets) > 300001:
         raise ValueError("output: input boundaries exceed the 300001-point budget")
     return {t / 1e6 for t in boundaries}, [t / 1e6 for t in sorted(targets)]

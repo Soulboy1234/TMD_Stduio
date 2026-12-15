@@ -100,6 +100,14 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
             if path == "preview":
                 return service.preview(frozen, cancelled)
             return service.run(frozen, cancelled, report)
+    elif path == "science":
+        disabled = state.preferences.disabled("models")
+        selected = frozen.get("request", {}).get("environment", {}).get("model")
+        if selected in disabled or any(key in disabled for key in frozen.get("models", [])):
+            raise ValueError("orbit: selected model is disabled")
+
+        def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            return service.validate_science(frozen, cancelled, report)
     elif path == "ingest":
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:

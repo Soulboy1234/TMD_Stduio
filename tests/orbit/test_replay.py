@@ -110,3 +110,53 @@ def test_sp3_time_and_velocity():
     ]:
         with pytest.raises(ValueError):
             parse_sp3([bad], "L01", Event())
+
+
+def scenario(svc, orbit_request):
+    from thermodensity.orbit.atmosphere import ConstantEnvironment
+    from thermodensity.orbit.propagation import OrbitPropagator
+    from thermodensity.orbit.schemas import OrbitSimulationRequest
+
+    payload = orbit_request.model_dump(mode="json")
+    payload.update(end=stamp(2400), output_step_s=60, forces={"drag": True, "j2": False})
+    payload["environment"]["density_kg_m3"] = 1e-11
+    req = OrbitSimulationRequest.model_validate(payload)
+    points = []
+    OrbitPropagator().propagate(
+        req, ConstantEnvironment(1.5e-11, "synthetic"), Event(), lambda _: None, points.extend
+    )
+    states = "time_utc,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s\n"
+    for p in points:
+        states += (
+            p["time_utc"]
+            + ","
+            + ",".join(map(str, [*p["position_gcrs_m"], *p["velocity_gcrs_m_s"]]))
+            + "\n"
+        )
+    ref = upload(svc, "state", states.encode(), frame="GCRS")
+    return dict(
+        request=payload,
+        reference=ref["reference"],
+        fit_hours=0.5,
+        fit_step_s=60,
+        experiment="calibration",
+    )
+
+
+def test_fit_and_holdout(svc, orbit_request):
+    plan = scenario(svc, orbit_request)
+    result = svc.validate_science(plan, Event(), lambda _: None)
+    fit = result["fit"]
+    assert fit["scale"] == pytest.approx(1.5, abs=1e-5)
+    assert fit["rmse_after_m"] < 1e-4
+    assert len(result["runs"]) == 2
+    a, b = result["runs"]
+    assert b["end_m"] < 1e-4 and a["end_m"] > 0.05
+    req = svc.request_snapshot(b["run_id"])
+    assert datetime.fromisoformat(req["initial_state"]["epoch"]) == START + timedelta(seconds=1800)
+    assert req["spacecraft"]["cd"]["value"] == 2.2
+    assert req["spacecraft"]["calibration"]["sha256"] == fit["sha256"]
+    assert svc.results(b["run_id"])["columns"]["reference_distance_m"][-1] < 1e-4
+    req["spacecraft"]["cd"]["value"] = 1.9
+    with pytest.raises(ValueError, match="卫星参数"):
+        svc.preflight(req)

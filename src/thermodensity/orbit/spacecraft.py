@@ -91,4 +91,6 @@ class SpacecraftProvider:
             k = values["cd"] * values["area_mass_ratio_m2_kg"]
         else:
             k = 1 / values["ballistic_coefficient_kg_m2"]
+        if self.config.calibration:
+            k *= self.config.calibration.scale
         return SpacecraftSample(k, values.get("mass_kg"), values.get("area_m2"), values.get("cd"))

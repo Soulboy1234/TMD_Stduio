@@ -20,6 +20,7 @@ from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.orbit.atmosphere import ConstantEnvironment, PreparedEnvironment
+from thermodensity.orbit.calibration import Residuals
 from thermodensity.orbit.constants import EARTH_RADIUS_M, J2, MU
 from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
@@ -258,6 +259,27 @@ class OrbitService:
             return ReferenceAtmosphere(inner, reference, eop.provider())
         return inner
 
+    def calibration(self, request: OrbitSimulationRequest) -> dict[str, Any]:
+        link = request.spacecraft.calibration
+        if not link:
+            raise ValueError("未选择标定结果")
+        record = dict(json.loads(self.assets.read(link.sha256)))
+        params = request.spacecraft.model_copy(update={"calibration": None})
+        if record["fit"]["scale"] != link.scale or record["configuration"][
+            "spacecraft"
+        ] != params.model_dump(mode="json"):
+            raise ValueError("卫星参数或倍率与原标定不符，请重新标定")
+        if request.environment.scenario == "forecast":
+            raise ValueError("当前等效标定仅用于回算或假设验证")
+        return record
+
+    def validate_science(
+        self, payload: dict[str, Any], cancelled: Event, report: Callable[[object], None]
+    ) -> dict[str, Any]:
+        from thermodensity.services.orbit_validation_service import run_validation
+
+        return run_validation(self, payload, cancelled, report)
+
     def prepare(
         self, request: OrbitSimulationRequest, cancelled: Event | None = None
     ) -> tuple[dict[str, Any], PreparedEnvironment]:
@@ -288,6 +310,21 @@ class OrbitService:
             warnings.append(
                 f"实验性 EGM96 {field.degree}×{field.degree}，静态场，密切根数以 WGS84 μ 定义"
             )
+        if request.spacecraft.calibration:
+            record = self.calibration(request)
+            warnings.append(
+                f"沿用等效 K 倍率 {request.spacecraft.calibration.scale:.7g}，不能据此识别真实 Cd"
+            )
+            if record["configuration"]["forces"] != request.forces.model_dump(mode="json"):
+                warnings.append("本次力模型与原标定条件不同")
+            if record["configuration"]["environment"] != request.environment.model_dump(
+                mode="json"
+            ):
+                warnings.append("本次密度条件与原标定不同，沿用同一倍率供对照")
+        if request.assessment:
+            ref = self.assets.reference(request.assessment.reference, cancelled or Event())
+            ref.coverage(clock.epoch, request.end)
+            warnings.append("位置残差基于参考状态取样，含初值、摄动与观测误差。")
         if request.environment.sample_reference:
             warnings.append("沿参考轨道取样，位置偏离后仍使用原路径。")
         environment_warnings = environment.provenance.get("warnings", ())
@@ -422,14 +459,29 @@ class OrbitService:
         write_json(staging / "spacecraft_snapshot.json", request.spacecraft.model_dump(mode="json"))
         write_json(staging / "environment_snapshot.json", environment.provenance)
         write_json(staging / "eop_snapshot.json", request.eop.model_dump(mode="json"))
+        if request.spacecraft.calibration:
+            write_json(staging / "calibration.json", self.calibration(request))
+        score = (
+            Residuals(self.assets.reference(request.assessment.reference, cancelled), request)
+            if request.assessment
+            else None
+        )
         writer = OrbitWriter(staging / "trajectory.nc", request.initial_state.epoch.isoformat())
         try:
             field = self.assets.field(request.forces)
+
+            def append(batch: list[dict[str, Any]]) -> None:
+                if score:
+                    score.add(batch)
+                writer.append(batch)
+
             result = OrbitPropagator(field).propagate(
-                request, environment, cancelled, report, writer.append
+                request, environment, cancelled, report, append
             )
         finally:
             writer.close()
+        if score:
+            result.diagnostics["assessment"] = score.summary()
         write_json(staging / "diagnostics.json", result.diagnostics)
         model_name = "未计算密度"
         if request.forces.drag:
