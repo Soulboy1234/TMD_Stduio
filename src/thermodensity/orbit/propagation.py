@@ -19,6 +19,7 @@ from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.events import safe_endpoint
 from thermodensity.orbit.forces import drag, gravity, j2
 from thermodensity.orbit.frames import geodetic, rotation, rotation_state
+from thermodensity.orbit.gravity_field import Harmonics
 from thermodensity.orbit.schemas import OrbitSimulationRequest
 from thermodensity.orbit.spacecraft import SpacecraftProvider
 from thermodensity.orbit.state import initial_gcrs
@@ -73,6 +74,9 @@ def output_schedule(
 
 
 class OrbitPropagator:
+    def __init__(self, field: Harmonics | None = None):
+        self.field = field
+
     def propagate(
         self,
         request: OrbitSimulationRequest,
@@ -81,6 +85,8 @@ class OrbitPropagator:
         progress: Callable[[object], None],
         sink: Sink,
     ) -> PropagationResult:
+        if (self.field is None) != (request.forces.egm96 is None):
+            raise ValueError("EGM96: missing or unexpected gravity field")
         clock = OrbitClock(request.initial_state.epoch)
         clock.validate_window(request.end)
         eop = request.eop.provider()
@@ -154,7 +160,7 @@ class OrbitPropagator:
                     raise ValueError(f"invalid density at {stamp}: {density}")
                 ad = r.T @ drag(density, body.cd_area_over_mass_m2_kg, relative_fixed)
             aj = r.T @ j2(fixed_position) if request.forces.j2 else np.zeros(3)
-            ag = gravity(state[:3])
+            ag = r.T @ self.field.acceleration(fixed_position) if self.field else gravity(state[:3])
             return {
                 "time_utc": stamp.isoformat(),
                 "elapsed_s": time,

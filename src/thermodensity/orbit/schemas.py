@@ -179,7 +179,23 @@ class EnvironmentConfig(FrozenInput):
         return self
 
 
+Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
+
+
+class EarthGravity(FrozenInput):
+    sha256: Digest
+    degree: Literal[20, 40, 60, 90] = 60
+
+
 class Forces(FrozenInput):
+    egm96: EarthGravity | None = None
+
+    @model_validator(mode="after")
+    def distinct_gravity(self) -> "Forces":
+        if self.j2 and self.egm96:
+            raise ValueError("EGM96 includes J2, disable the separate J2 term")
+        return self
+
     j2: bool = True
     drag: bool = True
     corotation: bool = True

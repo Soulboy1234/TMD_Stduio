@@ -37,6 +37,7 @@ from thermodensity.orbit.state import initial_gcrs
 from thermodensity.orbit.time_system import OrbitClock
 from thermodensity.services.data_service import DataService
 from thermodensity.services.model_service import ModelService, _git_commit
+from thermodensity.services.orbit_assets import OrbitAssets
 from thermodensity.services.orbit_comparison import ComparisonTrackWindows, evolution_comparison
 from thermodensity.services.orbit_context import observation_context
 from thermodensity.services.orbit_environment_service import validate_forecast
@@ -64,6 +65,7 @@ def _leap_seconds() -> list[list[float]]:
 
 class OrbitService:
     def __init__(self, models: ModelService, data_root: Path) -> None:
+        self.assets = OrbitAssets(data_root)
         self.models = models
         self.data_root = data_root
         self.store = OrbitStore(
@@ -260,7 +262,12 @@ class OrbitService:
             raise ValueError("stop_altitude_km: must lie inside model altitude domain")
         if not request.stop_altitude_km * 1000 < height <= environment.altitude_range_m[1]:
             raise ValueError("initial_state.altitude: already at/beyond a stop boundary")
+        field = self.assets.field(request.forces)
         warnings = ["假想卫星科研模拟；数值容差不代表真实星历精度"]
+        if field:
+            warnings.append(
+                f"实验性 EGM96 {field.degree}×{field.degree}，静态场，密切根数以 WGS84 μ 定义"
+            )
         environment_warnings = environment.provenance.get("warnings", ())
         if isinstance(environment_warnings, (tuple, list)):
             warnings.extend(str(warning) for warning in environment_warnings)
@@ -328,7 +335,9 @@ class OrbitService:
         preview = request.model_copy(
             update={
                 "end": OrbitClock(request.initial_state.epoch).at(seconds),
-                "forces": request.forces.model_copy(update={"drag": False, "j2": False}),
+                "forces": request.forces.model_copy(
+                    update={"drag": False, "j2": False, "egm96": None}
+                ),
                 "output_step_s": seconds / 180,
                 "stop_altitude_km": 0.0,
             }
@@ -393,7 +402,8 @@ class OrbitService:
         write_json(staging / "eop_snapshot.json", request.eop.model_dump(mode="json"))
         writer = OrbitWriter(staging / "trajectory.nc", request.initial_state.epoch.isoformat())
         try:
-            result = OrbitPropagator().propagate(
+            field = self.assets.field(request.forces)
+            result = OrbitPropagator(field).propagate(
                 request, environment, cancelled, report, writer.append
             )
         finally:
@@ -423,7 +433,29 @@ class OrbitService:
             "model_name": model_name,
             "warnings": preflight["warnings"],
             "diagnostics": result.diagnostics,
-            "constants": {"mu_m3_s2": MU, "earth_radius_m": EARTH_RADIUS_M, "j2": J2},
+            "constants": {
+                "mu_m3_s2": MU,
+                "earth_radius_m": EARTH_RADIUS_M,
+                "j2": J2,
+                **(
+                    {
+                        "gravity_field": {
+                            "name": "EGM96",
+                            "degree": field.degree,
+                            "order": field.degree,
+                            "mu_m3_s2": field.mu,
+                            "radius_m": field.radius,
+                            "tide_system": "tide_free",
+                            "normalization": "fully_normalized",
+                            "sha256": request.forces.egm96.sha256,
+                            "gravity_m_s2": "total static gravity in GCRS",
+                            "element_reference": "WGS84",
+                        }
+                    }
+                    if field and request.forces.egm96
+                    else {}
+                ),
+            },
             "versions": _runtime_versions(),
             "code_revision": _git_commit(),
             "code_sha256": code_fingerprint(),
