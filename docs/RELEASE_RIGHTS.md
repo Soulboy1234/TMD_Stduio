@@ -1,5 +1,7 @@
 # 发布权利核查
 
+按[权利与分发要求](#权利与分发要求)查各组件及对应核查记录。下文按记录日期区分官方原版、项目使用的 Python 包和本地模型资产。尚待确认的事项见[发布与交付](OPEN_ISSUES.md#发布与交付)。
+
 ## 2026-12-14 官方内核复核
 
 2026-12-13 至 14 日复核。所有者未提供单独授权，仅核对公开条款并在隔离环境开展本机非商业学术研究。
@@ -10,7 +12,9 @@
 - **Swarm**　用户已确认接受 [ESA 条款](https://earth.esa.int/eogateway/documents/20142/1564626/Terms-and-Conditions-for-the-use-of-ESA-Data.pdf)（1.1，2023-09-20）并限定内部科研用途。Data provided by the European Space Agency (ESA). [数据门户](https://swarm-diss.eo.esa.int/)的原始数据、内部对照报告及统计不进入 Git。后续公开使用须另查 §B.5、B.9、B.10 等条件。
 - **版本库**　构建件排除作者参考代码，但 Git 另有三份 `models/tmd_resnet/reference/*.py.txt` 受跟踪，现有本地接入授权没有明确其公开分发范围。合并或推送前还须确认这部分历史内容。未修改或发布第三方源码、模型权重及驱动文件。
 
-2026-11-24 复核当前安装、锁定分发件和权利人公开条款。D.7 核查范围为项目所有者在自己电脑上进行个人、非商业的学术研究。两个现有后端均登记为 `experimental`。各自的具体依据见下文。
+## D.7 核查范围
+
+2026-11-24 复核当时的安装环境、锁定分发件和权利人公开条款。D.7 核查范围为项目所有者在自己电脑上进行个人、非商业的学术研究。该次核查的 NRLMSIS 与 JB2008 均登记为 `experimental`。各自的具体依据见下文。
 
 ## 权利与分发要求
 
@@ -19,6 +23,7 @@
 | ThermoDensity Studio | 2026-12-07 由项目所有者确认采用 **MIT**：`LICENSE` 为完整 MIT 全文（`Copyright (c) 2026 Wenbo`），`pyproject.toml` 声明 `license = "MIT"` 与 `license-files = ["LICENSE"]`，构建元数据带 `License-Expression: MIT`，sdist 与 wheel 均随附该文件。该许可只覆盖本仓库自行编写的代码与文档，不改变第三方条款：NRLMSIS 2.1 与 JB2008 的非商业限制、数据供应方的引用与再分发要求仍独立适用，因此 MIT 不构成对模型或数据再分发的授权。远端历史提交 `a2210b1` 曾含同名许可，本次为重新确认，不是沿用旧提交的推定。 |
 | pymsis 0.13.0 与 NRLMSIS 2.1 | NRL 原版许可覆盖本机非商业学术研究。当前 pymsis 修改版 wheel 的权利链仍需确认。 [NRLMSIS 2.1 本机研究核查](#nrlmsis-21-本机研究核查) |
 | pyatmos 1.2.7 与 SET JB2008 | 官方 Fortran、Python 移植、驱动和输出各有适用条件。当前 Python 移植的本机研究依据仍需确认。 [JB2008 本机研究核查](#jb2008-本机研究核查) |
+| TMD_ResNetModel | [本地接入与测试授权](#tmd_resnetmodel-本地接入授权)涵盖真实权重测试。权重与 Notebook 不随仓库或安装包分发。三份参考源码副本受 Git 跟踪，公开分发范围待核。 |
 | NASA OMNI、GFZ 与 Kyoto WDC | 按实际产品注明来源、版本及引用。GFZ Kp/ap/Ap 产品已有 CC BY 4.0 和 DOI 记录。Kyoto 允许科学使用，通常需在发布 quicklook 前联系 WDC，已发布的实时 AE 数字值及 provisional 适用其公开例外。出版和演示须注明数据供应方、Kyoto WDC 及相应 DOI。Kyoto 声明地磁指数禁止商业应用。OMNI 的汇编产品及贡献数据按相应产品元数据核对发行条件。 [数据字典](DATA_DICTIONARY.md) · [OMNI](https://omniweb.gsfc.nasa.gov/html/ow_data.html) · [GFZ](https://kp.gfz.de/en/data) · [Kyoto](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html) |
 | CelesTrak SW-All.csv | 已核对来源、格式说明入口和引用。主动发布整份上游 CSV 或含该文件的备份前，需确认 CelesTrak 与数据贡献方的再分发条件。 [Space Data](https://celestrak.org/SpaceData/) |
 | Natural Earth 1:110m 海岸线 | 权利人将站上发布的栅格及矢量地图数据标明为公有领域。2026-12-08 从已存在的本地 4.1.0 shapefile 派生 `web/static/orbit-coastlines.geojson`（134 段、经纬度保留 5 位小数），随 sdist/wheel 分发供轨道三维地球离线显示；文件属性保留数据入口、版本、用途、许可入口和原始 .shp/.shx/.dbf SHA-256。生成器为 `scripts/build_orbit_coastlines.py`，只读取显式提供的本地文件；原 Cartopy PNG 底图路径继续读取本地缓存。本次沿用既有公有领域条款核查，未重新联网下载。 [Natural Earth 使用条款](https://www.naturalearthdata.com/about/terms-of-use/) |

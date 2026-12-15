@@ -1,13 +1,25 @@
 # 模型验证
 
-固定输入与独立参考用于验证各 Adapter 的接口、单位和数值。v1.0.0 中 NRLMSIS 2.1 和 JB2008 已通过固定基准回归，2026-11-24 复核后注册状态仍为 `experimental`。D.7 的本机研究可用性要求具体后端同时满足使用依据、独立基准和同网格实测。适用高度、驱动及未决问题分别见 [模型输入](#模型驱动单位与时间) 和 [待核查事项](OPEN_ISSUES.md)。
+## 模型与驱动速查
+
+下表按[注册表](../src/thermodensity/models/registry.py)和各适配器的元数据列出密度计算入口。高度为 WGS84 几何高度，轨道传播还须满足[积分与停止条件](ORBIT_DYNAMICS.md#力与积分)。
+
+| 模型 | 高度（km） | 默认模式 | 其他模式 | Database 输入 |
+| --- | --- | --- | --- | --- |
+| [NRLMSIS 2.1](#nrlmsis-21-驱动) | 0–1000 | Automatic | Database、Manual | GFZ 日 Fobs、日 Ap，暴时另需 3 小时 ap |
+| [JB2008](#jb2008-驱动) | 90–2500 | Automatic | Database、Manual | 显式入库的 SET 太阳指数与 dTc |
+| [TMD_ResNetModel](#tmd_resnetmodel) | 300–460 | Database | Manual | OMNI 分钟 SYM-H、AE、IMF、太阳风和日 F10.7 |
+
+三者均处于实验阶段。TMD 缺权重或后端时显示 `unavailable`，不支持 Automatic。[DTM 各变体](#dtm-验证)尚未开放计算。沿轨输入与普通密度任务的联网及冻结方式见[沿轨模型能力](#沿轨模型能力)。
+
+固定输入与独立参考用于核对接口、单位和数值。NRLMSIS 2.1 与 JB2008 在 v1.0.0 的固定基准回归及后续[原版内核对照](ACCEPTANCE.md#400-官方内核对照复核)各有适用范围。[D.7](ACCEPTANCE.md#d-全球网格和地图)仍需核实具体后端的使用依据、独立基准和同网格实测，见[待核查事项](OPEN_ISSUES.md)。
 
 ## TMD_ResNetModel
 
 2026-12-11 接入 `tmd_resnet`，版本 `SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50`，
 开放 Database（默认）与 Manual 的 `experimental` 本地研究入口，保守限制几何高度 300–460 km。
 这是按论文训练覆盖限制的首轮入口，不能据此声称已验证全部空间/驱动分布。
-Database 的离线构建和真实权重对照已通过；Automatic、真实观测科学基准与完整轨道传播仍未验收。
+Database 的离线构建和真实权重对照已通过。沿轨已支持冻结驱动与成员掩码，[传播实测](ACCEPTANCE.md#resnet-沿轨传播)限于已核验情景，独立观测精度和多种子收敛仍待验证。
 
 **地理极点。** 网络将经度和纬度分开编码。纬度恰为 ±90° 时以经度 0° 构造网络输入，
 保留原网格和请求经度。一个请求中同一 UTC、同一极点且网络输入相同的重复位置，
@@ -92,7 +104,7 @@ Provider 为 `duckdb-omni-tmd-resnet`。实际参数对应如下，禁止替换�
 不同位置共享同一 UTC 时只构建一次窗口，重叠历史先合并再批读，并在物理量上求均值后编码。
 原样保留产品、源哈希、修订、质量、窗口端点及样本数。
 
-**IMF/太阳风逐分钟筛选（2026-12-11）。** 按作者最新要求，`bx/by/bz/sw_n/sw_v/sw_t`
+**IMF/太阳风逐分钟筛选（2026-12-11）。** `bx/by/bz/sw_n/sw_v/sw_t`
 必须使用 `OMNI_HRO_1MIN` 原生60秒样本；在物理量上逐参数筛选后，对有效分钟求算术均值，
 最后才做log/线性归一化。六组分别筛选，不因某个量异常而丢掉其它量的有效分钟。
 规则复用作者dataIO中把填充值设NaN、再以nanmean求窗口均值的行为，不用3σ等统计裁剪去除真实磁暴峰值。
@@ -103,7 +115,9 @@ N为[1e−10,1000] cm⁻³，V为(0,3000] km/s，T为[1e−10,1e8] K。
 这些是防错范围，不是训练覆盖或按样本分布拟合的异常阈值。
 填充值为IMF9999.99、N999.99、V99999.9、T9999999，原始记录和源文件不改写。
 
-**长缺测处理（2026-12-13）。** 按作者要求，Database 默认 `current_gap=linear`。
+### TMD 缺测处理
+
+自 2026-12-13 起，Database 默认使用 `current_gap=linear`。
 沿用 API v3 的 dataIO.py 有效分钟均值和 useOB global repeatedly Notebook 逐量线性补缺思路。
 历史窗口只要有有效观测就取原始有效分钟算术平均，缺标签与填充值均计入剔除。
 当前分钟无效或整窗无有效值时，在同参数、同产品的双侧有效观测之间做物理量线性插值。
@@ -122,7 +136,8 @@ SYM-H、AE 和太阳日值仍要求完整有效。算法 `omni_1min_valid_mean_l
 不替换小时或5分钟数据，不改成尾随太阳均值。
 自动补齐遵循 Studio 的全局开关和质量策略，`synchronize=False` / CLI `--local-only`
 严格不发网络请求。近期日期可能缺未来40天的太阳观测，这时明确报缺，不能虚构未来均值。
-本次未下载或改动用户真实资料。
+
+### TMD 太阳产品与模式选择
 
 太阳准备 Notebook 已复制到模型本地参考目录；其中原文件 `Solar_Index_1999_2025.txt`
 仅列 Year/DOY/UT/F107/LymanA，未记载来源。Database 明确采用 Studio 已登记的 OMNI
@@ -133,11 +148,13 @@ SYM-H、AE 和太阳日值仍要求完整有效。算法 `omni_1min_valid_mean_l
 省略模式均使用 Database；显式 Manual 仍保留，其它模型继续原默认 Automatic。
 低层请求对象已承载明确模式，直接构造时传 `driver_mode="database"`。
 
-**输出与随机性。** 原生输出除以 10¹² 得到 kg/m³；默认 30 次，选项
+### TMD 输出与随机性
+
+原生输出除以 10¹² 得到 kg/m³；默认 30 次，选项
 `mc_samples=10/30/60`、`mc_seed=0/1/42/2026`。输出为均值和总体标准差 `ddof=0`，
 后者仅表示随机前向离散度，不表示观测误差或置信区间。
 单样本允许为零，均值必须为正。元数据冻结权重、后端、算法、次数、种子与块长。
-本机固定块形状与种子可精确重放；本轮对随机网格关闭缓存复用，每次使用独立缓存键，
+本机固定块形状与种子可精确重放；随机网格[按运行生成独立缓存键](DATA_DICTIONARY.md#全球网格与科学文件)，
 仍保存不可变制品供历史回读。跨设备和网格分块的完整重放签名尚未验收。
 
 **轨道单点内核。** 准备好模型后，对一行特征复制 K 行，一次前向得到 K 个成员。
@@ -163,7 +180,8 @@ JSON 的常量来自作者手工 Notebook；UTC 2008-08-08 12:00Z、赤道 0°E�
 均为手工合成情景，不是真实观测样本。输出到 `data/tmd-resnet-benchmark.json`，
 包含逐列特征、成员密度、误差、设备、冷启动、进程峰值 RSS、交替计时的中位/P95。
 峰值 RSS 为整次进程高水位，未分别测量各路径增量。计时在 `.numpy()` 后结束，
-冻结掩码的预生成与模型加载不计入暖采样，原生批量计时包含输入复制与随机采样。证据见[本次验收](ACCEPTANCE.md#tmd-resnet-手工单点与批量采样)。
+冻结掩码的预生成与模型加载不计入暖采样，原生批量计时包含输入复制与随机采样。
+[2026-12-11 CPU 验收](ACCEPTANCE.md#tmd-resnet-手工单点与批量采样)和 [2026-12-15 GPU 复核](BUILD_LOG.md#2026-12-15-基于-501-的覆盖率补强)使用不同的后端环境与采样实现。比较历史数值时请同时核对这些条件。
 
 ## NRLMSIS 2.1
 
@@ -243,6 +261,8 @@ NRLMSIS Automatic 分开进行了两次上游路径验证。既有 CelesTrak CSV
 
 共同的 UTC、坐标和单位见 [数据字典](DATA_DICTIONARY.md#时间坐标与单位)。点请求支持经度 −180° 至 +180°、纬度 −90° 至 +90°，采样顺序及各维含义由调用方按 NumPy 广播决定。全球经度轴遵循 [网格约定](REQUIREMENTS.md#全球网格)。三种模式各自记录驱动实际值、单位、时标、来源、版本及质量。 [驱动模式与解析](ARCHITECTURE.md#驱动模式与解析)
 
+TMD 的分钟窗口、太阳日值和 Manual 向量见 [TMD_ResNetModel](#tmd_resnetmodel)。下文分别说明 NRLMSIS 与 JB2008 的时标。
+
 ### NRLMSIS 2.1 驱动
 
 | 驱动 | 单位 | 时间标签 |
@@ -256,7 +276,16 @@ Automatic 调用 pymsis 0.13.0 的 `utils.get_f107_ap(dates, interpolate=False)`
 
 Database 读取以请求 UTC 日为中心、前后各 40 日共 81 个连续 GFZ Fobs 日样本，从同一窗口取前一日 F10.7。日 F10.7 的来源只记录该日样本，81 日均值记录全部 81 个实际样本及各自修订。另独立读取 GFZ 日 Ap，风暴模式同时要求连续 20 个 3 h ap 源样本。中心平均由原始 81 样本算术平均得到，数值可能与 CelesTrak 的已发布中心平均有差异。离线模式缺样本立即报错；在线模式补齐和刷新后仍缺失或过期时，默认停止计算并报告错误及 UTC 窗口。
 
-Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。控制台的平静参考是 Manual 的一类特殊用法：它按 `DriverRequirement.quiet_reference_from="Ap"` 把日 Ap 常数复制到全部六列，不再单独索取 3 h 历史输入。这是合成参考对「该时段活动水平稳定」的建模假设，不是对观测历史的简化，Automatic 与 Database 的暴时历史仍按 20 个 bin 逐项解析与核对。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。当前 pymsis API 只处理整秒。`time_sampling="strict"`（原点/网格路径默认）仍拒绝非零微秒；额外的零精度位可归一化为整秒。`previous_second` 显式允许把模型 UTC 向下取整到当前整秒，偏移为 [0, 1) s；只调整传入内核的模型时刻，位置、高度、驱动取值和标签仍按真实请求 UTC，输出请求时间不变。沿轨默认选用该策略，这是 2026-12-08 用户确认的时间近似，不是缺测填补或观测插值。`calculation_metadata.model_time` 记录策略、实际整秒 UTC（广播点按 C 顺序展开）和偏移上界；不提供亚秒精确内核的声明。
+Automatic 与 Database 默认使用 storm-time。可通过 `model_options={"geomagnetic_activity": "daily"}` 选择日 Ap。Manual 加入 `ap_history` 时使用 storm-time 开关 −1，必须显式提供六个历史分量；六个相同值合法，单值或单元素数组不能广播成六项。只提供前三项时运行官方 daily-Ap 开关 +1。控制台的平静参考是 Manual 的一类特殊用法：它按 `DriverRequirement.quiet_reference_from="Ap"` 把日 Ap 常数复制到全部六列，不再单独索取 3 h 历史输入。这是合成参考对「该时段活动水平稳定」的建模假设，不是对观测历史的简化，Automatic 与 Database 的暴时历史仍按 20 个 bin 逐项解析与核对。pymsis 的 7 列输入在 +1 模式中的后 6 列按其上游 Fortran 用例使用日 Ap 作为有限序列化占位，模型只使用第 1 列，不对外声明使用了历史值。
+
+#### NRLMSIS 模型时间
+
+[适配器](../src/thermodensity/models/nrlmsis21.py)对内核时间使用两种 `time_sampling` 策略。
+
+- `strict` 是普通点和网格请求的默认值。非零微秒会被拒绝，额外的零精度位可归一化为整秒。
+- `previous_second` 是沿轨默认值，由 `orbit_model_options` 声明。只把传给 pymsis 的 UTC 向下取整到当前秒，偏移在 [0, 1) s 内。位置、高度、驱动值、驱动标签和输出 UTC 保留实际阶段值。同一秒的不同位置分别求值。
+
+预检和运行清单提示该近似。环境快照保存有效选项，`calculation_metadata.model_time` 记录策略、实际整秒 UTC（按 C 顺序展开）和偏移上界，轨迹的 `drivers_json._model_evaluation` 记录实际模型时刻。此选项不填补缺测，也不插值密度。见[选择依据](DECISIONS.md#2026-12-08--msis-沿轨使用当前整秒模型时间)及[沿轨验证范围](ORBIT_VALIDATION.md#msis-沿轨时间验证)。
 
 #### 驱动时间插值
 
@@ -356,6 +385,6 @@ with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) 
 
 沿轨能力由 `ModelMetadata.orbit_supported` 和 `orbit_disabled_reason` 声明，独立于模型验证和许可状态。冻结节点、时标及来源重建见[轨道动力学](ORBIT_DYNAMICS.md#卫星和环境)。
 
-- JB2008 与 NRLMSIS 支持 Manual 序列及对应时段 Automatic/Database 驱动冻结。NRLMSIS 模型时间向下取整至当前整秒。合成源、合成内核和通用接口测试不替代原生双模型 V06。高频调用、整秒近似的原生耦合对照、驱动滞后及舍入证据仍待补齐，见[轨道验证](ORBIT_VALIDATION.md)。
+- JB2008 与 NRLMSIS 支持 Manual 序列及对应时段 Automatic/Database 驱动冻结。NRLMSIS 默认使用[整秒模型时间](#nrlmsis-模型时间)。合成源、合成内核和通用接口测试不替代原生双模型 V06。高频调用、整秒近似的原生耦合对照、驱动滞后及舍入证据仍待补齐，见[轨道验证](ORBIT_VALIDATION.md)。
 - TMD_ResNetModel 支持 Database 和 Manual，使用沿轨冻结的 Dropout 掩码。已有[本地传播与性能证据](ACCEPTANCE.md#resnet-沿轨传播)，独立科学验证仍未完成。
 - 以上三种模型保留实验状态。DTM 占位适配器禁用。

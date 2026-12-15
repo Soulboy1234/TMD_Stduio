@@ -7,7 +7,7 @@
 - 内部使用带时区的 UTC 时刻，库字段标明 UTC，输入先按约定归一化。部分科学接口接受约定为 UTC 的 NumPy `datetime64`。禁止把本地时刻直接当 UTC 使用。地方时、太阳时和太阳天顶角等由 Adapter 按模型定义处理，GUI 禁止代传未经验证的近似值。
 - 输入经纬度使用地理坐标，具体 Adapter 如使用其他定义须明示并负责转换。应用网格为 WGS84 地理纬经度和几何高度。高度以 km 表示并标明定义。磁场及速度分量须标明 GSM 或 GSE 等坐标系。 [全球网格定义](REQUIREMENTS.md#全球网格)
 - 总质量密度统一为 kg/m³，温度为 K，组分数密度为 m⁻³，太阳风速度为 km/s，质子数密度为 cm⁻³，磁场及 Dst、SYM-H、AE 为 nT，F10.7 为 sfu。Adapter 内部负责原生单位转换，必须用单元测试验证。代码禁止无说明地混算单位，绘图使用既定单位。
-- 输入字段须有单位、坐标系（适用时）、采样周期与来源。Dst 与 SYM-H 独立记录，日 Ap 与 3 小时 ap 独立记录。太阳风与 IMF 为历史环境观测，只有具体模型确实消费的变量才列在该次驱动中。 [模型实际驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
+- 输入字段须有单位、坐标系（适用时）、采样周期与来源。Dst 与 SYM-H 独立记录，日 Ap 与 3 小时 ap 独立记录。太阳风与 IMF 为历史环境观测，只有具体模型确实消费的变量才列在该次驱动中。 [模型实际驱动](MODEL_VALIDATION.md#模型与驱动速查)
 - 每次异常值处理须记录规则及影响数量。模型适用范围和越界处理见 [统一模型接口与注册表](ARCHITECTURE.md#统一模型接口与注册表)。
 
 ## OMNI 高分辨率备用传输
@@ -29,8 +29,7 @@ CGI按整小时返回，写库前严格裁回原 `[start,end)`，不把返回的
 保留实际请求URL、原响应、哈希、修订和质量；转换说明标出OMNIWeb传输。
 OMNIWeb文本的发布精度原样保留，不宣称不同接口的二进制结果逐位相等。
 同一TMD驱动准备共享HTTP客户端与Provider，第一次切换后后续缺口/参数复用备用路线，
-不会每次重试坏掉的HAPI连接。真实填充值保留missing；TMD六组IMF/太阳风的历史有效分钟均值
-使用显式筛选统计，其它完整覆盖要求不变，见[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
+避免反复尝试已失效的 HAPI 连接。原始填充值保留 `missing`。TMD 对六项 IMF 和太阳风输入的[筛选与补缺](MODEL_VALIDATION.md#tmd-缺测处理)单独记录，SYM-H、AE 和太阳日值仍须完整有效。
 
 TMD 自动补齐可能通过一次响应修订多个同一分钟的观测量。若准备驱动期间有观测入库，
 包括线性补缺的端点，程序会在同一数据根的锁内停止下载，按最终覆盖重读全部字段，
@@ -51,8 +50,7 @@ TMD 自动补齐可能通过一次响应修订多个同一分钟的观测量。�
 `derived,interpolated`与`interpolation_status=filled`，不会写回观测表。
 有效计数表示原始有效分钟，补后的当前位仍为0，剔除计数为1；摘要新增
 `current_interpolated_count`（按目标分钟去重）、`history_interpolated_count`（补缺窗口数）与
-`interpolated_model_times_utc`（各参数受影响模拟时刻）。整窗插值时原始有效数仍为零。具体窗口、上限和质量授权规则见
-[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)。
+`interpolated_model_times_utc`（各参数受影响模拟时刻）。整窗插值时原始有效数仍为零。窗口、上限和端点质量要求见[TMD 缺测处理](MODEL_VALIDATION.md#tmd-缺测处理)。
 
 ## 密度标准差
 
@@ -75,7 +73,7 @@ TMD 自动补齐可能通过一次响应修订多个同一分钟的观测量。�
 | Kyoto WDC | `min_ae`、`min_asysym` | 1 分钟 | Best Available 分钟 AE、SYM-H，源字段 `aeValue`、`symHValue`。使用上游 UTC 整分钟标签 |
 | Space Environment Technologies | `SOLFSMY.TXT`、`DTCFILE.TXT` | 1 日、1 小时 | 快照接口。前者为八项太阳指数及平均值，源报告时间 12:00 UTC，索引键为该日 00:00 UTC。后者为 24 个 UTC 整点 dTc |
 
-OMNI 高分辨率产品（1 分钟或 5 分钟）用于环境过程展示与研究，小时产品用于长区间查询和统计，日产品用于日太阳活动及模型驱动。必须保留产品标识及原始记录周期。GFZ 优先走官方 HTTPS/API，保留 definitive、provisional 或源提供的 nowcast 等状态、URL、下载时间及原始响应。Fobs 和 Fadj 可作太阳通量交叉核验。Kyoto 优先使用 Best Available，须用 HAPI `catalog` 和 `info` 确认产品 ID、参数名、单位和版本列。优先用已接入的 GFZ 提供日 Ap 与 3 小时 Kp/ap，Kyoto 的 `day_ap`、`hour3h_kp` 仅为旧方案候选，使用前须核实。可按研究需要扩充 ASY/SYM 的其他分量。
+OMNI 高分辨率产品（1 分钟或 5 分钟）用于环境展示与研究，其中 `OMNI_HRO_1MIN` 还直接提供 [TMD 分钟驱动](MODEL_VALIDATION.md#tmd_resnetmodel)。5 分钟或小时产品不能替代它。小时产品用于长区间查询和统计，日产品用于日太阳活动及模型驱动。必须保留产品标识及原始记录周期。GFZ 优先走官方 HTTPS/API，保留 definitive、provisional 或源提供的 nowcast 等状态、URL、下载时间及原始响应。Fobs 和 Fadj 可作太阳通量交叉核验。Kyoto 优先使用 Best Available，须用 HAPI `catalog` 和 `info` 确认产品 ID、参数名、单位和版本列。优先用已接入的 GFZ 提供日 Ap 与 3 小时 Kp/ap，Kyoto 的 `day_ap`、`hour3h_kp` 仅为旧方案候选，使用前须核实。可按研究需要扩充 ASY/SYM 的其他分量。
 
 NASA 小时数据中的 Kp、ap、F10.7 保持源文件的小时记录分辨率。按 3 小时取地磁 ap 用 GFZ `ap` 产品，按日 Ap 用 GFZ `Ap` 产品。NASA 小时及日 F10.7 的调整约定见 OMNI 数据说明。Kyoto 小时 AE 的 HAPI 目录覆盖 1957-07 至 1988-01，其他时期应查询实际可用产品的覆盖。
 
@@ -150,7 +148,7 @@ Schema v2 复用 `model_runs` 和 `model_run_inputs`。一次广播请求的完�
 
 ## 全球计算记录
 
-DuckDB v3 的 `model_runs` 新增任务 ID、缓存键、原始缓存 run_id 和 NPZ 文件 SHA-256。 `model_run_artifacts` 保存每次运行的制品路径、格式和文件 SHA-256，比较制品关联两条运行。全球规则网格和实际驱动的精简格式见 [模型运行追溯](#模型运行追溯)。
+从 DuckDB schema v3 起，`model_runs` 增加任务 ID、缓存键、原始缓存 run_id 和 NPZ 文件 SHA-256。 `model_run_artifacts` 保存每次运行的制品路径、格式和文件 SHA-256，比较制品关联两条运行。全球规则网格和实际驱动的精简格式见 [模型运行追溯](#模型运行追溯)。
 
 ### 时变剖面运行
 
@@ -208,10 +206,11 @@ Automatic 来源能力不足和手工未提供证据时标记 `partial`。Databa
 
 ### 全球网格与科学文件
 
-DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分辨率、坐标定义和维序。已归一为 UTC 的单一时刻和几何高度沿两轴广播。 `model_run_inputs` 中每种驱动只保存当次实际使用的一份标量或向量及其时间标签，标签数可以与数值个数不同。每个来源的文件 SHA-256、数据修订和质量仍可查询。旧广播行使用原来的逐点请求结构。
+从 schema v3 起，`model_runs.request.grid` 保存纬度与经度两条轴、角分辨率、坐标定义和维序。已归一为 UTC 的单一时刻和几何高度沿两轴广播。 `model_run_inputs` 中每种驱动只保存当次实际使用的一份标量或向量及其时间标签，标签数可以与数值个数不同。每个来源的文件 SHA-256、数据修订和质量仍可查询。旧广播行使用原来的逐点请求结构。
 
 - `task_id` 连接同一次多模型请求，每个模型有自己的 `run_id`。状态包括 `success`、`cache_hit`、`cancelled`、`failed`。命中行的 `cached_from_run_id` 指向计算并保存缓存的运行。
-- `input_hash` 覆盖完整请求，包括分块大小。缓存键包括实际驱动与来源、修订、质量、时空/网格和模型选项等计算输入。分块大小只影响执行划分，可跨分块大小命中同一缓存。驱动时间插值只在取值为 `linear` 时进入缓存键，默认 `step` 沿用原键，避免为既有缓存制造无意义的新条目。
+- `input_hash` 覆盖完整请求，包括分块大小。网格缓存键包括模型及版本、软件与计算源码版本、UTC、高度、网格、模型选项、实际驱动、来源、修订和质量。普通网格可跨分块大小复用。构建修订也参与[缓存键计算](../src/thermodensity/services/simulation_service.py)，切换提交后即使科学输入相同也可能需要重新计算。驱动时间插值仅在 `linear` 时进入缓存键，`step` 兼容旧键。
+- [TMD 随机网格](../src/thermodensity/services/simulation_service.py)的键还纳入 `stochastic_run_id`、`weights_sha256`、`chunk_size` 和缓存策略。相同种子与输入的新任务仍重新计算，原运行的 NPZ 可校验后重开。[随机采样](MODEL_VALIDATION.md#tmd-输出与随机性)中的推理批量上限 `max_batch_rows` 与网格分块大小 `chunk_size` 分别记录。
 - `model_runs.request` 的 `driver_interpolation` 记录本次取值，缺省视为 `step`，旧记录不含该字段时按 `step` 读取。NRLMSIS Database 启用 `linear` 时，F10.7、81 日均值、日 Ap 及启用的 3 小时 ap 历史均标记 `interpolation_status=time_linear`，并保留原始 `quality_flags`。两端的日均值分别按完整的 81 日居中窗口计算。阶梯取样保留原始的 `none` 或 `filled` 状态。
 - NRLMSIS Automatic 线性取样只对非零权重的后继节点要求有效值。缺少后继节点时拒绝计算，即使上游返回的数值恰好等于前一个样本。使用已发布的中心均值时，来源时间标签仅列出 CSV 中存在的日记录，贡献样本质量仍为部分可追溯。
 - `result_hash` 是按变量名称排序，对变量名、形状及小端 float64 数组按 C 顺序计算的 SHA-256。时空和来源通过请求另行核对。 `output_sha256` 是 `output_path` 的 NPZ 缓存文件 SHA-256。 `model_run_artifacts` 各行保存实际 NetCDF、CSV、Parquet、PNG 或 JSON 文件路径和文件 SHA-256。
@@ -222,7 +221,7 @@ DuckDB v3 的 `model_runs.request.grid` 保存纬度与经度两条轴、角分�
 
 ### 历史运行
 
-全球重跑沿用原请求的 UTC、几何高度、网格和模型选项，并受控制台历史下载开关约束。重跑产生独立 `run_id`，请求 JSON 内的 `rerun_of` 指向原运行。`driver_revision_changed` 对照参数值、时标、方法、质量及来源记录。原运行缺少驱动证据或新运行未解析出驱动时，该字段为 null。Manual JSON 保存原文件路径和字节 SHA-256。历史重开使用已保存的驱动元数据、结果缓存和哈希校验。
+全球重跑沿用原请求的 UTC、几何高度、网格和模型选项。若 TMD 原请求未指定 `batch_rows`，而记录中有实际的 `max_batch_rows`，则[按该值重跑](../src/thermodensity/services/history_service.py)。Database 按当前下载策略解析驱动，Automatic 使用模型自身的来源和缓存。重跑产生独立 `run_id`，请求 JSON 内的 `rerun_of` 指向原运行。`driver_revision_changed` 对照参数值、时标、方法、质量及来源记录。原运行缺少驱动证据或新运行未解析出驱动时，该字段为 null。Manual JSON 保存原文件路径和字节 SHA-256。历史重开使用已保存的驱动元数据、结果缓存和哈希校验。
 
 ### Phase 5 迁移与恢复
 
@@ -272,7 +271,8 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 至 ap_history[5] (index)。必需字段齐全，可选向量须全部提供；daily 模板不含 ap 历史。
 
 序列轴是模型请求 UTC，数值已经应用模型定义的滞后、平均和历史组合规则；这些
-规则由[模型验证](MODEL_VALIDATION.md#模型驱动单位与时间)定义，不在导入时重新应用。
+规则按[各模型的输入契约](MODEL_VALIDATION.md#模型与驱动速查)准备，导入时不会再次应用。
+[TMD 合成示例](examples/tmd_resnet_orbit_synthetic.csv)含 59 列，分别为 UTC、两个太阳标量和八组七分量向量。向量顺序与延迟见 [TMD 驱动](MODEL_VALIDATION.md#tmd_resnetmodel)。
 每个字段通过模型单位、范围和有限性校验；JB2008 Manual dTc 只接受整数 K 的阶梯
 序列。模板含 REPLACE_WITH_VALUE 占位符，未填写时不能用于模拟，也不代表观测。
 用户选择阶梯或线性后，原字节 SHA-256 与来源标签保存在每个分量的 Parameter 中，

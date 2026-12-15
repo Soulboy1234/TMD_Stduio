@@ -1,10 +1,8 @@
 # 轨道验证与交付状态
 
-2026-12-08，分支 `codex/v3-orbit-implementation`，开发基线 `a46e3a9`。
-以下为 2026-12-08 的开发增量记录，当时未提升应用版本；3.1.0 的历史审查见后文。
-**完整 v3 完成判据仍未满足，两个原生模型继续为 experimental**。
-物理/接口规范集中在 [轨道动力学](ORBIT_DYNAMICS.md)，原目标见
-[开发计划第 10、11 节](DEVELOPMENT_PLAN/V3.md#10-验证矩阵与验收证据)。
+**5.0.1 开发基线仍有未完成的轨道验收项。** [阶段状态](#阶段状态)汇总各次增量，[未关闭的验收门槛](#未关闭的验收门槛)列出补证范围。NRLMSIS 2.1、JB2008 和具备本地资产与后端的 TMD 均为实验模型。
+
+原始范围来自 2026-12-08 的 `codex/v3-orbit-implementation`（`a46e3a9`）及[开发计划第 10、11 节](DEVELOPMENT_PLAN/V3.md#10-验证矩阵与验收证据)。各次测量只对应当时的输入和实现。现行物理与接口约定见[轨道动力学](ORBIT_DYNAMICS.md)。
 
 ## 验收编号与证据索引
 
@@ -67,18 +65,19 @@ UTC 标签。修复前八项缺陷回归失败，修复后通过；另增加两�
 | P0 | 固定常数、误差门槛、公开 ERFA 数值、Astropy 状态参考及 Orekit 软件基准；真实 EOP 供应、高频原生模型限制及许可仍待补证 |
 | P1 | 三种初值、退化角、ENU、状态旋转导数、UTC/TAI、日历月、跨日与闰秒拒绝均有离线测试；真实未来 EOP 精度没有验证 |
 | P2 | 二体 24 h、J2 长期进动、合成阻力、DOP853、分段、稠密输出事件、取消、累计量与圈统计已实现并测试 |
-| P3 | 常量/异步时序参数、CSV/JSON、冻结 Manual 通用耦合、伪第三模型 24 h 已测试；NRLMSIS 当前整秒时间近似已接入冻结 Manual 并经 mock 验证；2026-12-09 已补 Automatic/Database 驱动冻结、JSON 重建和 Manual CSV 的合成回归；原生双模型 V06 与真实源 SRC-01 仍未完成 |
+| P3 | 常量、异步时序、Manual CSV/JSON、Automatic/Database 冻结重建和合成第三模型 24 h 已有离线回归。另见 [MSIS 时间验证](#msis-沿轨时间验证)和 [TMD 真实权重、合成驱动传播](ACCEPTANCE.md#resnet-沿轨传播)。V06 与 SRC-01 待验收 |
 | P4 | Job/API、schema v6、块写入、完整文件哈希、历史、冻结重跑和导出已测试；进程中断 partial 的自动恢复尚未完成，磁盘完全不可写时保留目录并报错 |
 | P5 | 唯一新增一级入口、配置/预检/运行、三维/地面轨迹、分析/播放/圈界、历史/导出已接入；三维地球及地面轨迹均有离线底图，分析量可多选并共用 UTC 游标，已在浏览器实测；属性着色、力箭头、任意圈窗和导入前曲线等高级交互仍需完善 |
-| P6 | 精确共同 UTC 的 RTN 独立传播比较、同轨密度 Service 与无阻力参考已实现；长序列比较展示及完整 V11/V13 仍需补证 |
+| P6 | 精确共同 UTC 的 RTN 独立传播比较、同轨密度、无阻力参考和参考 CSV 评估已实现。已核对[原始点窗口与位置分离](BUILD_LOG.md#2026-12-15-轨道比较遮挡与原始点窗口)，完整 V11、V13 仍需补证 |
 | P7 | ERFA/Astropy、Orekit 的二体/J2/合成恒密度参考已完成；真实原生模型、真实轨道观测、Windows 和完整发布验收均未完成 |
 
-## 离线参考的来源
+## MSIS 沿轨时间验证
 
-2026-12-08 后续 MSIS 增量按用户确认采用当前整秒时间近似，不再以原生精确亚秒
-入口作为沿轨启用条件。新增 mock 测试核对时间取整、真实位置/驱动、边界、
-传播、快照和导出；本次没有新增原生模型或真实轨道精度证据。
-实现见 [MSIS 时间近似](MSIS_ORBIT_PLAN.md)，当期验证结果见 [构建日志](BUILD_LOG.md)。
+2026-12-08 的[整秒实现验证](BUILD_LOG.md#2026-12-08--msis-沿轨采用当前整秒时间近似)覆盖冻结 Manual。2026-12-09 的[环境驱动测试](BUILD_LOG.md#2026-12-09--轨道时变环境驱动序列输入与分析分组)补充 Automatic 和 Database 的冻结与重建。
+
+[合成内核测试](../tests/orbit/test_msis_time_sampling.py)检查 daily/storm、跨年与日界、3 小时边界、亚秒阶梯两侧、实际位置和高度、覆盖拒绝、传播、快照、历史重跑与导出。它验证[模型时间策略](MODEL_VALIDATION.md#nrlmsis-模型时间)，不能证明原生亚秒精度或真实轨道精度。[包装层性能记录](evidence/msis-wrapper-performance-20261209.json)也使用合成内核。
+
+## 离线参考的来源
 
 所有自动化使用临时数据根。以下数字均为数值参考或合成情景，不是卫星观测。
 
@@ -109,26 +108,28 @@ jar/JVM，不自动下载。JPype1 仅在独立临时工具环境使用，不加
 
 ## 验证入口
 
+在已同步的项目环境运行。前两条使用离线测试，第三条单独测合成恒密度的传播与写出性能。输出位置可替换为新的本地文件。
+
 ```bash
-uv run --locked pytest -q tests/orbit tests/web/test_orbit.py
-uv run --locked pytest -q -m "not native_model"
-uv run --locked python scripts/acceptance/verify_orbit.py --days 1 7 30 90 --output /tmp/orbit-performance.json
+uv run --locked --offline --no-sync pytest -q -m "not native_model" tests/orbit tests/web/test_orbit.py tests/web/test_orbit_names_and_purge.py
+uv run --locked --offline --no-sync pytest -q -m "not native_model"
+uv run --locked --offline --no-sync python scripts/acceptance/verify_orbit.py --days 1 7 30 90 --output /tmp/orbit-performance.json
 ```
 
-原生回归没有在本轮执行，沿用已有 experimental 与权利缺口，不将取消选择的原生
+### 2026-12-08 初次验收
+
+原生回归没有在该轮执行，沿用已有 experimental 与权利缺口，不将取消选择的原生
 用例计为通过。原生双模型沿轨 V06 也没有被合成第三模型测试替代。
 最终非原生套件 379 通过、27 取消选择；专项 41 通过，pre-commit 和 sdist/wheel 构建通过。最终合成 90 天为 129,601 点，传播及块写出 259.57 s，峰值 RSS 273.56 MiB。
-完整本轮数量、构建和性能结果见 [构建日志](BUILD_LOG.md) 和 [性能证据](evidence/orbit-performance-20261208.json)；性能脚本默认每个案例
-使用新进程与隔离临时根。它测合成恒密度及当前 I/O，不测获许可原生内核或真实预测。
+该轮测试数量、构建和性能结果见[构建日志](BUILD_LOG.md#2026-12-08--v3-轨道开发增量) 和 [性能证据](evidence/orbit-performance-20261208.json)；性能脚本默认每个案例
+使用新进程与隔离临时根。它测合成恒密度及当时的 I/O，不测获许可原生内核或真实预测。
 
 ## 未关闭的验收门槛
 
-- V06 覆盖双模型。NRLMSIS 已采用用户确认的整秒时间近似并开放冻结 Manual，原生耦合对照待补（[定位与实现](MSIS_ORBIT_PLAN.md)）；JB2008 沿轨原生输入/输出、dTc 舍入
-  与滞后边界逐项核验。
+- V06 仍需用实际后端核对 NRLMSIS 整秒取样及 JB2008 沿轨输入输出、dTc 舍入与滞后边界。TMD 专项结果独立记录。
 - SRC-01 核对实际来源。Automatic/Database 的模型输入快照、冻结重建和质量追溯已通过合成回归；真实源端到端及原生输出对照仍待补证。
 - V09/V12：真实磁盘耗尽、进程中断后的块恢复与索引一致性演练；当前 partial 留存和
   启动告警不能视作完整恢复能力。冻结重跑还需更全面的后端/依赖版本兼容性判定。
-- V13：高级三维属性配色/箭头、当前圈/任意时间窗、参数导入曲线、悬停回查、长序列
-  同页对照和桌面宽屏自动化。当前浏览器人工实测仅是合成单方案及输入切换。
+- V13 原计划按七个入口验收，现行[八个入口](REQUIREMENTS.md#浏览器页面)增加了模拟结果管理。Chrome 合成回归已覆盖[宽窄屏、比较与结果管理](BUILD_LOG.md#2026-12-15-模拟结果分列和回收站全选)和[轨道比较窗口](BUILD_LOG.md#2026-12-15-轨道比较遮挡与原始点窗口)。仍需核对属性配色、力箭头、当前圈或任意时间窗、参数导入曲线、悬停回查及完整长序列交互。
 - V10/V14/P7：共转与完整 EOP 的独立传播对照、真实模型 30/90 天性能、Windows 构建及
   全部原生验收。真实观测验证、业务用途及对外分发依原有许可门槛单独判断。

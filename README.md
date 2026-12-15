@@ -163,14 +163,16 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./re
 
 ## 文档
 
-- [5.0 设计调研与实施方案](docs/DEVELOPMENT_PLAN/V5.md) · [5.0.0 界面验收](docs/ACCEPTANCE.md#500-本地开发基线)
-- [v4 TMD 接入计划](docs/DEVELOPMENT_PLAN/V4.md) · [v4.2.0 本地验收](docs/ACCEPTANCE.md#420-本地开发基线)
+| 要做的事 | 入口 |
+| --- | --- |
+| 操作软件、迁移数据 | [用户指南](docs/USER_GUIDE.md) · [备份和恢复](docs/USER_GUIDE.md#备份和恢复) · [模拟结果管理](docs/REQUIREMENTS.md#模拟结果管理) |
+| 准备驱动、核对结果 | [模型与驱动速查](docs/MODEL_VALIDATION.md#模型与驱动速查) · [数据字典](docs/DATA_DICTIONARY.md) · [TMD 缺测处理](docs/MODEL_VALIDATION.md#tmd-缺测处理) |
+| 分析轨道 | [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md) · [整秒取样](docs/MODEL_VALIDATION.md#nrlmsis-模型时间) |
+| 开发与测试 | [工程规则](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [架构](docs/ARCHITECTURE.md) · [测试与验收](docs/ACCEPTANCE.md) |
+| 评估发布条件 | [未决问题](docs/OPEN_ISSUES.md) · [正式发布门槛](docs/ACCEPTANCE.md#正式发布门槛) · [发布权利](docs/RELEASE_RIGHTS.md) |
+| 追溯变更 | [变更记录](CHANGELOG.md) · [构建日志](docs/BUILD_LOG.md) · [工程决策](docs/DECISIONS.md) |
 
-- [v3 轨道模拟开发计划](docs/DEVELOPMENT_PLAN/V3.md) · [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md)
-- [用户指南](docs/USER_GUIDE.md) · [架构](docs/ARCHITECTURE.md) · [数据字典](docs/DATA_DICTIONARY.md)
-- [模型驱动与验证](docs/MODEL_VALIDATION.md) · [发布权利](docs/RELEASE_RIGHTS.md)
-- [代理指引](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [测试、验收与发布门槛](docs/ACCEPTANCE.md)
-- [未决问题](docs/OPEN_ISSUES.md) · [构建日志](docs/BUILD_LOG.md) · [决策](docs/DECISIONS.md) · [变更记录](CHANGELOG.md)
+历史开发计划保留当时的目标和取舍，包括 [V3 轨道模拟](docs/DEVELOPMENT_PLAN/V3.md)、[V4 TMD 接入](docs/DEVELOPMENT_PLAN/V4.md)和 [V5 控制台](docs/DEVELOPMENT_PLAN/V5.md)。对应阶段可查[轨道验证矩阵](docs/ORBIT_VALIDATION.md#阶段状态)、[4.2.0 本地验收](docs/ACCEPTANCE.md#420-本地开发基线)和 [5.0.0 界面验收](docs/ACCEPTANCE.md#500-本地开发基线)。
 
 ## 仓库、贡献与许可
 

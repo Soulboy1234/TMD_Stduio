@@ -2,7 +2,7 @@
 
 ## 技术栈与分层
 
-以 Windows 为首要开发和测试平台，同时保持 macOS/Linux 可移植性。优先选择平台原生 wheel，必须编译的 Fortran 组件应隔离。安装与质量检查使用 uv、pytest、pytest-cov、Ruff 和 mypy，实际依赖及版本以 [项目配置](../pyproject.toml) 和 [锁文件](../uv.lock) 为准。
+Windows 是首要目标平台，同时保持 macOS/Linux 可移植性。已完成的验证集中在 macOS，其他平台的实测缺口见[发布与交付](OPEN_ISSUES.md#发布与交付)。优先选择平台原生 wheel，必须编译的 Fortran 组件应隔离。安装与质量检查使用 uv、pytest、pytest-cov、Ruff 和 mypy，实际依赖及版本以 [项目配置](../pyproject.toml) 和 [锁文件](../uv.lock) 为准。
 
 应用以 Python 3.11、本地回环 HTTP 服务和 DuckDB 为基础。入口通过 `app` 组装依赖，代码采用 `src/thermodensity/` 布局。
 
@@ -36,13 +36,13 @@ DataService 的查询默认返回当前修订，也可请求全部修订。Panda
 
 下载错误携带结构化 `endpoint_unavailable` 标记，仅对连接/握手失败使用。
 单个缺口按既定策略重试耗尽后，本轮停止后续缺口网络请求，复查数据库并保留已有观测。
-DriverReader对未访问窗口仍做本地覆盖检查，需刷新但未刷新的数据继续标stale，
+[`DatabaseDriverReader`](../src/thermodensity/models/drivers/database.py) 对未访问窗口仍做本地覆盖检查，需刷新但未刷新的数据继续标为 `stale`，
 不因提前终止绕过质量策略；下一次显式运行可以重新尝试连接。
 TMD 的 `drivers/tmd_current.py` 合并重叠请求，在缺少端点的一侧通过仓库定位候选分钟，
 再经 Reader 获取同产品原始值与来源。`screening.py` 对有样本的历史保留有效均值，
 仅为缺失当前值和空历史窗口做双侧线性补缺。Resolver 只豁免 TMD 专用派生源，原始来源质量仍校验。
 
-TMD 开启同步时通过 `DatabaseDriverReader.session()` 复用客户端。若补齐时更新了 OMNI 记录，Provider 会从最终快照重读各字段和插值端点，确保实际输入与来源修订一致。只有 IMF 和太阳风六个量允许保留异常分钟及其来源供模型筛选。覆盖报表仍区分缺时间标签与已归档的坏样本。筛选规则及核验方法见[模型验证](MODEL_VALIDATION.md#tmd_resnetmodel)和[补缺审计](DATA_DICTIONARY.md#tmd当前分钟补缺审计)。
+TMD 开启同步时通过 `DatabaseDriverReader.session()` 复用客户端。若补齐时更新了 OMNI 记录，Provider 会从最终快照重读各字段和插值端点，确保实际输入与来源修订一致。只有 IMF 和太阳风六个量允许保留异常分钟及其来源供模型筛选。覆盖报表仍区分缺时间标签与已归档的坏样本。筛选规则及核验方法见[缺测处理](MODEL_VALIDATION.md#tmd-缺测处理)和[补缺审计](DATA_DICTIONARY.md#tmd当前分钟补缺审计)。
 
 ## 统一模型接口与注册表
 
@@ -70,11 +70,11 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 | 模式 | 驱动来源 |
 | --- | --- |
-| Automatic | 一般模型的默认；TMD 默认 Database。通常只需时空输入。优先采用模型包的原生下载、缓存及读取，能力不足时使用可信官方 Provider |
-| Database | 查询项目 DuckDB，按设置使用历史同步补齐后重新验证，也可只查本地。JB2008 采用 [专用 SET 数据准备流程](MODEL_VALIDATION.md#将-set-数据显式写入-database) |
+| Automatic | NRLMSIS 和 JB2008 的默认模式，使用各自的 Provider 及缓存，可联网。TMD 不提供此模式 |
+| Database | TMD 的默认模式。密度任务可按设置补齐后重新验证或只查本地，沿轨任务只读本地库。JB2008 采用 [专用 SET 数据准备流程](MODEL_VALIDATION.md#将-set-数据显式写入-database) |
 | Manual | 验证用户明确提供的全部参数或文件，包括值、单位、时间标签和维度。任务创建时复制并冻结数组快照；多分量参数必须显式给出完整宽度 |
 
-模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型专属驱动](MODEL_VALIDATION.md#模型驱动单位与时间)
+模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型与驱动速查](MODEL_VALIDATION.md#模型与驱动速查)
 
 驱动时间插值由 `SimulationRequest.driver_interpolation` 携带，`DriverResolver` 在分派前核对该值是否在模型元数据的 `driver_interpolations` 内，Provider 再按值决定取数窗口。控制台不单独提供该开关：NRLMSIS 把 `storm` 与线性映射合成一个地磁活动取值 `storm_interp`，由 `StudioState` 按模型选项推导请求字段，模型层再用 `validate_inputs` 确认两者一致；命令行用 `--driver-interpolation` 覆盖，缺省时同样按选项推导。`step` 保持已发布样本直到下一个边界；`linear` 需要额外的后继样本，故 Provider 会多读一日 F10.7 与 Ap、多读一个 3 h bin，并按 `models/drivers/interpolation.py` 的 `day_fraction`、`bin_fraction`、`blend` 求值。Automatic 直接采用 pymsis `interpolate=True` 的结果，再用本地 CSV 行独立复算逐项核对，偏差超过 `BLEND_TOLERANCE` 即报错；该容差只吸收 pymsis 以累计小时数取模造成的浮点噪声。Manual 的驱动已是模型时标上的值，要求 `step`；JB2008 未声明该能力。启用线性时，各参数来源的 `interpolation_status` 记为 `time_linear`，`method` 以「linear time interpolation between the two bracketing samples;」开头并保留原参数说明。缓存键仅在取值为 `linear` 时纳入该字段，默认阶梯继续沿用旧键。
 
@@ -90,7 +90,9 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 `SectionTimeSeriesRequest` 在显式 UTC 轴上把固定经度（或固定纬度）与所选 5°、2°、1° 网格的纬度（或经度）轴广播成 `(time, latitude)` 或 `(time, longitude)`，`SectionService` 与 `TimeSeriesService` 共用同一后台任务实现。剖面不写入全球网格缓存。时序与剖面输出保存在 `density_results`，可通过[面板数据下载包](DATA_DICTIONARY.md#面板数据下载包)导出。每次运行按 `SimulationRequest` 记录完整时轴、剖面线、实际驱动值与时标。`draw_section` 以 `pcolormesh` 为每个模型绘制一个面板，共用 `jet` 色标及 log₁₀/线性范围，标题、UTC 横轴、经纬度纵轴与密度色标由同一模块生成；`GET /api/section` 经 `StudioState` 返回 PNG data URL。
 
-相同输入优先使用缓存。缓存键至少包含模型 ID 和版本、UTC、高度、网格范围及分辨率、实际驱动哈希、计算代码版本。`compute/cache.py` 使用包版本、Git、计算源码 SHA-256、模型选项、来源和质量等实际输入构造缓存键。输入或版本变化必须使不兼容的已有缓存失效。命中须重新核对数值哈希、文件哈希和原始成功记录。缓存制品采用 `缓存键-运行 ID.npz` 的不可变路径；同键重算不会覆盖仍被旧运行引用的字节。旧版 `缓存键.npz` 可读，但其缺失只会在 schema v5 标记为不可用，禁止把新结果冒充旧结果。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。中断可能留下待核验制品，必须以登记和哈希判定是否完整。
+[网格任务](../src/thermodensity/services/simulation_service.py)先解析、校验实际驱动，再调用 [cache_key](../src/thermodensity/compute/cache.py) 计算缓存键。普通网格可在输入和版本一致时复用。TMD 为每次运行生成独立键，只保留制品供历史回读。字段和分块规则见[全球网格与科学文件](DATA_DICTIONARY.md#全球网格与科学文件)。
+
+输入或版本变化必须使不兼容的已有缓存失效。命中须重新核对数值哈希、文件哈希和原始成功记录。缓存制品采用 `缓存键-运行 ID.npz` 的不可变路径；同键重算不会覆盖仍被旧运行引用的字节。旧版 `缓存键.npz` 可读，但其缺失只会在 schema v5 标记为不可用，禁止把新结果冒充旧结果。进程内同键并发共用同一份已完成缓存。数据库写入沿用串行事务。正常取消与写入异常会清理本次暂存文件。中断可能留下待核验制品，必须以登记和哈希判定是否完整。
 
 `compare_fields(a, b)` 对齐完整坐标后返回绝对差、相对差和对数比。 `draw_map(request, fields, ...)` 返回独立 Matplotlib Figure 与海岸线状态。 `GridExportService(history).export(fields, output_root, ...)` 从运行记录核验数值和坐标，写入临时目录，完成后一次发布并登记 SHA-256。绘图和文件输出适合在工作线程发起。 [历史与文件定义](DATA_DICTIONARY.md#模型运行追溯)
 
@@ -135,7 +137,7 @@ DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交
 
 沿轨环境在积分前通过既有 ModelService/DriverResolver 冻结对应时段输入，或接收上传的 Manual 序列；阶段计算只读内存快照，输出点保存实际驱动。`ModelMetadata.orbit_driver_cadence_s`、`orbit_linear_drivers` 和 `orbit_integer_drivers` 声明原生节点、线性及整数取样能力；保存并重建快照时保留原 Provider 与追溯完整性。契约见[轨道环境](ORBIT_DYNAMICS.md#卫星和环境)。
 
-`ModelMetadata.orbit_model_options` 声明沿轨默认模型选项，由环境服务与用户显式选项合并并冻结；`orbit_warnings` 进入页面、预检和运行清单。模型时间策略仍由适配器执行，不改变传播器的真实阶段 UTC。具体 MSIS 整秒近似见 [模型验证](MODEL_VALIDATION.md#nrlmsis-21-驱动)。
+`ModelMetadata.orbit_model_options` 声明沿轨默认模型选项，由环境服务与用户显式选项合并并冻结；`orbit_warnings` 进入页面、预检和运行清单。模型时间策略仍由适配器执行，不改变传播器的真实阶段 UTC。具体 MSIS 整秒近似见 [NRLMSIS 模型时间](MODEL_VALIDATION.md#nrlmsis-模型时间)。
 
 NRLMSIS 元数据在适配器实例内准备一次，避免每阶段扫描包的发行元数据。环境服务只保留上一组驱动解析结果，以实际值和完整模型时间标签的精确元组作比较；完全相同时复用只读驱动及其既有质量证据。任一值或日/3 h 标签变化立即重新解析，线性值不舍入；每阶段仍构造真实时空请求，执行高度和模型专属校验并调用内核，不以整秒或位置桶缓存密度。来源随冻结配置预建，不跨运行共享。
 
