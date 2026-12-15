@@ -1,5 +1,9 @@
 # 开发日志
 
+## 2026-12-15 审计整改 F10 传播位置误差预算
+
+[传播测试](../tests/orbit/test_propagation.py)三处位置比较改为纯绝对预算，保留原阈值，见[轨道验证](ORBIT_VALIDATION.md#2026-12-15-传播回归的误差预算)。默认相对误差会放过 0.1 m 反例，先加负控出现 3 次失败。明确 `rtol=0` 并禁止 NaN 相等后，`pytest -q -m "not native_model" tests/orbit/test_propagation.py` 18 项通过，包含三档阈值内外对照。未改传播器或数据。
+
 ## 2026-12-15 审计整改 F04 沿轨驱动质量
 
 从第一阶段 `bdf7d56` 建 `fix/orbit-provenance-and-harness`。第二阶段依次处理 F04、F10、F03，第三阶段处理 F05、F06、F11、F07，最后核对 F08、F09。各项先在改动前复现，再修复验证。全程使用隔离临时根、锁定环境、离线合成源和模型替身。

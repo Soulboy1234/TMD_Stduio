@@ -31,6 +31,19 @@ def run(request, event=None, environment=None, progress=lambda x: None):
     return result, points
 
 
+def assert_position_m(actual, expected, *, atol):
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=atol, equal_nan=False)
+
+
+@pytest.mark.parametrize("atol", [1e-6, 0.001, 0.01])
+def test_position_tolerance_is_absolute(atol):
+    reference = np.array([EARTH_RADIUS_M + 400e3, 0.0, 0.0])
+    assert_position_m(reference + [0.5 * atol, 0, 0], reference, atol=atol)
+    for delta in (0.1, 2 * atol):
+        with pytest.raises(AssertionError):
+            assert_position_m(reference + [delta, 0, 0], reference, atol=atol)
+
+
 def test_24h_circular_kepler(orbit_request):
     result, points = run(orbit_request)
     assert result.status == "completed", result
@@ -114,7 +127,7 @@ def test_output_interval_independence_and_cancel(orbit_request):
     _, fine = run(modified(request, output_step_s=60))
     actual = {p["elapsed_s"]: p for p in fine}
     for point in coarse:
-        np.testing.assert_allclose(
+        assert_position_m(
             point["position_gcrs_m"], actual[point["elapsed_s"]]["position_gcrs_m"], atol=1e-6
         )
     assert coarse[-1]["elapsed_s"] == pytest.approx(7223)
@@ -181,15 +194,11 @@ def test_step_convergence_and_area_discontinuity(orbit_request):
     }
     second_payload["spacecraft"]["area_m2"]["value"] = 30
     _, second = run(OrbitSimulationRequest.model_validate(second_payload))
-    np.testing.assert_allclose(
-        points[-1]["position_gcrs_m"], second[-1]["position_gcrs_m"], atol=0.001
-    )
+    assert_position_m(points[-1]["position_gcrs_m"], second[-1]["position_gcrs_m"], atol=0.001)
     for step in (30, 15):
         integration = {**coupled.integration.model_dump(), "max_step_s": step}
         _, refined = run(modified(coupled, integration=integration))
-        np.testing.assert_allclose(
-            points[-1]["position_gcrs_m"], refined[-1]["position_gcrs_m"], atol=0.01
-        )
+        assert_position_m(points[-1]["position_gcrs_m"], refined[-1]["position_gcrs_m"], atol=0.01)
         assert points[-1]["drag_work_j_kg"] == pytest.approx(
             refined[-1]["drag_work_j_kg"], abs=1e-5
         )
