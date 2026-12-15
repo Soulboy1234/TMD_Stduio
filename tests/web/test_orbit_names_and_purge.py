@@ -174,7 +174,7 @@ def test_model_purge_preserves_shared_cache_then_removes_last_reference(console_
 
 
 def test_purge_batch_failure_cancel_and_commit_failure_restore_files(console_factory, monkeypatch):
-    import thermodensity.services.result_purge as module
+    import thermodensity.data.repositories.result_lifecycle as module
 
     console = console_factory()
     client = console.client
@@ -183,6 +183,12 @@ def test_purge_batch_failure_cancel_and_commit_failure_restore_files(console_fac
     ids = [completed(client, "/api/orbit/run", orbit_payload())["run_id"] for _ in range(2)]
     dirs = [service.store.directory(run_id) for run_id in ids]
     before = {str(p): sha256(p.read_bytes()).hexdigest() for d in dirs for p in d.iterdir()}
+    # Recheck inside the write transaction, even if a preflight selection is stale.
+    lifecycle.trash("orbit", ids[:1])
+    with pytest.raises(ValueError, match="回收站"):
+        lifecycle.repository.commit_purge("orbit", ids)
+    assert [r["run_id"] for r in lifecycle.list_trash()] == ids[:1]
+    assert [r["run_id"] for r in service.history()["runs"]] == ids[1:]
     client.post("/api/results/delete", {"kind": "orbit", "run_ids": ids})
     with pytest.raises(ValueError, match="回收站"):
         lifecycle.purge("orbit", [ids[0], str(uuid4())], Event())
@@ -239,6 +245,18 @@ def test_purge_cleanup_retry_and_uncommitted_staging_recovery(console_factory, m
     monkeypatch.setattr(module.shutil, "rmtree", original)
     ResultLifecycleService(database)  # committed staging is physically removed on reopen
     assert not list((root / ".result-purge").iterdir())
+
+
+def test_recovery_preserves_staging_without_a_purge_selection(console_factory):
+    settings = console_factory().state.settings
+    folder = settings.data_root / ".result-purge" / str(uuid4())
+    folder.mkdir(parents=True)
+    plan = {"selection": [], "entries": [{"source": "cache/fixture.bin", "slot": "0"}]}
+    (folder / "plan.json").write_text(json.dumps(plan))
+    (folder / "0").write_bytes(b"synthetic staged result")
+    with pytest.raises(ValueError, match="恢复清单"):
+        ResultLifecycleService(settings.database_path)
+    assert (folder / "0").read_bytes() == b"synthetic staged result"
 
 
 def test_purge_rejects_symlink_and_cancellation_after_move_rolls_back(console_factory, monkeypatch):

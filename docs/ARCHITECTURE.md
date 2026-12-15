@@ -174,7 +174,7 @@ TMD 的 `Runtime.bind_orbit` 在预热时复用 TensorFlow 具体函数，七层
 
 `ResultArchiveService` 将捕获的原始场及计算证据打包，`StudioState` 经
 `result_download` Job 调度并传递取消令牌；下载不调用模型、不重新解析驱动。
-`ResultLifecycleService` 校验整批运行 ID 后事务性写入 schema v7 回收站标记，
+`ResultLifecycleService` 校验整批运行 ID，由 `ResultLifecycleRepository` 事务性写入 schema v7 回收站标记，
 两个运行 Repository 在列表中排除这些记录。恢复只移除标记，轨道索引恢复不会
 重新显示仍在回收站的运行，原文件/哈希和关联始终保留。
 
@@ -187,7 +187,8 @@ TMD 的 `Runtime.bind_orbit` 在预热时复用 TensorFlow 具体函数，七层
 `result_purge` 后台 Job 执行。`ResultPurger` 持工作区锁，先完整校验选择、工作区
 路径和共享文件引用，再将待删文件移入同卷私有暂存；数据库事务提交前的失败或取消
 回滚所有已移动文件，提交后清理暂存。每次打开工作区先恢复未提交暂存或清理已提交
-暂存，再加载轨道索引。schema v8 的 result_purges 保存最小 ID 墓碑，防止误恢复。
+暂存，再加载轨道索引。仓储负责查询共享文件引用、检查提交状态，在同一事务内复核回收标记并写入清除结果。选择已失效会回滚，恢复清单缺少选择时保留暂存并报错。备份服务只保留 `CHECKPOINT` 与设置 schema 的维护操作。分层检查见 [SQL 静态检查](../scripts/quality/check_service_sql.py)。
+schema v8 的 result_purges 保存最小 ID 墓碑，防止误恢复。
 轨道记录删除；DuckDB 外键限制下，模型只保留必需检索字段，清空输入、重放、输出
 及驱动证据并隐藏记录，物理科学文件按引用清理。根外文件、原始观测和仍被其他运行
 引用的文件保留；内存中包含已彻底删除运行的结果组也永久移除。

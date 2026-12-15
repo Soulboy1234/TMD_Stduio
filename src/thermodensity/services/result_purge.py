@@ -12,14 +12,15 @@ from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.core.files import atomic_output
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.core.workspace_paths import WorkspacePaths, relative_file
-from thermodensity.data.database.schema import connect, transaction
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
+from thermodensity.data.repositories.result_lifecycle import ResultLifecycleRepository
 from thermodensity.services.orbit_store import OrbitStore
 
 
 class ResultPurger:
     def __init__(self, database: Path) -> None:
         self.database = database
+        self.repository = ResultLifecycleRepository(database)
         self.root = database_root(database)
         self.staging = self.root / ".result-purge"
         self.paths = WorkspacePaths.open(self.root)
@@ -66,14 +67,10 @@ class ResultPurger:
                 if (folder / "plan.json").is_symlink():
                     raise ValueError("彻底删除恢复清单路径无效")
                 plan = json.loads((folder / "plan.json").read_text("utf-8"))
-                with connect(self.database) as connection:
-                    committed = all(
-                        connection.execute(
-                            "SELECT 1 FROM result_purges WHERE kind=? AND run_id=?", [kind, run_id]
-                        ).fetchone()
-                        is not None
-                        for kind, run_id in plan["selection"]
-                    )
+                selection = plan.get("selection") if isinstance(plan, dict) else None
+                if not isinstance(selection, list) or not selection:
+                    raise ValueError("彻底删除恢复清单缺少选择，保留暂存文件")
+                committed = self.repository.purge_committed(selection)
                 if not committed:
                     self.rollback(folder, plan)
                 else:
@@ -105,17 +102,7 @@ class ResultPurger:
                     if checked is not None and checked.exists():
                         chosen.add(checked)
             return chosen, external
-        with connect(self.database) as connection:
-            rows = connection.execute(
-                "SELECT run_id::VARCHAR, output_path FROM model_runs WHERE output_path IS NOT NULL "
-                "UNION ALL SELECT run_id::VARCHAR, path FROM model_run_artifacts"
-            ).fetchall()
-            purged = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT run_id::VARCHAR FROM result_purges WHERE kind='model'"
-                ).fetchall()
-            }
+        rows, purged = self.repository.model_file_references()
         others: set[Path] = set()
         for run_id, value in rows:
             self.check(event)
@@ -162,12 +149,7 @@ class ResultPurger:
         with workspace_lock(self.root):
             self.recover()
             self.check(event)
-            with connect(self.database) as connection:
-                for run_id in ids:
-                    if not connection.execute(
-                        "SELECT 1 FROM result_trash WHERE kind=? AND run_id=?", [kind, run_id]
-                    ).fetchone():
-                        raise ValueError("只能彻底删除回收站内的结果，请刷新列表")
+            self.repository.require_trashed(kind, ids)
             candidates, external = self.candidates(kind, ids, event)
             self.staging.mkdir(exist_ok=True)
             folder = self.staging / str(uuid4())
@@ -190,44 +172,7 @@ class ResultPurger:
                     self.check(event)
                     (self.root / entry["source"]).rename(folder / entry["slot"])
                 self.check(event)
-                with transaction(self.database) as connection:
-                    for run_id in ids:
-                        connection.execute(
-                            "INSERT INTO result_purges VALUES (?, ?, current_timestamp)",
-                            [kind, run_id],
-                        )
-                        if kind == "orbit":
-                            connection.execute("DELETE FROM orbit_runs WHERE run_id=?", [run_id])
-                        else:
-                            connection.execute(
-                                "DELETE FROM density_results WHERE run_id=?", [run_id]
-                            )
-                            connection.execute(
-                                "DELETE FROM model_run_inputs WHERE run_id=?", [run_id]
-                            )
-                            connection.execute(
-                                "DELETE FROM model_run_artifacts WHERE run_id=?", [run_id]
-                            )
-                            # DuckDB cannot delete FK parents after child deletion
-                            # in the same transaction.
-                            # Retain only the required index identity; clear replay/output payloads.
-                            connection.execute(
-                                "UPDATE model_runs SET status='purged', request=NULL, "
-                                "calculation_metadata=NULL, input_hash=NULL, result_hash=NULL, "
-                                "output_path=NULL, output_sha256=NULL, error_message=NULL, "
-                                "output_availability='not_applicable', cache_key=NULL, "
-                                "cached_from_run_id=NULL, model_name=NULL, package_version=NULL, "
-                                "git_commit=NULL, driver_mode=NULL, provider_id=NULL, "
-                                "provenance_status=NULL, started_at_utc=NULL, "
-                                "runtime_seconds=NULL, "
-                                "grid_resolution_deg=NULL, task_id=NULL, "
-                                "output_missing_at_utc=NULL, output_missing_reason=NULL "
-                                "WHERE run_id=?",
-                                [run_id],
-                            )
-                        connection.execute(
-                            "DELETE FROM result_trash WHERE kind=? AND run_id=?", [kind, run_id]
-                        )
+                self.repository.commit_purge(kind, ids)
             except BaseException:
                 self.rollback(folder, plan)
                 raise

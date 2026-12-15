@@ -314,3 +314,33 @@ def test_backup_restores_published_orbits_and_perturbations(tmp_path, orbit_requ
     loaded = PerturbationStore(restored / "perturbations").load(field, "series")
     assert loaded.record is not None and loaded.record.reference_run_id == "synthetic-quiet"
     np.testing.assert_array_equal(loaded.record.delta, delta)
+
+
+def test_backup_preserves_trash_and_purge_boundaries(tmp_path, orbit_request):
+    """Only the recoverable synthetic orbit should be restorable from the snapshot."""
+    root, snapshot, restored = tmp_path / "source", tmp_path / "backup", tmp_path / "restored"
+    workspace = DesktopWorkspace.open(AppSettings(data_root=root))
+    try:
+        payload = orbit_request.model_dump(mode="json")
+        payload.update(end="2025-01-01T00:02:00Z", output_step_s=60)
+        orbit = workspace.orbit.run(payload, Event(), lambda _: None)
+        retained = orbit["run_id"]
+        purged = workspace.orbit.run(payload, Event(), lambda _: None)["run_id"]
+        workspace.results.trash("orbit", [retained, purged])
+        workspace.results.purge("orbit", [purged], Event())
+    finally:
+        workspace.close()
+    create_backup(root, snapshot)
+    root.rename(tmp_path / "offline")
+    restore_backup(snapshot, restored)
+    reopened = DesktopWorkspace.open(AppSettings(data_root=restored))
+    try:
+        assert reopened.orbit.history()["runs"] == []
+        with pytest.raises(ValueError, match="彻底删除"):
+            reopened.results.restore("orbit", [retained, purged])
+        assert [row["run_id"] for row in reopened.results.list_trash()] == [retained]
+        assert reopened.results.restore("orbit", [retained])["restored"] == [retained]
+        assert [row["run_id"] for row in reopened.orbit.history()["runs"]] == [retained]
+        assert reopened.orbit.store.manifest(retained)["sha256"] == orbit["manifest"]["sha256"]
+    finally:
+        reopened.close()

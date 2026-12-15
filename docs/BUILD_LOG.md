@@ -1,5 +1,12 @@
 # 开发日志
 
+## 2026-12-15 审计整改 F07 结果仓储与第三阶段验收
+
+第三阶段已完成 F05 `100c5c5`、F06 `4d98115`、F11 `8b690dc`。[仓储](../src/thermodensity/data/repositories/result_lifecycle.py)收拢回收、恢复、清除和引用查询，服务保留工作区锁、取消、共享文件判断、暂存及失败回滚。原索引和表结构不变。审查另发现过期选择和空恢复清单的边界，均先复现后加保护，空清单不清理暂存。
+
+- `python scripts/quality/check_service_sql.py` 在迁移前定位 17 处越层调用，迁移后通过。测试覆盖别名、动态参数、批处理和备份例外。静态规则不能穷尽反射和运行时分派，仍须审查。
+- `pytest -q -m "not native_model" tests/unit/test_service_sql.py tests/web/test_result_controls.py tests/web/test_orbit_names_and_purge.py tests/integration/test_backup.py tests/integration/test_database.py tests/integration/test_workspace_processes.py` 49 通过，1 项原生测试未选。包含事务提交失败、取消、暂存恢复、旧库迁移与备份后恢复。Ruff、mypy、Node 结果选择及差异检查通过。
+
 ## 2026-12-15 审计整改 F11 本机启动范围
 
 按[浏览器页面](REQUIREMENTS.md#浏览器页面)明确的地址约束，前后台启动及 HTTP 构造共用 [console_host](../src/thermodensity/web/runtime.py)。保留本地别名，直接使用数字地址。其他输入在启动副作用前拒绝。状态查询与停止操作保持原行为。
