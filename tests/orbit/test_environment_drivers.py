@@ -615,7 +615,7 @@ def test_orbit_rejects_inconsistent_or_nonphysical_adapter_output(
         environment.sample(START, 0, 0, 400_000)
 
 
-def test_reference_path_freeze_and_replay(setup_models, orbit_request):
+def test_reference_path_freeze_and_replay(setup_models, orbit_request, monkeypatch):
     """Real registry and driver services with synthetic reader, states, and kernel."""
     workspace, reader = setup_models
     svc = workspace.orbit
@@ -650,3 +650,23 @@ def test_reference_path_freeze_and_replay(setup_models, orbit_request):
     for run in [src, rerun["run_id"]]:
         assert svc.request_snapshot(run)["environment"]["sample_reference"] == state
         assert all(svc.results(run)["columns"]["density_kg_m3"] > 0)
+
+    # Only the model inputs are frozen for A. Same-trajectory sampling must use B's geometry.
+    coupled = svc.request_snapshot(src)
+    coupled["environment"]["sample_reference"] = None
+    b_id = svc.run(coupled, Event(), lambda _: None)["run_id"]
+    with pytest.raises(ValueError, match="原路径"):
+        svc.compare_density(b_id, src, Event(), lambda _: None)
+    with monkeypatch.context() as patch:
+        patch.setattr(svc.assets, "reference", lambda *_: pytest.fail("must not resample A's path"))
+        result = svc.compare_density(src, b_id, Event(), lambda _: None)
+    assert result["maximum_density_difference_kg_m3"] == 0
+    assert "参考轨道" in result["warning"]
+    payload["assessment"] = {
+        "experiment": "density",
+        "reference": {**state, "satellite": "another-satellite"},
+        "role": "test",
+        "group_id": "synthetic",
+    }
+    with pytest.raises(ValueError, match="卫星编号"):
+        svc.preflight(payload)

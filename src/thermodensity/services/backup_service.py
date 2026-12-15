@@ -1,6 +1,7 @@
 """Publish and restore verified, portable local workspace snapshots."""
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -25,7 +26,16 @@ from thermodensity.data.repositories.model_runs import ModelRunRepository
 _DATABASE = "db/thermodensity.duckdb"
 _MANIFEST = "manifest.json"
 _PAYLOAD = "files"
-_DATA_DIRS = ("raw", "processed", "cache", "exports", "map-assets", "orbits", "perturbations")
+_DATA_DIRS = (
+    "raw",
+    "processed",
+    "cache",
+    "exports",
+    "map-assets",
+    "orbits",
+    "orbit_inputs",
+    "perturbations",
+)
 _DIGEST_PATTERN = "^[0-9a-f]{64}$"
 
 
@@ -158,7 +168,14 @@ def _snapshot_inputs(
     included: dict[str, set[str]] = {_DATABASE: set()}
     for folder in _DATA_DIRS:
         for name in _files(paths.root, paths.root / folder):
-            if not _transient(paths.root, name):
+            if _transient(paths.root, name):
+                continue
+            # An orbit asset's filename is its original SHA-256. Do not bless
+            # an already damaged input by recording a new digest at backup time.
+            filename = Path(name).name
+            if folder == "orbit_inputs" and re.fullmatch(_DIGEST_PATTERN, filename):
+                included[name] = {filename}
+            else:
                 included[name] = set()
     external: set[StoredFile] = set()
     found_aliases: dict[str, str] = {}
@@ -194,6 +211,8 @@ def _transient(root: Path, name: str) -> bool:
         return (parts[1].startswith(".") and parts[1].endswith(".partial")) or parts[-1].endswith(
             ".tmp"
         )
+    if parts[0] == "orbit_inputs":
+        return parts[-1].endswith(".tmp") or bool(re.fullmatch(r"upload-[0-9a-f]{32}", parts[-1]))
     if parts[0] == "perturbations":
         return parts[-1].endswith(".tmp")
     if parts[:2] == ("cache", "model_results"):

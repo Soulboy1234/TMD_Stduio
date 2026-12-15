@@ -936,6 +936,17 @@ async function checkScience(browser,url) {
   await page.click("#orbit-state-load");
   await page.locator("#orbit-state-info").filter({hasText:"Synthetic states"}).waitFor();
   await page.click("#orbit-state-use");
+  const position=page.locator('[data-orbit-initial="position_km"]');
+  const original=await position.inputValue();
+  const attempted=[];
+  page.on("request",req=>{if(req.url().endsWith("/api/orbit/validate"))attempted.push(req.url());});
+  for(const invalid of ["6778,,0","6778,0","6778,1e,0"]){
+    await position.fill(invalid);
+    await page.click("#orbit-validate");
+    assert.match(await page.innerText("#orbit-error"),/位置/);
+    assert.equal(attempted.length,0);
+  }
+  await position.fill(original);
   await page.selectOption("#orbit-density-mode","series");
   await page.selectOption("#orbit-density-purpose","synthetic");
   await page.fill("#orbit-density-source","Synthetic test");

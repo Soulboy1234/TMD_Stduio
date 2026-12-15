@@ -114,7 +114,7 @@ Database 的来源字段 `refresh_status` 区分本次取样的检查状态。�
 
 ## 数据根与归档
 
-路径按配置解析，禁止硬编码本机绝对路径。GUI 与导出接口接受相对启动目录或绝对路径；项目内数据根在偏好和运行记录中保存为相对路径，根外目录保留用户给出的绝对位置。CLI 默认相对启动目录使用 `data/`，两者均支持 `THERMODENSITY_DATA_ROOT`。数据库位于该根的 `db/thermodensity.duckdb`。用 `raw/` 存原始响应和快照、`processed/` 预留规范化或 Parquet 快照、`cache/` 存可复用结果和清单、`orbits/` 存轨道原始文件、`perturbations/` 存扰动记录、`exports/` 放制品、`logs/` 放日志。可按来源、产品和输出格式组织子目录。 [目录与备份](USER_GUIDE.md#启动与数据目录)
+路径按配置解析，禁止硬编码本机绝对路径。GUI 与导出接口接受相对启动目录或绝对路径；项目内数据根在偏好和运行记录中保存为相对路径，根外目录保留用户给出的绝对位置。CLI 默认相对启动目录使用 `data/`，两者均支持 `THERMODENSITY_DATA_ROOT`。数据库位于该根的 `db/thermodensity.duckdb`。用 `raw/` 存原始响应和快照、`processed/` 预留规范化或 Parquet 快照、`cache/` 存可复用结果和清单、`orbits/` 存轨道原始文件、`orbit_inputs/` 存[验证输入和标定记录](#轨道验证输入和输出)、`perturbations/` 存扰动记录、`exports/` 放制品、`logs/` 放日志。可按来源、产品和输出格式组织子目录。 [目录与备份](USER_GUIDE.md#启动与数据目录)
 
 ## DuckDB 结构
 
@@ -269,7 +269,7 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 | 输入 | 表头或格式 | 解释 |
 | --- | --- | --- |
 | 位置和速度 | `time_utc,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s` | GCRS 或 ITRS，m 与 m/s，间隔 ≤120 s，位置和速度用三次 Hermite 取样 |
-| 精密星历 | SP3-c/d V，可 gzip，最多 256 份 | 三字符卫星编号，地固 CTS、ITR、IGS 或 IGb 系列，GPS 或 UTC，原生 P 为 km、V 为 dm/s。相同参考系、时标、步长 ≤120 s，解压合计上限 128 MiB，至少 8 个节点。禁止缺失 P/V、机动或预测标记。重叠时优先取较靠近弧段中心的记录，同距取先上传者，合并后用七次样条分别取位置和速度 |
+| 精密星历 | SP3-c/d V，可 gzip，最多 256 份 | 三字符卫星编号，地固 CTS、ITR、IGS 或 IGb 系列，GPS 或 UTC，原生 P 为 km、V 为 dm/s。按[首行第 47–51 列](RELEASE_RIGHTS.md#轨道验证资料)识别参考系，各文件的参考系、时标和步长须一致。合并后保留原始步长（≤120 s），解压合计上限 128 MiB，至少 8 个节点。禁止缺失 P/V、机动或预测标记。重叠时优先取较靠近弧段中心的记录，同距取先上传者，合并后用七次样条分别取位置和速度 |
 | 沿轨密度 | `time_utc,density_kg_m3` | 严格正值，kg/m³。观测反演选择 observation，数值参考 numerical，合成 synthetic。后两类只用于假设验证 |
 | 地球定向 | `time_utc,dut1_s,xp_arcsec,yp_arcsec` | UT1−UTC 为秒，极移为角秒，最多 4096 个样本，注明是否含预报值。两端须各多覆盖 0.5 秒 |
 | 重力场 | 原始 ICGEM `EGM96.gfc` | 仅接受[指定文件版本](RELEASE_RIGHTS.md#轨道验证资料)，按原字节核验 SHA-256 |

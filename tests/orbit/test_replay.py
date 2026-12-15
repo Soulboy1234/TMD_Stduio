@@ -69,6 +69,8 @@ def test_samples_and_replay(svc, orbit_request):
     new = svc.run(svc.rerun_payload(src), Event(), lambda _: None, frozen_run_id=src)
     assert new["manifest"]["status"] == "completed"
     assert svc.results(src)["columns"]["density_kg_m3"][3] == 4e-12
+    with pytest.raises(ValueError, match="原路径"):
+        svc.compare_density(src, src, Event(), lambda _: None)
     payload["environment"]["scenario"] = "forecast"
     with pytest.raises(ValueError):
         svc.preflight(payload)
@@ -89,9 +91,10 @@ def test_gap(svc):
         upload(svc, "density", density(4).replace(stamp(30).encode(), stamp(40).encode()))
 
 
-def test_sp3_time_and_velocity():
+@pytest.mark.parametrize("data_used", ["     ", "ORBIT", "u+U  "])
+def test_sp3_time_and_velocity(data_used):
     lines = [
-        "#dV2025  1  1  0  0 18.00000000       2       CTS   FIT  GFZ",
+        f"#dV2025  1  1  0  0 18.00000000       2 {data_used} CTS   FIT  GFZ",
         "## 0 0 30.0",
         "%c L cc GPS",
     ]
@@ -107,9 +110,21 @@ def test_sp3_time_and_velocity():
         text.replace(b"GPS", b"TAI"),
         text.replace(b"VL01", b"VL02"),
         text.replace(b"CTS", b"XXX"),
+        text[:40] + b"IGS20 GCRS " + text[51:],
+        text.replace(b"18.00000000", b"not-a-time"),
     ]:
         with pytest.raises(ValueError):
             parse_sp3([bad], "L01", Event())
+    # Interleaving offset 30 s arcs would fabricate a new 15 s cadence.
+    shifted = text.replace(b"18.00000000", b"03.00000000").replace(b"48.00000000", b"33.00000000")
+    with pytest.raises(ValueError, match="间隔"):
+        parse_sp3([text, shifted], "L01", Event())
+
+
+@pytest.mark.parametrize("files", [[], [b"#dV\n## 0 0 30.0\n%c L cc GPS"]])
+def test_sp3_requires_complete_header(files):
+    with pytest.raises(ValueError, match="SP3"):
+        parse_sp3(files, "L01", Event())
 
 
 def scenario(svc, orbit_request):
@@ -174,6 +189,16 @@ def test_fit_and_holdout(svc, orbit_request):
     duplicate["request"]["spacecraft"] = req["spacecraft"]
     with pytest.raises(ValueError, match="未标定"):
         svc.validate_science(duplicate, Event(), lambda _: None)
+    # A direct assessment (including a copied JSON request) must respect the same cut.
+    overlapping = copy.deepcopy(req)
+    overlapping["initial_state"]["epoch"] = stamp(1799)
+    with pytest.raises(ValueError, match="重叠"):
+        svc.preflight(overlapping)
+    overlapping["environment"] = upload(svc, "density", density(241))["environment"]
+    with pytest.raises(ValueError, match="重叠"):
+        svc.validate_science(
+            {**plan, "request": overlapping, "experiment": "baseline"}, Event(), lambda _: None
+        )
     req["spacecraft"]["cd"]["value"] = 1.9
     with pytest.raises(ValueError, match="卫星参数"):
         svc.preflight(req)
@@ -412,7 +437,13 @@ def test_gravity_variants_and_frozen_domain(svc, orbit_request, monkeypatch):
     assert compared["density"]["purpose"] == "synthetic"
     assert not compared["runs"][1]["forces"]["drag"]
     assert len(compared["runs"]) == 2
-    assert svc.store.manifest(compared["runs"][1]["run_id"])["model_name"] == "未计算密度"
+    no_drag = compared["runs"][1]["run_id"]
+    assert svc.store.manifest(no_drag)["model_name"] == "未计算密度"
+    candidate = result["runs"][0]["run_id"]
+    with pytest.raises(ValueError, match="未计算密度"):
+        svc.compare_density(candidate, no_drag, Event(), lambda _: None)
+    with pytest.raises(ValueError, match="原路径"):
+        svc.compare_density(candidate, compared["runs"][0]["run_id"], Event(), lambda _: None)
 
 
 def test_holdout_is_not_fitted(svc, orbit_request):

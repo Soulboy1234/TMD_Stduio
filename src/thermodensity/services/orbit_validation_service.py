@@ -21,7 +21,6 @@ from thermodensity.orbit.schemas import (
     OrbitSeries,
     OrbitSimulationRequest,
 )
-from thermodensity.orbit.time_system import utc
 
 if TYPE_CHECKING:
     from thermodensity.services.orbit_service import OrbitService
@@ -180,16 +179,17 @@ def run_validation(
         not req.forces.drag and plan.experiment != "gravity"
     ):
         raise ValueError("历史验证禁止预报，密度对照及标定需要启用阻力")
-    if req.environment.series and req.environment.series.satellite != plan.reference.satellite:
-        raise ValueError("参考轨道与密度序列的卫星编号不一致")
+    req.environment.check_satellite(plan.reference)
     ref = service.assets.reference(plan.reference, cancel)
     start = req.initial_state.epoch
-    ref.coverage(
-        start,
-        req.end
-        if plan.holdout or plan.experiment != "calibration"
-        else start + timedelta(hours=plan.fit_hours),
-    )
+    fitting = plan.experiment in ("calibration", "matrix")
+    validating = not fitting or plan.holdout
+    cut = start + timedelta(hours=plan.fit_hours) if fitting else start
+    if fitting and plan.holdout and cut >= req.end:
+        raise ValueError("需要在标定之后保留独立检验时段")
+    if plan.daily and validating and (req.end - cut) % timedelta(days=1):
+        raise ValueError("每日重置请使用整天的检验时长")
+    ref.coverage(start, req.end if validating else cut)
     link = req.spacecraft.calibration
     output: dict[str, Any] = {
         "group_id": str(uuid4()),
@@ -204,31 +204,33 @@ def run_validation(
         "reference": ref.summary(),
         "runs": [],
     }
-    # Preflight the complete target arc before fitting or publishing a partial group.
-    fitting = plan.experiment in ("calibration", "matrix")
-    cut = start + timedelta(hours=plan.fit_hours) if fitting else start
-    if plan.daily and (plan.holdout or not fitting) and (req.end - cut) % timedelta(days=1):
-        raise ValueError("每日重置请使用整天的检验时长")
-    checks = variants(service, plan, link)
-    if (plan.holdout or not fitting) and cut < req.end:
+
+    def assessment(label: str) -> Assessment:
+        return Assessment(
+            reference=plan.reference,
+            experiment=plan.experiment,
+            group_id=output["group_id"],
+            role=label,
+            daily=plan.daily,
+        )
+
+    # Include the actual reference and daily output nodes in the preflight budget.
+    items = variants(service, plan, link)
+    if validating:
         initial = ref.initial(cut)
-        for label, variant in checks:
+        for label, variant in items:
             check(cancel)
             report(f"预检 · {label}")
-            service.prepare(request_for(variant, initial_state=initial, assessment=None), cancel)
-    if fitting and plan.holdout and cut >= req.end:
-        raise ValueError("需要在标定之后保留独立检验时段")
-    if plan.experiment in ("calibration", "matrix"):
+            service.prepare(
+                request_for(variant, initial_state=initial, assessment=assessment(label)), cancel
+            )
+    if fitting:
         link, details = fit(service, plan, ref, cancel, report)
         output["fit"] = details
         if not plan.holdout:
             return output
-        start = utc(details["end"])
-    elif link:
-        record = service.calibration(req)
-        if utc(record["fit"]["end"]) > start:
-            raise ValueError("检验时段与原标定时段重叠，请调整起点")
-    items = variants(service, plan, link)
+        start = cut
+        items = variants(service, plan, link)
     step = timedelta(days=1)
 
     while start < req.end:
@@ -237,20 +239,13 @@ def run_validation(
         for label, variant in items:
             check(cancel)
             report(f"科学验证 · {label} · {start.isoformat()}")
-            assessment = Assessment(
-                reference=plan.reference,
-                experiment=plan.experiment,
-                group_id=output["group_id"],
-                role=label,
-                daily=plan.daily,
-            )
             suffix = " · " + label + (" · " + start.date().isoformat() if plan.daily else "")
             run = request_for(
                 variant,
                 initial_state=initial,
                 end=stop,
                 name=req.name[: 200 - len(suffix)] + suffix,
-                assessment=assessment,
+                assessment=assessment(label),
             )
             result = service.run(run.model_dump(mode="json"), cancel, report)
             check(cancel)

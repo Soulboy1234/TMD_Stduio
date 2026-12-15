@@ -161,6 +161,20 @@ loadScript("orbit.js");
   assert.equal(el("orbit-valid-start").value,defaults.time);
   assert.equal(el("orbit-valid-end").value,defaults.series_end);
   assert.equal(el("orbit-issued").value,"");
+  const originalDensity=el("orbit-density").value;
+  for(const [key,label] of [["density","恒密度"],["stop","停止椭球高"],["step","输出间隔"]]){
+    const field=el("orbit-"+key),original=field.value;
+    field.value="";
+    const before=calls.length;
+    await el("orbit-validate").onclick();
+    assert.equal(calls.length,before,"blank inputs must not reach the service");
+    assert.ok(el("orbit-error").textContent.includes(label));
+    field.value=original;
+  }
+  el("orbit-density").value="0";
+  await el("orbit-form").fire("change");
+  assert.equal(JSON.parse(el("orbit-config").value).environment.density_kg_m3,0);
+  el("orbit-density").value=originalDensity;
   el("orbit-period-source").options=[{value:"database"},{value:"automatic"}];
   el("orbit-period-source").value="automatic";
   el("orbit-density-mode").value="model";

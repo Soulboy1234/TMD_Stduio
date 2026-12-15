@@ -2,6 +2,7 @@
 
 import csv
 import gzip
+import re
 from bisect import bisect_right
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -80,6 +81,8 @@ def _sp3_time(line: str, system: str) -> datetime:
     fields = line[1:].split()
     if len(fields) != 6:
         raise ValueError("SP3 历元不完整")
+    if not re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,8})?", fields[5]):
+        raise ValueError("SP3 历元秒字段无效")
     micro = Decimal(fields[5]) * 1000000
     if micro != int(micro) or not 0 <= micro < 60000000:
         raise ValueError("SP3 时间超出微秒精度或含闰秒标签")
@@ -102,6 +105,8 @@ def _sp3_time(line: str, system: str) -> datetime:
 def parse_sp3(files: list[bytes], satellite: str, cancel: Event) -> Table:
     states: dict[datetime, tuple[float, list[float]]] = {}
     budget = 128 * 1024 * 1024
+    if not files:
+        raise ValueError("需要至少一份 SP3 文件")
     conventions = set()
     for raw in files:
         check(cancel)
@@ -114,12 +119,15 @@ def parse_sp3(files: list[bytes], satellite: str, cancel: Event) -> Table:
         lines = raw.decode("ascii").splitlines()
         if len(lines) < 3 or not lines[0].startswith(("#cV", "#dV")):
             raise ValueError("需要含原生速度的 SP3-c/d V 文件")
-        tokens = lines[0].split()
-        if len(tokens) < 8 or len(lines[1].split()) < 4:
+        # SP3-c/d columns 41–45 (data used) may be blank. Splitting on
+        # whitespace can mistake this descriptor for the frame in 47–51.
+        header = lines[0]
+        timing = lines[1].split()
+        if len(header) < 47 or len(timing) < 4 or timing[0] != "##":
             raise ValueError("SP3 文件头不完整")
-        frame = tokens[7]
-        cadence = float(lines[1].split()[3])
-        count = int(tokens[6])
+        count = int(header[32:39])
+        frame = header[46:51].strip()
+        cadence = float(timing[3])
         system = next(
             (row.split()[3] for row in lines if row.startswith("%c ") and len(row.split()) >= 4), ""
         )
@@ -162,7 +170,8 @@ def parse_sp3(files: list[bytes], satellite: str, cancel: Event) -> Table:
                 states[stamp] = (delta, pair["P"] + pair["V"])
     times = sorted(states)
     v = np.array([states[t][1] for t in times])
-    validate(times, v, "state")
+    if validate(times, v, "state") != cadence:
+        raise ValueError("合并后的 SP3 采样间隔与文件头不一致")
     return times, v
 
 

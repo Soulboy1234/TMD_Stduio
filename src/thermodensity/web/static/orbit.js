@@ -102,18 +102,37 @@
       "ITRS 地球参考系：随地球自转，海岸线和经纬网固定；适合查看星下点、地面覆盖和地面轨迹。":
       "GCRS 地心天球参考系：以地心为原点、轴向相对远方天体近似固定；适合观察轨道平面、倾角和空间运动，地球按当前 UTC 的地球定向旋转。两种显示使用同一组保存结果。";
   }
+  function requiredNumber(raw,label) {
+    const text=String(raw??"").trim();
+    const value=Number(text);
+    if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)||!Number.isFinite(value))
+      throw new Error(label+" 需要完整、有限的数值");
+    return value;
+  }
+  function initialValue(input,mode) {
+    const key=input.dataset.orbitInitial;
+    const label=initialFields[mode].find(([field])=>field===key)[1];
+    if(key!=="position_km"&&key!=="velocity_km_s")return requiredNumber(input.value,label);
+    const parts=input.value.split(",");
+    if(parts.length!==3)throw new Error(label+" 需要用逗号分隔的三个分量");
+    return parts.map(part=>requiredNumber(part,label));
+  }
   function read() {
     if(O.configDirty) throw new Error("完整 JSON 尚未应用，请先点“应用配置”");
     const d=structuredClone(O.draft), i=d.initial_state;
     d.name=el("name").value.trim()||O.options?.next_name||defaultName(); i.epoch=el("epoch").value;
     document.querySelectorAll("[data-orbit-initial]").forEach(input=>{
-      const key=input.dataset.orbitInitial;
-      i[key]=["position_km","velocity_km_s"].includes(key)?input.value.split(",").map(Number):Number(input.value);
+      i[input.dataset.orbitInitial]=initialValue(input,i.mode);
     });
     if(i.mode==="cartesian") i.frame=el("input-frame").value;
     if(i.mode==="geographic") i.velocity_kind=el("velocity-kind").value;
-    document.querySelectorAll("[data-orbit-spacecraft]").forEach(input=>d.spacecraft[input.dataset.orbitSpacecraft].value=Number(input.value));
-    d.end=el("end").value; d.output_step_s=Number(el("step").value); d.stop_altitude_km=Number(el("stop").value);
+    document.querySelectorAll("[data-orbit-spacecraft]").forEach(input=>{
+      const key=input.dataset.orbitSpacecraft;
+      d.spacecraft[key].value=requiredNumber(input.value,labels[key]);
+    });
+    d.end=el("end").value;
+    d.output_step_s=requiredNumber(el("step").value,"输出间隔");
+    d.stop_altitude_km=requiredNumber(el("stop").value,"停止椭球高");
     if(d.environment.kind==="model"&&d.environment.driver_mode==="manual") {
       d.environment.source=el("source").value.trim()||d.environment.source;
       d.environment.scenario=el("scenario").value;
@@ -127,7 +146,7 @@
       d.environment.valid_start=el("valid-start").value;d.environment.valid_end=el("valid-end").value;
       d.environment.issued_at=d.environment.scenario==="forecast"?(el("issued").value.trim()||null):null;
     } else d.environment.issued_at=null;
-    if(d.environment.kind==="constant") d.environment.density_kg_m3=Number(el("density").value);
+    if(d.environment.kind==="constant") d.environment.density_kg_m3=requiredNumber(el("density").value,"恒密度");
     if(d.environment.kind!=="series"&&d.environment.scenario==="hypothetical") { d.environment.valid_start=i.epoch; d.environment.valid_end=d.end; }
     if(d.environment.kind==="model") {
       const options=new Map(d.environment.model_options||[]);
@@ -139,7 +158,8 @@
     ["drag","corotation"].forEach(key=>d.forces[key]=el(key).checked);
     d.forces.j2=el("gravity").value==="j2";
     science?.read(d);
-    d.integration.max_step_s=Number(el("max-step").value); d.integration.rtol=Number(el("rtol").value);
+    d.integration.max_step_s=requiredNumber(el("max-step").value,"最大积分步长");
+    d.integration.rtol=requiredNumber(el("rtol").value,"相对容差");
     O.draft=d; return d;
   }
   function syncJSON() { el("config").value=JSON.stringify(O.draft,null,2); O.configDirty=false; }
@@ -703,7 +723,7 @@
     el("averages-load").onclick=attempt(()=>loadAverages(true));
     el("template").addEventListener("change",attempt(async()=>{const d=read(),r=await api("/api/orbit/initial-preset",{template:el("template").value,epoch:d.initial_state.epoch});O.draft.initial_state=r.initial_state;el("height-sso").checked=el("template").value==="sso";fill();heightDisplay(r.summary);}));
     el("apply-height").onclick=attempt(async()=>{const height=el("mean-height").value;if(!height.trim())throw new Error("请输入平均参考高度");const r=await api("/api/orbit/mean-height",{request:read(),height_km:Number(height),sun_synchronous:el("height-sso").checked});O.draft.initial_state=r.initial_state;if(O.draft.name===O.autoName){O.draft.name=O.draft.name.replace(/[0-9.]+ km/,`${Number(height)} km`);O.autoName=O.draft.name;}fill();heightDisplay(r.summary);});
-    el("initial-fields").addEventListener("change",()=>{read();heightDisplay();});
+    el("initial-fields").addEventListener("change",attempt(()=>{read();heightDisplay();}));
     el("mode").addEventListener("change",attempt(async()=>{const target=el("mode").value;const response=await api("/api/orbit/convert",read());O.draft.initial_state=response.representations[target];fill();}));
     el("parameterization").addEventListener("change",()=>{const mode=el("parameterization").value;O.draft.spacecraft=mode==="mass_area_cd"?template().spacecraft:mode==="area_mass_ratio_cd"?{parameterization:mode,area_mass_ratio_m2_kg:constant("area_mass_ratio_m2_kg",.02),cd:constant("cd",2.2)}:{parameterization:mode,ballistic_coefficient_kg_m2:constant("ballistic_coefficient_kg_m2",500/22)};fields();syncJSON();dirty();});
     function selectEnvironment() {

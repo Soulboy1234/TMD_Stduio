@@ -171,6 +171,11 @@ class EnvironmentConfig(FrozenInput):
     valid_start: OrbitTimestamp
     valid_end: OrbitTimestamp
 
+    def check_satellite(self, reference: OrbitSeries) -> None:
+        for source in (self.series, self.sample_reference):
+            if source and source.satellite != reference.satellite:
+                raise ValueError("参考轨道与密度取样路径的卫星编号不一致")
+
     @model_validator(mode="after")
     def check_environment(self) -> "EnvironmentConfig":
         if self.kind == "series":

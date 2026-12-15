@@ -26,6 +26,7 @@
 | `processed/` | 预留给规范化数据和派生快照 |
 | `cache/` | 可复用的驱动快照索引和模型结果 |
 | `orbits/` | 轨道运行清单、输入快照和完整轨迹 |
+| `orbit_inputs/` | 已导入的轨道验证文件、标定记录和选择器摘要 |
 | `perturbations/` | 按源运行保存的扰动值数组和清单 |
 | `exports/` | NetCDF、CSV、Parquet、PNG 及下载包 |
 | `logs/` | 应用、下载、模型和错误日志 |
@@ -224,7 +225,7 @@ A、B 用来选择和交换结果。假设 A 选 JB2008，B 选 NRLMSIS 2.1，�
 3. 运行 `thermodensity-data restore ./backups/latest ./restored-data`。恢复目标必须是新目录，父目录须存在。旧 schema 在临时恢复目录内迁移，通过校验后才发布目标目录。已有目录请另选路径。
 4. 在「Studio设置」点数据根旁的「更改」打开新根。若数据根已由环境变量锁定，将 `THERMODENSITY_DATA_ROOT` 指向新根并重启。按原任务或运行 ID 打开历史并检查导出。备份最后一次成功完成的内容可以按原值核验。
 
-数据备份包含 DuckDB、原始响应、SET 快照、缓存、导出、轨道目录 `orbits/`、扰动值目录 `perturbations/` 及已登记的根内文件。旧备份可能只有轨道索引，缺少轨迹或扰动记录。恢复前请核对 `manifest.json` 的文件列表。若有缺失且原数据仍在，请先从原数据根重新备份。
+数据备份包含 DuckDB、原始响应、SET 快照、缓存、导出、轨道目录 `orbits/`、轨道验证输入 `orbit_inputs/`、扰动值目录 `perturbations/` 及已登记的根内文件。备份会校验以 SHA-256 命名的输入和标定记录，排除未完成的上传及临时文件。请按原始资料的使用范围保管备份。旧备份可能缺少轨迹、验证输入或扰动记录。恢复前请核对 `manifest.json` 的文件列表。若有缺失且原数据仍在，请先从原数据根重新备份。
 
 TMD 权重位于[模型子包](../src/thermodensity/models/tmd_resnet/README.md)，工作区备份和 Git 均不包含该权重。迁移电脑前请另行备份，恢复时按[模型清单](../src/thermodensity/models/tmd_resnet/assets.json)核对 SHA-256。
 

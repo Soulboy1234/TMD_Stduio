@@ -37,7 +37,7 @@ from thermodensity.orbit.schemas import (
 )
 from thermodensity.orbit.spacecraft import SpacecraftProvider
 from thermodensity.orbit.state import initial_gcrs
-from thermodensity.orbit.time_system import OrbitClock
+from thermodensity.orbit.time_system import OrbitClock, utc
 from thermodensity.services.data_service import DataService
 from thermodensity.services.model_service import ModelService, _git_commit
 from thermodensity.services.orbit_assets import OrbitAssets
@@ -224,8 +224,6 @@ class OrbitService:
         }
 
     def initial_preset(self, payload: dict[str, Any]) -> dict[str, Any]:
-        from thermodensity.orbit.time_system import utc
-
         return preset(str(payload["template"]), utc(payload["epoch"]).isoformat())
 
     def set_mean_height(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -268,9 +266,8 @@ class OrbitService:
             raise ValueError("未选择标定结果")
         record = dict(json.loads(self.assets.read(link.sha256)))
         params = request.spacecraft.model_copy(update={"calibration": None})
-        if record["fit"]["scale"] != link.scale or record["configuration"][
-            "spacecraft"
-        ] != params.model_dump(mode="json"):
+        original = record["configuration"]["spacecraft"]
+        if record["fit"]["scale"] != link.scale or original != params.model_dump(mode="json"):
             raise ValueError("卫星参数或倍率与原标定不符，请重新标定")
         sat = record["reference"]["satellite"]
         sources = (
@@ -282,6 +279,8 @@ class OrbitService:
             raise ValueError("卫星编号与标定记录不一致")
         if request.environment.scenario == "forecast":
             raise ValueError("当前等效标定仅用于回算或假设验证")
+        if request.assessment and utc(record["fit"]["end"]) > request.initial_state.epoch:
+            raise ValueError("检验时段与原标定时段重叠，请调整起点")
         return record
 
     def validate_science(
@@ -297,6 +296,8 @@ class OrbitService:
     ) -> tuple[dict[str, Any], PreparedEnvironment]:
         clock = OrbitClock(request.initial_state.epoch)
         duration = clock.validate_window(request.end)
+        if request.assessment:
+            request.environment.check_satellite(request.assessment.reference)
         validate_forecast(request.environment, (clock.epoch, request.end))
         eop = request.eop.provider()
         eop.check_stencil(clock.epoch, request.end)
@@ -338,11 +339,6 @@ class OrbitService:
         if request.assessment:
             if request.environment.scenario == "forecast":
                 raise ValueError("参考验证只接受历史或合成输入")
-            if (
-                request.environment.series
-                and request.environment.series.satellite != request.assessment.reference.satellite
-            ):
-                raise ValueError("参考轨道与密度序列的卫星编号不一致")
             ref = self.assets.reference(request.assessment.reference, cancelled or Event())
             ref.coverage(clock.epoch, request.end)
             warnings.append("位置残差基于参考状态取样，含初值、摄动与观测误差。")
@@ -527,19 +523,17 @@ class OrbitService:
         if score:
             result.diagnostics["assessment"] = score.summary()
         write_json(staging / "diagnostics.json", result.diagnostics)
-        model_name = "未计算密度"
-        if request.forces.drag:
+        if not request.forces.drag:
+            model_name = "未计算密度"
+        elif request.environment.model:
             model_name = (
                 self.models.registry.get(request.environment.model).get_metadata().model_name
-                if request.environment.model
-                else (
-                    "实测反演密度"
-                    if request.environment.scenario == "historical"
-                    else "对照密度序列"
-                )
-                if request.environment.series
-                else "恒定密度"
             )
+        elif request.environment.series:
+            observed = request.environment.series.purpose == "observation"
+            model_name = "实测反演密度" if observed else "对照密度序列"
+        else:
+            model_name = "恒定密度"
         manifest = {
             "schema_version": 1,
             "run_id": run_id,
@@ -696,8 +690,6 @@ class OrbitService:
         return orbit_averages(self.store, run_id, cancelled, recompute=recompute)
 
     def context(self, run_id: str, cancelled: Event, *, download: bool = False) -> dict[str, Any]:
-        from thermodensity.orbit.time_system import utc
-
         manifest = self.store.manifest(run_id)
         data = DataService(ObservationRepository(self.models.history.database_path))
         result = observation_context(
@@ -790,11 +782,21 @@ class OrbitService:
         self, a_id: str, b_id: str, cancelled: Event, report: Callable[[object], None]
     ) -> dict[str, Any]:
         from thermodensity.core.exceptions import SimulationCancelled
-        from thermodensity.orbit.time_system import utc
 
-        self.store.manifest(a_id)
+        candidate = self.store.manifest(a_id)
         reference = self.store.manifest(b_id)
-        config = OrbitSimulationRequest.model_validate(self.request_snapshot(a_id))
+        config = OrbitSimulationRequest.model_validate(self._read_request(a_id, candidate["name"]))
+        baseline = OrbitSimulationRequest.model_validate(
+            self._read_request(b_id, reference["name"])
+        )
+        if not baseline.forces.drag:
+            raise ValueError("参考 B 关闭阻力，未计算密度，无法做同轨比较")
+        if (
+            config.environment.series
+            or baseline.environment.series
+            or baseline.environment.sample_reference
+        ):
+            raise ValueError("原路径回放密度无法视为 B 轨迹上的求值，请使用轨道演化比较")
         if (
             not config.environment.valid_start
             <= utc(reference["epoch"])
@@ -804,12 +806,14 @@ class OrbitService:
             raise ValueError(
                 "same trajectory: candidate environment does not cover reference UTC window"
             )
-        environment = self.environment(
-            config.environment,
-            utc(reference["epoch"]),
-            utc(reference["actual_end"]),
-            config.eop,
-            cancelled,
+        # Same-trajectory mode reuses A's frozen drivers, never its geometry.
+        warning = "所有候选密度均在参考 B 的相同 UTC、经纬度和高度求值，不反馈轨道"
+        environment_config = config.environment
+        if environment_config.sample_reference:
+            environment_config = environment_config.model_copy(update={"sample_reference": None})
+            warning += "；A 原按参考轨道取样，本次改在 B 的轨迹上求值"
+        environment = self.models.prepare_orbit_evaluator(
+            environment_config, (utc(reference["epoch"]), utc(reference["actual_end"])), cancelled
         )
         rows = []
         with h5netcdf.File(self.store.directory(b_id) / "trajectory.nc", "r") as file:
@@ -872,5 +876,5 @@ class OrbitService:
                 "density_difference_kg_m3": values[indices, 1],
                 "density_ratio": values[indices, 2],
             },
-            "warning": "所有候选密度均在参考 B 的相同 UTC、经纬度和高度求值，不反馈轨道",
+            "warning": warning,
         }

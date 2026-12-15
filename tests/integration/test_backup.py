@@ -344,3 +344,32 @@ def test_backup_preserves_trash_and_purge_boundaries(tmp_path, orbit_request):
         assert reopened.orbit.store.manifest(retained)["sha256"] == orbit["manifest"]["sha256"]
     finally:
         reopened.close()
+
+
+def test_backup_restores_verified_orbit_inputs_only(tmp_path):
+    from thermodensity.services.orbit_assets import OrbitAssets
+
+    root, snapshot, restored = tmp_path / "source", tmp_path / "backup", tmp_path / "restored"
+    initialize_database(root / "db/thermodensity.duckdb")
+    assets = OrbitAssets(root)
+    data = b"time_utc,density_kg_m3\n2025-01-01T00:00:00Z,4e-12\n2025-01-01T00:01:00Z,5e-12\n"
+    key = assets.put(data)
+    fit = assets.remember_fit(
+        {
+            "reference": {"satellite": "synthetic"},
+            "fit": {"scale": 1.2, "end": "2025-01-01T00:01:00Z"},
+        }
+    )
+    pending = assets.chunk({"content_base64": "YQ==", "offset": 0})
+    (assets.root / "pending.tmp").touch()
+    create_backup(root, snapshot)
+    restore_backup(snapshot, restored)
+    copy = OrbitAssets(restored)
+    assert {p.name for p in copy.root.iterdir()} == {key, fit, f"fit-{fit}.json"}
+    assert copy.read(key) == data
+    assert copy.fits() == assets.fits()
+    assert copy.read(fit) == assets.read(fit)
+    assert assets.finish(pending["upload"], 1) == b"a"
+    (assets.root / key).write_bytes(b"damaged fixture")
+    with pytest.raises(StorageError, match="checksum"):
+        create_backup(root, tmp_path / "corrupt")
