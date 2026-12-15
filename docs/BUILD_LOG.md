@@ -1,5 +1,11 @@
 # 开发日志
 
+## 2026-12-15 审计整改 F08 轨道验收编号
+
+依据[原矩阵](DEVELOPMENT_PLAN/V3.md#10-验证矩阵与验收证据)更正[证据索引](ORBIT_VALIDATION.md#验收编号与证据索引)，区分 V06 双模型对照、V07 伪第三模型及不可用模型、SRC-01 真实源端到端核验。原计划表与历史日志保留。同步验收及待核查清单，未把合成结果提升为真实源验收。
+
+旧索引及三处引用检查先有 4 项失败、1 项通过。新测试对重复编号和混用措辞做负控。`pytest -q -m "not native_model" tests/unit/test_orbit_validation_ids.py tests/unit/test_document_links.py tests/orbit/test_services.py::test_generic_third_model_24h tests/web/test_orbit.py::test_orbit_http_run_history_compare_and_export` 8 项通过。
+
 ## 2026-12-15 审计整改 F07 结果仓储与第三阶段验收
 
 第三阶段已完成 F05 `100c5c5`、F06 `4d98115`、F11 `8b690dc`。[仓储](../src/thermodensity/data/repositories/result_lifecycle.py)收拢回收、恢复、清除和引用查询，服务保留工作区锁、取消、共享文件判断、暂存及失败回滚。原索引和表结构不变。审查另发现过期选择和空恢复清单的边界，均先复现后加保护，空清单不清理暂存。
