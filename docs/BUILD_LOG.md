@@ -1,5 +1,13 @@
 # 开发日志
 
+## 2026-12-15 审计整改 F03 起始圈界与第二阶段验收
+
+F04 `26b4e16`、F10 `771ad6e` 后修复[升交点判定](../src/thermodensity/orbit/propagation.py)。在同一时间容差内合并起始重复根，保留真实短首段，详见[圈界规则](ORBIT_DYNAMICS.md#逐圈时间平均)。未改引力、阻力、EOP、积分精度或既有文件。
+
+- 旧版直接传播 10 例中 7 例失败，服务 15 例中 6 例失败。新增回归初跑 11 失败、6 通过。再用 z = −0.6 mm、vz = 6000 m/s 复现临界处多记一圈。修改后 `pytest -q -m "not native_model" tests/orbit/test_node_crossings.py` 19 项通过，涵盖等价角、笛卡尔扰动、正逆赤道、下降方向、偏心率和短段。联合传播、服务、审计、分析和状态回归 103 项通过。
+- 同批独立探针直接传播 10/10、服务 15/15 完成，冻结重跑 44 列相同。27 项物理检查全部与原证据一致。400 km 合成圆轨道 24 h 最大位置差约 3.07×10⁻⁶ m、速度差约 3.40×10⁻⁹ m/s。
+- 并行开发期间一次扩展测试因运行和重放间代码指纹变化而拒绝重放，196 通过、1 失败。保留校验，使用固定第二阶段源码副本重跑 `pytest -q -m "not native_model" tests/orbit tests/integration/test_tmd_resnet_database_service.py`，197 通过。真实源、原生验证与历史数据筛查不在此次实测内。
+
 ## 2026-12-15 审计整改 F10 传播位置误差预算
 
 [传播测试](../tests/orbit/test_propagation.py)三处位置比较改为纯绝对预算，保留原阈值，见[轨道验证](ORBIT_VALIDATION.md#2026-12-15-传播回归的误差预算)。默认相对误差会放过 0.1 m 反例，先加负控出现 3 次失败。明确 `rtol=0` 并禁止 NaN 相等后，`pytest -q -m "not native_model" tests/orbit/test_propagation.py` 18 项通过，包含三档阈值内外对照。未改传播器或数据。

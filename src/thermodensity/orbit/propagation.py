@@ -26,6 +26,7 @@ from thermodensity.orbit.time_system import OrbitClock, utc
 
 Point = dict[str, Any]
 Sink = Callable[[list[Point]], None]
+_ORBIT_BOUNDARY_TOL_S = 1e-7
 
 
 class Boundary(Exception):
@@ -109,7 +110,10 @@ class OrbitPropagator:
         )
         orbit_statistics: list[dict[str, Any]] = []
         previous_boundary = (0.0, initial_elements.semimajor_axis_m, 0.0)
-        first_partial = not equatorial and not (abs(y[2]) < 1e-5 and y[5] > 0)
+        # Compare the local time to the ascending node at the root solver's resolution.
+        # A fixed distance threshold can hide a real short arc at low vertical speed.
+        starts_at_node = y[5] > 0 and abs(y[2]) <= y[5] * _ORBIT_BOUNDARY_TOL_S
+        first_partial = not (equatorial or starts_at_node)
         crossings = 0
         t = 0.0
         segment_end = end
@@ -325,16 +329,25 @@ class OrbitPropagator:
                             ),
                             old_t,
                             t,
-                            xtol=1e-7,
+                            xtol=_ORBIT_BOUNDARY_TOL_S,
                         )
-                    elif not equatorial and old_y[2] < 0 <= y[2] and y[5] > 0:
+                    elif (
+                        not equatorial
+                        and old_y[2] < 0 <= y[2]
+                        and y[5] > 0
+                        # Do not solve a known start again: rounding can move it past xtol.
+                        and not (starts_at_node and old_t <= _ORBIT_BOUNDARY_TOL_S)
+                    ):
                         crossing = brentq(
                             lambda x, interpolant=dense: float(interpolant(x)[2]),
                             old_t,
                             t,
-                            xtol=1e-7,
+                            xtol=_ORBIT_BOUNDARY_TOL_S,
                         )
-                    if crossing is not None:
+                    if (
+                        crossing is not None
+                        and crossing > previous_boundary[0] + _ORBIT_BOUNDARY_TOL_S
+                    ):
                         crossing_y = np.asarray(dense(crossing))
                         crossing_a = state_to_elements(crossing_y[:6]).semimajor_axis_m
                         begin, begin_a, begin_drag = previous_boundary
@@ -382,7 +395,7 @@ class OrbitPropagator:
                 status, reason = "failed", f"endpoint diagnostics: {error}"
         if pending:
             sink(pending)
-        if last_point is not None and last_output > previous_boundary[0] + 1e-7:
+        if last_point is not None and last_output > previous_boundary[0] + _ORBIT_BOUNDARY_TOL_S:
             begin, begin_a, begin_drag = previous_boundary
             orbit_statistics.append(
                 {
