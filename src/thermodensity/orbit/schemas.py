@@ -125,8 +125,31 @@ class DriverSnapshot(FrozenInput):
     method: str | None = None
 
 
+Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
+
+
+class OrbitSeries(FrozenInput):
+    kind: Literal["state", "sp3", "density"]
+    files: tuple[Digest, ...] = Field(min_length=1, max_length=256)
+    satellite: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    source: str = Field(min_length=1, max_length=500, pattern=r"\S")
+    purpose: Literal["observation", "synthetic", "numerical"]
+    frame: Literal["ITRS", "GCRS"] = "ITRS"
+
+    @model_validator(mode="after")
+    def check_format(self) -> "OrbitSeries":
+        if self.kind == "sp3":
+            if self.frame != "ITRS" or len(self.satellite) != 3:
+                raise ValueError("SP3 需要 ITRS 及三字符卫星编号")
+        elif len(self.files) != 1:
+            raise ValueError("CSV 仅可使用一个文件")
+        return self
+
+
 class EnvironmentConfig(FrozenInput):
-    kind: Literal["constant", "model"]
+    kind: Literal["constant", "model", "series"]
+    series: OrbitSeries | None = None
+    sample_reference: OrbitSeries | None = None
     scenario: Literal["hypothetical", "historical", "forecast"]
     source: str = Field(min_length=1, max_length=2000)
     density_kg_m3: Annotated[FiniteFloat, Field(ge=0)] | None = None
@@ -144,6 +167,29 @@ class EnvironmentConfig(FrozenInput):
 
     @model_validator(mode="after")
     def check_environment(self) -> "EnvironmentConfig":
+        if self.kind == "series":
+            if (
+                not self.series
+                or self.series.kind != "density"
+                or self.model
+                or self.density_kg_m3 is not None
+                or self.drivers
+                or self.snapshot
+                or self.driver_mode != "manual"
+                or self.model_options
+                or self.issued_at
+                or self.scenario
+                != ("historical" if self.series.purpose == "observation" else "hypothetical")
+            ):
+                raise ValueError("密度序列仅支持历史观测或明确标记的对照样本，禁止混用或预报")
+        elif self.series:
+            raise ValueError("密度序列与当前模式冲突")
+        if self.sample_reference and (
+            self.kind != "model"
+            or self.scenario == "forecast"
+            or self.sample_reference.kind == "density"
+        ):
+            raise ValueError("沿参考轨道取样仅用于历史模型验证")
         if utc(self.valid_start) >= utc(self.valid_end):
             raise ValueError("environment: valid_end must follow valid_start")
         if self.kind == "constant" and (self.density_kg_m3 is None or self.model is not None):
@@ -177,9 +223,6 @@ class EnvironmentConfig(FrozenInput):
         ):
             raise ValueError("environment: duplicate driver or model option")
         return self
-
-
-Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 
 
 class EarthGravity(FrozenInput):

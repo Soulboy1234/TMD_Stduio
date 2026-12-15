@@ -93,6 +93,7 @@ class OrbitPropagator:
         # Derivative stencil needs data outside the simulation interval.
         eop.check_stencil(clock.epoch, request.end)
         spacecraft = SpacecraftProvider(request.spacecraft, clock.epoch, request.end)
+        step_limit = getattr(environment, "step_limit", None)
         sample_stage = getattr(environment, "sample_stage", environment.sample)
         forcing_breaks, targets = output_schedule(request, spacecraft, environment)
         end = targets[-1]
@@ -287,6 +288,8 @@ class OrbitPropagator:
                                 rtol=request.integration.rtol,
                                 atol=atol,
                             )
+                        if step_limit:
+                            solver.max_step = min(request.integration.max_step_s, step_limit(t))
                         message = solver.step()
                         if solver.status == "failed":
                             raise ValueError(f"integrator failed at {clock.at(t)}: {message}")

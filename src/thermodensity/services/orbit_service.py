@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import asdict, replace
-from datetime import UTC
+from datetime import UTC, datetime
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
@@ -24,6 +24,7 @@ from thermodensity.orbit.constants import EARTH_RADIUS_M, J2, MU
 from thermodensity.orbit.elements import period, state_to_elements
 from thermodensity.orbit.frames import geodetic, to_itrs
 from thermodensity.orbit.naming import storage_name
+from thermodensity.orbit.observed_density import ReferenceAtmosphere
 from thermodensity.orbit.presets import PRESETS, height_elements, preset
 from thermodensity.orbit.propagation import OrbitPropagator, output_schedule
 from thermodensity.orbit.schemas import (
@@ -236,6 +237,27 @@ class OrbitService:
             initial["i_deg"] = summary["i_deg"]
         return {"initial_state": initial, "summary": summary}
 
+    def import_orbit_data(self, payload: dict[str, Any], cancelled: Event) -> dict[str, Any]:
+        return self.assets.ingest(payload, cancelled)
+
+    def environment(
+        self,
+        config: EnvironmentConfig,
+        start: datetime,
+        end: datetime,
+        eop: EopConfig,
+        cancelled: Event | None,
+    ) -> PreparedEnvironment:
+        token = cancelled or Event()
+        if config.series:
+            return self.assets.density(config.series, start, end, token)
+        inner = self.models.prepare_orbit_evaluator(config, (start, end), cancelled)
+        if config.sample_reference:
+            reference = self.assets.reference(config.sample_reference, token)
+            reference.coverage(start, end)
+            return ReferenceAtmosphere(inner, reference, eop.provider())
+        return inner
+
     def prepare(
         self, request: OrbitSimulationRequest, cancelled: Event | None = None
     ) -> tuple[dict[str, Any], PreparedEnvironment]:
@@ -246,9 +268,7 @@ class OrbitService:
         eop.check_stencil(clock.epoch, request.end)
         spacecraft = SpacecraftProvider(request.spacecraft, clock.epoch, request.end)
         environment = (
-            self.models.prepare_orbit_evaluator(
-                request.environment, (clock.epoch, request.end), cancelled
-            )
+            self.environment(request.environment, clock.epoch, request.end, request.eop, cancelled)
             if request.forces.drag
             else ConstantEnvironment(0, "drag disabled")
         )
@@ -268,6 +288,8 @@ class OrbitService:
             warnings.append(
                 f"实验性 EGM96 {field.degree}×{field.degree}，静态场，密切根数以 WGS84 μ 定义"
             )
+        if request.environment.sample_reference:
+            warnings.append("沿参考轨道取样，位置偏离后仍使用原路径。")
         environment_warnings = environment.provenance.get("warnings", ())
         if isinstance(environment_warnings, (tuple, list)):
             warnings.extend(str(warning) for warning in environment_warnings)
@@ -414,6 +436,12 @@ class OrbitService:
             model_name = (
                 self.models.registry.get(request.environment.model).get_metadata().model_name
                 if request.environment.model
+                else (
+                    "实测反演密度"
+                    if request.environment.scenario == "historical"
+                    else "对照密度序列"
+                )
+                if request.environment.series
                 else "恒定密度"
             )
         manifest = {
@@ -429,7 +457,8 @@ class OrbitService:
             "actual_end": result.actual_end.isoformat(),
             "sample_count": writer.count,
             "scenario": request.environment.scenario,
-            "model": request.environment.model or "synthetic constant",
+            "model": request.environment.model
+            or ("density_series" if request.environment.series else "synthetic constant"),
             "model_name": model_name,
             "warnings": preflight["warnings"],
             "diagnostics": result.diagnostics,
@@ -679,8 +708,12 @@ class OrbitService:
             raise ValueError(
                 "same trajectory: candidate environment does not cover reference UTC window"
             )
-        environment = self.models.prepare_orbit_evaluator(
-            config.environment, (utc(reference["epoch"]), utc(reference["actual_end"]))
+        environment = self.environment(
+            config.environment,
+            utc(reference["epoch"]),
+            utc(reference["actual_end"]),
+            config.eop,
+            cancelled,
         )
         rows = []
         with h5netcdf.File(self.store.directory(b_id) / "trajectory.nc", "r") as file:

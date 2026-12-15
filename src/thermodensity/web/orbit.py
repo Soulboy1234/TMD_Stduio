@@ -54,6 +54,9 @@ def get(state: "StudioState", path: str, query: dict[str, str]) -> dict[str, Any
 
 def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, Any]:
     service = state.workspace.orbit
+    if path == "input-chunk":
+        state.ensure_idle()
+        return service.assets.chunk(payload)
     if path == "rename":
         state.ensure_idle()
         return service.rename(str(payload["run_id"]), payload["name"])
@@ -97,6 +100,11 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
             if path == "preview":
                 return service.preview(frozen, cancelled)
             return service.run(frozen, cancelled, report)
+    elif path == "ingest":
+
+        def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            report("校验本地轨道输入、单位与时间覆盖")
+            return service.import_orbit_data(frozen, cancelled)
     elif path == "export":
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:

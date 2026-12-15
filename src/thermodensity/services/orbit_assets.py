@@ -2,15 +2,19 @@
 
 import base64
 import re
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
+from threading import Event
 from typing import Any
 from uuid import uuid4
 
 from thermodensity.core.files import atomic_output
 from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.orbit.gravity_field import Harmonics, egm96
-from thermodensity.orbit.schemas import Forces
+from thermodensity.orbit.observed_density import DensitySeries
+from thermodensity.orbit.reference_orbit import ReferenceOrbit, check, parse_sp3, read_table
+from thermodensity.orbit.schemas import EopConfig, Forces, OrbitSeries
 
 MAX_BYTES = 128 * 1024 * 1024
 
@@ -82,3 +86,88 @@ class OrbitAssets:
     def field(self, forces: Forces) -> Harmonics | None:
         model = forces.egm96
         return egm96(self.read(model.sha256), model.degree) if model else None
+
+    def reference(self, series: OrbitSeries, cancel: Event) -> ReferenceOrbit:
+        if series.kind == "density":
+            raise ValueError("需提供位置和速度参考轨道")
+        data = []
+        total = 0
+        for key in series.files:
+            check(cancel)
+            data.append(self.read(key))
+            total += len(data[-1])
+            if total > MAX_BYTES:
+                raise ValueError("参考轨道超过 128 MiB")
+        table = (
+            parse_sp3(data, series.satellite, cancel)
+            if series.kind == "sp3"
+            else read_table(data[0], "state", cancel)
+        )
+        return ReferenceOrbit(series, table)
+
+    def density(
+        self, source: OrbitSeries, start: datetime, end: datetime, cancel: Event
+    ) -> DensitySeries:
+        table = read_table(self.read(source.files[0]), "density", cancel)
+        return DensitySeries(source, table, start, end)
+
+    def ingest(self, payload: dict[str, Any], cancel: Event) -> dict[str, Any]:
+        kind = payload["kind"]
+        files = payload["files"]
+        if (
+            not 1 <= len(files) <= 256
+            or (kind != "sp3" and len(files) != 1)
+            or sum(int(f["size"]) for f in files) > MAX_BYTES
+        ):
+            raise ValueError("检查上传文件数和总大小（≤128 MiB）")
+        keys = []
+        for item in files:
+            check(cancel)
+            data = self.finish(str(item["upload"]), int(item["size"]))
+            if kind == "gravity":
+                egm96(data, 90)
+                return {"kind": kind, "sha256": self.put(data)}
+            keys.append(self.put(data))
+        source = payload["source"].strip()
+        if not source:
+            raise ValueError("请填写来源与版本")
+        if kind == "eop":
+            times, v = read_table(data, "eop", cancel)
+            if len(times) > 4096:
+                raise ValueError("EOP 请截取模拟时段及两边各一日")
+            config = EopConfig.model_validate(
+                {
+                    "mode": "iers",
+                    "source": source + " · SHA-256 " + keys[0],
+                    "samples": [[t, *row] for t, row in zip(times, v, strict=True)],
+                    "predicted": payload.get("predicted", False),
+                }
+            )
+            config.provider()
+            return {"kind": kind, "eop": config.model_dump(mode="json")}
+        desc = OrbitSeries(
+            kind=kind,
+            files=tuple(keys),
+            source=source,
+            satellite=payload["satellite"].strip(),
+            purpose=payload["purpose"],
+            frame=payload.get("frame", "ITRS"),
+        )
+        if kind == "density":
+            times, v = read_table(data, "density", cancel)
+            env = {
+                "kind": "series",
+                "source": source,
+                "series": desc.model_dump(mode="json"),
+                "scenario": "historical" if desc.purpose == "observation" else "hypothetical",
+                "valid_start": times[0].isoformat(),
+                "valid_end": times[-1].isoformat(),
+            }
+            return {
+                "kind": kind,
+                "environment": env,
+                "count": len(times),
+                "cadence_s": (times[1] - times[0]).total_seconds(),
+                "preview": [float(x) for x in v[:: max(1, len(v) // 200), 0]],
+            }
+        return {"kind": kind, **self.reference(desc, cancel).summary()}
