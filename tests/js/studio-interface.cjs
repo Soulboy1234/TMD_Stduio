@@ -769,6 +769,7 @@ async function run() {
     }
     assert.ok(url, "Synthetic console did not start");
     browser = await chromium.launch({ channel: "chrome", env });
+    console.log("Chrome", browser.version());
     await verify(browser, url);
   } finally {
     server.stdin.end();

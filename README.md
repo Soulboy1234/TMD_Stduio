@@ -96,6 +96,13 @@ uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 
 ## 测试与构建
 
+按[贡献指南](CONTRIBUTING.md#开工前)同步锁定的开发环境后，可用[统一离线检查](docs/ACCEPTANCE.md#离线提交与合并检查)。默认完整检查需 Node、Playwright 和本机 Chrome，结果索引保存在未跟踪的 `audit/`。仅需提交前检查时选 `--fast`。
+
+```bash
+uv run --locked --offline --no-sync python scripts/quality/check_project.py --fast
+uv run --locked --offline --no-sync python scripts/quality/check_project.py
+```
+
 自动化测试使用离线 fixture 和临时数据根。`tests/web` 会在随机端口拉起真实回环服务，用 HTTP 走完模拟、比较、导出与历史流程；启动器测试覆盖参数解析、端口回退、`.cmd` 编码与快捷方式生成。验收工作流与实际历史驱动复验命令见 [验收记录](docs/ACCEPTANCE.md)。
 
 ```bash

@@ -21,12 +21,12 @@ def heading_ids(doc: Path) -> set[str]:
     return ids
 
 
-def test_project_document_links():
+def broken_links(root: Path) -> list[tuple[Path, str]]:
     missing = []
     headings = {}
-    docs = list(ROOT.glob("*.md"))
+    docs = list(root.glob("*.md"))
     for directory in (".github", "docs", "src", "tests"):
-        docs.extend((ROOT / directory).rglob("*.md"))
+        docs.extend((root / directory).rglob("*.md"))
     for doc in docs:
         for link in re.findall(r"\]\(([^\s)]+)\)", doc.read_text(encoding="utf-8")):
             url = urlsplit(link)
@@ -34,10 +34,22 @@ def test_project_document_links():
                 continue
             target = (doc.parent / unquote(url.path)).resolve() if url.path else doc
             if not target.exists():
-                missing.append((doc.relative_to(ROOT), link))
+                missing.append((doc.relative_to(root), link))
             elif url.fragment and target.suffix == ".md":
                 if target not in headings:
                     headings[target] = heading_ids(target)
                 if unquote(url.fragment) not in headings[target]:
-                    missing.append((doc.relative_to(ROOT), link))
-    assert not missing, missing
+                    missing.append((doc.relative_to(root), link))
+    return missing
+
+
+def test_project_document_links():
+    assert not (missing := broken_links(ROOT)), missing
+
+
+def test_missing_heading_blocks_document_check(tmp_path):
+    (tmp_path / "README.md").write_text(
+        "[ok](guide.md#已存在) [broken](guide.md#缺失)", encoding="utf-8"
+    )
+    (tmp_path / "guide.md").write_text("# 已存在", encoding="utf-8")
+    assert broken_links(tmp_path) == [(Path("README.md"), "guide.md#缺失")]

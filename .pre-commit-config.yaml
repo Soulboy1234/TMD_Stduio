@@ -3,19 +3,28 @@ repos:
     hooks:
       - id: ruff-check
         name: Ruff lint
-        entry: uv run --locked ruff check .
+        entry: uv run --locked --offline --no-sync ruff check .
         language: system
         pass_filenames: false
         always_run: true
       - id: ruff-format
         name: Ruff format check
-        entry: uv run --locked ruff format --check .
+        entry: uv run --locked --offline --no-sync ruff format --check .
         language: system
         pass_filenames: false
         always_run: true
       - id: mypy
         name: mypy
-        entry: uv run --locked mypy src/thermodensity scripts
+        entry: uv run --locked --offline --no-sync mypy src/thermodensity scripts
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: project-contracts
+        name: Documentation targets and service SQL boundaries
+        entry: >-
+          uv run --locked --offline --no-sync python -m pytest -q -m "not native_model"
+          tests/unit/test_document_links.py tests/unit/test_orbit_validation_ids.py
+          tests/unit/test_service_sql.py
         language: system
         pass_filenames: false
         always_run: true
