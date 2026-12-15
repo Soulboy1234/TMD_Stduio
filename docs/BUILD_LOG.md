@@ -1,5 +1,15 @@
 # 开发日志
 
+## 2026-12-15 固定 5.0.1 开发基线
+
+从干净的 `fix/orbit-provenance-and-harness`（`537d1c6`）建立 `snapshot/5.0.1`。将项目元数据和锁文件中的本包版本同步到 5.0.1，归档[本轮更新](../CHANGELOG.md#501--2026-12-15--开发基线)。保留 5.0.0 及此前历史证据，未改运行源码、依赖版本或数据库结构。
+
+旧环境的版本检查返回 5.0.0。离线缓存不足以重新解析全部可选依赖，保留原锁定版本，仅更新本包条目。`uv lock --check --offline`、`uv sync --locked --offline` 和 `uv pip check` 均通过。隔离环境中项目和锁文件、安装元数据、运行时及三个 CLI 入口均为 5.0.1。
+
+`pytest -q -m "not native_model" tests/integration/test_cli.py tests/web/test_launcher.py::test_version_command_prints_without_touching_storage tests/unit/test_document_links.py` 8 项通过。[快速检查](ACCEPTANCE.md#离线提交与合并检查)与推送预检通过。GitHub 以开发快照分支同步，保留主分支与原有标签。未创建正式标签或 Release。
+
+同步前核对公开远端已有的 `4.0` 标签（`8116ef2`）。其中三份 TMD 参考文件的路径和 Git 对象与本次快照一致。模型权重、Notebook 与本地数据未纳入增量。[权利核查](RELEASE_RIGHTS.md#tmd_resnetmodel-本地接入授权)和独立精度验证仍未完成。
+
 ## 2026-12-15 审计整改 F09 离线门禁及跨版本核对
 
 [原治理决策](DECISIONS.md#仓库治理与元数据)保留本地质量门。新增[统一入口](ACCEPTANCE.md#离线提交与合并检查)、提交前契约检查及 PR 证据字段。未改用户 Git 钩子、远程配置或版本，未补写历史审查结论。
