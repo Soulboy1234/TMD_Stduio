@@ -9,6 +9,15 @@
 | 3.x | [轨道增量](#2026-12-08--v3-轨道开发增量) · [时变驱动](#2026-12-09--轨道时变环境驱动序列输入与分析分组) · [物理计算审查](#2026-12-10--310-物理计算审查与缺陷修复) |
 | 初始阶段与 1.x、2.x | [初始化](#2026-11-20--phase-0-项目初始化) · [1.0.0 基线](#2026-11-22--v100-本地开发基线) · [浏览器控制台](#2026-11-24--windows-迁移与浏览器控制台) · [2.1.0 基线](#2026-12-08--v210-本地开发基线与-github-同步) |
 
+## 2026-12-15 磁暴地磁对照审片
+
+在 `docs/promo-density-control` 分支基于 `e94a5b6` 完成[地磁对照版](PROMO_STORM.md#地磁对照版)。五天对照运行、实录、音视频与数值留在本机科研目录。仅提交文档，未更改应用代码和用户设置，未发布。
+
+- 使用 5.1.0 开发版轨道服务及[已核对的原版科研内核](RELEASE_RIGHTS.md#2026-12-14-官方内核复核)，核对接口和参数摘要。沿用 CHAMP 初值、卫星参数、力模型、历史太阳驱动与地球定向参数。在隔离目录分别设置平静地磁假设和历史输入，完成五天传播，再把最大步长减半复算。四次均到达目标时刻。按 7,201 个共同 UTC 对照 ITRS 与 GCRS 间距、阻力半长轴贡献、旧版历史轨道及软件显示。数值一致性与实际轨道精度分开解释。
+- 新录两条轨道的选择、定位和三维放大操作。模型间比较与 GFZ 定轨评估沿用[前版实录](#2026-12-15-磁暴全流程实录审片)。两版新片均为 177 秒，逐版解码 5,310 帧及双声道音频，抽查 12 个时间点和片尾播放。旁白版滑块与位置点核对 192 帧，0 项失败。22 段中文旁白、25 条字幕，最后十秒无旁白。
+- 2026-12-15 查阅 [Qwen3-TTS CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) 和 [MLX 4 位版本](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-4bit) 模型卡，标示 Apache-2.0。隔离环境使用内置男声合成。原创配乐采用 [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) 的 CC0-1.0 乐器采样，核对文件摘要。未使用参考片音轨。原有[验证与发布限制](OPEN_ISSUES.md#发布与交付)不变。
+- `python scripts/quality/check_project.py --fast` 的 3 项检查通过。`pytest -q -m "not native_model" tests/unit/test_document_links.py tests/unit/test_orbit_validation_ids.py tests/unit/test_service_sql.py` 共 10 项通过、0 项失败。未运行全量测试。
+
 ## 2026-12-15 磁暴全流程实录审片
 
 在 `docs/promo-storm-feature` 分支基于 `66c8ec1` 完成[完整实录审片](PROMO_STORM.md#完整实录审片)。录制 5.1.0 开发版 Chrome 控制台并复用 C 版连续操作原始帧。普通话合成旁白和纯配乐两版均为 175 秒。媒体、读数和审片记录仅存本机，未对外发布。只提交文档，未改变产品配置、源码或用户档案。
