@@ -47,6 +47,8 @@ const S = {
   perturbHover: null,
   toastTimer: null,
   pollTimer: null,
+  pollFailures: 0,
+  pollingId: null,
 };
 
 /* ------------------------------------------------------------------ helpers */
@@ -57,10 +59,11 @@ function escapeHtml(value) {
   })[ch]);
 }
 
-async function api(path, body) {
+async function api(path, body, signal) {
   const options = body === undefined
     ? { cache: "no-store" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  if (signal) options.signal = signal;
   const response = await fetch(path, options);
   let data = null;
   try { data = await response.json(); } catch (_) { data = null; }
@@ -605,7 +608,7 @@ async function cancelCurrentJob() {
   try {
     const response = await api("/api/job/cancel", { id: job.id });
     // Polling owns terminal states. Never replace a newer poll or a different job.
-    if (S.job !== job || response.status !== "running") return;
+    if (S.job !== job || S.pollFailures || response.status !== "running") return;
     S.job = response;
     renderJob(response);
   } catch (error) {
@@ -616,47 +619,98 @@ async function cancelCurrentJob() {
   }
 }
 
-async function trackJob(job) {
+const pollRetryMs = [500, 1000, 2000, 4000, 8000];
+
+function trackJob(job) {
+  clearTimeout(S.pollTimer);
+  S.pollFailures = 0;
+  S.pollingId = null;
+  S.cancelRequestedId = null;
+  $("job-recheck").hidden = true;
   if (job.kind === "export") $("export-status").textContent = "";
   S.job = job;
   renderJob(job);
-  schedulePoll(job.id);
+  if (job.status === "running") schedulePoll(job.id);
+  // Let the submitting view associate its pending operation with this id first.
+  else S.pollTimer = setTimeout(() => finishJob(job), 0);
 }
 
-function schedulePoll(id) {
+function schedulePoll(id, delay = 300) {
   clearTimeout(S.pollTimer);
-  S.pollTimer = setTimeout(() => pollJob(id), 300);
+  S.pollTimer = setTimeout(() => pollJob(id), delay);
+}
+
+function recheckJob() {
+  if ($("job-recheck").hidden || S.job?.status !== "running") return;
+  $("job-recheck").hidden = true;
+  S.pollFailures = 0;
+  status("正在重新查询原任务…", "running");
+  return pollJob(S.job.id);
 }
 
 async function pollJob(id) {
+  if (S.job?.id !== id || S.job.status !== "running" || S.pollingId === id) return;
+  S.pollingId = id;
+  let job;
   try {
-    const data = await api(`/api/job?id=${encodeURIComponent(id)}`);
-    if (S.job?.id !== id) return;
-    if (!data.job) {
-      // A different tab may have replaced this job before our final poll.
-      const exporting = S.job.kind === "export";
-      const message = exporting
-        ? "无法确认原导出任务的状态，请检查导出目录"
-        : "无法确认原任务的状态，请检查运行记录";
-      if (exporting) $("export-status").textContent = message;
-      S.job = null;
-      S.cancelRequestedId = null;
-      $("progress-bar").classList.remove("indeterminate");
-      $("progress-bar").style.width = "0";
-      updateBusy();
-      status(message, "failed");
-      toast(message, true);
-      return;
+    const signal = globalThis.AbortSignal?.timeout?.(15000);
+    ({job} = await api(`/api/job?id=${encodeURIComponent(id)}`, undefined, signal));
+    if (job !== null && (job?.id !== id ||
+        !["running","completed","failed","cancelled"].includes(job.status))) {
+      throw new Error("任务状态响应无效");
     }
-    S.job = data.job;
-    renderJob(data.job);
-    if (data.job.status === "running") { schedulePoll(id); return; }
-    await afterJob(data.job);
-    await window.OrbitUI?.resumeAnalysis();
   } catch (error) {
     if (S.job?.id !== id) return;
-    toast(error.message, true);
+    const delay = pollRetryMs[S.pollFailures++];
+    if (delay) {
+      status(`任务状态查询中断，${delay/1000} 秒后重试（${S.pollFailures}/${pollRetryMs.length}）`, "running");
+      schedulePoll(id, delay);
+    } else {
+      // Keep the last known running job locked until the original id is resolved.
+      $("progress-bar").classList.remove("indeterminate");
+      $("job-recheck").hidden = false;
+      status(`任务状态未知，请重新查询或检查运行记录（${error.message}）`, "offline");
+    }
+    return;
+  } finally {
+    if (S.pollingId === id) S.pollingId = null;
+  }
+  if (S.job?.id !== id) return;
+  S.pollFailures = 0;
+  if (!job) {
+    // A different tab may have replaced this job before our final poll.
+    const lost = S.job;
+    const exporting = lost.kind === "export";
+    const message = exporting
+      ? "无法确认原导出任务的状态，请检查导出目录"
+      : "无法确认原任务的状态，请检查运行记录";
+    if (exporting) $("export-status").textContent = message;
+    S.job = null;
+    S.cancelRequestedId = null;
+    $("progress-bar").classList.remove("indeterminate");
+    $("progress-bar").style.width = "0";
     updateBusy();
+    status(message, "failed");
+    toast(message, true);
+    const unknown = {...lost, status:"unknown", error:message, result:null};
+    window.OrbitUI?.jobProgress(unknown);
+    if (lost.kind.startsWith("orbit_")) await window.OrbitUI?.afterJob(unknown);
+    return;
+  }
+  S.job = job;
+  renderJob(job);
+  if (job.status === "running") schedulePoll(id);
+  else await finishJob(job);
+}
+
+async function finishJob(job) {
+  if (S.job !== job) return;
+  try {
+    await afterJob(job);
+    if (S.job === job) await window.OrbitUI?.resumeAnalysis();
+  } catch (error) {
+    // A UI or download failure must not re-run terminal effects.
+    if (S.job === job) toast(error.message, true);
   }
 }
 
@@ -712,10 +766,12 @@ async function afterJob(job) {
 async function resumeJob() {
   try {
     const data = await api("/api/job");
-    if (!data.job) return;
-    S.job = data.job;
-    renderJob(data.job);
-    if (data.job.status === "running") schedulePoll(data.job.id);
+    if (!data.job || S.job) return;
+    if (data.job.status === "running") trackJob(data.job);
+    else {
+      S.job = data.job;
+      renderJob(data.job);
+    }
   } catch (_) { /* first paint can ignore */ }
 }
 
@@ -3538,6 +3594,7 @@ function bindEvents() {
   $("density-switch").addEventListener("click", () => refreshResults("", $("density-group").value));
   $("start").addEventListener("click", startSimulation);
   $("cancel").addEventListener("click", cancelCurrentJob);
+  $("job-recheck").addEventListener("click", recheckJob);
   $("manual-file").addEventListener("change", async (event) => {
     const file = event.target.files[0];
     if (!file) { S.manual = null; $("manual-name").textContent = "未选择驱动文件"; return; }

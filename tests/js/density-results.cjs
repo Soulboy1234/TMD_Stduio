@@ -281,14 +281,90 @@ async function checkExportControls() {
   assert.equal($("cancel").disabled, false);
 
   // A job from another tab can replace the old one before the final poll.
+  let orbitState = "running";
+  browser.window.OrbitUI = {jobProgress(job) { orbitState = job.status; }};
   browser.api = async () => ({ job: null });
   browser.toast = () => {};
   await browser.pollJob("next");
   assert.equal($("start").disabled, false);
   assert.equal($("cancel").disabled, true);
   assert.match($("export-status").textContent, /无法确认/);
+  assert.equal(orbitState, "unknown", "other views release the lost task");
 }
 
 Promise.all([checkEmptyComparisons(), checkQuickSwap(), checkExportControls()]).then(() => {
   console.log("Empty comparisons, rapid swap/view/apply and export publication/cancellation checks passed");
 }).catch(error => { console.error(error); process.exitCode = 1; });
+
+// Simulate transport errors and arbitrary response order, without waiting in real time.
+async function checkPolling() {
+  const S = {};
+  const { $, browser, include } = controls(S);
+  const running = { id: "one", kind: "result_download", status: "running", message: "working" };
+  const done = { ...running, status: "completed", result: { download_url: "first.zip" } };
+  const timers = new Map(), calls = [], errors = [], downloads = [];
+  let reply = () => { throw new Error("HTTP 503"); };
+  let message;
+  Object.assign(browser, {
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+    async api(url, body) { calls.push([url,body]); return reply(); },
+    status(value) { message = value; }, toast(value) { errors.push(value); },
+    window: { ResultControls: { refresh() {}, downloadURL(url) { downloads.push(url); } } },
+  });
+  include("function updateBusy(", "const densitySelections");
+  include('$("cancel").addEventListener(', '$("manual-file").addEventListener(');
+  const tick = async delay => {
+    assert.deepEqual([...timers.values()], [delay]);
+    const [fn] = timers.keys();
+    timers.delete(fn);
+    await fn();
+  };
+  await browser.trackJob(running);
+  await tick(300);
+  assert.equal($("start").disabled, true);
+  reply = () => ({job:running});
+  await tick(500);
+  assert.equal(message, "working");
+  reply = () => { throw new Error("offline"); };
+  for(const delay of [300,500,1000,2000,4000,8000]) await tick(delay);
+  assert.equal(timers.size, 0);
+  assert.match(message,/状态未知/);
+  assert.equal($("start").disabled, true);
+  assert.equal($("job-recheck").hidden, false);
+  reply = () => ({job:done});
+  await Promise.all([$("job-recheck").click(), $("job-recheck").click()]);
+  assert.equal($("job-recheck").hidden, true);
+  assert.equal($("start").disabled, false);
+  assert.equal(calls.length, 9);
+  assert.ok(calls.every(([url,body]) => url==="/api/job?id=one" && body===undefined));
+  assert.deepEqual(downloads, ["first.zip"]);
+  assert.equal(timers.size, 0);
+
+  let reject;
+  reply = () => new Promise((_,fail)=>{reject=fail;});
+  await browser.trackJob(running);
+  const old = tick(300);
+  await browser.trackJob({...running,id:"next"});
+  reject(new Error("late error"));
+  await old;
+  assert.equal(message, "working");
+  reply = () => ({job:done}); // wrong ID
+  await tick(300);
+  assert.equal(S.job.id,"next");
+  reply = () => ({job:{...done,id:"next"}});
+  browser.window.ResultControls.refresh = () => { throw new Error("render error"); };
+  await tick(500);
+  assert.equal(timers.size,0,"rendering must never replay a terminal job");
+  assert.deepEqual(errors,["render error"]);
+  assert.deepEqual(downloads,["first.zip"]);
+  browser.window.ResultControls.refresh = () => {};
+  const count = calls.length;
+  await browser.trackJob({...done,id:"instant",result:{download_url:"second.zip"}});
+  await tick(0);
+  await browser.pollJob("instant");
+  assert.equal(calls.length,count,"an already completed submission needs no extra GET");
+  assert.deepEqual(downloads,["first.zip","second.zip"]);
+  console.log("Job GET retry, bounded backoff, recovery, late delivery and single download passed");
+}
+checkPolling().catch(error => { console.error(error); process.exitCode = 1; });

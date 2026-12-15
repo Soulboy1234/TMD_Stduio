@@ -1914,7 +1914,7 @@ button.view-lock {
   .local-only { display: none; }
   #quit { padding: 6px; }
   .statusbar { gap: 6px; padding: 4px 10px; flex-wrap: wrap; }
-  .statusbar:has([data-state=running]) #status { flex-basis: 100%; }
+  .statusbar:has([data-state=running], #job-recheck:not([hidden])) #status { flex-basis: 100%; }
   .progress { flex: 1; }
   #toggle-log { padding-inline: 6px; }
   .toolbar, .section-head { gap: 8px; flex-wrap: wrap; }

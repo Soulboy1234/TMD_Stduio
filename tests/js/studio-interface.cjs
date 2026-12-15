@@ -9,18 +9,32 @@ const path = require("node:path");
 const { createInterface } = require("node:readline");
 const { chromium } = require("playwright");
 
+const pollingDate = "2025-01-04";
 const fixture = `
 import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from scripts.acceptance.verify_web_console import open_console
+from time import sleep
+from scripts.acceptance.verify_web_console import open_console, SyntheticModel, ModelRegistry
+from thermodensity.core.operation import wait_before_retry
+
+class CancellableModel(SyntheticModel):
+    def calculate(self, request, drivers):
+        # All four polling cases need a running 202 response, including on fast hosts.
+        stamp = request.time_utc.flat[0]
+        if stamp.date().isoformat() == "${pollingDate}":
+            wait_before_retry(5 if stamp.hour == 6 else 1, sleep)
+        return super().calculate(request, drivers)
 
 with TemporaryDirectory(prefix="studio-ui-") as tmp:
     root = Path(tmp)
     os.environ["MPLCONFIGDIR"] = str(root / "matplotlib")
     console = open_console(root / "data", root / "preferences.json", synthetic=True)
     try:
+        console.state.workspace.simulation.models.registry = ModelRegistry(
+            [CancellableModel("synthetic-a"), SyntheticModel("synthetic-b")]
+        )
         print(console.client.base, flush=True)
         sys.stdin.read()
     finally:
@@ -401,6 +415,65 @@ async function rejectCoordinate(page, id, value, button = "#start") {
   assert.ok(await page.locator("#toast").isHidden(), "corrected coordinate must allow immediate retry");
 }
 
+async function checkJobRecovery(page) {
+  const query = `${new URL(page.url()).origin}/api/job?id=*`;
+  for (const [fault, hour] of [["503", 3], ["abort", 4], ["persistent", 5], ["cancel", 6]]) {
+    const polls = [], submissions = [], cancellations = [];
+    const observe = request => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname === "/api/simulation") submissions.push(request);
+      if (pathname === "/api/job/cancel") cancellations.push(request.postDataJSON().id);
+    };
+    const intercept = route => {
+      const request = route.request();
+      polls.push({ id: new URL(request.url()).searchParams.get("id"), method: request.method(), at: performance.now() });
+      if (polls.length > (fault === "persistent" ? 6 : 1)) return route.continue();
+      if (fault === "abort") return route.abort("connectionreset");
+      return route.fulfill({ status: 503, json: { error: "Synthetic temporary failure" } });
+    };
+    page.on("request", observe);
+    await page.route(query, intercept);
+    try {
+      await page.fill("#time", `${pollingDate}T0${hour}:00:00Z`);
+      await page.fill("#series-end", `${pollingDate}T0${hour+1}:00:00Z`);
+      const [response] = await Promise.all([
+        page.waitForResponse("**/api/simulation"), page.waitForRequest(query), page.click("#start"),
+      ]);
+      assert.equal(response.status(), 202);
+      const { id, status } = await response.json();
+      assert.equal(status, "running");
+      if (fault === "cancel") {
+        const [cancel] = await Promise.all([page.waitForResponse("**/api/job/cancel"), page.click("#cancel")]);
+        assert.equal(cancel.status(), 200);
+      } else if (fault === "persistent") {
+        const recheck = page.locator("#job-recheck");
+        await recheck.waitFor({ timeout: 30000 });
+        assert.equal(polls.length, 6);
+        [500, 1000, 2000, 4000, 8000].forEach((delay, i) => {
+          assert.ok(polls[i+1].at - polls[i].at >= delay - 50, "retrying too early");
+        });
+        await page.click('[data-page="models"]');
+        await page.click('[data-page="simulation"]');
+        assert.match(await page.innerText("#status"), /状态未知/);
+        assert.ok(await page.isDisabled("#start"));
+        await Promise.all([page.waitForRequest(query, { timeout: 2000 }), recheck.click()]);
+      }
+      await page.waitForFunction(id => S.job?.id === id && S.job.status !== "running", id);
+      assert.equal(await page.evaluate(() => S.job.status), fault === "cancel" ? "cancelled" : "completed");
+      assert.ok(await page.isEnabled("#start"));
+      assert.ok(await page.isDisabled("#cancel"));
+      assert.ok(await page.isHidden("#job-recheck"));
+      if (fault !== "cancel") await page.locator("#series-image").waitFor();
+      assert.ok(polls.length >= 2 && polls.every(p => p.id === id && p.method === "GET"));
+      assert.equal(submissions.length, 1, "recovery must not resubmit a job");
+      assert.deepEqual(cancellations, fault === "cancel" ? [id] : []);
+    } finally {
+      page.off("request", observe);
+      await page.unroute(query, intercept);
+    }
+  }
+}
+
 async function checkCoordinates(page) {
   const history = async () => {
     const response = await page.request.get(new URL("/api/history", page.url()).href);
@@ -453,6 +526,9 @@ async function checkCoordinates(page) {
     assert.deepEqual(request.longitude_deg, [series.longitude, series.longitude]);
     await page.locator("#series-image").waitFor();
   }
+  await checkJobRecovery(page);
+  await page.fill("#time", stamps[0]);
+  await page.fill("#series-end", stamps[1]);
   const saved = await history();
   const selected = await page.inputValue("#density-group");
   await rejectCoordinate(page, "longitude", "120e");
@@ -674,7 +750,8 @@ async function verify(browser, url) {
 
 async function run() {
   const cwd = path.resolve(__dirname, "../..");
-  const python = path.join(cwd, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const venv = path.resolve(cwd, process.env.UV_PROJECT_ENVIRONMENT || ".venv");
+  const python = path.join(venv, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
   const env = { ...process.env, PYTHONPATH: path.join(cwd, "src") };
   for (const key of Object.keys(env)) {
     if (key.startsWith("THERMODENSITY_")) delete env[key];
