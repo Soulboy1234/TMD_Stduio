@@ -140,6 +140,45 @@ assert.ok(container.charts[0].value.textContent.includes("2.0000")&&container.ch
 assert.ok(observedMarkup.includes("<title>")&&observedMarkup.includes("minute-ae"));
 console.log("9 checks passed: offline map/ticks/dateline; nearest UTC; independent axes/gaps; constants/missing; multiselect; shared cursor/click; observations/products/provenance/no interpolation; multiday date ticks");
 
+// Synthetic GFZ daily Ap at UTC midnight, then a snapshot without point provenance.
+const midnight={
+  elapsed_s:[0,15,30],
+  time_utc:["2025-01-01T23:59:45Z","2025-01-02T00:00:00Z","2025-01-02T00:00:15Z"],
+  drivers_json:[32,80,80].map((value,i)=>JSON.stringify({Ap:{value,quality_scope:"point",
+    quality:["valid",i?"provisional":"definitive"]}})),
+};
+const daily=plots.createCharts(container,midnight,["driver_Ap"],()=>{});
+for(const i of [0,1,2,0]){
+  daily.update(i);
+  const chart=container.charts[0];
+  assert.match(chart.readout.textContent,i?/80.*provisional/:/32.*definitive/);
+  assert.doesNotMatch(chart.readout.textContent,i?/definitive|整窗/:/provisional|整窗/);
+  assert.equal(chart.readout.textContent,chart.value.textContent);
+}
+daily.dispose();
+for(const scope of ["window",undefined]){
+  const drivers_json=midnight.elapsed_s.map(()=>JSON.stringify({Ap:{
+    value:32,quality_scope:scope,quality:["definitive","provisional"]}}));
+  const legacy=plots.createCharts(container,{...midnight,drivers_json},["driver_Ap"],()=>{});
+  legacy.update(0);
+  assert.match(container.charts[0].value.textContent,scope?/整窗.*provisional/:/范围未记录.*provisional/);
+  legacy.dispose();
+}
+console.log("Driver quality passed: synthetic daily Ap, UTC midnight, whole window and legacy records");
+
+const vectors=midnight.elapsed_s.map(()=>JSON.stringify({ap_history:{
+  value:[80,32],quality_scope:"point",quality:["definitive","provisional"],
+  component_quality:[["provisional"],["definitive"]]
+}}));
+const history=plots.createCharts(container,{...midnight,drivers_json:vectors},[driver.key],()=>{});
+history.update(0);
+const [current,previous]=container.charts[0].value.textContent.split("；");
+assert.match(current,/80.*provisional/);
+assert.doesNotMatch(current,/definitive/);
+assert.match(previous,/32.*definitive/);
+assert.doesNotMatch(previous,/provisional/);
+history.dispose();
+
 const polar=plots.groundMarkup({longitude_deg:[0,5,170,175],latitude_deg:[70,88,87,70]});
 assert.ok(polar.includes("L420.000,28.000 M750.000,30.000"),"a polar jump below 180 degrees must break");
 const meanData={rows:[

@@ -1,6 +1,7 @@
 """Synthetic source rows and kernels verify the real driver path, entirely offline."""
 
 import json
+from dataclasses import replace
 from datetime import timedelta
 from threading import Event
 
@@ -23,6 +24,8 @@ from thermodensity.services.orbit_inputs import environment_template, import_env
 
 START = utc("2025-01-01T21:30:00Z")
 END = utc("2025-01-02T03:30:00Z")
+MIDNIGHT = utc("2025-01-02T00:00:00Z")
+DAY = timedelta(days=1)
 
 
 class SyntheticReader:
@@ -33,6 +36,7 @@ class SyntheticReader:
         self.fail = False
         self.predicted = False
         self.future_flux = None
+        self.quality = {}
 
     def read(self, product, parameter, times, unit, *, synchronize):
         assert not synchronize
@@ -64,7 +68,20 @@ class SyntheticReader:
             quality_flags=("valid",),
             prediction_status="predicted" if self.predicted else "not_predicted",
         )
-        return IndexedValues(values, (source,))
+        if parameter not in self.quality:
+            return IndexedValues(values, (source,))
+        return IndexedValues(
+            values,
+            tuple(
+                replace(
+                    source,
+                    quality_flags=(self.quality[parameter].get(tag, "definitive"),),
+                    source_time_tags=(tag,),
+                    observation_revision_ids=(i,),
+                )
+                for i, tag in enumerate(tags)
+            ),
+        )
 
 
 @pytest.fixture
@@ -253,14 +270,156 @@ def test_linear_storm_and_daily_are_distinct(setup_models):
     assert "ap_history" not in json.loads(daily.sample(START, 0, 0, 400000).drivers)
 
 
+@pytest.mark.parametrize("second", ["provisional", "definitive"])
+def test_midnight_ap_quality_persists_in_trajectory_and_frozen_replay(
+    setup_models, orbit_request, second
+):
+    workspace, reader = setup_models
+    service = workspace.orbit
+    reader.quality["Ap"] = {MIDNIGHT: second}
+    payload = orbit_request.model_dump(mode="json")
+    payload["initial_state"]["epoch"] = (MIDNIGHT - timedelta(seconds=15)).isoformat()
+    payload.update(end=(MIDNIGHT + timedelta(seconds=15)).isoformat(), output_step_s=15)
+    payload["forces"]["drag"] = True
+    payload["environment"] = configuration().model_dump(mode="json")
+    preflight = service.preflight(payload)
+    run = service.run(payload, Event(), lambda _: None)
+    assert run["manifest"]["status"] == "completed"
+    run_id = run["run_id"]
+    rows = service.store.read(run_id)["columns"]["drivers_json"]
+    ap = [json.loads(row)["Ap"] for row in rows]
+    assert [p["value"] for p in ap] == [4, 150, 150]
+    assert [p["quality"] for p in ap] == [["definitive"], [second], [second]]
+    assert [p["source_indices"] for p in ap] == [[0], [1], [1]]
+    assert all(p["quality_scope"] == "point" for p in ap)
+    assert service.sample_at(run_id, 15)["columns"]["drivers_json"] == [rows[1]]
+    snapshot = json.loads(
+        (service.store.directory(run_id) / "environment_snapshot.json").read_text()
+    )
+    drivers = snapshot["environment_snapshot"]["snapshot"]
+    sources = next(d["sources"] for d in drivers if d["name"] == "Ap")
+    assert [s["quality_flags"] for s in sources] == [["definitive"], [second]]
+    assert preflight["warnings"] == run["manifest"]["warnings"]
+    assert preflight["warnings"].count("Ap 驱动：临时") == (second == "provisional")
+    reader.fail = True
+    replay = service.run(
+        service.rerun_payload(run_id), Event(), lambda _: None, frozen_run_id=run_id
+    )
+    assert replay["manifest"]["warnings"] == preflight["warnings"]
+    assert service.results(replay["run_id"])["columns"]["drivers_json"] == list(rows)
+
+
+def test_single_provisional_day_warns_once(setup_models):
+    workspace, reader = setup_models
+    reader.quality["Ap"] = {MIDNIGHT: "provisional"}
+    env = workspace.simulation.models.prepare_orbit_evaluator(
+        configuration(activity="daily"), (MIDNIGHT, END)
+    )
+    assert env.provenance["warnings"].count("Ap 驱动：临时") == 1
+
+
+def test_linear_nonzero_weights_including_equal_values_and_history_edges(setup_models):
+    workspace, reader = setup_models
+    reader.quality = {
+        "Ap": {MIDNIGHT: "provisional", MIDNIGHT + DAY: "quicklook"},
+        "F10.7": {MIDNIGHT: "quicklook", MIDNIGHT + 41 * DAY: "provisional"},
+        "ap": {MIDNIGHT + timedelta(hours=3): "quicklook"},
+    }
+    env = workspace.simulation.models.prepare_orbit_evaluator(
+        configuration(activity="storm_interp"), (START, END)
+    )
+    reader.fail = True
+    before, edge, after = [
+        json.loads(env.sample(MIDNIGHT + timedelta(microseconds=delta), 0, 0, 400000).drivers)
+        for delta in (-1, 0, 1)
+    ]
+    assert before["Ap"]["quality"] == ["definitive", "provisional", "time_linear"]
+    assert edge["Ap"]["quality"] == ["provisional", "time_linear"]
+    assert after["Ap"]["value"] == edge["Ap"]["value"] == 150
+    assert after["Ap"]["quality"] == ["provisional", "quicklook", "time_linear"]
+    assert "quicklook" not in edge["F10.7"]["quality"]
+    assert "quicklook" in after["F10.7"]["quality"]
+    assert "provisional" not in edge["F10.7_81d"]["quality"]
+    assert "provisional" in after["F10.7_81d"]["quality"]
+    assert "quicklook" not in edge["ap_history"]["quality"]
+    assert "quicklook" in after["ap_history"]["quality"]
+    assert "Ap 驱动：临时、快报" in env.provenance["warnings"]
+
+
+@pytest.mark.parametrize("activity", ["storm", "storm_interp"])
+def test_ap_history_quality_follows_each_bin_and_both_means(setup_models, activity):
+    workspace, reader = setup_models
+    reader.quality["ap"] = {
+        MIDNIGHT: "quicklook",
+        MIDNIGHT - timedelta(hours=36): "provisional",
+    }
+    env = workspace.simulation.models.prepare_orbit_evaluator(
+        configuration(activity=activity), (START, END)
+    )
+    edge, interior = [
+        json.loads(env.sample(stamp, 0, 0, 400000).drivers)["ap_history"]
+        for stamp in (MIDNIGHT, MIDNIGHT + timedelta(seconds=1))
+    ]
+
+    # Current bin then prior three bins, means of offsets 4–11 and 12–19.
+    def mask(row):
+        return [set(flags) & {"quicklook", "provisional"} for flags in row["component_quality"]]
+
+    expected = [{"quicklook"}, set(), set(), set(), set(), {"provisional"}]
+    assert mask(edge) == expected
+    if activity == "storm_interp":
+        expected[1] = {"quicklook"}  # right neighbour of the previous bin
+    assert mask(interior) == expected
+
+
+def test_automatic_file_aggregate_retains_window_scope(setup_models):
+    workspace, _ = setup_models
+    models = workspace.simulation.models
+    env = models.prepare_orbit_evaluator(configuration(mode="automatic"), (START, END))
+    config = env.config.model_dump()
+    config["snapshot_provider"] = "pymsis-native"
+    ap = next(d for d in config["snapshot"] if d["name"] == "Ap")
+    ap["sources"][0].update(
+        product_id="SW-All.csv",
+        quality_flags=["unknown", "OBS", "INT"],
+        observation_revision_ids=[],
+    )
+    replay = models.prepare_orbit_evaluator(EnvironmentConfig.model_validate(config), (START, END))
+    point = json.loads(replay.sample(START, 0, 0, 400000).drivers)["Ap"]
+    assert point["quality_scope"] == "window" and "source_indices" not in point
+    assert point["quality"] == ["INT", "OBS", "unknown"]
+
+
+def test_legacy_window_only_evidence_does_not_claim_point_quality(setup_models):
+    workspace, _ = setup_models
+    models = workspace.simulation.models
+    env = models.prepare_orbit_evaluator(configuration(), (START, END))
+    config = env.config.model_dump()
+    ap = next(d for d in config["snapshot"] if d["name"] == "Ap")
+    ap["sources"][0].update(
+        quality_flags=["provisional"], source_time_tags=[], observation_revision_ids=[]
+    )
+    legacy = models.prepare_orbit_evaluator(EnvironmentConfig.model_validate(config), (START, END))
+    point = json.loads(legacy.sample(START, 0, 0, 400000).drivers)["Ap"]
+    assert point["quality_scope"] == "window" and "source_indices" not in point
+    assert point["quality"] == ["provisional"]
+    assert "Ap 驱动：临时" in legacy.provenance["warnings"]
+
+
 def test_jb2008_dtc_hourly_rounding_and_solar_lags(setup_models):
     workspace, reader = setup_models
+    reader.quality["dTc"] = {START.replace(minute=0): "quicklook"}
     env = workspace.simulation.models.prepare_orbit_evaluator(configuration("jb2008"), (START, END))
     reader.fail = True
     first = json.loads(env.sample(START, 0, 0, 400000).drivers)
     second = json.loads(env.sample(START + timedelta(hours=1), 0, 0, 400000).drivers)
     assert first["dTc"]["value"] == 100
     assert second["dTc"]["value"] == 102
+    assert first["dTc"]["quality"] == ["definitive", "model_linear", "quicklook"]
+    assert second["dTc"]["quality"] == ["definitive", "model_linear"]
+    hour = json.loads(env.sample(START + timedelta(minutes=30), 0, 0, 400000).drivers)
+    assert hour["dTc"]["source_indices"] == [1]
+    assert "dTc 驱动：快报" in env.provenance["warnings"]
     assert first["F10.7"]["value"] == 149
     assert first["M10.7"]["value"] == 148
     assert first["Y10.7"]["value"] == 145
@@ -337,8 +496,6 @@ def test_environment_csv_roundtrip_units_width_hash_and_rejection(model):
 
 
 def test_freeze_preserves_partial_provenance_and_rejects_incomplete_vectors(setup_models):
-    from dataclasses import replace
-
     from thermodensity.core.schemas import ProvenanceStatus
 
     workspace, reader = setup_models

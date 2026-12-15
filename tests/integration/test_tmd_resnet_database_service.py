@@ -48,7 +48,13 @@ class SyntheticRuntime:
 
 
 def seed(
-    root, *, missing=None, missing_parameter=None, symh_now=None, level=ProcessingLevel.DEFINITIVE
+    root,
+    *,
+    missing=None,
+    missing_parameter=None,
+    symh_now=None,
+    level=ProcessingLevel.DEFINITIVE,
+    provisional=(),
 ):
     repo = ObservationRepository(root / "db/thermodensity.duckdb")
     minute = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
@@ -74,7 +80,7 @@ def seed(
                         "sfu" if step == DAY else "synthetic raw unit",
                         "synthetic test data",
                         Quality.VALID,
-                        level,
+                        ProcessingLevel.PROVISIONAL if (name, tag) in provisional else level,
                     )
                 )
         artifact = store_raw(
@@ -236,7 +242,16 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
 
     from thermodensity.services.orbit_service import OrbitService
 
-    seed(tmp_path, symh_now=-186)
+    seed(
+        tmp_path,
+        symh_now=-186,
+        missing=("by_gsm", STAMP - timedelta(minutes=8)),
+        provisional=(
+            ("SYM-H", STAMP - timedelta(hours=57)),
+            ("bx_gsm", STAMP - timedelta(hours=57, minutes=8)),
+            ("F10.7", STAMP - 40 * DAY),
+        ),
+    )
     models = service(tmp_path)
     masks_seen = []
     features_seen = []
@@ -282,6 +297,22 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
         assert min(columns["drag_acceleration_m_s2"]) > 0
         histories = [json.loads(row)["symh"]["value"] for row in columns["drivers_json"]]
         assert [v[:2] for v in histories] == [[-186, -6], [-186, -7], [-186, -7]]
+        points = [json.loads(row) for row in columns["drivers_json"]]
+        for driver in ("symh", "bx"):
+            flags = points[0][driver]["component_quality"]
+            assert ["provisional" in q for q in flags] == [False] * 6 + [True]
+            assert ["provisional" in p[driver]["quality"] for p in points] == [True, False, False]
+            assert all(p[driver]["quality_scope"] == "point" for p in points)
+            assert f"{driver} 驱动：临时" in run["manifest"]["warnings"]
+        assert "provisional" in points[0]["f107a"]["quality"]
+        assert "provisional" not in points[0]["f107"]["quality"]
+        # A derived current may use a bracket outside its one-minute window.
+        # Keep the window evidence and never copy its flag to each component.
+        assert "by 驱动：插值" in run["manifest"]["warnings"]
+        for row in points:
+            assert row["by"]["quality_scope"] == "window"
+            assert "interpolated" in row["by"]["quality"]
+            assert "component_quality" not in row["by"]
         snapshot = json.loads(
             (service_orbit.store.directory(run["run_id"]) / "environment_snapshot.json").read_text()
         )
@@ -292,6 +323,9 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
             models, "resolve_drivers", lambda *a, **kw: pytest.fail("reread database")
         )
         second = service_orbit.run(replay, Event(), lambda _: None, frozen_run_id=run["run_id"])
+        assert service_orbit.results(second["run_id"])["columns"]["drivers_json"] == list(
+            columns["drivers_json"]
+        )
         monkeypatch.setattr(models.registry.get("tmd_resnet").runtime, "version", "changed")
         with pytest.raises(ValueError, match="sampling or backend"):
             service_orbit.run(replay, Event(), lambda _: None, frozen_run_id=run["run_id"])

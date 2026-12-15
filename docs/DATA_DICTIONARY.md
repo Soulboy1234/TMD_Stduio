@@ -234,6 +234,11 @@ DuckDB schema v4 扩展项目下载状态。用户取消保存 `cancelled`，进
 
 ## 轨道科学文件
 
+新轨迹的 `drivers_json` 继续保留各参数的 `value`、`unit`、模型 `time_tags`、`source_ref` 与 `quality`。新增 `quality_scope` 指明质量标记适用范围。
+
+- `point` 表示当前 UTC 的参数汇总。可精确追溯的快照附 `source_indices`，指向 `environment_snapshot.json` 中 `environment_snapshot.snapshot` 同名参数的 `sources` 零基下标。向量的 `component_quality` 按 `value` 顺序给出各分量的标记。Manual 输入保留用户声明来源。
+- `window` 表示只能确认整窗标记。例如来源只给出整文件质量、缺少时间标签或补缺涉及窗口外邻点。旧轨迹缺少范围字段时按未记录处理，保留原值。详见[驱动冻结与取样](ORBIT_DYNAMICS.md#卫星和环境)。
+
 轨道文件、坐标、单位、缺失值、来源、哈希、状态和恢复规则集中定义在 [轨道动力学](ORBIT_DYNAMICS.md#文件比较与服务)。每个 UUID 运行对应独立目录，展示改名可调整目录名而不改变科学文件；trajectory.nc 按 sample/component 保存完整精度数据及 UTC、连续 TAI 秒。可选物理量与退化角缺失为 NaN，JSON 接口转 null，CSV 留空，禁止替零。DuckDB schema v6 的 orbit_runs 只承担检索，旧观测/模型表保留。轨道不复用全球网格同形校验。
 
 `name` 是可编辑的完整模拟名；`model_name` 是用于存储标签的模型名称，未计算密度

@@ -1,5 +1,13 @@
 # 开发日志
 
+## 2026-12-15 审计整改 F04 沿轨驱动质量
+
+从第一阶段 `bdf7d56` 建 `fix/orbit-provenance-and-harness`。第二阶段依次处理 F04、F10、F03，第三阶段处理 F05、F06、F11、F07，最后核对 F08、F09。各项先在改动前复现，再修复验证。全程使用隔离临时根、锁定环境、离线合成源和模型替身。
+
+- [来源筛选](../src/thermodensity/services/orbit_driver_quality.py)按 UTC 与分量定位有效端点，[轨道环境](../src/thermodensity/services/orbit_environment_service.py)保留冻结验证告警。原快照、驱动值、质量策略、数据库和旧结果均不改写。无法逐点归属的来源保留[范围标记](DATA_DICTIONARY.md#轨道科学文件)。
+- 合成 GFZ 跨午夜复测中，日 Ap 的 32、80、80 分别标最终、临时、临时。整窗只有一条 Ap 临时告警，全最终对照没有临时告警。旧版三个点全部混标，整窗漏警。
+- `pytest -q -m "not native_model" tests/orbit/test_environment_drivers.py tests/integration/test_tmd_resnet_database_service.py tests/unit/test_document_links.py` 39 通过，覆盖 Automatic、Database、冻结重读、等值插值、81 日窗口、6 分量 ap、7 分量 TMD 和 JB2008 dTc。新增用例在修复前检出 10 处失败。Node 的 `orbit-plots.cjs`、`orbit-ui.cjs` 先复现范围和分量误读，再通过游标、下载读数、摘要和历史切换验证。
+
 ## 2026-12-14 审计整改 F02 坐标输入与第一阶段验收
 
 承接 F01 的 `5d0783c`，在同一分支完成第二项 P1。原版 Chrome 逐键输入纬度 `35e`、经度 `120e` 时，浏览器标记 `badInput` 但返回空字符串，分别捕获错误的纬度 0°、经度 0° 请求。接口另能把布尔值和缺失的剖面固定坐标当成数字。先复现再修复，保留[定点时序的可选坐标](REQUIREMENTS.md#密度模拟)和合法零值。

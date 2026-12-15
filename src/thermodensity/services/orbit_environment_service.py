@@ -33,6 +33,7 @@ from thermodensity.orbit.schemas import (
 from thermodensity.orbit.spacecraft import ParameterSampler, sample
 from thermodensity.orbit.time_system import utc
 from thermodensity.services.model_service import PreparedModel
+from thermodensity.services.orbit_driver_quality import OrbitDriverQuality
 
 if TYPE_CHECKING:
     from thermodensity.services.model_service import ModelService
@@ -127,6 +128,7 @@ class PreparedModelEnvironment:
             else dict(config.drivers)
         )
         self._snapshot = {s.name: s for s in config.snapshot}
+        self._quality = OrbitDriverQuality(config)
         if (
             not {r.name for r in metadata.required_drivers} <= self.fields.keys()
             or self.fields.keys() - requirements.keys()
@@ -204,14 +206,17 @@ class PreparedModelEnvironment:
         probe = min(timedelta(microseconds=123456), (window[1] - window[0]) / 2)
         for stamp in (window[0], window[0] + probe, window[1]):
             request, prepared = self._prepare(stamp, 0, 0, sum(self.altitude_range_m) / 2)
-            if self.tmd and stamp == window[0]:
-                self.tmd.calculate(request, prepared.drivers)
-                self.provenance["sampling"] = self.tmd.metadata
+            if stamp == window[0]:
+                # Validation sees every frozen source, including those outside
+                # this probe's point evidence, for fresh and replayed snapshots.
                 self.provenance["warnings"] = tuple(
                     dict.fromkeys(
                         metadata.orbit_warnings + prepared.report.warnings + tuple(manual_warnings)
                     )
                 )
+            if self.tmd and stamp == window[0]:
+                self.tmd.calculate(request, prepared.drivers)
+                self.provenance["sampling"] = self.tmd.metadata
                 # Screening evidence describes the entire frozen period. Keep it in
                 # the snapshot and avoid decoding all minutes on every solver stage.
                 self._snapshot = {
@@ -426,12 +431,13 @@ class PreparedModelEnvironment:
             raise ValueError(f"environment: invalid model density at {epoch.isoformat()}")
         traces = {}
         for trace in prepared.drivers.provenance:
-            flags = {flag for source in trace.sources for flag in source.quality_conditions()}
             traces[trace.parameter] = {
                 "value": prepared.drivers.values[trace.parameter].tolist(),
                 "unit": trace.unit,
                 "time_tags": [str(t) for t in np.asarray(trace.time_tags).ravel()],
-                "quality": sorted(flags),
+                **self._quality.at(
+                    trace, request.time_utc.item(), linear=self.driver_interpolation == "linear"
+                ),
                 "source_ref": f"environment_snapshot.json:{trace.parameter}",
             }
         if "model_time" in field.calculation_metadata:

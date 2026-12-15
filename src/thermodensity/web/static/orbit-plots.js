@@ -154,12 +154,22 @@
   }
 
   const colors=["#237fae","#c06e30","#7962b1","#278a68","#ba4b79","#526d94"];
+  function driverQuality(row, component) {
+    const flags = row?.quality?.join(", ");
+    if (!flags) return flags;
+    if (row.quality_scope === "point") {
+      if (!Array.isArray(row.value)) return flags;
+      return row.component_quality?.[component]?.join(", ") ?? `参数汇总 · ${flags}`;
+    }
+    const scope = row.quality_scope === "window" ? "整窗" : "范围未记录";
+    return `${scope} · ${flags}`;
+  }
   function driverLines(columns, q) {
     const rows=(columns.drivers_json||[]).map(raw=>{try{return JSON.parse(raw)[q.driver];}catch(_){return null;}});
     const width=rows.reduce((n,r)=>Math.max(n,r?Array.isArray(r.value)?r.value.length:1:0),0);
     return Array.from({length:width},(_,component)=>({
       source:"运行冻结输入",product_id:q.driver+(width>1?`[${component}]`:""),
-      points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,time_utc:columns.time_utc[index],value:rows[index]?(Array.isArray(rows[index].value)?rows[index].value[component]:rows[index].value):null,quality:rows[index]?.quality?.join(", ")})),
+      points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,time_utc:columns.time_utc[index],value:rows[index]?(Array.isArray(rows[index].value)?rows[index].value[component]:rows[index].value):null,quality:driverQuality(rows[index],component)})),
     }));
   }
   function displayLines(columns,q,series) {
