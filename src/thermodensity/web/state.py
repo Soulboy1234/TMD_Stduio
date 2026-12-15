@@ -759,6 +759,10 @@ class StudioState:
                 else self.workspace.results.trash(kind, ids)
             )
         )
+        if restore:
+            ids = result["restored"]
+            if not ids:
+                return result
         if kind == "model":
             if purge:
                 self.library.forget_runs(set(ids))

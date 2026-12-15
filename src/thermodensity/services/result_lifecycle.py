@@ -56,17 +56,43 @@ class ResultLifecycleService:
     def restore(self, kind: str, run_ids: list[str]) -> dict[str, Any]:
         if kind not in {"model", "orbit"} or not 1 <= len(run_ids) <= 100:
             raise ValueError("恢复选择无效")
+        ordered: dict[str, None] = {}
+        duplicates: list[str] = []
+        for raw in run_ids:
+            run_id = str(UUID(raw))
+            if run_id in ordered:
+                duplicates.append(run_id)
+            ordered[run_id] = None
+        ids = list(ordered)
+        table = "model_runs" if kind == "model" else "orbit_runs"
         with transaction(self.database_path) as connection:
-            for run_id in run_ids:
-                UUID(run_id)
-                if connection.execute(
-                    "SELECT 1 FROM result_purges WHERE kind=? AND run_id=?", [kind, run_id]
-                ).fetchone():
-                    raise ValueError("结果已彻底删除，无法恢复")
-                connection.execute(
-                    "DELETE FROM result_trash WHERE kind=? AND run_id=?", [kind, run_id]
-                )
-        return {"restored": run_ids, "kind": kind}
+            if connection.execute(
+                "SELECT 1 FROM result_purges WHERE kind=? AND run_id=ANY(?::UUID[])",
+                [kind, ids],
+            ).fetchone():
+                raise ValueError("结果已彻底删除，无法恢复")
+            existing = {
+                row[0]
+                for row in connection.execute(
+                    f"SELECT run_id::VARCHAR FROM {table} WHERE run_id=ANY(?::UUID[])",
+                    [ids],
+                ).fetchall()
+            }
+            changed = {
+                row[0]
+                for row in connection.execute(
+                    "DELETE FROM result_trash WHERE kind=? AND run_id=ANY(?::UUID[]) "
+                    "RETURNING run_id::VARCHAR",
+                    [kind, list(existing)],
+                ).fetchall()
+            }
+        return {
+            "kind": kind,
+            "restored": [key for key in ids if key in changed],
+            "already_active": [key for key in ids if key in existing and key not in changed],
+            "not_found": [key for key in ids if key not in existing],
+            "duplicates": duplicates,
+        }
 
     def list_trash(self) -> list[dict[str, Any]]:
         with connect(self.database_path) as connection:

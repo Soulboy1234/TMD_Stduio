@@ -43,3 +43,46 @@ assert.equal(list.count.textContent, "已选 0 / 205");
 assert.equal(list.changes(), 2);
 assert.equal(fixture(0).all.disabled, true);
 console.log("Bulk result selection, clearing, counts, limits and list isolation passed");
+
+async function checkRestoreFeedback() {
+  const controls = fs.readFileSync(path.join(__dirname, "../../src/thermodensity/web/static/result-controls.js"), "utf8");
+  const box = (value, kind) => ({ value, dataset: { kind } });
+  const models = Array.from({length: 101}, (_, i) => box(String(i), "model"));
+  const orbit = box("orbit", "orbit");
+  const messages = [], orbits = [];
+  let densityRefreshes = 0, listRefreshes = 0;
+  const scope = vm.createContext({
+    S: { bootstrap: { data_root: "synthetic" } },
+    toast: message => messages.push(message),
+    window: { OrbitUI: { resultsChanged: ids => orbits.push(...ids) } },
+    refreshResults: () => densityRefreshes++,
+    refresh: () => listRefreshes++,
+    api: async (path, {kind, run_ids: ids}) => {
+      assert.equal(path, "/api/results/restore");
+      if (kind === "orbit") return { restored: ids.slice(0, 1), duplicates: ids.slice(1) };
+      if (ids[0] === "100") return { restored: ids };
+      return { restored: [], already_active: ids.slice(1), not_found: ids.slice(0, 1) };
+    },
+  });
+  vm.runInContext(controls.slice(controls.indexOf("let mutating="), controls.indexOf("async function refresh()")), scope);
+  const restore = rows => scope.mutate({ mode: "trash", rows: { querySelectorAll: () => rows } });
+  await restore(models.slice(0, 2));
+  assert.match(messages.pop(), /未恢复.*已在历史中 1 条.*不存在 1 条/);
+  assert.equal(densityRefreshes, 0);
+  assert.equal(listRefreshes, 1);
+  await restore([...models, orbit, orbit]);
+  assert.match(messages.pop(), /已恢复 2 条.*已在历史中 99 条.*不存在 1 条.*重复 1 条/);
+  assert.deepEqual(orbits, ["orbit"]);
+  assert.equal(densityRefreshes, 1);
+  const api = scope.api;
+  scope.api = (path, payload) => {
+    if (payload.kind === "orbit") throw new Error("synthetic interruption");
+    return api(path, payload);
+  };
+  await assert.rejects(restore([models.at(-1), orbit]), /已恢复 1 条.*synthetic interruption/);
+  assert.equal(densityRefreshes, 2);
+  assert.equal(listRefreshes, 3);
+  assert.deepEqual(messages, []);
+}
+checkRestoreFeedback().then(() => console.log("Restore counts, no-ops and partial batches passed"))
+  .catch(error => { console.error(error); process.exitCode = 1; });

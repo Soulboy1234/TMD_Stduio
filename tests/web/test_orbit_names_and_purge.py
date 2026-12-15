@@ -161,6 +161,10 @@ def test_model_purge_preserves_shared_cache_then_removes_last_reference(console_
     # Invalid restoration must not resurrect a removed in-memory group.
     assert client.post("/api/results/restore", {"kind": "model", "run_ids": [first_id]})[0] == 400
     client.post("/api/results/delete", {"kind": "model", "run_ids": [second_id]})
+    # A tombstone makes the entire restore batch invalid, even after a valid ID.
+    status, _ = client.post("/api/results/restore", {"run_ids": [second_id, first_id]})
+    assert status == 400
+    assert [r["run_id"] for r in client.get("/api/results/trash")[1]["results"]] == [second_id]
     purge(client, "model", [second_id])
     assert not file.exists()
     assert repo.get(second_id) is None

@@ -224,8 +224,8 @@ def test_selected_delete_is_atomic_reversible_persistent_and_preserves_files(con
     assert {r["run_id"] for r in persisted.list_trash()} == set(ids)
     for path, digest in files.items():
         assert path.exists() and sha256(path.read_bytes()).hexdigest() == digest
-    status, _ = client.post("/api/results/restore", {"kind": "model", "run_ids": ids})
-    assert status == 200
+    status, restored = client.post("/api/results/restore", {"kind": "model", "run_ids": ids[::-1]})
+    assert status == 200 and restored["restored"] == ids[::-1]
     assert client.get("/api/library?kind=grid")[1]["results"][0]["id"] == second["id"]
     assert client.get("/api/results/trash")[1]["results"] == []
     for bad in ("oops", [1], [second["id"], second["id"]]):
@@ -249,7 +249,16 @@ def test_orbit_trash_survives_index_recovery(console_factory):
     assert {
         p.name: sha256(p.read_bytes()).hexdigest() for p in path.iterdir() if p.is_file()
     } == files
-    assert client.post("/api/results/restore", {"kind": "orbit", "run_ids": [run_id]})[0] == 200
+    path = "/api/results/restore"
+    assert client.post(path, {"kind": "model", "run_ids": [run_id]})[1]["not_found"] == [run_id]
+    missing = str(uuid4())
+    selection = {"kind": "orbit", "run_ids": [run_id, missing, run_id]}
+    status, restored = client.post(path, selection)
+    assert status == 200 and restored["restored"] == [run_id]
+    assert restored["duplicates"] == [run_id] and restored["not_found"] == [missing]
+    status, restored = client.post(path, selection)
+    assert status == 200 and restored["restored"] == []
+    assert restored["already_active"] == [run_id]
     assert client.get("/api/orbit/history")[1]["runs"][0]["run_id"] == run_id
 
 
@@ -357,3 +366,63 @@ def test_environment_download_http_and_result_fallback(console_factory):
     assert client.post("/api/results/delete", {"result_ids": [group["id"]]})[0] == 200
     assert client.get("/api/results")[1]["kind"] == "grid"
     assert console.state.last_output == "grid"
+
+
+@pytest.mark.parametrize("case", ["missing", "already_active", "mixed", "repeat"])
+def test_restore_classifies_each_id_after_reopen(console_factory, case):
+    console = console_factory()
+    run(console.client, "/api/simulation", grid_payload())
+    group = console.client.get("/api/library?kind=grid")[1]["results"][0]
+    first, second = [m["run_id"] for m in group["models"]]
+    console.stop()
+    reopened = console_factory(console.state.settings)
+    client = reopened.client
+    missing = str(uuid4())
+    requested, changed, active, unknown, duplicates = {
+        "missing": ([missing], [], [], [missing], []),
+        "already_active": ([first], [], [first], [], []),
+        "mixed": ([first, missing], [first], [], [missing], []),
+        "repeat": ([first, first], [], [first], [], [first]),
+    }[case]
+    if case == "mixed":
+        assert client.post("/api/results/delete", {"run_ids": [first]})[0] == 200
+        assert [r["run_id"] for r in client.get("/api/history")[1]["runs"]] == [second]
+    reopened.state._legacy_sample_ids[False] = [second]
+    status, result = client.post("/api/results/restore", {"kind": "model", "run_ids": requested})
+    assert status == 200
+    assert result == {
+        "kind": "model",
+        "restored": changed,
+        "already_active": active,
+        "not_found": unknown,
+        "duplicates": duplicates,
+    }
+    if not changed:
+        assert reopened.state._legacy_sample_ids == {False: [second]}
+    assert client.get("/api/results/trash")[1]["results"] == []
+    assert {r["run_id"] for r in client.get("/api/history")[1]["runs"]} == {first, second}
+    assert client.get("/api/library?kind=grid")[1]["current_id"] == group["id"]
+
+
+def test_restore_validates_batch_and_keeps_partial_group_hidden(console_factory):
+    client = console_factory().client
+    run(client, "/api/simulation", grid_payload())
+    group = client.get("/api/library?kind=grid")[1]["results"][0]
+    first, second = [m["run_id"] for m in group["models"]]
+    assert client.post("/api/results/delete", {"result_ids": [group["id"]]})[0] == 200
+    path = "/api/results/restore"
+    for invalid in ([first, "invalid"], [first] * 101, []):
+        assert client.post(path, {"run_ids": invalid})[0] == 400
+        assert {r["run_id"] for r in client.get("/api/results/trash")[1]["results"]} == {
+            first,
+            second,
+        }
+    status, result = client.post(path, {"run_ids": [second, second, second]})
+    assert status == 200 and result["restored"] == [second]
+    assert result["duplicates"] == [second, second]
+    assert client.get("/api/library?kind=grid")[1]["results"] == []
+    assert [r["run_id"] for r in client.get("/api/results/trash")[1]["results"]] == [first]
+    status, result = client.post(path, {"run_ids": [second, first]})
+    assert status == 200 and result["restored"] == [first]
+    assert result["already_active"] == [second]
+    assert client.get("/api/library?kind=grid")[1]["current_id"] == group["id"]

@@ -1,5 +1,11 @@
 # 开发日志
 
+## 2026-12-15 审计整改 F06 回收站恢复计数
+
+[恢复接口](ARCHITECTURE.md#结果下载与可恢复删除)按事务删除的标记确认恢复，沿用原有批次上限和已彻底删除时的整批拒绝。[控制台](../src/thermodensity/web/static/result-controls.js)按实际变更刷新，显示多批结果和跳过原因。无数据库迁移。
+
+旧版重开后对缺失、已活动、混合、重复的请求均回显输入，Python 专项 6 失败、1 通过，界面在无变化时也报告成功。修复后 `pytest -q -m "not native_model" tests/web/test_result_controls.py tests/web/test_orbit_names_and_purge.py` 27 通过，`result-selection.cjs`、`chart-views.cjs`、`density-results.cjs` 三个 Node 入口通过。
+
 ## 2026-12-15 审计整改 F05 任务状态恢复
 
 [控制台](../src/thermodensity/web/static/app.js)按任务 ID 限次重试状态 GET，保留[明确的状态未知和手动重查入口](ARCHITECTURE.md#控制台任务与工作区)。可取消阶段仍能请求取消。旧响应、终态显示异常、已结束的提交和其他页面替换原任务均单独处理。跨页丢失任务时同步释放轨道比较控件。

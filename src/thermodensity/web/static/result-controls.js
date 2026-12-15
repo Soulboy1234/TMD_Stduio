@@ -282,7 +282,15 @@
     const restore=m.mode==="trash";
     const root=S.bootstrap?.data_root;
     const orbitIds=[];
-    let completed=0;
+    let completed=0,modelChanged=false;
+    const counts={restored:0,already_active:0,not_found:0,duplicates:0};
+    function restoreSummary(){
+      const parts=[counts.restored?`已恢复 ${counts.restored} 条`:"本次未恢复任何记录"];
+      if(counts.already_active)parts.push(`已在历史中 ${counts.already_active} 条`);
+      if(counts.not_found)parts.push(`不存在 ${counts.not_found} 条`);
+      if(counts.duplicates)parts.push(`重复 ${counts.duplicates} 条`);
+      return parts.join("，");
+    }
     mutating=true;
     try{
       for(const kind of ["model","orbit"]){
@@ -294,22 +302,25 @@
           const response=await api(restore?"/api/results/restore":"/api/results/delete",
             {kind,[key]:batch.map(b=>b.value)});
           completed+=batch.length;
-          if(kind==="orbit")orbitIds.push(...(response.run_ids||response.restored||[]));
+          if(restore)for(const key of Object.keys(counts))counts[key]+=response[key]?.length||0;
+          if(kind==="orbit")orbitIds.push(...(restore?response.restored:response.run_ids));
+          else if(!restore||response.restored.length)modelChanged=true;
         }
       }
     }catch(error){
-      throw new Error(`已处理 ${completed} / ${selected.length}，${error.message}`);
+      const summary=restore && completed?`，${restoreSummary()}`:"";
+      throw new Error(`已处理 ${completed} / ${selected.length}${summary}，${error.message}`);
     }finally{
       mutating=false;
       if(completed && root===S.bootstrap?.data_root){
         if(orbitIds.length)await window.OrbitUI.resultsChanged(orbitIds);
-        if(selected.some(b=>b.dataset.kind==="model"))await refreshResults();
+        if(modelChanged)await refreshResults();
         if(S.page==="comparison")await loadComparison();
         if(S.page==="settings")await loadHistory();
         await refresh();
       }
     }
-    toast(restore?"已恢复所选结果":"所选结果已移入回收站");
+    if(root===S.bootstrap?.data_root)toast(restore?restoreSummary():"所选结果已移入回收站");
   }
   async function refresh(){
     const token=++refreshToken;
