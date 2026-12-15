@@ -92,6 +92,8 @@ uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 
 清理后的备份命令也会收录 `orbits/` 和 `perturbations/` 中已保存的文件。早期日常备份可能缺这两类结果，恢复前请核对清单并保留原件。根外文件和恢复步骤见[备份和恢复](docs/USER_GUIDE.md#备份和恢复)。
 
+后续开发从 `main` 新建分支。5.0.1 开发基线的本机版本备份位于 `../appVersion/v5.0.1/`，包含清理前的分支历史、源码和构建包。恢复时先按备份中的 `README.md` 核验 `SHA256SUMS`，再克隆到新目录。数据库、运行结果及本地模型权重需单独保管。
+
 升级到 5.0 前的 4.2.0 完整快照位于本机 `../appVersion/pre-5.0-4.2.0-b3e2cb3/`。该提交含旧标签 `4.2` 之后的清理及启动加速。恢复前先读快照内的 `RESTORE.md`，校验 `SHA256SUMS`，在新目录保留权限解包。旧快照 `../appVersion/v4.2/` 继续保留。两份快照仅供本机恢复，不随仓库分发。
 
 ## 测试与构建
