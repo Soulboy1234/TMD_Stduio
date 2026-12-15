@@ -524,6 +524,15 @@ class OrbitService:
     def comparison_window(self, window_id: str, display_index: int) -> dict[str, Any]:
         return self.comparison_windows.read(window_id, display_index)
 
+    def track_points(
+        self, *, run_id: str | None, window_id: str | None, offset: int
+    ) -> dict[str, Any]:
+        if run_id and window_id is None:
+            return self.store.track_points(run_id, offset)
+        if window_id and run_id is None:
+            return self.comparison_windows.track_points(window_id, offset)
+        raise ValueError("请指定单条轨道记录或一个比较窗口")
+
     def averages(self, run_id: str, cancelled: Event, *, recompute: bool = False) -> dict[str, Any]:
         from thermodensity.services.orbit_analysis import orbit_averages
 

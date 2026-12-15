@@ -258,6 +258,13 @@ def test_orbit_http_run_history_compare_and_export(console_factory):
     assert code == 200
     assert raw_window["total"] == compared["result"]["shared_samples"]
     assert raw_window["columns"]["time_utc"][0] == compared["result"]["start_utc"]
+    url = "/api/orbit/track-points?window_id=" + compared["result"]["track_window_id"]
+    code, points = client.get(url + "&offset=1")
+    assert code == 200 and points["total"] == raw_window["total"]
+    assert points["columns"]["a_position_itrs_m"] == raw_window["columns"]["a_position_itrs_m"][1:]
+    assert points["columns"]["b_latitude_deg"] == raw_window["columns"]["b_latitude_deg"][1:]
+    assert client.get(url + "&offset=-1")[0] == 400
+    assert client.get(url + "&run_id=" + run_id)[0] == 400
     import base64
 
     source = result["columns"]
@@ -501,6 +508,8 @@ def test_resnet_display_preserves_dense_minute_boundaries_across_pages(console_f
                     "longitude_deg": 0,
                     "latitude_deg": 0,
                     "input_boundary": int(0 < t < duration and t % 60 == 0),
+                    "position_itrs_m": [6778137, 0, 0],
+                    "position_gcrs_m": [0, 6778137, 0],
                     "altitude_m": 400000,
                     "density_kg_m3": 8e-12 if t == peak else 4e-12,
                     "density_std_kg_m3": 1e-13,
@@ -555,6 +564,13 @@ def test_resnet_display_preserves_dense_minute_boundaries_across_pages(console_f
     assert last["columns"]["density_std_kg_m3"][-1] == 1e-13
     if step == 30:
         assert last["columns"]["density_kg_m3"][last["columns"]["elapsed_s"].index(peak)] == 8e-12
+        times = []
+        for offset in (0, 10000, 20000):
+            code, page = get(f"/api/orbit/track-points?run_id={run_id}&offset={offset}")
+            assert code == 200 and page["total"] == duration // step + 1
+            assert len(page["columns"]["elapsed_s"]) <= 10000
+            times.extend(page["columns"]["elapsed_s"])
+        assert times == list(range(0, duration + 1, step))
 
 
 def test_recent_raw_window_bypasses_single_track_display_decimation(console_factory):
@@ -572,6 +588,15 @@ def test_recent_raw_window_bypasses_single_track_display_decimation(console_fact
     assert code == 200
     assert (raw["start_index"], raw["stop_index"], raw["total"]) == (524, 624, 624)
     assert raw["columns"]["elapsed_s"] == list(range(524, 624))
+    url = f"/api/orbit/track-points?run_id={run_id}"
+    code, points = client.get(url)
+    assert code == 200 and points["total"] == 624
+    assert points["columns"]["elapsed_s"] == list(range(624))
+    for field in ("longitude_deg", "latitude_deg", "position_itrs_m", "position_gcrs_m"):
+        assert points["columns"][field][-100:] == raw["columns"][field]
+    assert "drivers_json" not in points["columns"]
+    assert client.get(url + "&offset=624")[0] == 400
+    assert client.get("/api/orbit/track-points?window_id=expired")[0] == 400
     for value in ("nan", "-1", "624"):
         assert client.get(f"/api/orbit/track-window?run_id={run_id}&at_s={value}")[0] == 400
     assert client.get("/api/orbit/compare-window?window_id=expired&index=0")[0] == 400

@@ -4,7 +4,7 @@
   const el = (id) => document.getElementById(`orbit-${id}`);
   const results = window.OrbitResults;
   const O = { root:null, draft:null, run:null, data:null, history:[], view:"3d", generation:0,
-    sequence:0, historySequence:0, compareRevision:0, compareSubmitted:null, comparison:null, comparisonValid:false, compareState:"empty", compareMessage:"", compareView:null, compareSingle:false, auxiliaryPending:null, auxiliaryResult:null, auxiliaryJobIds:new Set(), globe:null, recentView:null, timer:null, active:false, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false, averages:null, averagesPending:null, averagesQueued:null };
+    sequence:0, historySequence:0, compareRevision:0, compareSubmitted:null, comparison:null, comparisonValid:false, compareState:"empty", compareMessage:"", compareView:null, compareSingle:false, auxiliaryPending:null, auxiliaryResult:null, auxiliaryJobIds:new Set(), globe:null, trackWindows:null, timer:null, active:false, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false, averages:null, averagesPending:null, averagesQueued:null };
   const initialFields = {
     elements:[["a_km","半长轴 (km)"],["e","偏心率"],["i_deg","倾角 (°)"],["raan_deg","升交点赤经 (°)"],["argp_deg","近地点幅角 (°)"],["nu_deg","真近点角 (°)"]],
     cartesian:[["position_km","位置 x,y,z (km)"],["velocity_km_s","速度 x,y,z (km/s)"]],
@@ -217,7 +217,12 @@
   function drawComparison(preserve=false){
     const view=preserve?O.compareView?.snapshot():undefined;
     O.compareView?.dispose?.();
-    O.compareView=window.OrbitComparison.render(el("comparison"),O.comparison,{single:O.compareSingle,view,active:O.active&&O.view==="compare",ensureRuntime:()=>ensureGlobeRuntime(),loadRecent:index=>api(`/api/orbit/compare-window?window_id=${encodeURIComponent(O.comparison.track_window_id||"expired")}&index=${index}`)});
+    const token=encodeURIComponent(O.comparison.track_window_id||"expired");
+    O.compareView=window.OrbitComparison.render(el("comparison"),O.comparison,{
+      single:O.compareSingle,view,active:O.active&&O.view==="compare",ensureRuntime:()=>ensureGlobeRuntime(),
+      loadRecent:index=>api(`/api/orbit/compare-window?window_id=${token}&index=${index}`),
+      loadPage:offset=>api(`/api/orbit/track-points?window_id=${token}&offset=${offset}`),
+    });
   }
   function comparisonProgress(job){
     const pending=O.compareSubmitted;
@@ -378,6 +383,13 @@
     clearTrajectoryDisplay("");
     O.run = runId;
     O.data = data;
+    el("range").value = el("ground-range").value = "recent";
+    const run=encodeURIComponent(runId);
+    O.trackWindows=window.OrbitPlots.createTrackWindows({
+      columns:data.columns,total:runId?data.total:data.columns.elapsed_s.length,
+      loadRecent:i=>api(`/api/orbit/track-window?run_id=${run}&at_s=${data.columns.elapsed_s[i]}`),
+      loadPage:offset=>api(`/api/orbit/track-points?run_id=${run}&offset=${offset}`),
+    },()=>{if(O.data===data&&O.active)sample();});
     data.manifest.diagnostics ??= {};
     el("cursor").max = Math.max(0, data.columns.elapsed_s.length - 1);
     if (runId) {
@@ -459,6 +471,8 @@
   function clearTrajectoryDisplay(message) {
     dispose();
     disposePlots();
+    O.trackWindows?.dispose();
+    O.trackWindows=null;
     O.run = null;
     syncRecordPickers();
     O.data = null;
@@ -486,33 +500,29 @@
     sample();
   }
   function sample() {
-    if(!O.data) return; if(!((O.view==="3d"&&el("range").value==="recent")||(O.view==="ground"&&el("ground-range").value==="recent")))el("track-window-status").textContent="";const c=O.data.columns, index=Number(el("cursor").value);
-    results.showSample(c, index);
-    if(O.globe) updateGlobe(); if(O.view==="ground") ground(); if(O.view==="analysis") chart();
+    if(!O.data)return;
+    const index=Number(el("cursor").value);
+    results.showSample(O.data.columns,index);
+    if(O.globe)updateGlobe();
+    else if(O.view==="ground")ground();
+    else {
+      el("track-window-status").textContent="";
+      if(O.view==="analysis")chart();
+    }
   }
-  function rawTrackWindow() {
-    const c=O.data.columns,index=Number(el("cursor").value);
-    if(!O.run){
-      const [start,stop]=window.OrbitPlots.displayWindow(c.elapsed_s.length,index,"recent");
-      el("track-window-status").textContent=`连续预览原始样本 ${start+1}–${stop} / ${c.elapsed_s.length}。`;
-      return {start_index:start,stop_index:stop,total:c.elapsed_s.length,columns:Object.fromEntries(Object.entries(c).map(([key,values])=>[key,values.slice(start,stop)]))};
-    }
-    if(O.recentView?.columns!==c){
-      O.recentView?.loader.dispose();const run=O.run;
-      O.recentView={columns:c,loader:window.OrbitPlots.createRecentWindowLoader(i=>api(`/api/orbit/track-window?run_id=${encodeURIComponent(run)}&at_s=${c.elapsed_s[i]}`),()=>{if(O.recentView?.columns===c)sample();})};
-    }
-    const loader=O.recentView.loader;loader.request(index);const raw=loader.get(index),error=loader.error(index);
-    el("track-window-status").textContent=raw?`连续原始样本 ${raw.start_index+1}–${raw.stop_index} / ${raw.total}，共 ${raw.stop_index-raw.start_index} 点。`:error?`连续原始样本读取失败：${error}`:"正在读取连续原始样本…";
-    return raw||null;
+  function trackWindow(range,index) {
+    const {raw,status}=O.trackWindows.read(range,index);
+    el("track-window-status").textContent=status;
+    return raw;
   }
   function ground() {
-    const c=O.data.columns;
-    if(el("ground-range").value!=="recent")el("track-window-status").textContent="";
+    const c=O.data.columns,index=Number(el("cursor").value),range=el("ground-range").value;
     if(O.groundView?.columns!==c) {
       O.groundView?.controller.dispose();
-      O.groundView={columns:c,controller:window.OrbitPlots.createGround(el("ground"),c,()=>showError(new Error("地面轨迹底图未能加载，已保留经纬网与轨迹。")),O.data.ground_track,O.data.manifest.diagnostics.initial_period_s?O.data.manifest.diagnostics.initial_period_s/30:Infinity)};
+      const maxGap=(O.data.manifest.diagnostics.initial_period_s||Infinity)/30;
+      O.groundView={columns:c,controller:window.OrbitPlots.createGround(el("ground"),c,()=>showError(new Error("地面轨迹底图未能加载，已保留经纬网与轨迹。")),maxGap)};
     }
-    O.groundView.controller.update(Number(el("cursor").value),el("ground-range").value,el("ground-range").value==="recent"?rawTrackWindow():null);
+    O.groundView.controller.update(index,range,trackWindow(range,index));
   }
   function chart() {
     const c=O.data.columns, selected=Array.from(el("quantities").querySelectorAll("input:checked"),input=>input.value), key=selected.join(",");
@@ -588,7 +598,7 @@
     if(O.globe) { updateGlobe(); return; }
     const generation=O.generation;
     const [,coastlines]=await Promise.all([ensureGlobeRuntime(),window.OrbitEarth.loadCoastlines().catch(()=>{showError(new Error("海岸线未能加载，暂时仅显示经纬网；请刷新重试。"));return null;})]);
-    if(generation!==O.generation||!O.active||O.view!=="3d") return;if(O.globe){updateGlobe();return;}
+    if(generation!==O.generation||!O.data||!O.active||O.view!=="3d") return;if(O.globe){updateGlobe();return;}
     const T=window.THREE, stage=el("globe"), renderer=new T.WebGLRenderer({antialias:true});
     renderer.domElement.addEventListener("thermodensity-capture",()=>renderer.render(scene,camera));
     stage.replaceChildren(renderer.domElement); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -598,8 +608,9 @@
     const geography=window.OrbitEarth.create(T,earth,stage,coastlines);
     const marker=new T.Mesh(new T.SphereGeometry(.018,12,8),new T.MeshBasicMaterial({color:0xffa04b}));scene.add(marker);
     const line=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x5ee3dd}));scene.add(line);
+    const samples=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({color:0x5ee3dd,size:2,sizeAttenuation:false}));scene.add(samples);
     const link=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffa04b}));scene.add(link);
-    const g={renderer,scene,camera,earth,surface,geography,marker,line,link,frame:0,dirty:true}; O.globe=g;
+    const g={renderer,scene,camera,earth,surface,geography,marker,line,samples,link,frame:0,dirty:true}; O.globe=g;
     const view={yaw:.8,pitch:.5,zoom:1,panX:0,panY:0};
     g.gestures=window.Globe3D.navigation(renderer,camera,stage,view,{minDistance:3.8,invalidate(){g.dirty=true;}});
     function tick(){
@@ -610,25 +621,28 @@
       }
       g.frame=requestAnimationFrame(tick);
     }
-    updateGlobe();tick();
+    updateGlobe();g.gestures.focus(g.marker.position.toArray());tick();
   }
   function updateGlobe() {
     const g=O.globe,c=O.data.columns,T=window.THREE,index=Number(el("cursor").value),inertial=el("frame").value==="GCRS";
     g.dirty=true;
     const positions=c[inertial?"position_gcrs_m":"position_itrs_m"], range=el("range").value;
-    if(range!=="recent")el("track-window-status").textContent="";
-    const raw=range==="recent"?rawTrackWindow():null;
+    const raw=trackWindow(range,index);
     const key=`${inertial}:${range}:${raw?.start_index}:${raw?.stop_index}`;
     if(g.pathKey!==key){
-      const source=range==="recent"?raw?.columns[inertial?"position_gcrs_m":"position_itrs_m"]||[]:positions;
-      const vertices=range==="satellite"?[]:window.OrbitComparison3D.segments(source,range==="recent"?raw?.columns.elapsed_s:null,range==="recent"?(O.data.manifest.diagnostics.initial_period_s||Infinity)/30:Infinity).vertices;
-      g.line.geometry.dispose();g.line.geometry=new T.BufferGeometry();g.line.geometry.setAttribute("position",new T.Float32BufferAttribute(vertices,3));g.pathKey=key;
+      const source=raw?.columns[inertial?"position_gcrs_m":"position_itrs_m"]||[];
+      const data=window.OrbitComparison3D.segments(source,raw?.columns.elapsed_s,(O.data.manifest.diagnostics.initial_period_s||Infinity)/30);
+      for(const [object,values] of [[g.line,data.vertices],[g.samples,data.points]]){
+        object.geometry.dispose();object.geometry=new T.BufferGeometry();
+        object.geometry.setAttribute("position",new T.Float32BufferAttribute(values,3));
+      }
+      g.pathKey=key;
     }
     g.marker.position.set(...positions[index].map(v=>v/6378137));
     const p=g.marker.position;g.link.geometry.dispose();g.link.geometry=new T.BufferGeometry().setFromPoints([p,p.clone().normalize()]);
     if(inertial) {const matrix=new T.Matrix4().makeBasis(new T.Vector3(...c.earth_x_gcrs[index]),new T.Vector3(...c.earth_y_gcrs[index]),new T.Vector3(...c.earth_z_gcrs[index]));g.earth.quaternion.setFromRotationMatrix(matrix);} else g.earth.quaternion.identity();
   }
-  function dispose() {pause();O.recentView?.loader.dispose();O.recentView=null;const g=O.globe;if(!g)return;g.gestures.dispose();cancelAnimationFrame(g.frame);g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
+  function dispose() {pause();const g=O.globe;if(!g)return;g.gestures.dispose();cancelAnimationFrame(g.frame);g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
   function pause(){clearInterval(O.timer);O.timer=null;el("play").textContent="播放";}
   function download(name,content,type="application/json"){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function duration(){if(el("duration-unit").value!=="end"){const result=await api("/api/orbit/duration",{epoch:el("epoch").value,value:Number(el("duration").value),unit:el("duration-unit").value});el("end").value=result.end;}}
@@ -746,6 +760,7 @@
     };
     ["frame","range"].forEach(id=>el(id).onchange=()=>{frameNote();if(O.globe)updateGlobe();});frameNote();
     el("ground-range").onchange=()=>{if(O.data)ground();};
+    el("focus").onclick=()=>O.globe?.gestures.focus(O.globe.marker.position.toArray());
     el("quantities").innerHTML=window.OrbitPlots.quantities.map(q=>`<label><input type="checkbox" value="${q.key}" ${q.checked?"checked":""}>${escapeHtml(q.label)} (${escapeHtml(q.unit)})</label>`).join("");
     el("quantities").onchange=attempt(async event=>{if(O.data){chart();const q=window.OrbitPlots.quantities.find(q=>q.key===event.target.value);if(event.target.checked&&q?.average)await loadAverages();else if(event.target.checked&&q?.context)await loadContext();}});el("cursor").oninput=sample;
     el("play").onclick=()=>{if(O.timer){pause();return;}if(!O.data)return;el("play").textContent="暂停";const began=performance.now(),start=O.data.columns.elapsed_s[Number(el("cursor").value)];O.timer=setInterval(()=>{const times=O.data.columns.elapsed_s,target=start+(performance.now()-began)/1000*Number(el("speed").value);let low=0,high=times.length-1;while(low<high){const mid=Math.ceil((low+high)/2);if(times[mid]<=target)low=mid;else high=mid-1;}el("cursor").value=low;sample();if(target>=times.at(-1))pause();},100);};

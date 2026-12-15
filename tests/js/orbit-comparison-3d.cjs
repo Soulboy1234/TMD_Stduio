@@ -121,12 +121,35 @@ function checkInertia(canvas,globe) {
 }
 (async()=>{
   const view=api.create(stage,result,{lines,ensureRuntime:async()=>{},onStatus:s=>statuses.push(s)});
-  view.update(0,"all",[]);view.setActive(true);await flush();
+  const all={start_index:0,stop_index:250,columns:c};
+  view.update(0,"all",[],all);view.setActive(true);await flush();
   assert.equal(renderers.length,1);assert.equal(frames.size,1);
   let scene=renderers[0].scene;
   assert.equal(scene.getObjectByName("a-samples").geometry.attributes.position.count,250);
+  const aMarker=scene.getObjectByName("a-cursor"),bMarker=scene.getObjectByName("b-cursor");
+  assert.ok(aMarker.geometry.isBufferGeometry&&bMarker.geometry.type==="RingGeometry");
+  assert.ok(bMarker.geometry.parameters.innerRadius>aMarker.geometry.parameters.radius,"the outer marker leaves the inner one visible");
+  for(const name of ["a-trajectory","b-trajectory","a-samples","b-samples","a-cursor","b-cursor"]){
+    const {material}=scene.getObjectByName(name);
+    assert.equal(material.depthWrite,false,"overlapping tracks must not mask one another");
+    assert.equal(material.depthTest,true,"Earth still occludes the far side");
+  }
+  assert.ok(scene.getObjectByName("b-trajectory").material.isLineDashedMaterial);
+  assert.equal(scene.getObjectByName("b-trajectory").geometry.attributes.lineDistance.count,498);
+  assert.equal(scene.getObjectByName("comparison-links").geometry.attributes.position.count,4);
   const firstGeometry=scene.getObjectByName("a-trajectory").geometry;
-  view.update(1,"all",[]);assert.equal(scene.getObjectByName("a-trajectory").geometry,firstGeometry,"cursor motion reuses the all-track buffers");
+  view.update(1,"all",[],all);assert.equal(scene.getObjectByName("a-trajectory").geometry,firstGeometry,"cursor motion reuses the all-track buffers");
+  view.update(249,"all",[],all);
+  view.focus();step();
+  const projected=aMarker.position.clone().project(renderers[0].camera);
+  assert.ok(Math.hypot(projected.x,projected.y)<1e-6,"focus brings the current position to the front");
+  const markerScale=aMarker.scale.x;
+  view.zoom(2);step();assert.ok(Math.abs(aMarker.scale.x*2-markerScale)<1e-10,"zoom does not inflate cursor symbols");
+  view.focus(true);step();
+  assert.equal(view.snapshot().spaceZoom,8);
+  assert.ok(aMarker.position.distanceTo(bMarker.position)>0);
+  assert.ok(aMarker.position.equals(scene.getObjectByName("reference-cursor").position),"identical positions must remain identical");
+  view.zoom(0);step();
   view.update(0,"recent",[],rawWindow(0));assert.equal(scene.getObjectByName("a-samples").geometry.attributes.position.count,100);
   view.update(150,"recent",[],rawWindow(150));let attribute=scene.getObjectByName("a-samples").geometry.attributes.position;
   assert.equal(attribute.count,100);assert.ok(Math.abs(attribute.getX(0)-c.a_position_itrs_m[51][0]/R)<1e-6);

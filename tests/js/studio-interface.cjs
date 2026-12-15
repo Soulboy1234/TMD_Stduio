@@ -170,7 +170,11 @@ async function checkOrbitPlots(page) {
   await page.click('[data-orbit-view="ground"]');
   await page.click("#orbit-preview");
   await page.locator("#orbit-ground image").waitFor({timeout:30000});
+  assert.equal(await page.inputValue("#orbit-ground-range"),"recent");
+  assert.equal(await page.locator("#orbit-ground [data-ground-samples] circle").count(),100);
   const {badge} = await checkViewport(page,page.locator("#orbit-ground"));
+  await page.selectOption("#orbit-ground-range","all");
+  assert.ok(await page.locator("#orbit-ground [data-ground-samples] path").evaluate(p=>p.getAttribute("d").split("M").length>101));
   await page.selectOption("#orbit-ground-range","recent");
   assert.equal(await badge.getAttribute("data-zoom"),"800%");
   await page.click('[data-orbit-view="3d"]');
@@ -178,6 +182,8 @@ async function checkOrbitPlots(page) {
   await globe.click();
   await page.mouse.wheel(0,-Math.log(2)/.002);
   await page.locator('#orbit-globe .view-lock[data-zoom="200%"]').waitFor();
+  assert.equal(await page.inputValue("#orbit-range"),"recent");
+  await page.selectOption("#orbit-range","all");
   await page.selectOption("#orbit-frame","GCRS");
   await page.selectOption("#orbit-range","recent");
   assert.equal(await page.getAttribute("#orbit-globe .view-lock","data-zoom"),"200%");
@@ -213,6 +219,7 @@ async function checkOrbitResultDetails(page) {
   await page.fill("#orbit-name", "合成轨道测试");
   await page.fill("#orbit-epoch", "2025-01-01T00:00:00Z");
   await page.fill("#orbit-end", "2025-01-01T00:10:00Z");
+  await page.fill("#orbit-step","5");
   await page.click("#orbit-run");
   const info = page.locator("#orbit-run-info").filter({ hasText: "合成轨道测试" });
   await info.waitFor({ timeout: 30000 });
@@ -236,6 +243,11 @@ async function checkOrbitResultDetails(page) {
     await details.getByText(content).first().waitFor();
     assert.match(await details.innerText(), content);
   }
+  await page.click('[data-orbit-view="ground"]');
+  assert.equal(await page.inputValue("#orbit-ground-range"),"recent");
+  await page.locator("#orbit-track-window-status").filter({hasText:"1–100 / 121"}).waitFor();
+  await page.selectOption("#orbit-ground-range","all");
+  await page.locator("#orbit-track-window-status").filter({hasText:"共 121 点"}).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await checkPage(page, "orbit");
   await page.click('[data-orbit-view="compare"]');
@@ -244,6 +256,7 @@ async function checkOrbitResultDetails(page) {
   // Two offline constant-density runs. Exercise disambiguation and stale-result labels.
   const name = "SyntheticOrbit".repeat(7);
   await page.fill("#orbit-name", name);
+  await page.fill("#orbit-density","8e-11");
   await page.click("#orbit-run");
   await page.locator("#orbit-compare-a option").filter({hasText:name}).waitFor({state:"attached",timeout:30000});
   await page.click('[data-orbit-view="compare"]');
@@ -256,13 +269,30 @@ async function checkOrbitResultDetails(page) {
   assert.deepEqual(await legend.locator("span").allTextContents(), original);
   for (const kind of ["space","ground"]) {
     assert.deepEqual(await page.locator(`[data-${kind}-toggle]`).evaluateAll(nodes=>nodes.map(n=>n.parentNode.textContent)), original);
+    assert.equal(await page.inputValue(`[data-${kind}-range]`),"recent");
+    await page.locator(`[data-${kind}-window]`).filter({hasText:"1–100 / 121"}).waitFor();
   }
+  await page.locator("[data-comparison-space] canvas").waitFor();
+  await page.click("[data-comparison-peak]");
+  await page.locator("[data-ground-window]").filter({hasText:"22–121 / 121"}).waitFor();
+  assert.match(await page.innerText("[data-ground-delta]"),/三维距离 [1-9].* m/);
+  await page.click("[data-space-focus]");
+  await page.click("[data-ground-focus]");
+  await page.locator('[data-comparison-space] .view-lock[data-zoom="800%"]').waitFor();
+  await page.locator('.orbit-comparison-ground .view-lock[data-zoom="6400%"]').waitFor();
+  await page.selectOption("[data-space-range]","all");
+  await page.locator("[data-space-window]").filter({hasText:"共 121 点"}).waitFor();
+  assert.equal(await page.inputValue("[data-ground-range]"),"recent");
+  await page.selectOption("[data-ground-range]","all");
+  assert.equal(await page.locator('[data-ground-dots="b"]').evaluate(p=>p.getAttribute("d").match(/M/g).length),121);
   await checkPage(page, "orbit");
   await page.click("#orbit-compare-swap");
   await page.locator("#orbit-comparison-stale").waitFor();
   assert.deepEqual(await legend.locator("span").allTextContents(), original);
   await page.click("#orbit-compare");
   await legend.filter({hasText:"恒定密度 (A) · 合成轨道测试"}).waitFor({timeout:30000});
+  assert.equal(await page.inputValue("[data-space-range]"),"recent");
+  assert.equal(await page.inputValue("[data-ground-range]"),"recent");
   await page.setViewportSize({width:1440, height:900});
   await checkPage(page, "orbit");
 }

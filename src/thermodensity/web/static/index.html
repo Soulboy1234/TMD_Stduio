@@ -202,15 +202,16 @@
                   <label for="orbit-range">显示窗口</label>
                   <button type="button" class="help-trigger" aria-label="三维轨迹显示说明" aria-describedby="globe-gestures orbit-window-help orbit-globe-help"></button>
                 </div>
-                <select id="orbit-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option><option value="satellite">仅卫星</option></select>
+                <select id="orbit-range"><option value="recent" selected>最近 100 点</option><option value="all">全部点</option><option value="satellite">仅卫星</option></select>
               </div>
+              <button id="orbit-focus" type="button">定位当前点</button>
             </div>
-            <p id="orbit-window-help" hidden>近 100 点显示游标所在位置及之前的连续原始样本。起点不足 100 点时向后补齐，结果少于 100 点时显示全部。</p>
-            <p id="orbit-globe-help" hidden>轨迹按真实几何比例显示，无高度夸大。经纬网间隔 30°，E/W 为东/西经，N/S 为北/南纬。轨迹由保存样本连成，抽稀后可能出现混叠。</p>
+            <p id="orbit-window-help" hidden>默认显示游标所在位置及之前的连续 100 个原始样本。起点不足 100 点时向后补齐，结果少于 100 点时显示全部。</p>
+            <p id="orbit-globe-help" hidden>轨迹按真实几何比例显示，无高度夸大。经纬网间隔 30°，E/W 为东/西经，N/S 为北/南纬。全部点使用完整原始轨迹，稀疏采样处断线。</p>
             <p id="orbit-frame-note" class="hint" aria-live="polite"></p>
             <p class="hint">单击图像解锁旋转与缩放</p>
             <div id="orbit-globe" aria-label="轨道三维视图"></div>
-            <p class="hint">NASA/GSFC Blue Marble 静态合成底图 · Natural Earth 海岸线 · 抽稀轨迹不用于数值分析。</p>
+            <p class="hint">NASA/GSFC Blue Marble 静态合成底图 · Natural Earth 海岸线 · 轨迹连线仅供显示。</p>
           </div>
           <div id="orbit-view-ground" class="orbit-view" hidden>
             <div class="toolbar orbit-record-picker"><label>模拟结果记录 <select data-orbit-run aria-label="地面轨道模拟结果记录"></select></label><button type="button" data-orbit-refresh>刷新记录</button></div>
@@ -220,10 +221,10 @@
                   <label for="orbit-ground-range">显示窗口</label>
                   <button type="button" class="help-trigger" aria-label="地面轨迹显示说明" aria-describedby="map-gestures orbit-window-help orbit-ground-help"></button>
                 </div>
-                <select id="orbit-ground-range"><option value="all">全部显示点</option><option value="recent">近 100 个原始点</option></select>
+                <select id="orbit-ground-range"><option value="recent" selected>最近 100 点</option><option value="all">全部点</option></select>
               </div>
             </div>
-            <p id="orbit-ground-help" hidden>已保存结果的路径从完整样本独立按投影形状简化，不沿用分析抽稀点。跨日期变更线、极区经度奇点及稀疏采样时断线。近 100 点以点标出位置，稀疏处保留断线。导出使用全部路径。</p>
+            <p id="orbit-ground-help" hidden>全部点使用完整原始轨迹。跨日期变更线、极区经度奇点及稀疏采样时断线。导出使用全部路径。</p>
             <p class="hint">单击图像解锁平移与缩放</p>
             <div class="ground-viewport"><svg id="orbit-ground" viewBox="0 0 820 450" role="img" aria-label="地面轨迹"></svg></div>
             <p class="hint">NASA/GSFC 静态合成底图 · WGS84 经纬度 · Plate Carrée</p>

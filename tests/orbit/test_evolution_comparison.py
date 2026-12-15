@@ -230,6 +230,12 @@ def test_metrics_precede_display_sampling_and_preserve_extrema(comparison_runs, 
     # Recent trajectories must use consecutive common originals, not these display nodes.
     display_times = result["columns"]["elapsed_s"]
     assert np.max(np.diff(display_times)) > result["track_max_gap_s"]["a"]
+    page = service.track_points(run_id=None, window_id=result["track_window_id"], offset=0)
+    assert page["total"] == count
+    np.testing.assert_array_equal(page["columns"]["elapsed_s"], axis)
+    np.testing.assert_array_equal(
+        page["columns"]["a_longitude_deg"], synthetic(None, a, None)["longitude_deg"]
+    )
     for index in (0, len(display_times) // 2, len(display_times) - 1):
         window = service.comparison_window(result["track_window_id"], index)
         raw_times = window["columns"]["elapsed_s"]

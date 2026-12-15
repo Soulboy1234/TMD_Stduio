@@ -207,6 +207,16 @@
       project();
       orient();
     }
+    function focus(position) {
+      if (!position || densityHome) return;
+      const [x, y, z] = position;
+      stop();
+      view.yaw = Math.atan2(y, x);
+      view.pitch = clamp(Math.atan2(z, Math.hypot(x, y)), -limit, limit);
+      view.panX = view.panY = 0;
+      project();
+      orient();
+    }
     function rotate(yaw, pitch) {
       view.yaw += direction*yaw;
       view.pitch = clamp(view.pitch + pitch, -limit, limit);
@@ -276,7 +286,7 @@
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     if (observer) observer.observe(stage);
     else global.addEventListener("resize", resize);
-    return {advance, reset, lock:gestures.lock, zoom:factor=>factor ? transform(factor) : reset(), dispose() {
+    return {advance, reset, focus, lock:gestures.lock, zoom:factor=>factor ? transform(factor) : reset(), dispose() {
       if (observer) observer.disconnect();
       else global.removeEventListener("resize", resize);
       canvas.removeEventListener("keydown", keydown);

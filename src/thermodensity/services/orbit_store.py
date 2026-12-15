@@ -31,6 +31,18 @@ VECTOR_KEYS = {
 }
 
 
+def track_page(columns: dict[str, Any], count: int, offset: int) -> dict[str, Any]:
+    """Slice raw display coordinates in memory or on disk, before any decimation."""
+    if not 0 <= offset < count:
+        raise ValueError("轨道点偏移超出有效范围")
+    stop = min(count, offset + 10000)
+    return {
+        "total": count,
+        "offset": offset,
+        "columns": {key: values[offset:stop] for key, values in columns.items()},
+    }
+
+
 def unit(key: str) -> str:
     if key == "time_utc":
         return "UTC"
@@ -271,6 +283,14 @@ class OrbitStore:
                 except (OSError, ValueError) as error:
                     warnings.append(f"orbit {path.name}: {error}")
         return warnings
+
+    def track_points(self, run_id: str, offset: int) -> dict[str, Any]:
+        self.manifest(run_id)
+        keys = ("elapsed_s", "longitude_deg", "latitude_deg", "position_itrs_m", "position_gcrs_m")
+        with h5netcdf.File(self.directory(run_id) / "trajectory.nc", "r") as data:
+            return track_page(
+                {key: data.variables[key] for key in keys}, int(data.attrs["valid_count"]), offset
+            )
 
     def read(
         self,

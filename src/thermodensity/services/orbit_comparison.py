@@ -19,7 +19,7 @@ from thermodensity.orbit.ground_track import ground_track
 from thermodensity.orbit.spatial_track import spatial_track
 from thermodensity.orbit.time_system import utc
 from thermodensity.services.orbit_analysis import orbit_averages
-from thermodensity.services.orbit_store import OrbitStore
+from thermodensity.services.orbit_store import OrbitStore, track_page
 
 # The response carries this catalog so labels, units and selectable fields stay together.
 QUANTITIES: list[dict[str, Any]] = [
@@ -87,7 +87,7 @@ REFERENCE_FIELDS = ("time_utc", "longitude_deg", "latitude_deg", "altitude_m")
 
 
 class ComparisonTrackWindows:
-    """One immutable, workspace-local common trajectory; HTTP returns at most 100 rows."""
+    """One immutable, workspace-local common trajectory for windows and raw pages."""
 
     def __init__(self, store: OrbitStore) -> None:
         self.store = store
@@ -105,16 +105,25 @@ class ComparisonTrackWindows:
             self.saved = token, runs, {k: v for k, v in columns.items() if k in fields}, selected
         return token
 
-    def read(self, token: str, display_index: int) -> dict[str, Any]:
+    def _source(self, token: str) -> tuple[dict[str, Any], Any]:
         with self.lock:
             saved = self.saved
         if saved is None or saved[0] != token:
-            raise ValueError("近100点数据已失效，请重新执行比较")
+            raise ValueError("轨迹数据已失效，请重新执行比较")
         _, runs, columns, selected = saved
-        if not 0 <= display_index < len(selected):
-            raise ValueError("比较游标超出有效范围")
         for run in set(runs):
             self.store.manifest(run, verify=False)  # Reject removed source records.
+        return columns, selected
+
+    def track_points(self, token: str, offset: int) -> dict[str, Any]:
+        columns, _ = self._source(token)
+        points = {key: values for key, values in columns.items() if key != "time_utc"}
+        return track_page(points, len(columns["elapsed_s"]), offset)
+
+    def read(self, token: str, display_index: int) -> dict[str, Any]:
+        columns, selected = self._source(token)
+        if not 0 <= display_index < len(selected):
+            raise ValueError("比较游标超出有效范围")
         index, count = int(selected[display_index]), len(columns["elapsed_s"])
         stop = min(count, max(100, index + 1))
         start = max(0, stop - 100)

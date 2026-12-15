@@ -248,12 +248,21 @@
       }
       draw();
     }
+    function fit(points, magnify=true) {
+      if(!points.length)return;
+      const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+      const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
+      zoom=clamp(.65*Math.min(width/(right-left),height/(bottom-top)),1,magnify?64:zoom);
+      x=(left+right-width/zoom)/2;
+      y=(top+bottom-height/zoom)/2;
+      draw();
+    }
     function reset() {zoom=1; x=0; y=0; draw();}
     const gestures = bind(svg, {
       onTransform:transform, onPan:(dx,dy)=>transform(1,null,dx,dy), onReset:reset, onPick, pickOnUnlock,
     });
     draw();
-    return {zoom:transform, reset, local, dispose:gestures.dispose, snapshot:()=>({zoom,x,y})};
+    return {zoom:transform, reset, fit, local, dispose:gestures.dispose, snapshot:()=>({zoom,x,y})};
   }
 
   function image(image, {onChange, onPick}={}) {

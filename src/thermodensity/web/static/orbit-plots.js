@@ -51,6 +51,70 @@
     }
     return {get:index=>cache.get(index),error:index=>errors.get(index),request(index){wanted=index;void pump();},dispose(){closed=true;wanted=null;cache.clear();errors.clear();}};
   }
+
+  // A display column is safe to slice only when it contains every original sample.
+  // Both projections share the same loader, but choose their ranges independently.
+  function createTrackWindows({columns,total,loadRecent,loadPage,shared=false},onChange) {
+    const recent=createRecentWindowLoader(loadRecent,onChange);
+    const label=shared?"原始共同样本":"原始样本";
+    let full=columns.elapsed_s.length===total?columns:null, loading=false, closed=false, error="";
+    let local=null;
+    async function fetchAll(){
+      loading=true;
+      try{
+        const points={};
+        for(let offset=0;offset<total;){
+          const page=await loadPage(offset);
+          if(closed)return;
+          const count=page.columns.elapsed_s.length;
+          if(page.offset!==offset||page.total!==total||!count||offset+count>total)throw new Error("轨迹分页与当前结果不一致");
+          for(const [key,values] of Object.entries(page.columns)){
+            const dest=points[key] ??= [];
+            if(dest.length!==offset||values.length!==count)throw new Error("轨迹列长度不一致");
+            dest.push(...values);
+          }
+          offset+=count;
+        }
+        if(Object.values(points).some(values=>values.length!==total))throw new Error("轨迹列不完整");
+        full=points;
+      }catch(e){error=e.message||String(e);}
+      finally{loading=false;if(!closed)onChange();}
+    }
+    function read(range,index){
+      if(range==="satellite")return {raw:null,status:""};
+      const all=range==="all";
+      let raw,problem;
+      if(full){
+        const at=full===columns?index:nearestIndex(full.elapsed_s,columns.elapsed_s[index]);
+        if(full.elapsed_s[at]!==columns.elapsed_s[index])return {raw:null,status:"轨迹缺少当前 UTC 样本。"};
+        const [start,stop]=displayWindow(total,at,range);
+        if(all)raw={start_index:0,stop_index:total,total,columns:full};
+        else{
+          if(local?.start_index!==start){
+            const data={};
+            for(const [key,values] of Object.entries(full)){
+              if(key==="elapsed_s"||/^(?:(?:a|b|reference)_)?(?:longitude_deg|latitude_deg|position_(?:gcrs|itrs)_m)$/.test(key)){
+                data[key]=values.slice(start,stop);
+              }
+            }
+            local={start_index:start,stop_index:stop,total,columns:data};
+          }
+          raw=local;
+        }
+      }else if(all){
+        if(!loading&&!error)void fetchAll();
+        problem=error;
+      }else{
+        recent.request(index);
+        raw=recent.get(index);problem=recent.error(index);
+      }
+      const title=(all?"全部":"连续")+label;
+      const status=raw?`${title} ${raw.start_index+1}–${raw.stop_index} / ${total}，共 ${raw.stop_index-raw.start_index} 点。`:
+        problem?`${title}读取失败：${problem}`:`正在读取${title}…`;
+      return {raw,status};
+    }
+    return {read,dispose(){closed=true;recent.dispose();full=local=null;}};
+  }
   function groundPath(columns, start=0, stop=columns.longitude_deg.length, maxGap=Infinity) {
     let path="",previous=null;
     for(let i=start;i<stop;i++) {
@@ -93,20 +157,35 @@
 
   function groundViewport(svg,cursors,radius,initial={}) {
     let previousZoom;
-    return window.ViewGestures.svg(svg,initial,({zoom})=>{
+    function resizeMarkers(){
+      const scale=820/(svg.clientWidth||820)/previousZoom;
+      cursors.forEach((cursor,i)=>cursor.setAttribute("r",(Array.isArray(radius)?radius[i]:radius)*scale));
+    }
+    const viewport=window.ViewGestures.svg(svg,initial,({zoom})=>{
       if(previousZoom===zoom)return;
       previousZoom=zoom;
-      cursors.forEach(cursor=>cursor.setAttribute("r",radius/zoom));
+      resizeMarkers();
     });
+    const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(resizeMarkers):null;
+    observer?.observe(svg);
+    return {...viewport,dispose(){observer?.disconnect();viewport.dispose();}};
   }
 
   // A tiny nonzero circle keeps the marker drawable. Its stroke defines the
   // visible diameter in screen pixels without resizing every sample on zoom.
   const sampleMarker='r=".001" stroke-width="3" vector-effect="non-scaling-stroke"';
 
-  function createGround(svg, columns, onError, track=null, maxGap=Infinity) {
-    const fullPath=groundPath(track||columns);
-    svg.innerHTML = groundMarkup(track||columns,fullPath);
+  function groundDots(track) {
+    if(!track)return "";
+    return track.longitude_deg.map((lon,i)=>{
+      const lat=track.latitude_deg[i];if(!finite(lon)||!finite(lat))return "";
+      const [x,y]=mapPoint(lon,lat);
+      return `M${x.toFixed(3)},${y.toFixed(3)}h.001 `;
+    }).join("");
+  }
+
+  function createGround(svg, columns, onError, maxGap=Infinity) {
+    svg.innerHTML = groundMarkup(columns,"");
     const image = svg.querySelector("image");
     image.addEventListener("error", () => {
       image.remove();
@@ -115,16 +194,17 @@
     const cursor = svg.querySelector("[data-map-cursor]");
     const paths=svg.querySelectorAll("[data-ground-path]"),samples=svg.querySelector("[data-ground-samples]");
     const viewport = groundViewport(svg,[cursor],4.5);
-    let windowKey="all";
-    return {dispose:viewport.dispose, update(index,range="all",rawWindow=null) {
-      const recent=rawWindow?.columns,key=range==="all"?"all":`recent:${rawWindow?.start_index}:${rawWindow?.stop_index}`;
+    let windowKey=null;
+    return {dispose:viewport.dispose, update(index,range,rawWindow) {
+      const track=rawWindow?.columns,key=`${range}:${rawWindow?.start_index}:${rawWindow?.stop_index}`;
       if(key!==windowKey){
-        const path=range==="all"?fullPath:recent?groundPath(recent,0,recent.longitude_deg.length,maxGap):"";
+        const path=track?groundPath(track,0,track.longitude_deg.length,maxGap):"";
         paths.forEach(node=>node.setAttribute("d",path));
-        samples.innerHTML=range==="recent"&&recent?recent.longitude_deg.map((lon,j)=>{
-          const lat=recent.latitude_deg[j];if(!finite(lon)||!finite(lat))return "";
+        // Batch the full set of dots in one path, including isolated samples.
+        samples.innerHTML=!track?"":range==="all"?`<path d="${groundDots(track)}" fill="none" stroke="#66edee" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:track.longitude_deg.map((lon,j)=>{
+          const lat=track.latitude_deg[j];if(!finite(lon)||!finite(lat))return "";
           const [x,y]=mapPoint(lon,lat);return `<circle cx="${x}" cy="${y}" ${sampleMarker} stroke="#66edee"/>`;
-        }).join(""):"";
+        }).join("");
         windowKey=key;
       }
       const lon = columns.longitude_deg[index], lat = columns.latitude_deg[index];
@@ -276,5 +356,5 @@
       });
     }};
   }
-  window.OrbitPlots = {quantities, displayWindow, createRecentWindowLoader, mapPoint, groundPath, groundBackground, groundMarkup, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
+  window.OrbitPlots = {quantities, displayWindow, createRecentWindowLoader, createTrackWindows, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
 })();

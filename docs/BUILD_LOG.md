@@ -1,5 +1,14 @@
 # 开发日志
 
+## 2026-12-15 轨道比较遮挡与原始点窗口
+
+从干净的 `feat/ui-simulation-result-management`（`10216e1`）建立 `fix/ui-orbit-comparison-windows`。按[轨道展示要求](REQUIREMENTS.md#轨道模拟)将二体预览、单轨、模拟间比较和参考评估的三维图与地面图默认设为「最近 100 点」。[全部点](ORBIT_DYNAMICS.md#地面轨迹的投影路径)按需读取原始坐标，避开标量抽稀和概览路径简化。沿用原有 UTC、传播、统计与导出口径。
+
+- 修复后画轨道的白色描边、密集点和三维深度写入遮挡其他轨道的问题。比较图分层绘制线型和同 UTC 的实心点、圆环，保留真实坐标。支持[定位最大分离与放大到当前点](USER_GUIDE.md#如何看轨道分离)。
+- 运行 `python -m pytest -q -m "not native_model" tests/orbit tests/web/test_orbit.py tests/web/test_orbit_names_and_purge.py`，287 通过，0 失败。20,003 个合成保存点跨三页逐点核对，验证原始索引、缺口、超界、比较缓存失效与错误处理。六个轨道及手势 Node 入口和快速质量检查通过。
+- Chrome 159 在隔离数据根通过 `node tests/js/studio-interface.cjs`，核对预览、121 点模拟比较、两种窗口、缩放及重新比较。另以 5 小时、5 秒输出、恒密度 4×10⁻¹² 和 8×10⁻¹¹ kg/m³ 的两条合成轨道检查桌面与 390 px 视图。3,601 个共同点对应 286 个分析游标，最大三维距离约 42,572 m 时两图显示第 3,502 至 3,601 点，放大可分辨两个位置，切换全部点后计数均为 3,601。
+- 未使用真实观测、原生模型或用户工作区数据。复核[未决问题](OPEN_ISSUES.md)，无新的科学验证或许可结论。完整离线检查按[验收流程](ACCEPTANCE.md#离线提交与合并检查)另存本机证据。
+
 ## 2026-12-15 模拟结果分列和回收站全选
 
 从干净的 `feat/ui-comparison-model-labels`（`ce6c7a3`）建立 `feat/ui-simulation-result-management`。按[模拟结果管理需求](REQUIREMENTS.md#模拟结果管理)移除比较与轨道数据页重复的批量删除面板，保留比较选组、轨道历史选择和单条操作。管理页读取一次完整的分页历史，按输出及剖面方向分别计数、选择和删除，未分类记录另列。

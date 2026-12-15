@@ -16,7 +16,8 @@
 
   function create(stage,result,options) {
     const c=result.columns,lines=options.lines;
-    let index=0,range=options.view?.spaceRange==="recent"?"recent":"all",hidden=new Set(options.view?.hiddenSpaceTracks||[]),recent=null;
+    let index=0,range=options.view?.spaceRange==="all"?"all":"recent",hidden=new Set(options.view?.hiddenSpaceTracks||[]),raw=null;
+    let initialFocus=!Number.isFinite(options.view?.spaceYaw);
     const view={
       yaw:Number.isFinite(options.view?.spaceYaw)?options.view.spaceYaw:.8,
       pitch:Number.isFinite(options.view?.spacePitch)?options.view.spacePitch:.5,
@@ -36,15 +37,16 @@
     function refresh() {
       if(!g)return;
       g.dirty=true;
-      const T=window.THREE,key=range==="all"?"all":`recent:${recent?.start_index}:${recent?.stop_index}`;
+      const T=window.THREE,key=`${range}:${raw?.start_index}:${raw?.stop_index}`;
       for(const line of lines){
         const objects=g.tracks[line.key];
         if(g.pathKey!==key){
-          const positions=range==="all"?result.spatial_tracks?.[line.key]?.position_itrs_m||[]:recent?.columns[`${line.key}_position_itrs_m`]||[];
-          const data=range==="all"?segments(positions):segments(positions,recent?.columns.elapsed_s,result.track_max_gap_s?.[line.key]??Infinity);
+          const positions=raw?.columns[`${line.key}_position_itrs_m`]||[];
+          const data=segments(positions,raw?.columns.elapsed_s,result.track_max_gap_s?.[line.key]??Infinity);
           for(const [object,values] of [[objects.path,data.vertices],[objects.samples,data.points]]){
             object.geometry.dispose();object.geometry=new T.BufferGeometry();object.geometry.setAttribute("position",new T.Float32BufferAttribute(values,3));
           }
+          if(objects.path.material.isLineDashedMaterial)objects.path.computeLineDistances();
         }
         objects.path.visible=objects.samples.visible=!hidden.has(line.key);
         const p=c[`${line.key}_position_itrs_m`]?.[index];
@@ -53,8 +55,27 @@
       }
       if(g.pathKey!==key)g.pathKey=key;
       const current=lines.filter(line=>g.tracks[line.key].cursor.visible).map(line=>g.tracks[line.key].cursor.position);
-      const links=current.slice(1).flatMap(p=>[...current[0].toArray(),...p.toArray()]);
+      // With a visible reference, each simulation is compared to the reference.
+      const base=g.tracks.reference?.cursor.visible?g.tracks.reference.cursor.position:current[0];
+      const links=current.filter(p=>p!==base).flatMap(p=>[...base.toArray(),...p.toArray()]);
       g.links.geometry.dispose();g.links.geometry=new T.BufferGeometry();g.links.geometry.setAttribute("position",new T.Float32BufferAttribute(links,3));
+    }
+    function focus(magnify=false){
+      if(!g)return;
+      const selected=lines.find(line=>g.tracks[line.key].cursor.visible);
+      if(!selected)return;
+      g.gestures.focus(g.tracks[selected.key].cursor.position.toArray());
+      if(magnify||view.zoom>1){
+        g.camera.updateMatrixWorld();
+        // Keep other visible cursors inside the crop when the tracks are already far apart.
+        let zoom=magnify?8:view.zoom;
+        for(const {cursor} of Object.values(g.tracks)){
+          if(!cursor.visible)continue;
+          const p=cursor.position.clone().project(g.camera);
+          zoom=Math.min(zoom,.8*view.zoom/Math.max(Math.abs(p.x),Math.abs(p.y)));
+        }
+        g.gestures.zoom(zoom/view.zoom);
+      }
     }
     async function start() {
       if(closed||!active||g||pending)return;
@@ -70,24 +91,38 @@
         g.surface=window.OrbitEarth.createSurface(T,{anisotropy:renderer.capabilities.getMaxAnisotropy(),onError:()=>status("自然色底图不可用，保留地球、海岸线和经纬网。")});earth.add(g.surface.mesh);
         g.geography=window.OrbitEarth.create(T,earth,stage,coastlines);
         let radius=1.1;
-        for(const line of lines){
+        for(const [i,line] of lines.entries()){
           const color=line.key==="a"?0x47c9ff:line.key==="b"?0xffa757:0xc5a3ff;
-          const path=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color}));
-          const samples=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({color,size:2,sizeAttenuation:false}));
-          const cursor=new T.Mesh(new T.SphereGeometry(.014,12,8),new T.MeshBasicMaterial({color}));
+          // Keep Earth's depth buffer, then layer strokes and open rings at the true coordinates.
+          const style={color,depthWrite:false};
+          const path=new T.LineSegments(new T.BufferGeometry(),i===0?new T.LineBasicMaterial(style):
+            new T.LineDashedMaterial({...style,dashSize:line.key==="b"?0.036:0.012,gapSize:0.024}));
+          const samples=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({...style,size:3-i*.75,sizeAttenuation:false}));
+          const cursor=new T.Mesh(i===0?new T.CircleGeometry(4,32):new T.RingGeometry(3+i*5,5.5+i*5,48),new T.MeshBasicMaterial(style));
+          samples.renderOrder=1+i;path.renderOrder=5+i;cursor.renderOrder=10+i;
           path.name=`${line.key}-trajectory`;samples.name=`${line.key}-samples`;cursor.name=`${line.key}-cursor`;
           scene.add(path,samples,cursor);g.tracks[line.key]={path,samples,cursor};
           for(const p of result.spatial_tracks?.[line.key]?.position_itrs_m||[])if(valid(p))radius=Math.max(radius,Math.hypot(...p)/RADIUS);
         }
-        g.links=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xfff3ad}));scene.add(g.links);
+        g.links=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xfff3ad,depthWrite:false}));
+        g.links.name="comparison-links";g.links.renderOrder=9;scene.add(g.links);
         const current=g;
         current.gestures=window.Globe3D.navigation(renderer,camera,stage,view,{radius,invalidate(){current.dirty=true;}});
         refresh();
+        if(initialFocus){focus();initialFocus=false;}
+        const projected=new T.Vector3();
         function tick(){
           if(g!==current)return;
           const map=current.surface.mesh.material.map;
           if(current.dirty||current.map!==map){
             current.dirty=false;current.map=map;
+            // One unit of marker geometry is one CSS pixel at the cursor's depth.
+            camera.updateMatrixWorld();
+            for(const {cursor} of Object.values(current.tracks)){
+              const depth=-projected.copy(cursor.position).applyMatrix4(camera.matrixWorldInverse).z;
+              cursor.scale.setScalar(2*depth/(Math.max(1,stage.clientHeight)*camera.projectionMatrix.elements[5]));
+              cursor.quaternion.copy(camera.quaternion);
+            }
             renderer.render(scene,camera);current.geography.updateLabels(camera);
           }
           current.frame=requestAnimationFrame(tick);
@@ -97,7 +132,8 @@
       finally{if(generation===token)pending=false;}
     }
     return {
-      update(next,nextRange,hiddenKeys,rawWindow=null){index=next;range=nextRange;hidden=new Set(hiddenKeys);recent=rawWindow;refresh();},
+      focus,
+      update(next,nextRange,hiddenKeys,rawWindow=null){index=next;range=nextRange;hidden=new Set(hiddenKeys);raw=rawWindow;refresh();},
       setActive(value){active=Boolean(value);if(!active){token++;pending=false;release();}else void start();},
       zoom(factor){
         if(g)g.gestures.zoom(factor);
