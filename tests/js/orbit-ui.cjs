@@ -100,11 +100,28 @@ const api=async(url,payload)=>{
 };
 const errors=[];
 let chartsDisposed=0;
+let now=0;
+const timers=new Set();
+function advance(ms){
+  const end=now+ms;
+  while(timers.size){
+    assert.equal(timers.size,1,"only one playback timer");
+    const [timer]=timers;
+    if(timer.next>end)break;
+    now=timer.next;
+    timer.next+=timer.interval;
+    timer.callback();
+  }
+  now=end;
+}
 const context={
   window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){},snapshot(){return {};},dispose(){chartsDisposed++;}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
   document:{createElement:()=>new Element(),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
   Blob:class{constructor(parts){this.parts=parts;}},URL:{createObjectURL(blob){downloads.push(JSON.parse(blob.parts[0]));return "blob:fixture";},revokeObjectURL(){}},setTimeout:fn=>fn(),
-  clearInterval,btoa:text=>Buffer.from(text,"binary").toString("base64"),api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
+  performance:{now:()=>now},
+  setInterval(callback,interval){const timer={callback,interval,next:now+interval};timers.add(timer);return timer;},
+  clearInterval:timer=>timers.delete(timer),
+  btoa:text=>Buffer.from(text,"binary").toString("base64"),api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
 };
 const loadScript=file=>vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
 const createCharts=context.window.OrbitPlots.createCharts;
@@ -200,6 +217,34 @@ loadScript("orbit.js");
   assert.ok(calls.some(url=>url.includes("run_id=run-500&budget=auto")));
   assert.deepEqual(displayed.at(-1).elapsed_s,[0,60,120]);
   assert.equal(el("orbit-cursor").max,2);
+  const play=el("orbit-play"),speed=el("orbit-speed"),cursor=el("orbit-cursor");
+  speed.value="samples";
+  play.onclick();advance(200);
+  assert.equal(Number(cursor.value),1,"60-second output should move within 200 ms by default");
+  assert.match(el("orbit-sample-time").textContent,/00:01:00/);
+  play.onclick();advance(1000);
+  assert.equal(Number(cursor.value),1,"pause holds the current point");
+  play.onclick();advance(200);
+  assert.equal(Number(cursor.value),2);
+  assert.equal(play.textContent,"播放");
+  assert.equal(timers.size,0);
+  play.onclick();
+  assert.equal(Number(cursor.value),0,"replay starts at the first point");
+  advance(200);
+  cursor.value="0";cursor.oninput();advance(200);
+  assert.equal(Number(cursor.value),1,"seeking during playback replaces the previous clock");
+  el("orbit-revolution").value="0";el("orbit-revolution").onchange();
+  assert.equal(Number(cursor.value),0);
+  speed.value="10";speed.onchange();advance(3000);
+  assert.equal(Number(cursor.value),0);
+  assert.equal(el("orbit-play-wait").textContent,"距下一点 3 秒");
+  assert.equal(el("orbit-play-wait").hidden,false);
+  speed.value="100";speed.onchange();advance(300);
+  assert.equal(Number(cursor.value),1,"a speed change applies only to subsequent elapsed time");
+  assert.equal(el("orbit-play-wait").hidden,true);
+  cursor.value="2";cursor.oninput();
+  assert.equal(timers.size,0,"seeking to the end stops playback");
+  speed.value="samples";speed.onchange();
   el("orbit-cursor").value="2";el("orbit-cursor").oninput();
   assert.match(el("orbit-sample-time").textContent,/00:02:00/);
   el("orbit-sample-details").open=true;
@@ -210,7 +255,9 @@ loadScript("orbit.js");
   el("orbit-cursor").value="1";el("orbit-cursor").oninput();
   assert.match(el("orbit-sample").textContent,/2e-13 kg\/m³/);
   assert.equal(chartsDisposed,0,"the UTC cursor keeps existing chart views");
+  play.onclick();
   await finish({id:"saved",kind:"orbit_run"},"completed",{run_id:"run-500"});
+  assert.equal(timers.size,0,"replacing a record stops playback");
   assert.equal(chartsDisposed,1,"opening a trajectory disposes old chart gestures");
   assert.deepEqual(displayed.at(-1).density_std_kg_m3,[1e-13,2e-13,3e-13]);
   // Do not publish partial results or apply the last page after a record switch.
@@ -454,5 +501,42 @@ loadScript("orbit.js");
   await finish(oldAuxiliary,"completed",{run_id:"no-drag"});assert.equal(calls.length,openCalls,"old auxiliary cannot open records in a new workspace");
   assert.ok(pickers.every(p=>p.disabled&&p.options.length===0));
   assert.equal(el("orbit-comparison-download").disabled,true);
+  // Uneven display samples from a synthetic, decimated trajectory.
+  const elapsed_s=[0,60,960,1020];
+  const time_utc=elapsed_s.map(t=>new Date(Date.UTC(2025,0,1,0,0,t)).toISOString());
+  await finish({id:"sparse",kind:"orbit_preview"},"completed",{columns:{elapsed_s,time_utc}});
+  play.onclick();advance(400);
+  assert.equal(Number(cursor.value),2);
+  assert.match(el("orbit-sample-time").textContent,/00:16:00/);
+  speed.value="100";speed.onchange();
+  cursor.value="1";cursor.oninput();
+  advance(4500);play.onclick();advance(10000);play.onclick();advance(4400);
+  assert.equal(Number(cursor.value),1,"pause preserves the remaining simulated time");
+  advance(100);
+  assert.equal(Number(cursor.value),2,"the exact next UTC across a 900-second gap");
+  tabs[3].onclick();
+  assert.equal(timers.size,0,"comparison owns an independent cursor");
+  tabs[2].onclick();
+  await finish({id:"single",kind:"orbit_preview"},"completed",{columns:{elapsed_s:[0],time_utc:time_utc.slice(0,1)}});
+  assert.equal(play.disabled,true);
+  const reads=[], redraws=[];
+  const windows=context.window.OrbitPlots.createTrackWindows({
+    columns:{elapsed_s},total:1081,
+    loadRecent:index=>new Promise(resolve=>reads.push({index,resolve})),
+  },()=>redraws.push("visible"));
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  windows.read("recent",1);
+  assert.equal(windows.prepareRecent(2),false);
+  reads[0].resolve({start_index:0,stop_index:100});await flush();
+  assert.equal(redraws.length,1,"preparing the next point must not suppress the current window");
+  assert.equal(windows.prepareRecent(2),false);
+  assert.equal(windows.prepareRecent(2),false);
+  assert.deepEqual(reads.map(r=>r.index),[1,2],"slow reads are not duplicated");
+  reads[1].resolve({start_index:861,stop_index:961});await flush();
+  assert.equal(redraws.length,1,"a prefetched window does not change the visible UTC");
+  assert.equal(windows.prepareRecent(2),true);
+  assert.equal(windows.read("recent",2).raw.start_index,861);
+  windows.dispose();
+  console.log("Playback passed: saved samples, sparse UTCs, pause, replay, seek, speed, replacement and single-point results");
   console.log("20 check groups passed: legacy forecast preservation and explicit historical conversion; external forecast inputs and saved availability warnings; keyboard navigation and tab semantics; empty views and control availability; comparison modes/readiness/retry/cancellation; stale export/task protection; single reference and file-read races; explicit auxiliary source and opt-in selection; comparison chrome; queued/cached/recomputed averages and stale task/workspace protection; paginated record selectors; synchronized page selection; paged ResNet display and interrupted loads; latest-request wins; stale/failed comparisons; deletion/workspace lifecycle; run summary and diagnostics; partial results and sampling; preview reset and export");
 })().catch(error=>{console.error(error);process.exitCode=1;});

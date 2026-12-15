@@ -165,6 +165,29 @@ async function checkMapGestures(page) {
   page.off("request",collect);
 }
 
+// Inspect the orange satellite and its short trail in the rendered WebGL frame.
+async function satelliteCenter(globe) {
+  return globe.evaluate(canvas => {
+    canvas.dispatchEvent(new Event("thermodensity-capture"));
+    const copy = document.createElement("canvas");
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const ctx = copy.getContext("2d");
+    ctx.drawImage(canvas, 0, 0);
+    const {data} = ctx.getImageData(0, 0, copy.width, copy.height);
+    let count = 0, x = 0, y = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] >= 253 && Math.abs(data[i+1]-160) <= 2 && Math.abs(data[i+2]-75) <= 2) {
+        count++;
+        x += (i/4) % copy.width;
+        y += Math.floor(i/4/copy.width);
+      }
+    }
+    if (!count) throw new Error("Satellite missing from the visible hemisphere");
+    return [x/count, y/count];
+  });
+}
+
 async function checkOrbitPlots(page) {
   await page.click('[data-page="orbit"]');
   await page.click('[data-orbit-view="ground"]');
@@ -172,13 +195,32 @@ async function checkOrbitPlots(page) {
   await page.locator("#orbit-ground image").waitFor({timeout:30000});
   assert.equal(await page.inputValue("#orbit-ground-range"),"recent");
   assert.equal(await page.locator("#orbit-ground [data-ground-samples] circle").count(),100);
+  assert.equal(await page.inputValue("#orbit-speed"), "samples");
+  const marker = page.locator("#orbit-ground [data-map-cursor]");
+  const initialX = await marker.getAttribute("cx");
+  const utc = page.locator("#orbit-sample-time");
+  const initialUTC = await utc.innerText();
+  await page.click("#orbit-play");
+  await page.waitForFunction(() => Number(document.querySelector("#orbit-cursor").value) >= 2, null, {timeout: 2000});
+  await page.click("#orbit-play");
+  assert.notEqual(await marker.getAttribute("cx"), initialX);
+  assert.notEqual(await utc.innerText(), initialUTC);
+  assert.match(await page.getAttribute("#orbit-ground [data-ground-trail]", "d"), /L/);
+  const paused = await page.inputValue("#orbit-cursor");
   const {badge} = await checkViewport(page,page.locator("#orbit-ground"));
+  assert.equal(await page.inputValue("#orbit-cursor"), paused);
   await page.selectOption("#orbit-ground-range","all");
   assert.ok(await page.locator("#orbit-ground [data-ground-samples] path").evaluate(p=>p.getAttribute("d").split("M").length>101));
   await page.selectOption("#orbit-ground-range","recent");
   assert.equal(await badge.getAttribute("data-zoom"),"800%");
   await page.click('[data-orbit-view="3d"]');
   const globe = page.locator("#orbit-globe canvas");
+  const [x0,y0] = await satelliteCenter(globe);
+  await page.click("#orbit-play");
+  await page.waitForFunction(start => Number(document.querySelector("#orbit-cursor").value) >= start+3, Number(paused));
+  await page.click("#orbit-play");
+  const [x1,y1] = await satelliteCenter(globe);
+  assert.ok(Math.hypot(x1-x0,y1-y0)>3, "playback moves the satellite in the WebGL canvas");
   await globe.click();
   await page.mouse.wheel(0,-Math.log(2)/.002);
   await page.locator('#orbit-globe .view-lock[data-zoom="200%"]').waitFor();
@@ -193,6 +235,7 @@ async function checkOrbitPlots(page) {
   ]);
   assert.equal(await png.failure(),null);
   assert.equal(png.suggestedFilename(),"orbit-globe.png");
+  await page.locator("#orbit-cursor").fill("0");
   await page.click('[data-orbit-view="analysis"]');
   assert.equal(await page.locator('[data-orbit-chart="density_kg_m3"] + .view-lock').count(),0,
     "empty preview charts have no gesture controls");
@@ -246,6 +289,17 @@ async function checkOrbitResultDetails(page) {
   await page.click('[data-orbit-view="ground"]');
   assert.equal(await page.inputValue("#orbit-ground-range"),"recent");
   await page.locator("#orbit-track-window-status").filter({hasText:"1–100 / 121"}).waitFor();
+  await page.locator("#orbit-cursor").fill("99");
+  const path = page.locator("#orbit-ground [data-ground-path]").first();
+  const initialPath = await path.getAttribute("d");
+  await page.click("#orbit-play");
+  await page.locator("#orbit-track-window-status").filter({hasText:/–10[1-9] \/ 121/}).waitFor();
+  await page.click("#orbit-play");
+  assert.notEqual(await path.getAttribute("d"), initialPath, "playback advances the saved 100-point window");
+  await page.locator("#orbit-cursor").fill("120");
+  await page.click("#orbit-play");
+  await page.waitForFunction(() => Number(document.querySelector("#orbit-cursor").value) < 120);
+  await page.click("#orbit-play");
   await page.selectOption("#orbit-ground-range","all");
   await page.locator("#orbit-track-window-status").filter({hasText:"共 121 点"}).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -914,7 +968,7 @@ async function run() {
     await browser?.close();
     assert.equal((await stopped)[0], 0, "Synthetic console failed");
   }
-  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, coordinates and history, sampling, WebGL globes, PNG backgrounds, orbit gestures, result details, grouped lists and mixed trash purge passed");
+  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, coordinates and history, sampling, WebGL globes, PNG backgrounds, orbit playback and gestures, result details, grouped lists and mixed trash purge passed");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

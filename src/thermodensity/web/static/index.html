@@ -206,7 +206,7 @@
               </div>
               <button id="orbit-focus" type="button">定位当前点</button>
             </div>
-            <p id="orbit-window-help" hidden>默认显示游标所在位置及之前的连续 100 个原始样本。起点不足 100 点时向后补齐，结果少于 100 点时显示全部。</p>
+            <p id="orbit-window-help" hidden>默认显示游标所在位置及之前的连续 100 个原始样本。起点不足 100 点时向后补齐，结果少于 100 点时显示全部。橙色短线标出卫星刚经过的最多 10 段轨迹。</p>
             <p id="orbit-globe-help" hidden>轨迹按真实几何比例显示，无高度夸大。经纬网间隔 30°，E/W 为东/西经，N/S 为北/南纬。全部点使用完整原始轨迹，稀疏采样处断线。</p>
             <p id="orbit-frame-note" class="hint" aria-live="polite"></p>
             <p class="hint">单击图像解锁旋转与缩放</p>
@@ -301,10 +301,18 @@
             <label>原始点页起始索引 <input id="orbit-offset" type="number" value="0" min="0" step="100"></label><button id="orbit-page" type="button">读取 100 点</button>
             <pre id="orbit-table" class="code small"></pre>
           </div>
-          <div id="orbit-player" class="orbit-player toolbar"><button id="orbit-play" type="button">播放</button><label>倍速 <select id="orbit-speed"><option>1</option><option selected>10</option><option>100</option></select></label><label>圈界 <select id="orbit-revolution"><option value="0">起点</option></select></label><input id="orbit-cursor" type="range" min="0" max="0" value="0" aria-label="轨道 UTC 游标"></div>
+          <div id="orbit-player" class="orbit-player toolbar">
+            <button id="orbit-play" type="button">播放</button>
+            <label>播放速度 <select id="orbit-speed">
+              <option value="samples" selected>逐点 · 5 点/秒</option>
+              <option value="1">1×</option><option value="10">10×</option><option value="100">100×</option>
+            </select></label>
+            <label>圈界 <select id="orbit-revolution"><option value="0">起点</option></select></label>
+            <input id="orbit-cursor" type="range" min="0" max="0" value="0" aria-label="轨道 UTC 游标">
+          </div>
           <p id="orbit-track-window-status" class="hint" role="status"></p>
           <details id="orbit-sample-details" class="orbit-disclosure" hidden>
-            <summary>当前时刻的物理量 <span id="orbit-sample-time"></span></summary>
+            <summary>当前时刻的物理量 <span id="orbit-sample-time"></span> <span id="orbit-play-wait" hidden></span></summary>
             <dl id="orbit-sample"></dl>
           </details>
           <details id="orbit-diagnostics-details" class="orbit-disclosure" hidden>

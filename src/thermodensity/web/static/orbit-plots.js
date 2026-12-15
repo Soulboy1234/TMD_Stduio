@@ -37,19 +37,36 @@
     const stop=Math.min(count,Math.max(100,index+1));
     return [Math.max(0,stop-100),stop];
   }
+  // Up to ten original segments ending at this exact UTC, even for a decimated cursor.
+  function trailWindow(track,elapsed) {
+    if(!track)return [0,0];
+    const at=nearestIndex(track.elapsed_s,elapsed);
+    return track.elapsed_s[at]===elapsed?[Math.max(0,at-10),at+1]:[0,0];
+  }
   // Coalesce rapid cursor changes; a late response never draws an older window.
   function createRecentWindowLoader(load,onChange) {
     const cache=new Map(),errors=new Map();let wanted=null,busy=false,closed=false;
-    async function pump(){
-      if(closed||busy||wanted===null||cache.has(wanted)||errors.has(wanted))return;
-      const at=wanted;busy=true;
+    const settled=index=>cache.has(index)||errors.has(index);
+    async function pump(at=wanted){
+      if(closed||busy||at===null||settled(at))return;
+      busy=true;
       try{
         const value=await load(at);if(closed)return;
         cache.set(at,value);if(cache.size>8)cache.delete(cache.keys().next().value);
       }catch(error){if(!closed){errors.set(at,error.message||String(error));if(errors.size>8)errors.delete(errors.keys().next().value);}}
       finally{busy=false;if(!closed){if(at===wanted)onChange();else void pump();}}
     }
-    return {get:index=>cache.get(index),error:index=>errors.get(index),request(index){wanted=index;void pump();},dispose(){closed=true;wanted=null;cache.clear();errors.clear();}};
+    return {
+      get:index=>cache.get(index),error:index=>errors.get(index),
+      request(index){wanted=index;void pump();},
+      // Playback can warm one frame without superseding the visible window or a manual seek.
+      prepare(index){
+        if(settled(index))return true;
+        void pump(index);
+        return false;
+      },
+      dispose(){closed=true;wanted=null;cache.clear();errors.clear();},
+    };
   }
 
   // A display column is safe to slice only when it contains every original sample.
@@ -113,7 +130,7 @@
         problem?`${title}读取失败：${problem}`:`正在读取${title}…`;
       return {raw,status};
     }
-    return {read,dispose(){closed=true;recent.dispose();full=local=null;}};
+    return {read,prepareRecent:index=>Boolean(full)||recent.prepare(index),dispose(){closed=true;recent.dispose();full=local=null;}};
   }
   function groundPath(columns, start=0, stop=columns.longitude_deg.length, maxGap=Infinity) {
     let path="",previous=null;
@@ -152,6 +169,7 @@
       <path data-ground-path d="${path}" fill="none" stroke="#092637" stroke-width="3.5" vector-effect="non-scaling-stroke"/>
       <path data-ground-path d="${path}" fill="none" stroke="#66edee" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
       <g data-ground-samples fill="#66edee"/>
+      <path data-ground-trail fill="none" stroke="#ff8e35" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
       <circle data-map-cursor r="4.5" fill="#ff8e35" stroke="white" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
   }
 
@@ -192,6 +210,7 @@
       if (onError) onError();
     }, {once:true});
     const cursor = svg.querySelector("[data-map-cursor]");
+    const trail = svg.querySelector("[data-ground-trail]");
     const paths=svg.querySelectorAll("[data-ground-path]"),samples=svg.querySelector("[data-ground-samples]");
     const viewport = groundViewport(svg,[cursor],4.5);
     let windowKey=null;
@@ -207,6 +226,8 @@
         }).join("");
         windowKey=key;
       }
+      const [start,stop]=trailWindow(track,columns.elapsed_s[index]);
+      trail.setAttribute("d",track?groundPath(track,start,stop,maxGap):"");
       const lon = columns.longitude_deg[index], lat = columns.latitude_deg[index];
       cursor.style.visibility = finite(lon) && finite(lat) ? "visible" : "hidden";
       if (finite(lon) && finite(lat)) {
@@ -356,5 +377,5 @@
       });
     }};
   }
-  window.OrbitPlots = {quantities, displayWindow, createRecentWindowLoader, createTrackWindows, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
+  window.OrbitPlots = {quantities, displayWindow, trailWindow, createRecentWindowLoader, createTrackWindows, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
 })();
