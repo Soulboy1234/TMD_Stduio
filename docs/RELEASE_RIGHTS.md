@@ -2,6 +2,10 @@
 
 按[权利与分发要求](#权利与分发要求)查各组件及对应核查记录。下文按记录日期区分官方原版、项目使用的 Python 包和本地模型资产。尚待确认的事项见[发布与交付](OPEN_ISSUES.md#发布与交付)。
 
+## 轨道验证资料
+
+2026-12-15 查阅 [ICGEM 长期场目录](https://icgem.gfz.de/tom_longtime)、[2023 格式说明](https://icgem.gfz.de/docs/ICGEM-Format-2023.pdf)、[ICGEM 网站条款](https://icgem.gfz.de/imprint)及 [IGS SP3-d 格式说明](https://files.igs.org/pub/data/format/sp3d.pdf)。当前仅支持本机研究已核对的 ICGEM EGM96 静态场文件，原始 SHA-256 为 `5247a9e9c316dd2c8f8fd491d53be0e163cb5cb3676b021754240cc9e44cb43b`。格式文档用于独立实现解析，系数、第三方星历、反演密度和 IERS 数据由使用者按来源条款本地提供。未确认随软件再分发权，本次不捆绑这些资料。历史实验数据来源见[两星回算](ORBIT_VALIDATION.md#champ-与-grace-a-沿轨密度和传播回算)。
+
 ## 2026-12-14 官方内核复核
 
 2026-12-13 至 14 日复核。所有者未提供单独授权，仅核对公开条款并在隔离环境开展本机非商业学术研究。

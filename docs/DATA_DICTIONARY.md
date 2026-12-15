@@ -262,6 +262,22 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 显示图像的快照，数值分析应使用原始数据包。
 
 
+## 轨道验证输入和输出
+
+以下 CSV 采用 UTF-8、逗号分隔、严格表头，时间为带时区的 UTC 文本，最多六位小数。行按时间严格递增、等间隔，拒绝缺列、非有限值、重复、内部断档和外推。单次导入原始文件合计上限 128 MiB，CSV 至多 200 万行。参考状态和密度需声明相同的卫星编号，各自记录来源、版本和用途（观测、数值参考、合成）。
+
+| 输入 | 表头或格式 | 解释 |
+| --- | --- | --- |
+| 位置和速度 | `time_utc,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s` | GCRS 或 ITRS，m 与 m/s，间隔 ≤120 s，位置和速度用三次 Hermite 取样 |
+| 精密星历 | SP3-c/d V，可 gzip，最多 256 份 | 三字符卫星编号，地固 CTS、ITR、IGS 或 IGb 系列，GPS 或 UTC，原生 P 为 km、V 为 dm/s。相同参考系、时标、步长 ≤120 s，解压合计上限 128 MiB，至少 8 个节点。禁止缺失 P/V、机动或预测标记。重叠时优先取较靠近弧段中心的记录，同距取先上传者，合并后用七次样条分别取位置和速度 |
+| 沿轨密度 | `time_utc,density_kg_m3` | 严格正值，kg/m³。观测反演选择 observation，数值参考 numerical，合成 synthetic。后两类只用于假设验证 |
+| 地球定向 | `time_utc,dut1_s,xp_arcsec,yp_arcsec` | UT1−UTC 为秒，极移为角秒，最多 4096 个样本，注明是否含预报值。两端须各多覆盖 0.5 秒 |
+| 重力场 | 原始 ICGEM `EGM96.gfc` | 仅接受[指定文件版本](RELEASE_RIGHTS.md#轨道验证资料)，按原字节核验 SHA-256 |
+
+工作区 `orbit_inputs/` 按 SHA-256 保存输入和完整标定记录，`fit-<摘要>.json` 供选择器读取。配置用 `forces.egm96`、`environment.series`、`spacecraft.calibration` 和 `assessment` 按需引用。EOP 样本随配置冻结。沿用标定的运行附 `calibration.json`，含标定条件、参考文件摘要、尺度、灵敏度、取样范围、拟合前后残差、代码及版本。单轨导出不打包第三方输入文件，重跑需要同一工作区中的原始输入或重新导入相同字节，以及对应的标定记录。
+
+验证轨迹另存 `reference_distance_m`、`reference_radial_m`、`reference_along_m`、`reference_normal_m`、`reference_height_difference_m`、`reference_semimajor_difference_m`，单位均为 m。差值取模拟减参考，距离取范数。验证 JSON 保存组编号、参考来源、运行编号、时间与误差摘要。连续检验曲线最多抽取 500 点，每日重置只在汇总中保留每段首尾点，完整序列见各轨迹文件。
+
 ## 轨道环境输入 CSV
 
 通过轨道模型下的模板下载、上传入口导入。仅接受 UTF-8（可带 BOM），最大 2 MiB。

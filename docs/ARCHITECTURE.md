@@ -133,6 +133,8 @@ DuckDB schema 迁移向前执行，迁移与版本记录在同一事务内提交
 
 ## 轨道模拟分层
 
+本地科学输入由 `OrbitAssets` 接收分块、校验哈希、解析与保存。HTTP 接口只接受上传编号和内容摘要。导入及[科学验证](ORBIT_DYNAMICS.md#标定和独立检验)由可取消 Job 执行。`orbit_validation_service` 预检所选条件，调用内核试算标定，按组串行调用原运行服务保存检验轨迹。已解析的输入只在当前验证任务内共享，重跑重新核对文件。单独的标定记录可供后续运行引用，无需更改历史表结构。
+
 `orbit/` 为无网络、无数据库的状态/坐标、卫星参数、环境协议、力、DOP853、事件与比较内核。`ModelService.prepare_orbit_evaluator` 在运行前冻结适配器、解析器及 Manual 输入；`orbit_environment_service` 在阶段求值时复用原驱动和模型验证，不反复查库或创建模型运行记录。`OrbitService` 编排预检、任务、历史和导出，`OrbitStore` 分块写入科学文件，`OrbitRunRepository` 管理 schema v6 索引和 schema v9 最小创建台账。
 
 沿轨环境在积分前通过既有 ModelService/DriverResolver 冻结对应时段输入，或接收上传的 Manual 序列；阶段计算只读内存快照，输出点保存实际驱动。`ModelMetadata.orbit_driver_cadence_s`、`orbit_linear_drivers` 和 `orbit_integer_drivers` 声明原生节点、线性及整数取样能力；保存并重建快照时保留原 Provider 与追溯完整性。契约见[轨道环境](ORBIT_DYNAMICS.md#卫星和环境)。
