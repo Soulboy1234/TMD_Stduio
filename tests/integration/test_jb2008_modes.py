@@ -13,8 +13,6 @@ from thermodensity.models.drivers.jb2008_automatic import Jb2008AutomaticProvide
 from thermodensity.services import model_service
 from thermodensity.services.model_service import ModelService
 
-pytestmark = pytest.mark.native_model
-
 POINT = dict(
     model="jb2008", time="2025-01-01T23:30:00Z", altitude_km=400, latitude=53.5, longitude=122.3
 )
@@ -35,6 +33,7 @@ def responses(*, last_day=True):
     return {"SOLFSMY.TXT": "\n".join(solar), "DTCFILE.TXT": "\n".join(dtc)}
 
 
+@pytest.mark.native_model
 def test_automatic_source_is_atomic_reusable_and_independent_of_db(monkeypatch, tmp_path):
     requests = []
     state = {"broken": False, "files": responses()}
@@ -91,6 +90,7 @@ def test_automatic_source_is_atomic_reusable_and_independent_of_db(monkeypatch, 
     assert service.calculate(**POINT).density_kg_m3 == result.density_kg_m3
 
 
+@pytest.mark.native_model
 def test_database_uses_exact_set_rows_and_requires_next_hour(tmp_path):
     repo = ObservationRepository(tmp_path / "db" / "thermodensity.duckdb")
     upstream = JB2008DriverProvider()
@@ -116,3 +116,120 @@ def test_database_uses_exact_set_rows_and_requires_next_hour(tmp_path):
     assert run["provider_id"] == "duckdb-set"
     assert run["provenance_status"] == "complete"
     assert all(row["source_records"][0]["observation_revision_ids"] for row in run["inputs"])
+
+
+@pytest.fixture
+def synthetic_set(tmp_path):
+    """Same artificial SET rows as the end-to-end cases, no kernel or real HTTP."""
+    from thermodensity.core.config import AppSettings
+    from thermodensity.core.schemas import SimulationRequest
+    from thermodensity.models.jb2008 import Jb2008
+
+    files = responses()
+    calls = []
+    failures = []
+
+    def send(request):
+        name = request.url.path.split("/")[-1]
+        calls.append(name)
+        if failures:
+            return httpx.Response(failures.pop(0))
+        return httpx.Response(200, text=files[name])
+
+    settings = AppSettings(
+        data_root=tmp_path,
+        sync_retry_backoff_seconds=0,
+        sync_min_request_interval_seconds=0,
+        sync_max_attempts=2,
+    )
+    provider = Jb2008AutomaticProvider(
+        settings, client_factory=lambda: httpx.Client(transport=httpx.MockTransport(send))
+    )
+    return provider, SimulationRequest(**POINT), Jb2008().get_metadata(), calls, failures, files
+
+
+def test_snapshot_retry_midnight_and_cache_integrity(synthetic_set, tmp_path):
+    import json
+
+    from thermodensity.models.drivers.jb2008 import DTC_PRODUCT, driver_windows
+
+    provider, req, meta, calls, failures, _ = synthetic_set
+    window = driver_windows(req)[DTC_PRODUCT]
+    assert window.start == parse_utc("2025-01-01T23:00:00Z")
+    assert window.end == parse_utc("2025-01-02T01:00:00Z")
+    failures.append(503)
+    result = provider.resolve(req, meta)
+    assert calls == ["SOLFSMY.TXT", "SOLFSMY.TXT", "DTCFILE.TXT"]
+    # 23:30 straddles midnight: 73 K and 60 K round to 67 K.
+    assert {k: v.item() for k, v in result.values.items()} == {
+        "F10.7": 104,
+        "F10.7_81d": 114,
+        "S10.7": 124,
+        "S10.7_81d": 134,
+        "M10.7": 143,
+        "M10.7_81d": 153,
+        "Y10.7": 160,
+        "Y10.7_81d": 170,
+        "dTc": 67,
+    }
+    trace = next(t for t in result.provenance if t.parameter == "dTc")
+    assert trace.sources[0].interpolation_status == "model_linear"
+    assert set(trace.sources[0].source_time_tags) == {
+        window.start,
+        window.start + timedelta(hours=1),
+    }
+    assert provider.resolve(req, meta).values["dTc"] == 67 and len(calls) == 3
+    saved = provider.manifest.read_bytes()
+    entries = json.loads(saved)
+    # A bad hash must never authorize reading altered data.
+    raw = tmp_path / entries[-1]["path"]
+    raw.write_bytes(b"corrupted fixture")
+    failures.extend([503, 503])
+    with pytest.raises(DriverError, match="503"):
+        provider.resolve(req, meta)
+    assert provider.manifest.read_bytes() == saved
+    assert len(calls) == 5
+
+
+@pytest.mark.parametrize("kind", ["foreign", "stale", "missing", "duplicate", "range"])
+def test_set_invalid_snapshot_fails_closed(synthetic_set, kind, monkeypatch):
+    import json
+    import os
+    from dataclasses import replace
+
+    provider, req, meta, calls, failures, files = synthetic_set
+    if kind == "missing":
+        files.update(responses(last_day=False))
+        with pytest.raises(DriverError, match="Missing SET dTc"):
+            provider.resolve(req, meta)
+        assert not provider.manifest.exists()
+        return
+    if kind in ("duplicate", "range"):
+        parse = provider.source.parse
+
+        def corrupted(product, *args):
+            rows = list(parse(product, *args))
+            if product.product_id == "DTCFILE.TXT":
+                row = next(r for r in rows if r.time_utc.hour == 23 and r.time_utc.day == 1)
+                if kind == "duplicate":
+                    rows.append(row)
+                else:
+                    rows[rows.index(row)] = replace(row, value=2001.0)
+            return rows
+
+        monkeypatch.setattr(provider.source, "parse", corrupted)
+        with pytest.raises(DriverError, match="Duplicate SET|Invalid SET"):
+            provider.resolve(req, meta)
+        assert not provider.manifest.exists()
+        return
+    provider.resolve(req, meta)
+    if kind == "foreign":
+        entries = json.loads(provider.manifest.read_text())
+        entries[0]["path"] = "../unrelated"
+        provider.manifest.write_text(json.dumps(entries))
+    else:
+        os.utime(provider.manifest, (1, 1))
+    failures.append(404)
+    with pytest.raises(DriverError, match="404"):
+        provider.resolve(req, meta)
+    assert len(calls) == 3

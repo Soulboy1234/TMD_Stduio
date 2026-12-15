@@ -207,3 +207,76 @@ def test_section_difference_figure_rejects_mismatched_models():
 
     with pytest.raises(ValueError, match="one field and one panel per model"):
         draw_section_difference([first], [difference, difference], axis="latitude", label="Δρ")
+
+
+def test_section_and_series_axes_do_not_mix():
+    from thermodensity.core.schemas import SimulationRequest
+    from thermodensity.visualization.density_section import _time_edges
+    from thermodensity.visualization.density_time_series import (
+        draw_series_comparison,
+        draw_time_series,
+    )
+    from thermodensity.visualization.perturbation import draw_perturbation, draw_perturbation_deltas
+
+    panel = field(request(), "synthetic")
+    stamp = panel.time_utc[0, 0]
+    half = timedelta(minutes=30)
+    assert _time_edges([stamp]) == [stamp - half, stamp + half]
+
+    def series(model="first", latitude=0):
+        sampling = SimulationRequest(
+            model=model, time=[stamp], latitude=latitude, longitude=0, altitude_km=400
+        )
+        return DensityField(sampling, "1", np.array([1e-12]))
+
+    current = series()
+    for invalid, reason in (
+        (panel, "shapes"),
+        (series(latitude=1), "coordinates"),
+        (series("other"), "same model"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            draw_perturbation([current], [invalid])
+    with pytest.raises(ValueError, match="quiet reference"):
+        draw_perturbation([current], [])
+    with pytest.raises(ValueError, match="one delta"):
+        draw_perturbation_deltas([current], [])
+    point = DensityField(
+        SimulationRequest(model="first", time=stamp, latitude=0, longitude=0, altitude_km=400),
+        "1",
+        1e-12,
+    )
+    with pytest.raises(ValueError, match="series and UTC sections"):
+        draw_perturbation_deltas([point], [np.asarray(0.0)])
+    with pytest.raises(ValueError, match="At least"):
+        draw_time_series([])
+    with pytest.raises(ValueError, match="one-dimensional"):
+        draw_time_series([panel])
+    with pytest.raises(ValueError, match="scale"):
+        draw_time_series([current], scale="invalid")
+    with pytest.raises(ValueError, match="At least"):
+        draw_series_comparison([], title="fixture")
+    with pytest.raises(ValueError, match="scale"):
+        draw_series_comparison([current], title="fixture", scale="invalid")
+    with pytest.raises(ValueError, match="two-dimensional"):
+        draw_section([current], axis="latitude")
+
+
+def test_section_limits_and_inconsistent_panels():
+    panel = field(request(), "synthetic")
+    with pytest.raises(ValueError, match="At least"):
+        draw_section([], axis="latitude")
+    with pytest.raises(ValueError, match="axis"):
+        draw_section([panel], axis="height")
+    with pytest.raises(ValueError, match="scale"):
+        draw_section([panel], axis="latitude", scale="sqrt")
+    with pytest.raises(ValueError, match="title"):
+        draw_section([panel], axis="latitude", titles=[])
+    with pytest.raises(ValueError, match="at least"):
+        draw_section_difference([], [], axis="latitude", label="empty")
+    with pytest.raises(ValueError, match="axis"):
+        draw_section_difference(
+            [panel], [np.asarray(panel.density_kg_m3)], axis="height", label="invalid"
+        )
+    figure = draw_section([panel], axis="latitude", color_limits=(-15, -10))
+    assert figure.axes[0].collections[0].get_clim() == (-15, -10)

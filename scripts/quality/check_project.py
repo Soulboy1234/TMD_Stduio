@@ -12,8 +12,20 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "src" / "thermodensity"
+# Statement and branch floors are independent. Retain the pre-branch metric.
+COMBINED_MINIMUM = 97
+COVERAGE_FLOORS = {
+    "total": (97, 90),
+    "compute": (99, 95),
+    "core": (99, 95),
+    "orbit": (98, 95),
+    "models": (98, 95),
+    "data": (97, 95),
+}
 UV = ["uv", "run", "--offline", "--locked", "--no-sync"]
 
 
@@ -35,6 +47,7 @@ def commands(fast: bool) -> list[list[str]]:
             "-m",
             "not native_model",
             "--cov=thermodensity",
+            "--cov-branch",
             "--cov-report=term-missing",
             "--tb=short",
         ]
@@ -55,6 +68,77 @@ def commands(fast: bool) -> list[list[str]]:
         checks.append(["node", f"tests/js/{name}.cjs"])
     checks.append([*UV, "python", "scripts/acceptance/verify_web_console.py", "--clean"])
     return checks
+
+
+def coverage_metric(covered: int, total: int, minimum: int) -> dict[str, object]:
+    if type(covered) is not int or type(total) is not int or not 0 <= covered <= total or not total:
+        raise ValueError("Invalid coverage counts")
+    return {
+        "covered": covered,
+        "total": total,
+        "percent": round(100 * covered / total, 2),
+        "minimum": minimum,
+        "passed": covered * 100 >= minimum * total,
+    }
+
+
+def coverage_summary(data: dict[str, Any]) -> dict[str, Any]:
+    """Aggregate raw counts by source area, including files with no hits."""
+    if data["meta"]["branch_coverage"] is not True:
+        raise ValueError("Missing branch coverage")
+    files = {(ROOT / name).resolve(): row["summary"] for name, row in data["files"].items()}
+    if not files or files.keys() != set(SOURCE.rglob("*.py")):
+        raise ValueError("Coverage source inventory differs from the application")
+    totals = {scope: [0, 0, 0, 0] for scope in COVERAGE_FLOORS}
+    for path, row in files.items():
+        scope = path.relative_to(SOURCE).parts[0]
+        values = [
+            row["covered_lines"],
+            row["num_statements"],
+            row["covered_branches"],
+            row["num_branches"],
+        ]
+        if (
+            any(type(number) is not int or number < 0 for number in values)
+            or values[0] > values[1]
+            or values[2] > values[3]
+        ):
+            raise ValueError(f"Invalid coverage counts for {path}")
+        for i, number in enumerate(values):
+            totals["total"][i] += number
+            if scope in totals and scope != "total":
+                totals[scope][i] += number
+
+    summary: dict[str, Any] = {"passed": True}
+    for scope, (statement_floor, branch_floor) in COVERAGE_FLOORS.items():
+        lines, statements, arcs, branches = totals[scope]
+        metrics = {
+            "statements": coverage_metric(lines, statements, statement_floor),
+            "branches": coverage_metric(arcs, branches, branch_floor),
+        }
+        if scope == "total":
+            metrics["combined"] = coverage_metric(
+                lines + arcs, statements + branches, COMBINED_MINIMUM
+            )
+        summary[scope] = metrics
+        for name, result in metrics.items():
+            passed = result["passed"]
+            if not passed:
+                summary["passed"] = False
+            print(
+                f"{scope} {name}: {result['covered']}/{result['total']} "
+                f"({result['percent']}%, minimum {result['minimum']}%) "
+                f"{'PASS' if passed else 'FAIL'}",
+                flush=True,
+            )
+    return summary
+
+
+def read_coverage(path: Path) -> dict[str, Any]:
+    try:
+        return coverage_summary(json.loads(path.read_text("utf-8")))
+    except (OSError, ValueError, AttributeError, KeyError, TypeError) as error:
+        raise ValueError(f"Missing or invalid coverage report: {error}") from error
 
 
 def revision() -> dict[str, object]:
@@ -126,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         "exclusions": exclusions,
         "checks": results,
     }
-    env = {k: v for k, v in os.environ.items() if not k.startswith("THERMODENSITY_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("THERMODENSITY_", "COVERAGE_"))}
     # An interactive shell's skip list or pytest selectors must not narrow this run.
     for name in ("SKIP", "PYTEST_ADDOPTS", "PYTHONOPTIMIZE"):
         env.pop(name, None)
@@ -154,7 +238,11 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 "pre_commit": version("pre-commit"),
             }
+            coverage_path = Path(scratch) / "coverage.json"
             for command in commands(args.fast):
+                measure = "--cov=thermodensity" in command
+                if measure:
+                    command = [*command, f"--cov-report=json:{coverage_path}"]
                 print("+", *command, flush=True)
                 began = time.monotonic()
                 try:
@@ -171,15 +259,25 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if code:
                     break
+                if measure:
+                    summary = read_coverage(coverage_path)
+                    report["coverage"] = summary
+                    if not summary["passed"]:
+                        report["error"] = "Coverage below minimum"
+                        break
             else:
+                if not args.fast and "coverage" not in report:
+                    raise ValueError("Full gate requires coverage evidence")
                 end = revision()
                 if start == end:
                     report["status"] = "passed"
                 else:
                     report["end_revision"] = end
                     print("Revision or worktree changed during checks", file=sys.stderr)
-        except (OSError, subprocess.CalledProcessError, ImportError) as error:
+        except (OSError, subprocess.CalledProcessError, ImportError, ValueError) as error:
             report["error"] = type(error).__name__
+            if isinstance(error, ValueError):
+                report["error_detail"] = str(error)
             print(error, file=sys.stderr)
         finally:
             report["finished_utc"] = datetime.now(UTC).isoformat()

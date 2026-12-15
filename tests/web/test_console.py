@@ -1185,6 +1185,20 @@ def test_sync_retry_browse_and_csv_export(
     )
     assert status == 400 and "参数" in body["error"]
 
+    for query in ("", "?parameter=Kp&time=bad"):
+        assert console.client.get("/api/browse/probe" + query)[0] == 400
+    status, job = console.client.post(
+        "/api/browse",
+        dict(window, source="gfz", product_id="Kp", parameters=["Kp"], cadence_seconds=10800),
+    )
+    assert status == 202
+    assert wait_job(console.client, job["id"])["result"]["count"] == 1
+    assert console.client.post("/api/browse/export", {"path": "bad.txt"})[0] == 400
+    status, job = console.client.post("/api/browse/export", {})
+    assert status == 202
+    assert wait_job(console.client, job["id"])["status"] == "completed"
+    assert len(list((tmp_path / "sync-data" / "exports").glob("observations-*.csv"))) == 1
+
     output = tmp_path / "observations.csv"
     status, job = console.client.post("/api/browse/export", {"path": "observations.csv"})
     assert status == 202

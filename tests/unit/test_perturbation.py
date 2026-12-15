@@ -642,3 +642,50 @@ def test_draw_perturbation_deltas_checks_the_shape_and_draws_saved_values() -> N
     assert figure.axes[0].get_ylabel().startswith("Δρ")
     with pytest.raises(ValueError, match="shape"):
         draw_perturbation_deltas([field], [np.zeros(3)])
+
+
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        (None, "不是对象"),
+        ({"version": -1}, "不受支持"),
+        ({"key": "other"}, "记录键"),
+        ({"kind": "section"}, "结果类型"),
+        ({"array": "../other.npy"}, "文件名无效"),
+        ({"array": "missing.npy"}, "文件缺失"),
+        ("dtype", "应为 float64"),
+        ("shape", "形状不一致"),
+    ],
+)
+def test_perturbation_rejects_incompatible_saved_record(tmp_path, change, reason):
+    import json
+
+    from thermodensity.core.files import file_sha256
+
+    request = _request()
+    metadata = _metadata()
+    drivers = _drivers(request, metadata)
+    original = replace(_field(request, drivers), run_id=None)
+    store = PerturbationStore(tmp_path)
+    assert not store.exists(original, "series")
+    assert "缺少运行 ID" in store.load(original, "series").problem
+    field = replace(original, run_id="synthetic")
+    inputs = reference_inputs(field, driver_traces("demo", request, drivers), metadata)
+    delta = np.full(4, 1e-15)
+    store.save(
+        field,
+        kind="series",
+        delta=delta,
+        inputs=inputs,
+        stats=perturbation_stats(delta),
+        reference_run_id=None,
+    )
+    path = next(tmp_path.glob("*.json"))
+    payload = json.loads(path.read_text())
+    if isinstance(change, str):
+        array = tmp_path / payload["array"]
+        np.save(array, delta.astype(np.float32) if change == "dtype" else delta[:2])
+        change = {"array_sha256": file_sha256(array)}
+    path.write_text(json.dumps(None if change is None else payload | change))
+    loaded = store.load(field, "series")
+    assert loaded.record is None and reason in loaded.problem

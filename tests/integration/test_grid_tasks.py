@@ -341,3 +341,105 @@ def test_history_reopens_offline_and_links_rerun(setup, tmp_path, monkeypatch):
     Path(record["output_path"]).write_bytes(b"broken")
     with pytest.raises(ValueError, match="校验"):
         history.open_result(first.run_id)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_failed_history_record_only_removes_new_cache(setup, tmp_path, monkeypatch, cached):
+    service, _, request, manual, _ = setup
+    if cached:
+        service.run([request], manual)
+    cache = tmp_path / "cache"
+
+    def files():
+        return {path: path.read_bytes() for path in cache.rglob("*.npz")}
+
+    before = files()
+    assert bool(before) is cached
+    original = service.history.record
+
+    def fail(*args, **kwargs):
+        if kwargs.get("result") is not None:
+            raise OSError("synthetic history failure")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service.history, "record", fail)
+    with pytest.raises(OSError, match="history failure"):
+        service.run([request], manual)
+    assert files() == before
+
+
+def test_inconsistent_history_cannot_be_displayed_or_exported(setup, tmp_path, monkeypatch):
+    from thermodensity.services.export_service import GridExportService
+    from thermodensity.services.history_service import HistoryService, request_from_run
+
+    service, _, request, manual, _ = setup
+    history = HistoryService(service.history, service.cache)
+    exports = GridExportService(service.history)
+    (field,) = service.run([request], manual)
+    run = history.details(field.run_id)
+    with pytest.raises(ValueError, match="网格文件"):
+        request_from_run({"request": {}})
+    with pytest.raises(ValueError, match="网格定义"):
+        request_from_run({"request": {"grid": {"resolution_deg": 5}}})
+    with pytest.raises(ValueError, match="找不到"):
+        history.details(str(UUID(int=0)))
+    with pytest.raises(ValueError, match="记录可校验"):
+        history._reload_manual({"request": {}, "inputs": []}, "sample")
+    path = tmp_path / "changed.json"
+    path.write_text("{}")
+    source = {"source_file": str(path), "file_hash": "a" * 64, "product_id": "manual-json"}
+    with pytest.raises(ValueError, match="校验失败"):
+        history._reload_manual({"request": {}, "inputs": [{"source_records": [source]}]}, "sample")
+    with pytest.raises(ValueError, match="distinct"):
+        exports.export([field, field], tmp_path / "export")
+    with pytest.raises(ValueError, match="recorded"):
+        exports.export([replace(field, run_id=None)], tmp_path / "export")
+    with pytest.raises(ValueError, match="completed"):
+        exports.export([replace(field, model_version="bad")], tmp_path / "export")
+
+    for change, message in (
+        (dict(status="failed"), "没有完整"),
+        (dict(cache_key="bad"), "缓存键"),
+        (dict(output_path=str(tmp_path / "missing")), "结果缓存缺失"),
+    ):
+        monkeypatch.setattr(service.history, "get", lambda _, change=change: run | change)
+        with pytest.raises(ValueError, match=message):
+            history.open_grid(field.run_id)
+    monkeypatch.setattr(service.history, "get", lambda _: run | {"altitude_km": 500})
+    with pytest.raises(ValueError, match="coordinates"):
+        exports.export([field], tmp_path / "export")
+    assert not (tmp_path / "export").exists()
+
+
+def test_export_record_failure_removes_unregistered_bundle(setup, tmp_path, monkeypatch):
+    from thermodensity.services.export_service import GridExportService
+
+    service, _, request, manual, _ = setup
+    fields = service.run([request], manual)
+    output = tmp_path / "exports"
+
+    def fail(artifacts):
+        raise OSError("synthetic registry failure")
+
+    monkeypatch.setattr(service.history, "add_artifacts", fail)
+    with pytest.raises(OSError, match="registry failure"):
+        GridExportService(service.history).export(fields, output)
+    assert not list(output.iterdir())
+
+
+def test_tasks_do_not_accept_unrelated_drivers(setup):
+    from functools import partial
+
+    from thermodensity.core.exceptions import ModelError
+    from thermodensity.services.time_series_service import create_series_task
+
+    service, adapter, request, _, _ = setup
+    for create in (service.create_task, partial(create_series_task, service.models)):
+        with pytest.raises(ValueError, match="unique"):
+            create([request, request])
+        with pytest.raises(ValueError, match="outside"):
+            create([request], {"missing": {}})
+    altered = replace(request, model_options={"unknown": "bad"})
+    with pytest.raises(ModelError, match="Invalid model option"):
+        service.models.resolve_drivers(altered.field_request(), adapter.get_metadata(), None)
+    assert not adapter.calls

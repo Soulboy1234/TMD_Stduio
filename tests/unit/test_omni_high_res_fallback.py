@@ -115,13 +115,31 @@ def test_fill_and_missing_quality_are_not_silently_replaced():
         assert values[name].value is None and values[name].quality_flag == Quality.FILL_VALUE
 
 
-@pytest.mark.parametrize("change", ["labels", "columns", "cadence", "duplicate", "html"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "labels",
+        "columns",
+        "cadence",
+        "duplicate",
+        "html",
+        "invalid_minute",
+        "field_order",
+        "extra_listing",
+    ],
+)
 def test_malformed_or_mixed_schema_rejected(change):
     provider = OmniProvider()
     p = provider.products[2]
     body = listing(dataset="omni_5min")
     if change == "labels":
         body = body.replace(b"BY, nT (GSM)", b"BY, nT (GSE)")
+    elif change == "invalid_minute":
+        body = listing(minute=60, dataset="omni_5min")
+    elif change == "field_order":
+        body = body.replace(b"MN 1 2", b"MN 2 1")
+    elif change == "extra_listing":
+        body += b"<pre>second dataset</pre>"
     elif change == "columns":
         body = body.replace(b"20000 1.5", b"20000")
     elif change == "cadence":

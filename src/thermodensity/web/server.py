@@ -73,6 +73,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         if not self._host_allowed():
+            self.close_connection = True
             self._send_json({"error": "Host 不被允许"}, HTTPStatus.FORBIDDEN)
             return
         parsed = urlparse(self.path)
@@ -111,8 +112,17 @@ class StudioHandler(BaseHTTPRequestHandler):
         )
 
     def _read_json(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length") or 0)
+        # Unread body bytes must never become the next HTTP/1.1 request.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError as error:
+            self.close_connection = True
+            raise ApiError("Content-Length 无效") from error
+        if length < 0:
+            self.close_connection = True
+            raise ApiError("Content-Length 无效")
         if length > MAX_BODY_BYTES:
+            self.close_connection = True
             raise ApiError("请求体过大", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         if length == 0:
             return {}
@@ -127,6 +137,8 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
         body = json.dumps(json_ready(payload), ensure_ascii=False, allow_nan=False).encode()
         self.send_response(status)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")

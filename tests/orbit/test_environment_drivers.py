@@ -556,3 +556,60 @@ def test_daily_template_matches_manual_model_option(setup_models):
         EnvironmentConfig.model_validate(config), (START, END)
     )
     assert "ap_history" not in json.loads(env.sample(START, 0, 0, 400000).drivers)
+
+
+@pytest.mark.parametrize(
+    "changes,message",
+    [
+        ({"orbit_driver_cadence_s": None}, "sampling is not declared"),
+        ({"status": "unavailable"}, "unavailable"),
+        (
+            {"orbit_supported": False, "orbit_disabled_reason": "fixture limitation"},
+            "fixture limitation",
+        ),
+        ({"model_options": {}}, "invalid"),
+        ({"supported_driver_modes": frozenset({DriverMode.MANUAL})}, "unsupported"),
+        ({"driver_interpolations": ("linear",)}, "interpolation"),
+    ],
+)
+def test_invalid_orbit_capabilities_fail_before_freezing(
+    setup_models, monkeypatch, changes, message
+):
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    adapter = models.registry.get("nrlmsis21")
+    metadata = replace(adapter.get_metadata(), **changes)
+    monkeypatch.setattr(adapter, "get_metadata", lambda: metadata)
+    with pytest.raises(ValueError, match=message):
+        models.prepare_orbit_evaluator(configuration(), (START, END))
+    assert reader.calls == []
+
+
+@pytest.mark.parametrize(
+    "version,density,message",
+    [
+        ("wrong", 1e-12, "inconsistent"),
+        (None, 0.0, "invalid model density"),
+        (None, np.nan, "invalid model density"),
+    ],
+)
+def test_orbit_rejects_inconsistent_or_nonphysical_adapter_output(
+    setup_models, monkeypatch, version, density, message
+):
+    from types import SimpleNamespace
+
+    workspace, _ = setup_models
+    models = workspace.simulation.models
+    environment = models.prepare_orbit_evaluator(configuration(), (START, END))
+    adapter = models.registry.get("nrlmsis21")
+
+    def invalid(request, drivers):
+        return SimpleNamespace(
+            request=request,
+            model_version=version or adapter.get_metadata().model_version,
+            density_kg_m3=density,
+        )
+
+    monkeypatch.setattr(adapter, "calculate", invalid)
+    with pytest.raises(ValueError, match=message):
+        environment.sample(START, 0, 0, 400_000)

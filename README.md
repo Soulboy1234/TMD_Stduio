@@ -98,7 +98,7 @@ uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 
 ## 测试与构建
 
-按[贡献指南](CONTRIBUTING.md#开工前)同步锁定的开发环境后，可用[统一离线检查](docs/ACCEPTANCE.md#离线提交与合并检查)。默认完整检查需 Node、Playwright 和本机 Chrome，结果索引保存在未跟踪的 `audit/`。仅需提交前检查时选 `--fast`。
+按[贡献指南](CONTRIBUTING.md#开工前)同步锁定的开发环境后，可用[统一离线检查](docs/ACCEPTANCE.md#离线提交与合并检查)。默认完整检查需 Node、Playwright 和本机 Chrome，结果索引保存在未跟踪的 `audit/`。完整检查按[覆盖率门槛](docs/ACCEPTANCE.md#覆盖率门槛)分别验证语句、分支和合并覆盖率，结果写入 JSON 的 `coverage` 字段。仅需提交前检查时选 `--fast`。
 
 ```bash
 uv run --locked --offline --no-sync python scripts/quality/check_project.py --fast

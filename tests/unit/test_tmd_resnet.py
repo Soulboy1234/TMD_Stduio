@@ -387,6 +387,8 @@ def test_orbit_binds_masks_once_per_task(monkeypatch):
         np.testing.assert_array_equal(
             predict(point), (point[0, 0] + masks[0][:, 0]).astype(float) / 1e12
         )
+    with pytest.raises(ValueError, match="one"):
+        predict(np.repeat(x, 2, axis=0))
     assert uploads[7:] == [(30, 67)] * 2
 
 
@@ -477,3 +479,146 @@ def test_orbit_csv_rejects_marker_before_interpolation():
             "linear",
             "test",
         )
+
+
+@pytest.mark.parametrize(
+    "name,value,reason",
+    [
+        ("ae", np.ones(6), "shape"),
+        ("ae", np.zeros(7), "log10"),
+        ("sw_t", np.full(7, np.nan), "nonfinite"),
+        ("f107", np.array(-1.0), "log10"),
+    ],
+)
+def test_resolved_features_still_enforce_contract(name, value, reason):
+    req, adapter, drivers, _ = scenario()
+    changed = replace(drivers, values={**drivers.values, name: value})
+    with pytest.raises(ValueError, match=reason):
+        encode(req, changed)
+    assert not adapter.validate_inputs(req, changed).allowed
+
+
+def test_revalidate_fill_and_mode_before_network():
+    from thermodensity.core.schemas import DriverMode
+    from thermodensity.models.tmd_resnet.screening import screening_summaries
+
+    req, adapter, drivers, _ = scenario()
+    assert not adapter.validate_inputs(req, replace(drivers, mode=DriverMode.DATABASE)).allowed
+    bad = replace(drivers, values={**drivers.values, "bx": np.full(7, 9999.99)})
+    assert any("缺测码" in msg for msg in adapter.validate_inputs(req, bad).errors)
+    for method in ("legacy metadata", '{"algorithm":"unrecognized"}'):
+        old = replace(
+            drivers, provenance=tuple(replace(t, method=method) for t in drivers.provenance)
+        )
+        assert screening_summaries(old) == {}
+    altered = SimulationRequest(
+        model="tmd_resnet",
+        time=req.time_utc.item(),
+        latitude=0,
+        longitude=0,
+        altitude_km=400,
+        driver_mode="manual",
+        model_options={"mc_samples": "9"},
+    )
+    with pytest.raises(ModelError, match="MC"):
+        adapter.calculate_grid_block(altered, drivers, point_offset=0)
+
+
+def test_mask_order_and_input_checks_without_tensorflow():
+    from types import SimpleNamespace
+
+    runtime = Runtime()
+    runtime.network = object()
+
+    def controlled(x, masks):
+        # Row-sensitive synthetic output, different masks must stay with their members.
+        rows = x[:, :1] + sum(mask[:, :1] for mask in masks)
+        return SimpleNamespace(numpy=lambda: rows)
+
+    runtime.controlled = controlled
+    point = np.ones((1, 67), np.float32)
+    masks = make_masks(10, 2026)
+    for bad in [masks[:-1], (*masks[:-1], masks[-1][:-1])]:
+        with pytest.raises(ValueError, match="masks"):
+            runtime.member_samples(point, bad)
+    with pytest.raises(ValueError, match="point"):
+        runtime.member_samples(np.ones((2, 67)), masks)
+    with pytest.raises(ValueError, match="member count"):
+        runtime.native_samples(point, 11, 0, batch_rows=10)
+    with pytest.raises(ValueError, match="two members"):
+        make_masks(1, 0)
+    expected = np.array([1 + sum(float(m[i, 0]) for m in masks) for i in range(10)]) / 1e12
+    for serial in (False, True):
+        np.testing.assert_array_equal(runtime.member_samples(point, masks, serial=serial), expected)
+
+
+def test_memory_failure_keeps_original_exception_and_does_not_retry():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    runtime = Runtime()
+    runtime.tf = SimpleNamespace(
+        random=Mock(), errors=SimpleNamespace(ResourceExhaustedError=MemoryError)
+    )
+    runtime.network = Mock(side_effect=MemoryError("simulated"))
+    with pytest.raises(ModelError, match="30 行") as exc:
+        runtime.native_samples(np.ones((2, 67)), 30, 0, batch_rows=30)
+    assert isinstance(exc.value.__cause__, MemoryError)
+    runtime.network.assert_called_once()
+
+
+def test_window_neighbors_bound_synchronization_to_absent_edges():
+    from unittest.mock import Mock
+
+    from thermodensity.models.drivers.database import IndexedValues
+    from thermodensity.models.drivers.tmd_current import with_window_neighbors
+    from thermodensity.models.tmd_resnet.features import history_windows, minute_window_tags
+    from thermodensity.models.tmd_resnet.screening import invalid_minutes
+
+    t = datetime(2025, 1, 1, 12, 0, 30, tzinfo=UTC)
+    assert minute_window_tags(t, t + timedelta(minutes=1)) == (
+        t.replace(second=0) + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="No minute"):
+        invalid_minutes({}, "other", (0, 1), ())
+    assert invalid_minutes({t.replace(second=0): 1200}, "bx", (-1000, 1000), ()) == {
+        t.replace(second=0): "outside_sanity_bounds"
+    }
+    reader = Mock()
+    reader.data.repository.neighboring_time.return_value = None
+    reader.read.side_effect = lambda product, parameter, tags, unit, **kw: IndexedValues(
+        dict.fromkeys(tags, 1.0), ()
+    )
+    result = with_window_neighbors(
+        reader,
+        IndexedValues({}, ()),
+        Mock(),
+        "BX_GSE",
+        "nT",
+        (t,),
+        "bx",
+        (-1000, 1000),
+        synchronize=True,
+    )
+    assert reader.read.call_count == 2
+    windows = history_windows(t, delayed=True)
+    assert len(result.values) == 10
+    assert sum(k < windows[-1][0] for k in result.values) == 5
+    assert sum(k >= windows[0][1] for k in result.values) == 5
+    assert all(call.kwargs["synchronize"] for call in reader.read.call_args_list)
+
+
+def test_feature_transform_rejects_nonpositive_flux_and_missing_minutes():
+    from types import SimpleNamespace
+
+    from thermodensity.models.tmd_resnet.screening import screen_history
+
+    request, _, drivers, _ = scenario()
+    values = dict(drivers.values)
+    values["f107"] = np.zeros_like(values["f107"])
+    with pytest.raises(ValueError, match="f107 must be positive for log10"):
+        encode(request, SimpleNamespace(values=values))
+    with pytest.raises(ValueError, match="missing minute labels UTC"):
+        screen_history({}, (request.time_utc.item(),), "bx", (-1000, 1000), ())
+    with pytest.raises(ValueError, match="no extrapolation"):
+        screen_history({}, (request.time_utc.item(),), "bx", (-1000, 1000), (), current_linear=True)

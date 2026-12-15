@@ -107,6 +107,8 @@ def test_omni_daily_validates_product_field_and_unique_labels() -> None:
     assert parse(body)[0].value == 75
     for wrong in (
         body.replace("f10.7_index", "Sunspot Number"),
+        body.replace("2025 1 0 75", "2025 366 0 75"),
+        body.replace("2025 1 0 75", "2025 1 12 75"),
         body.replace("omni2_daily", "omni2"),
         body[body.index("<pre>") :],
         body + body[body.index("<pre>") :],
