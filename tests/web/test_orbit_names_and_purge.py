@@ -173,6 +173,71 @@ def test_model_purge_preserves_shared_cache_then_removes_last_reference(console_
     assert not bundle.exists()
 
 
+def test_purge_selection_rejects_ambiguous_requests_and_accepts_orbit_only(console_factory):
+    console = console_factory()
+    client = console.client
+    orbit = completed(client, "/api/orbit/run", orbit_payload())["run_id"]
+    service = console.state.workspace.results
+    service.trash("orbit", [orbit])
+    payload = {"selection": {"orbit": [orbit]}, "confirm": "permanently_delete"}
+    for endpoint in ("delete", "restore"):
+        assert client.post(f"/api/results/{endpoint}", payload)[0] == 400
+    endpoint = "/api/results/purge"
+    status, job = client.post(endpoint, {**payload, "kind": "orbit", "run_ids": [orbit]})
+    assert status == 202
+    assert wait_job(client, job["id"])["status"] == "failed"
+    assert [item["run_id"] for item in service.list_trash()] == [orbit]
+    assert completed(client, endpoint, payload)["selection"] == {"orbit": [orbit]}
+    assert not service.list_trash()
+
+
+def test_purge_mixed_selection_over_100_only_removes_confirmed_trash(console_factory):
+    console = console_factory()
+    client = console.client
+    completed(client, "/api/simulation", grid_payload())
+    grid = client.get("/api/library?kind=grid")[1]["results"][0]
+    model, retained = [item["run_id"] for item in grid["models"]]
+    repo = console.state.workspace.simulation.history
+    file = Path(repo.get(model)["output_path"])
+    orbit = completed(client, "/api/orbit/run", orbit_payload())["run_id"]
+    directory = console.state.workspace.orbit.store.directory(orbit)
+    # Synthetic history entries exercise a large selection without running more models.
+    with connect(console.state.settings.database_path) as connection:
+        rows = connection.execute("""
+            INSERT INTO model_runs (run_id, model_id, model_version, time_utc, altitude_km, status)
+            SELECT uuid(), 'fixture', '1', current_timestamp, 400, 'failed' FROM range(100)
+            RETURNING run_id::VARCHAR
+        """).fetchall()
+    extra = [row[0] for row in rows]
+    service = console.state.workspace.results
+    service.trash("model", extra)
+    assert client.post("/api/results/delete", {"kind": "model", "run_ids": [model]})[0] == 200
+    selection = {"model": [model, *extra], "orbit": [orbit]}
+    endpoint = "/api/results/purge"
+    assert client.post(endpoint, {"selection": selection})[0] == 400
+    payload = {"selection": selection, "confirm": "permanently_delete"}
+    # The active orbit invalidates the whole selection, including valid density records.
+    status, job = client.post(endpoint, payload)
+    assert status == 202
+    failed = wait_job(client, job["id"])
+    assert failed["status"] == "failed" and "回收站" in failed["error"]
+    with pytest.raises(ValueError, match="回收站"):
+        service.repository.commit_purge(selection)
+    assert repo.get(model)["output_path"] == str(file)
+    assert file.is_file() and directory.is_dir()
+    assert len(service.list_trash()) == 101
+    service.trash("orbit", [orbit])
+    service.trash("model", [retained])  # added after selection, never confirmed
+    outcome = completed(client, endpoint, payload)
+    assert outcome["selection"] == selection and outcome["recoverable"] is False
+    assert not directory.exists() and not file.exists()
+    assert [item["run_id"] for item in service.list_trash()] == [retained]
+    assert repo.get(model) is None and repo.get(extra[-1]) is None
+    assert client.post("/api/results/restore", {"kind": "model", "run_ids": [retained]})[0] == 200
+    # The remaining model can reopen without resurrecting its purged peer.
+    assert console.state.library.get(grid["id"]).run_ids == (retained,)
+
+
 def test_purge_batch_failure_cancel_and_commit_failure_restore_files(console_factory, monkeypatch):
     import thermodensity.data.repositories.result_lifecycle as module
 
@@ -186,7 +251,7 @@ def test_purge_batch_failure_cancel_and_commit_failure_restore_files(console_fac
     # Recheck inside the write transaction, even if a preflight selection is stale.
     lifecycle.trash("orbit", ids[:1])
     with pytest.raises(ValueError, match="回收站"):
-        lifecycle.repository.commit_purge("orbit", ids)
+        lifecycle.repository.commit_purge({"orbit": ids})
     assert [r["run_id"] for r in lifecycle.list_trash()] == ids[:1]
     assert [r["run_id"] for r in service.history()["runs"]] == ids[1:]
     client.post("/api/results/delete", {"kind": "orbit", "run_ids": ids})

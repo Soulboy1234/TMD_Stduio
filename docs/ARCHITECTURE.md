@@ -183,8 +183,9 @@ TMD 的 `Runtime.bind_orbit` 在预热时复用 TensorFlow 具体函数，七层
 会话 `ResultLibrary` 的删除组另有有界保留（最多 3×各类型保留数），仅在组中
 全部运行都已恢复后重新入库；切换工作区同时清空活动与删除组。重启后按新工作区的历史和回收站状态恢复比较窗口。
 
-`POST /api/results/purge` 要求不可恢复确认标记及同一类型的回收站运行 ID，通过
-`result_purge` 后台 Job 执行。`ResultPurger` 持工作区锁，先完整校验选择、工作区
+`POST /api/results/purge` 要求 `confirm` 为 `permanently_delete`。管理页通过 `selection` 提交确认时勾选的全部运行 ID，键为 `model`、`orbit` 或两者，值为该类非空、无重复的 UUID 数组。全选也只提交已选 ID，后续移入回收站的其他记录不在范围内。旧的 `kind` 和 `run_ids` 单类别请求仍限 1–100 条，不能与 `selection` 混用。
+
+一次确认对应一个 `result_purge` 后台 Job、一个暂存清单和一次数据库事务。任务结果的 `selection` 供界面按类型刷新。`ResultPurger` 持工作区锁，先完整校验选择、工作区
 路径和共享文件引用，再将待删文件移入同卷私有暂存；数据库事务提交前的失败或取消
 回滚所有已移动文件，提交后清理暂存。每次打开工作区先恢复未提交暂存或清理已提交
 暂存，再加载轨道索引。仓储负责查询共享文件引用、检查提交状态，在同一事务内复核回收标记并写入清除结果。选择已失效会回滚，恢复清单缺少选择时保留暂存并报错。备份服务只保留 `CHECKPOINT` 与设置 schema 的维护操作。分层检查见 [SQL 静态检查](../scripts/quality/check_service_sql.py)。

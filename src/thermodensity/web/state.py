@@ -776,19 +776,25 @@ class StudioState:
             raise ApiError("请选择结果 ID")
         if purge and payload.get("confirm") != "permanently_delete":
             raise ApiError("彻底删除不可恢复，必须确认后操作")
-        result = (
-            self.workspace.results.purge(kind, ids, cancelled or Event())
-            if purge
-            else (
-                self.workspace.results.restore(kind, ids)
-                if restore
-                else self.workspace.results.trash(kind, ids)
+        if "selection" in payload:
+            if not purge or set(payload) != {"selection", "confirm"}:
+                raise ApiError("彻底删除选择无效")
+            result = self.workspace.results.purge_selection(
+                payload["selection"], cancelled or Event()
             )
-        )
-        if restore:
+            # Only density runs participate in the in-memory result library.
+            kind, ids = "model", result["selection"].get("model", [])
+            if not ids:
+                return result
+        elif purge:
+            result = self.workspace.results.purge(kind, ids, cancelled or Event())
+        elif restore:
+            result = self.workspace.results.restore(kind, ids)
             ids = result["restored"]
             if not ids:
                 return result
+        else:
+            result = self.workspace.results.trash(kind, ids)
         if kind == "model":
             if purge:
                 self.library.forget_runs(set(ids))

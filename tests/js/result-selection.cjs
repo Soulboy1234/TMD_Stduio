@@ -44,9 +44,47 @@ assert.equal(list.changes(), 2);
 assert.equal(fixture(0).all.disabled, true);
 console.log("Bulk result selection, clearing, counts, limits and list isolation passed");
 
+const controls = fs.readFileSync(path.join(__dirname, "../../src/thermodensity/web/static/result-controls.js"), "utf8");
+const box = (value, kind) => ({ value, dataset: { kind } });
+
+async function checkPurge() {
+  const requests = [], jobs = [], confirmations = [], orbits = [];
+  let densityRefreshes = 0;
+  const scope = vm.createContext({
+    S: {}, toast() {},
+    window: {
+      confirm(message) { confirmations.push(message); return true; },
+      OrbitUI: { resultsChanged: ids => orbits.push(...ids) },
+    },
+    refreshResults: () => densityRefreshes++,
+    trackJob: job => jobs.push(job),
+    api: async (path, payload) => {
+      assert.equal(path, "/api/results/purge");
+      assert.equal(payload.confirm, "permanently_delete");
+      requests.push(payload.selection);
+      return { result: { selection: payload.selection } };
+    },
+  });
+  vm.runInContext(controls.slice(controls.indexOf("async function purge("), controls.indexOf("async function refresh()")), scope);
+  const purge = boxes => scope.purge({ rows: { querySelectorAll: () => boxes } });
+  await assert.rejects(purge([]), /请先勾选/);
+  const ids = Array.from({length: 201}, (_, i) => String(i));
+  const orbit = box("1", "orbit"); // IDs are scoped to a kind.
+  await purge([orbit, ...ids.map(id => box(id, "model"))]);
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /202 条.*密度 201 条.*轨道 1 条/);
+  assert.equal(requests.length, 1);
+  assert.deepEqual([...requests[0].model], ids);
+  assert.deepEqual([...requests[0].orbit], ["1"]);
+  await scope.afterPurge(jobs.shift());
+  await purge([orbit]);
+  assert.deepEqual(Object.keys(requests[1]), ["orbit"]);
+  await scope.afterPurge(jobs.shift());
+  assert.equal(densityRefreshes, 1);
+  assert.deepEqual(orbits, ["1", "1"]);
+}
+
 async function checkRestoreFeedback() {
-  const controls = fs.readFileSync(path.join(__dirname, "../../src/thermodensity/web/static/result-controls.js"), "utf8");
-  const box = (value, kind) => ({ value, dataset: { kind } });
   const models = Array.from({length: 101}, (_, i) => box(String(i), "model"));
   const orbit = box("orbit", "orbit");
   const messages = [], orbits = [];
@@ -84,5 +122,5 @@ async function checkRestoreFeedback() {
   assert.equal(listRefreshes, 3);
   assert.deepEqual(messages, []);
 }
-checkRestoreFeedback().then(() => console.log("Restore counts, no-ops and partial batches passed"))
+checkRestoreFeedback().then(checkPurge).then(() => console.log("Restore counts, partial batches and mixed trash purge passed"))
   .catch(error => { console.error(error); process.exitCode = 1; });

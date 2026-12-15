@@ -1,10 +1,9 @@
-/* Downloads use the displayed image and original saved arrays; deletion is reversible. */
+/* Download displayed images and saved arrays, manage runs and confirm permanent deletion. */
 "use strict";
 (() => {
   const guarded = fn => async () => { try { await fn(); } catch (e) { toast(e.message,true); } };
   const managers=[];
   const imageTools=new Map();
-  let refreshToken=0;
   function downloadURL(url,name){const a=document.createElement("a");a.href=url;a.download=name;a.click();}
   function saveBlob(blob,name){const url=URL.createObjectURL(blob);downloadURL(url,name);setTimeout(()=>URL.revokeObjectURL(url),3000);}
   function saveJSON(value,name){if(!value)throw new Error("尚无结果");saveBlob(new Blob([JSON.stringify(value,null,2)],{type:"application/json"}),name);}
@@ -179,34 +178,69 @@
     }
     for(const tools of document.querySelectorAll('[data-orbit-canvas]'))if(!$("orbit-globe").querySelector("canvas"))tools.remove();
   }
-  function manager(host,mode,title){
-    const details=document.createElement("details");details.className="result-manager";
-    const summary=document.createElement("summary");summary.textContent=title;details.append(summary);
-    const note=document.createElement("p");note.className="hint";note.textContent=mode==="trash"?"按组号勾选全部模型记录可恢复整组。彻底删除时请分开选择密度或轨道记录。彻底删除不可恢复；共享文件保留至最后引用删除。":"勾选后移入回收站，可恢复；原始文件保留，不清理磁盘。";details.append(note);
-    const rows=document.createElement("div");rows.className="result-manager-rows";details.append(rows);
-    const selection=resultSelectionBar(rows,()=>{});
-    rows.before(selection.bar);
-    const tools=document.createElement("div");tools.className="toolbar wrap";details.append(tools);
-    const m={details,rows,mode,title,selection,revision:0};managers.push(m);
-    if(mode==="trash"){
-      for(const [kind,label] of [["model","密度"],["orbit","轨道"]]){
-        const pick=button(`选取${label}（最多 100 条）`,()=>{
-          let remaining=100;
-          for(const box of rows.querySelectorAll("input")){
-            box.checked=box.dataset.kind===kind && remaining>0;
-            if(box.checked)remaining--;
-          }
-          selection.update();
-        });
-        pick.dataset.pick=kind;
-        selection.bar.append(pick);
-      }
+  const densityTypes = new Map([
+    ["grid", "全球网格"], ["series", "定点时间序列"],
+    ["latitude", "纬度–时间剖面"], ["longitude", "经度–时间剖面"],
+    ["other", "其他运行记录"],
+  ]);
+  function densityType(item) {
+    const key = item.result_kind === "section" ? item.axis : item.result_kind;
+    return densityTypes.has(key) ? key : "other";
+  }
+  function densityLabel(item, showType = true) {
+    const name = showType && densityTypes.get(densityType(item));
+    const group = item.group_id && `组 ${item.group_id.slice(-8)}`;
+    return [name, group].filter(Boolean).join(" · ");
+  }
+  function resultList(host, mode, output) {
+    const rows = document.createElement("div");
+    rows.className = "result-manager-rows";
+    const selection = resultSelectionBar(rows, () => {});
+    const list = {rows, mode, selection, output};
+    if (output) {
+      list.group = document.createElement("details");
+      list.group.dataset.output = output;
+      list.group.hidden = true;
+      list.summary = document.createElement("summary");
+      list.group.append(list.summary);
+      host.append(list.group);
     }
-    tools.append(button("刷新列表",()=>refreshManager(m)),button(mode==="trash"?"恢复所选":"删除所选 · 可恢复",()=>mutate(m)));
-    if(mode==="trash"){const remove=button("彻底删除所选 · 不可恢复",()=>purge(m));remove.classList.add("danger");tools.append(remove);}
-    details.addEventListener("toggle",()=>{if(details.open && details.closest(".page.active"))guarded(()=>refreshManager(m))();});
-    const heading=host.querySelector(":scope > h2, :scope > .settings-head");
-    if(heading)heading.after(details);
+    const trash = mode === "trash";
+    selection.bar.append(button(trash ? "恢复所选" : "删除所选 · 可恢复", () => mutate(list)));
+    if (trash) {
+      const remove = button("彻底删除所选 · 不可恢复", () => purge(list));
+      remove.classList.add("danger");
+      selection.bar.append(remove);
+    }
+    selection.bar.hidden = true;
+    (list.group || host).append(selection.bar, rows);
+    return list;
+  }
+  function manager(host, mode, title) {
+    const details = document.createElement("details");
+    details.className = "result-manager";
+    const summary = document.createElement("summary");
+    summary.textContent = title;
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = mode === "trash"
+      ? "可同时恢复或彻底删除密度和轨道记录。按组号勾选全部模型记录可恢复整组。共享文件保留至最后一次引用被删除。"
+      : "删除所选记录会将其移入回收站，原始文件保留。";
+    const error = document.createElement("p");
+    error.className = "hint";
+    error.hidden = true;
+    details.append(summary, note, error);
+    const lists = mode === "density"
+      ? [...densityTypes.keys()].map(key => resultList(details, mode, key))
+      : [resultList(details, mode)];
+    const m = {details, summary, error, mode, title, lists, revision: 0};
+    managers.push(m);
+    details.append(button("刷新列表", () => refreshManager(m)));
+    details.addEventListener("toggle", () => {
+      if (details.open && details.closest(".page.active")) guarded(() => refreshManager(m))();
+    });
+    const heading = host.querySelector(":scope > h2, :scope > .settings-head");
+    if (heading) heading.after(details);
     else host.prepend(details);
     return m;
   }
@@ -219,60 +253,95 @@
       if(page.runs.length<(orbit?500:200))return runs;
     }
   }
-  function densityLabel(item) {
-    const names={grid:"全球网格",series:"定点时间序列",latitude:"纬度–时间剖面",longitude:"经度–时间剖面"};
-    const name=names[item.axis||item.result_kind]||"密度模拟";
-    return item.group_id ? `${name} · 组 ${item.group_id.slice(-8)}` : name;
+  function renderList(list, items) {
+    const {rows, mode, output, group, selection} = list;
+    const selected = new Set([...rows.querySelectorAll("input:checked")].map(b => b.dataset.kind + ":" + b.value));
+    if (group) {
+      group.hidden = output === "other" && !items.length;
+      if (!items.length || !rows.querySelector("input")) group.open = Boolean(items.length);
+      list.summary.textContent = `${densityTypes.get(output)}（${items.length}）`;
+    }
+    const content = document.createDocumentFragment();
+    for (const item of items) {
+      const label = document.createElement("label");
+      label.className = "result-check";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = item.run_id;
+      check.dataset.kind = item.kind;
+      check.checked = selected.has(item.kind + ":" + check.value);
+      const suffix = mode === "trash"
+        ? ` · ${item.kind === "orbit" ? "轨道" : densityLabel(item)} · ${item.run_id} · 删除于 ${item.deleted_at}` : "";
+      label.append(check, document.createTextNode(item.label + suffix));
+      content.append(label);
+    }
+    rows.replaceChildren(items.length ? content : "暂无结果");
+    selection.bar.hidden = !items.length;
+    selection.update();
   }
-  async function refreshManager(m){
-    const root=S.bootstrap?.data_root;
-    const revision=++m.revision;
+  function clearManager(m, message = "") {
+    m.summary.textContent = m.title;
+    m.error.textContent = message;
+    m.error.hidden = !message;
+    for (const list of m.lists) {
+      list.rows.replaceChildren();
+      list.selection.bar.hidden = true;
+      list.selection.update();
+      if (list.group) list.group.hidden = true;
+    }
+  }
+  async function refreshManager(m) {
+    const root = S.bootstrap?.data_root;
+    const revision = ++m.revision;
     let items;
-    if(m.mode==="trash")items=(await api("/api/results/trash")).results;
-    else if(m.mode==="orbit")items=(await listRuns(true)).map(r=>({...r,kind:"orbit",label:r.storage_name||`${r.name} · ${r.epoch} → ${r.actual_end} · ${r.model} · ${r.status}`}));
-    else if(m.mode==="history")items=(await listRuns(false)).map(r=>({...r,kind:"model",label:`${densityLabel(r)} · ${r.model_name} · ${r.time_utc} · ${r.altitude_km} km · ${r.status} · ${r.run_id}`}));
-    else {
-      const libraries=await Promise.all(["grid","series","section"].map(k=>api(`/api/library?kind=${k}`)));
-      items=libraries.flatMap(l=>l.results.map(r=>({...r,kind:"model",result_id:r.id,label:`${l.kind} · ${r.label} · ${r.id}`})));
+    try {
+      if (m.mode === "trash") items = (await api("/api/results/trash")).results;
+      else if (m.mode === "orbit") items = (await listRuns(true)).map(r => ({
+        ...r, kind: "orbit", label: r.storage_name || `${r.name} · ${r.epoch} → ${r.actual_end} · ${r.model} · ${r.status}`,
+      }));
+      else items = (await listRuns(false)).map(r => {
+        const label = [densityLabel(r, m.mode !== "density"), r.model_name || r.model_id,
+          r.time_utc, `${r.altitude_km} km`, r.status, r.run_id].filter(Boolean).join(" · ");
+        return {...r, kind: "model", label};
+      });
+    } catch (error) {
+      if (root === S.bootstrap?.data_root && revision === m.revision) clearManager(m, error.message);
+      return;
     }
-    if(root!==S.bootstrap?.data_root||revision!==m.revision)return;
-    const selected=new Set([...m.rows.querySelectorAll("input:checked")].map(b=>b.dataset.kind+":"+b.value));
-    m.rows.replaceChildren();
-    m.details.querySelector("summary").textContent=`${m.title}（${items.length}）`;
-    for(const item of items){
-      const label=document.createElement("label");
-      label.className="result-check";
-      const check=document.createElement("input");
-      check.type="checkbox";
-      check.value=item.result_id||item.run_id;
-      check.dataset.kind=item.kind;
-      check.dataset.group=Boolean(item.result_id);
-      check.checked=selected.has(item.kind+":"+check.value);
-      const suffix=m.mode==="trash"?` · ${item.kind==="orbit"?"轨道":densityLabel(item)} · ${item.run_id} · 删除于 ${item.deleted_at}`:"";
-      label.append(check,document.createTextNode(item.label+suffix));
-      m.rows.append(label);
-    }
-    if(!items.length)m.rows.textContent="暂无结果";
-    m.selection.update();
-    for(const pick of m.selection.bar.querySelectorAll("[data-pick]")){
-      pick.disabled=!items.some(item=>item.kind===pick.dataset.pick);
+    if (root !== S.bootstrap?.data_root || revision !== m.revision) return;
+    m.error.hidden = true;
+    m.summary.textContent = `${m.title}（${items.length}）`;
+    for (const list of m.lists) {
+      renderList(list, list.output ? items.filter(item => densityType(item) === list.output) : items);
     }
   }
-  async function purge(m){
-    const selected=[...m.rows.querySelectorAll("input:checked")];
-    if(!selected.length)throw new Error("请先勾选回收站结果");
-    if(selected.length>100)throw new Error("每次最多选择 100 条记录");
-    const kinds=new Set(selected.map(b=>b.dataset.kind));
-    if(kinds.size!==1)throw new Error("请分开选择轨道结果或密度结果，再彻底删除");
-    if(!window.confirm(`将彻底删除所选 ${selected.length} 条记录及其当前工作区结果文件，此操作不可恢复。共享文件保留至最后引用删除。是否继续？`))return;
-    trackJob(await api("/api/results/purge",{kind:selected[0].dataset.kind,run_ids:selected.map(b=>b.value),confirm:"permanently_delete"}));
+  async function purge(m) {
+    if (mutating || S.job?.status === "running") throw new Error("正在处理其他任务，请稍候");
+    const selected = [...m.rows.querySelectorAll("input:checked")];
+    if (!selected.length) throw new Error("请先勾选回收站结果");
+    const selection = {};
+    for (const box of selected) (selection[box.dataset.kind] ??= []).push(box.value);
+    const counts = [
+      selection.model && `密度 ${selection.model.length} 条`,
+      selection.orbit && `轨道 ${selection.orbit.length} 条`,
+    ].filter(Boolean).join("、");
+    if (!window.confirm(`将彻底删除所选 ${selected.length} 条记录（${counts}）及其当前工作区结果文件。\n` +
+        "此操作不可恢复。共享文件保留至最后一次引用被删除。是否继续？")) return;
+    mutating = true;
+    try {
+      trackJob(await api("/api/results/purge", {selection, confirm: "permanently_delete"}));
+    } finally {
+      mutating = false;
+    }
   }
-  async function afterPurge(job){
-    if(job.result?.kind==="orbit")await window.OrbitUI.resultsChanged(job.result.run_ids||[]);
-    if(job.result?.kind==="model")await refreshResults();
-    if(S.page==="comparison")await loadComparison();if(S.page==="settings")await loadHistory();
-    await refresh();toast("所选结果已彻底删除；无法恢复");
-    for(const warning of job.result?.warnings||[])toast(warning,true);
+  async function afterPurge(job) {
+    const {model = [], orbit = []} = job.result.selection;
+    if (orbit.length) await window.OrbitUI.resultsChanged(orbit);
+    if (model.length) await refreshResults();
+    if (S.page === "comparison") await loadComparison();
+    if (S.page === "settings") await loadHistory();
+    toast(`已彻底删除 ${model.length + orbit.length} 条记录，无法恢复`);
+    for (const warning of job.result.warnings || []) toast(warning, true);
   }
   let mutating=false;
   async function mutate(m){
@@ -298,9 +367,8 @@
         for(let i=0;i<boxes.length;i+=100){
           if(root!==S.bootstrap?.data_root)return;
           const batch=boxes.slice(i,i+100);
-          const key=batch[0].dataset.group==="true"?"result_ids":"run_ids";
           const response=await api(restore?"/api/results/restore":"/api/results/delete",
-            {kind,[key]:batch.map(b=>b.value)});
+            {kind,run_ids:batch.map(b=>b.value)});
           completed+=batch.length;
           if(restore)for(const key of Object.keys(counts))counts[key]+=response[key]?.length||0;
           if(kind==="orbit")orbitIds.push(...(restore?response.restored:response.run_ids));
@@ -322,20 +390,20 @@
     }
     if(root===S.bootstrap?.data_root)toast(restore?restoreSummary():"所选结果已移入回收站");
   }
-  async function refresh(){
-    const token=++refreshToken;
+  async function refresh() {
     mountImages();
-    for(const m of managers){
-      if(token!==refreshToken)return;
-      if(m.root!==S.bootstrap?.data_root){
-        m.root=S.bootstrap?.data_root;
-        m.rows.replaceChildren();
-        m.selection.update();
+    const pending = [];
+    for (const m of managers) {
+      if (m.root !== S.bootstrap?.data_root) {
+        m.root = S.bootstrap?.data_root;
+        m.revision++;
+        clearManager(m);
       }
-      if(!m.details.open||m.details.closest(".page").id!==`page-${S.page}`)continue;
-      try{await refreshManager(m);}
-      catch(error){if(token===refreshToken){m.rows.textContent=error.message;m.selection.update();}}
+      if (m.details.open && m.details.closest(".page").id === `page-${S.page}`) {
+        pending.push(refreshManager(m));
+      }
     }
+    await Promise.all(pending);
   }
   async function removeOne(orbit){
     const picker=$(orbit?"orbit-history":"density-group");
@@ -353,10 +421,8 @@
   historyBar.bar.append(button("删除所选 · 可恢复",()=>mutate({rows:$("history-table"),mode:"history"})));
   $("density-delete").onclick=guarded(()=>removeOne(false));
   $("orbit-delete").onclick=guarded(()=>removeOne(true));
-  manager($("page-comparison").firstElementChild,"model","选择 / 删除模拟结果组");
-  manager($("orbit-view-data"),"orbit","选择 / 删除轨道历史");
   manager($("settings-pane-history").firstElementChild,"history","选择 / 删除运行记录");
-  manager($("managed-density"),"history","密度模拟 · 按模型运行记录").details.open=true;
+  manager($("managed-density"),"density","密度模拟").details.open=true;
   manager($("managed-orbit"),"orbit","轨道模拟").details.open=true;
   manager($("managed-trash"),"trash","回收站 · 恢复 / 彻底删除").details.open=true;
   $("orbit-view-data").prepend(button("下载完整轨道数据",()=>window.OrbitUI.downloadData()));

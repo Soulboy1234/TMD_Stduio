@@ -97,6 +97,7 @@ class ResultPurger:
         if kind == "orbit":
             store = OrbitStore(self.root / "orbits", OrbitRunRepository(self.database))
             for run_id in ids:
+                self.check(event)
                 for candidate in (store.directory(run_id), self.root / "exports/orbits" / run_id):
                     checked = self.local(str(candidate))
                     if checked is not None and checked.exists():
@@ -145,17 +146,22 @@ class ResultPurger:
                 continue  # an unidentifiable archive is never guessed to belong to this selection
         return chosen, external
 
-    def purge(self, kind: str, ids: list[str], event: Event) -> dict[str, Any]:
+    def purge(self, selection: dict[str, list[str]], event: Event) -> dict[str, Any]:
         with workspace_lock(self.root):
             self.recover()
             self.check(event)
-            self.repository.require_trashed(kind, ids)
-            candidates, external = self.candidates(kind, ids, event)
+            self.repository.require_trashed(selection)
+            candidates: set[Path] = set()
+            external = 0
+            for kind, ids in selection.items():
+                paths, skipped = self.candidates(kind, ids, event)
+                candidates.update(paths)
+                external += skipped
             self.staging.mkdir(exist_ok=True)
             folder = self.staging / str(uuid4())
             folder.mkdir()
             plan: dict[str, Any] = {
-                "selection": [[kind, run_id] for run_id in ids],
+                "selection": [[kind, run_id] for kind, ids in selection.items() for run_id in ids],
                 "entries": [
                     {"source": path.relative_to(self.root).as_posix(), "slot": str(i)}
                     for i, path in enumerate(sorted(candidates))
@@ -172,7 +178,7 @@ class ResultPurger:
                     self.check(event)
                     (self.root / entry["source"]).rename(folder / entry["slot"])
                 self.check(event)
-                self.repository.commit_purge(kind, ids)
+                self.repository.commit_purge(selection)
             except BaseException:
                 self.rollback(folder, plan)
                 raise
@@ -188,8 +194,7 @@ class ResultPurger:
                     f"{self.unidentified_archives} 个下载包损坏或无法辨识，未猜测归属删除"
                 )
             return {
-                "kind": kind,
-                "run_ids": ids,
+                "selection": selection,
                 "recoverable": False,
                 "removed_paths": len(candidates),
                 "warnings": warnings,

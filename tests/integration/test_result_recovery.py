@@ -53,11 +53,11 @@ def test_purge_only_removes_unshared_files_with_identifiable_owners(purger):
     manifest.write_text('{"source_run_id":"a"}')
     array = manifest.with_suffix(".npy")
     array.write_bytes(b"fixture")
-    result = purger.purge("model", ["a"], Event())
+    result = purger.purge({"model": ["a"]}, Event())
     assert result["removed_paths"] == 4 and len(result["warnings"]) == 2
     assert not any(p.exists() for p in (manifest, array, owned, directory / "exclusive.zip"))
     assert all(p.is_file() for p in (broken, shared, protected, directory / "shared.zip"))
-    purger.repository.commit_purge.assert_called_once_with("model", ["a"])
+    purger.repository.commit_purge.assert_called_once_with({"model": ["a"]})
 
 
 @pytest.mark.parametrize("stage", ["plan", "commit", "cleanup"])
@@ -77,12 +77,12 @@ def test_purge_recovers_at_transaction_boundaries(purger, stage, monkeypatch):
         else:
             patch.setattr(result_purge.shutil, "rmtree", Mock(side_effect=OSError("fixture")))
         if stage == "cleanup":
-            result = purger.purge("model", ["a"], Event())
+            result = purger.purge({"model": ["a"]}, Event())
             assert "重试" in result["warnings"][0]
             assert not source.exists() and any(purger.staging.iterdir())
         else:
             with pytest.raises(OSError, match="fixture"):
-                purger.purge("model", ["a"], Event())
+                purger.purge({"model": ["a"]}, Event())
             assert source.read_bytes() == b"original"
             assert not any(purger.staging.iterdir())
     purger.repository.purge_committed.return_value = stage == "cleanup"
@@ -229,6 +229,18 @@ def test_invalid_trash_and_purge_selections_never_open_database(tmp_path):
             service.trash("model", ids)
         with pytest.raises(ValueError, match=reason):
             service.purge("orbit", ids, Event())
+    valid = [str(run_id)]
+    for selection in (
+        None,
+        {},
+        {"unknown": valid},
+        {"orbit": [None]},
+        {"model": valid, "orbit": []},
+    ):
+        with pytest.raises(ValueError, match="选择无效"):
+            service.purge_selection(selection, Event())
+    with pytest.raises(ValueError, match="选择无效"):
+        service.purge("model", [str(uuid4()) for _ in range(101)], Event())
     assert not path.exists()
 
 

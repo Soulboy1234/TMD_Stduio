@@ -1806,9 +1806,9 @@ button.view-lock {
 .result-downloads { margin: 12px 0 16px; }
 .result-manager { border-top: 1px solid var(--line); margin-top: 14px; padding: 12px 0; }
 .result-manager:first-child { border: 0; padding: 0; margin: 0; }
-.result-manager:not(:has(.result-check)) :is(.result-selection, .toolbar button:not(:first-child)) {
-  display: none;
-}
+.result-manager .result-selection .hint { margin-right: auto; }
+#managed-density [data-output] { border-top: 1px solid var(--line); padding-top: 12px; margin: 12px 0; }
+#managed-density [data-output] summary { font-size: 14px; }
 .result-manager-rows:not(:has(input)) { color: var(--muted); font-size: 13px; }
 .result-manager summary { font-size: 14px; font-weight: 600; color: var(--text); }
 .result-manager-rows {

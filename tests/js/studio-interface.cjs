@@ -717,6 +717,74 @@ async function checkRetainedGrid(page) {
   assert.match(await globe.innerText(), /synthetic-b − synthetic-a \[kg m-3\]/);
 }
 
+async function checkResultManagement(page) {
+  assert.equal(await page.locator("#page-comparison .result-manager, #orbit-view-data .result-manager").count(), 0);
+  await page.click('[data-orbit-view="data"]');
+  assert.ok(await page.isVisible("#orbit-history"));
+  assert.ok(await page.getByText("下载完整轨道数据", {exact:true}).isVisible());
+
+  // Add both directions to the synthetic grid, time series and orbit runs from earlier checks.
+  await page.click('[data-page="simulation"]');
+  await page.selectOption('[data-mode="synthetic-a"]', "database");
+  for (const [mode, fixed] of [["latitude_time","longitude"], ["longitude_time","latitude"]]) {
+    await page.selectOption("#output", mode);
+    await page.fill("#section-" + fixed, "0");
+    const [response] = await Promise.all([page.waitForResponse("**/api/simulation"), page.click("#start")]);
+    assert.equal(response.status(), 202);
+    await page.waitForFunction(id => S.job?.id === id && S.job.status === "completed", (await response.json()).id);
+    await page.locator("#section-image").waitFor();
+  }
+
+  await page.click('[data-page="results"]');
+  const density = page.locator("#managed-density");
+  const orbit = page.locator("#managed-orbit");
+  const trash = page.locator("#managed-trash");
+  const button = (list, name) => list.getByRole("button", { name, exact: true });
+  const grid = density.locator('[data-output="grid"]');
+  await orbit.locator("input").first().waitFor();
+  await trash.getByText("暂无结果").waitFor();
+  const history = await (await page.request.get(new URL("/api/history", page.url()).href)).json();
+  for (const key of ["grid", "series", "latitude", "longitude"]) {
+    const list = density.locator(`[data-output="${key}"]`);
+    const expected = history.runs.filter(r => (r.axis || r.result_kind) === key).map(r => r.run_id);
+    assert.ok(expected.length, key);
+    assert.deepEqual(await list.locator("input").evaluateAll(nodes => nodes.map(n => n.value)), expected);
+  }
+  await button(grid, "全选").click();
+  const count = await grid.locator("input").count();
+  assert.equal(await density.locator("input:checked").count(), count);
+  await page.setViewportSize({width:390, height:844});
+  await checkPage(page, "results");
+  await page.setViewportSize({width:1440, height:900});
+  await button(grid, "删除所选 · 可恢复").click();
+  await trash.locator('input[data-kind="model"]').first().waitFor();
+  await orbit.locator("input").first().check();
+  await button(orbit, "删除所选 · 可恢复").click();
+  await trash.locator('input[data-kind="orbit"]').waitFor();
+  assert.equal(await trash.locator("[data-pick]").count(), 0);
+  await button(trash, "全选").click();
+  assert.equal(await trash.locator("input:checked").count(), count + 1);
+  const purge = button(trash, "彻底删除所选 · 不可恢复");
+  const requests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/results/purge") requests.push(request.postDataJSON());
+  });
+  let confirmation;
+  page.once("dialog", dialog => { confirmation = dialog.message(); return dialog.dismiss(); });
+  await purge.click();
+  assert.match(confirmation, /密度.*轨道.*不可恢复/s);
+  assert.equal(requests.length, 0);
+  assert.equal(await trash.locator("input:checked").count(), count + 1);
+  page.once("dialog", dialog => dialog.accept());
+  await purge.click();
+  await trash.getByText("暂无结果").waitFor();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].selection.model.length, count);
+  assert.equal(requests[0].selection.orbit.length, 1);
+  assert.equal(await orbit.locator("input").count(), 1);
+  assert.ok(await density.locator('[data-output="series"] input').count() > 0);
+}
+
 async function verify(browser, url) {
   const page = await browser.newPage({
     viewport: { width: 1366, height: 840 }, colorScheme: "light", reducedMotion: "no-preference", hasTouch:true,
@@ -784,6 +852,7 @@ async function verify(browser, url) {
   await checkCoordinates(page);
   await checkOrbitPlots(page);
   await checkOrbitResultDetails(page);
+  await checkResultManagement(page);
   assert.deepEqual(errors, []);
 }
 
@@ -815,7 +884,7 @@ async function run() {
     await browser?.close();
     assert.equal((await stopped)[0], 0, "Synthetic console failed");
   }
-  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, coordinates and history, sampling, WebGL globes, PNG backgrounds, orbit gestures and result details passed");
+  console.log("Studio navigation, keyboard, layout, driver policy, contextual help, empty startup, retained maps, coordinates and history, sampling, WebGL globes, PNG backgrounds, orbit gestures, result details, grouped lists and mixed trash purge passed");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

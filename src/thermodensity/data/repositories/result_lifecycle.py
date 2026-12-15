@@ -94,48 +94,48 @@ class ResultLifecycleRepository:
             }
         return rows, purged
 
-    def require_trashed(self, kind: str, ids: list[str]) -> None:
+    def require_trashed(self, selection: dict[str, list[str]]) -> None:
         with connect(self.database_path) as connection:
-            for run_id in ids:
-                if not connection.execute(
-                    "SELECT 1 FROM result_trash WHERE kind=? AND run_id=?", [kind, run_id]
-                ).fetchone():
+            for kind, ids in selection.items():
+                count = connection.execute(
+                    "SELECT count(*) FROM result_trash WHERE kind=? AND run_id=ANY(?::UUID[])",
+                    [kind, ids],
+                ).fetchone()
+                if count is None or count[0] != len(ids):
                     raise ValueError("只能彻底删除回收站内的结果，请刷新列表")
 
-    def commit_purge(self, kind: str, ids: list[str]) -> None:
-        """Commit all tombstones, payload cleanup and trash removals in one transaction."""
+    def commit_purge(self, selection: dict[str, list[str]]) -> None:
+        """Commit both kinds together, rechecking the confirmed IDs inside the transaction."""
         with transaction(self.database_path) as connection:
-            for run_id in ids:
+            for kind, ids in selection.items():
+                removed = connection.execute(
+                    "DELETE FROM result_trash WHERE kind=? AND run_id=ANY(?::UUID[]) "
+                    "RETURNING run_id",
+                    [kind, ids],
+                ).fetchall()
+                if len(removed) != len(ids):
+                    raise ValueError("只能彻底删除回收站内的结果，请刷新列表")
                 connection.execute(
-                    "INSERT INTO result_purges VALUES (?, ?, current_timestamp)",
-                    [kind, run_id],
+                    "INSERT INTO result_purges SELECT ?, unnest(?::UUID[]), current_timestamp",
+                    [kind, ids],
                 )
                 if kind == "orbit":
-                    connection.execute("DELETE FROM orbit_runs WHERE run_id=?", [run_id])
-                else:
-                    connection.execute("DELETE FROM density_results WHERE run_id=?", [run_id])
-                    connection.execute("DELETE FROM model_run_inputs WHERE run_id=?", [run_id])
-                    connection.execute("DELETE FROM model_run_artifacts WHERE run_id=?", [run_id])
-                    # DuckDB cannot delete FK parents after child deletion
-                    # in the same transaction.
-                    # Retain only the required index identity; clear replay/output payloads.
-                    connection.execute(
-                        "UPDATE model_runs SET status='purged', request=NULL, "
-                        "calculation_metadata=NULL, input_hash=NULL, result_hash=NULL, "
-                        "output_path=NULL, output_sha256=NULL, error_message=NULL, "
-                        "output_availability='not_applicable', cache_key=NULL, "
-                        "cached_from_run_id=NULL, model_name=NULL, package_version=NULL, "
-                        "git_commit=NULL, driver_mode=NULL, provider_id=NULL, "
-                        "provenance_status=NULL, started_at_utc=NULL, "
-                        "runtime_seconds=NULL, "
-                        "grid_resolution_deg=NULL, task_id=NULL, "
-                        "output_missing_at_utc=NULL, output_missing_reason=NULL "
-                        "WHERE run_id=?",
-                        [run_id],
-                    )
-                marker = connection.execute(
-                    "DELETE FROM result_trash WHERE kind=? AND run_id=? RETURNING run_id",
-                    [kind, run_id],
-                ).fetchone()
-                if marker is None:
-                    raise ValueError("只能彻底删除回收站内的结果，请刷新列表")
+                    connection.execute("DELETE FROM orbit_runs WHERE run_id=ANY(?::UUID[])", [ids])
+                    continue
+                for table in ("density_results", "model_run_inputs", "model_run_artifacts"):
+                    connection.execute(f"DELETE FROM {table} WHERE run_id=ANY(?::UUID[])", [ids])
+                # DuckDB cannot delete FK parents after child deletion in the same transaction.
+                # Retain only the required index identity and clear replay/output payloads.
+                connection.execute(
+                    "UPDATE model_runs SET status='purged', request=NULL, "
+                    "calculation_metadata=NULL, input_hash=NULL, result_hash=NULL, "
+                    "output_path=NULL, output_sha256=NULL, error_message=NULL, "
+                    "output_availability='not_applicable', cache_key=NULL, "
+                    "cached_from_run_id=NULL, model_name=NULL, package_version=NULL, "
+                    "git_commit=NULL, driver_mode=NULL, provider_id=NULL, "
+                    "provenance_status=NULL, started_at_utc=NULL, "
+                    "runtime_seconds=NULL, grid_resolution_deg=NULL, task_id=NULL, "
+                    "output_missing_at_utc=NULL, output_missing_reason=NULL "
+                    "WHERE run_id=ANY(?::UUID[])",
+                    [ids],
+                )

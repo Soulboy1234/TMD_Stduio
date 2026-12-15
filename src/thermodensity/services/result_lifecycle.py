@@ -16,16 +16,29 @@ class ResultLifecycleService:
         ResultPurger(database_path).recover()
 
     def purge(self, kind: str, run_ids: list[str], cancelled: Event) -> dict[str, Any]:
-        if (
-            kind not in {"model", "orbit"}
-            or not 1 <= len(run_ids) <= 100
-            or len(set(run_ids)) != len(run_ids)
-        ):
+        """Preserve the single-kind request limit and response for existing clients."""
+        if len(run_ids) > 100:
             raise ValueError("彻底删除选择无效")
-        for run_id in run_ids:
-            if str(UUID(run_id)) != run_id:
-                raise ValueError("结果 ID 无效")
-        return ResultPurger(self.database_path).purge(kind, run_ids, cancelled)
+        result = self.purge_selection({kind: run_ids}, cancelled)
+        return {**result, "kind": kind, "run_ids": run_ids}
+
+    def purge_selection(self, selection: dict[str, list[str]], cancelled: Event) -> dict[str, Any]:
+        """Validate all explicitly selected IDs before staging files of either kind."""
+        if not isinstance(selection, dict) or not selection:
+            raise ValueError("彻底删除选择无效")
+        for kind, ids in selection.items():
+            if (
+                kind not in {"model", "orbit"}
+                or not isinstance(ids, list)
+                or not ids
+                or not all(isinstance(key, str) for key in ids)
+                or len(set(ids)) != len(ids)
+            ):
+                raise ValueError("彻底删除选择无效")
+            for run_id in ids:
+                if str(UUID(run_id)) != run_id:
+                    raise ValueError("结果 ID 无效")
+        return ResultPurger(self.database_path).purge(selection, cancelled)
 
     def trash(self, kind: str, run_ids: list[str]) -> dict[str, Any]:
         if (

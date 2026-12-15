@@ -1,5 +1,14 @@
 # 开发日志
 
+## 2026-12-15 模拟结果分列和回收站全选
+
+从干净的 `feat/ui-comparison-model-labels`（`ce6c7a3`）建立 `feat/ui-simulation-result-management`。按[模拟结果管理需求](REQUIREMENTS.md#模拟结果管理)移除比较与轨道数据页重复的批量删除面板，保留比较选组、轨道历史选择和单条操作。管理页读取一次完整的分页历史，按输出及剖面方向分别计数、选择和删除，未分类记录另列。
+
+- 按[结果管理契约](ARCHITECTURE.md#结果下载与可恢复删除)扩展彻底删除请求。一次确认只提交勾选的运行 ID，密度与轨道共用一个后台任务和事务，保留原有恢复清单格式、共享文件保护和旧请求兼容性。未修改数据库结构、模型计算或驱动。
+- 离线专项 `pytest -q -m "not native_model"` 覆盖 `test_orbit_names_and_purge`、`test_result_recovery`、`test_console_boundaries` 和 `test_backup`，59 通过，0 失败，1 项原生测试未选。合成的 101 条密度和 1 条轨道记录验证跨类别删除、失效回滚及未勾选记录保护。
+- Node 的 `result-selection`、`density-results` 和 `orbit-ui` 通过，含一次提交 202 条记录和按类型刷新。Chrome 159 的 `studio-interface` 在临时工作区验证四类密度记录、勾选隔离、取消与确认、跨类别清空和窄屏排版。另用合成历史查看了未分类列表。快速检查通过。交付提交的完整离线检查按[验收流程](ACCEPTANCE.md#离线提交与合并检查)另存本机证据。
+- 复核[未决问题](OPEN_ISSUES.md)，已有归档、许可及科学验证事项无变化。所有删除实验仅针对合成记录，未使用实际工作区数据。
+
 ## 2026-12-15 比较图例和参照模型
 
 从干净的 `test/coverage-501`（`d068720`）建立 `feat/ui-comparison-model-labels`。按[比较显示规则](REQUIREMENTS.md#多模型比较)统一轨道演化、全球网格与球面、时序、剖面和扰动值的名称。保留选择与交换控件的 A/B、模型和运行 ID、计算公式及单位。比较结果携带轨道记录保存的模型名。旧结果保留原标签，原有控制条件、参考来源和未计算密度的说明继续可见。
