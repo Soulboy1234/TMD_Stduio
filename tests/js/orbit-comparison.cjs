@@ -5,7 +5,13 @@ const path = require("node:path");
 const vm = require("node:vm");
 (async()=>{
 const {ViewElement}=require("./view-fixtures.cjs");
-const context = {window:{}};
+let now=0,timer=null;
+const context = {
+  window:{},performance:{now:()=>now},
+  setInterval(callback,interval){assert.equal(timer,null);timer={callback,interval};return timer;},
+  clearInterval(handle){assert.equal(handle,timer);timer=null;},
+};
+function tick(ms=timer.interval){now+=ms;timer.callback();}
 for(const file of ["view-gestures.js","orbit-plots.js","orbit-results.js","orbit-comparison.js"]){
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
 }
@@ -29,7 +35,7 @@ const target={
 const container={
   set innerHTML(markup){
     this.markup=markup;this.nodes=new Map();
-    for(const key of ["cursor","time","prev","next","defaults","ground","map-note","space","separation"])this.nodes.set(`[data-comparison-${key}]`,new Node());
+    for(const key of ["cursor","time","prev","next","play","speed","wait","defaults","ground","map-note","space","separation"])this.nodes.set(`[data-comparison-${key}]`,new Node());
     for(const prefix of ["ground","space"])for(const key of ["in","out","reset","readout","range","window","retry","status","focus","delta"])this.nodes.set(`[data-${prefix}-${key}]`,new Node());
     for(const [attr] of markup.matchAll(/data-comparison-peak="\d+"/g))this.nodes.set(`[${attr}]`,new Node());
     this.nodes.set("[data-comparison-charts]",target);
@@ -129,16 +135,33 @@ assert.ok(map.innerHTML.indexOf('data-ground-outline="b"')<map.innerHTML.indexOf
 assert.ok(map.innerHTML.indexOf('data-ground-dots="b"')<map.innerHTML.indexOf('data-ground-colored="a"'),"dense dots do not hide line styles");
 assert.ok(map.innerHTML.indexOf('data-ground-cursor="a"')>map.innerHTML.indexOf('data-ground-dots="b"'),"all cursors are above all paths");
 assert.notEqual(map.querySelector('[data-ground-cursor="a"]').r,map.querySelector('[data-ground-cursor="b"]').r,"coincident cursors remain distinguishable");
+const ring=map.querySelector('[data-ground-cursor="b"]'),dot=map.querySelector('[data-ground-center="b"]');
+assert.match(map.innerHTML,/data-ground-cursor="b"[^>]*stroke-width="1\.25"/);
+assert.match(map.innerHTML,/data-ground-center="b"[^>]*fill="#c06e30"/);
+for(const key of ["a","b"]){
+  assert.ok(map.innerHTML.includes(`data-ground-halo="${key}" fill="white"`));
+  assert.ok(map.innerHTML.indexOf(`data-ground-halo="${key}"`)<map.innerHTML.indexOf('data-ground-cursor="a"'));
+}
+const halo=map.querySelector('[data-ground-halo="b"]');
+assert.equal(halo.r,dot.r+1.5);
+assert.deepEqual([halo.cx,halo.cy],[ring.cx,ring.cy]);
+assert.equal(dot.r,map.querySelector('[data-ground-cursor="a"]').r*4/5);
+assert.equal(dot.r,ring.r*4/9);
+assert.deepEqual([dot.cx,dot.cy],[ring.cx,ring.cy]);
+const originalRadius=dot.r;
 c.a_longitude_deg=[1,2];c.a_latitude_deg=[1,2];
 assert.ok(map.innerHTML.includes('data-ground-line="b"')&&map.innerHTML.includes('stroke-dasharray="7 3"'));
 container.querySelector("[data-ground-in]").fire("click");
 assert.equal(controller.snapshot().groundZoom,2);
+assert.equal(dot.r,originalRadius/2,"a zoomed center stays the same size on screen");
 assert.ok(map.viewBox.endsWith("410 225"),"zoom preserves the viewport center");
 const toggle=container.toggles.find(input=>input.value==="b");toggle.checked=false;toggle.fire("change");
 assert.equal(map.querySelector('[data-ground-line="b"]').style.display,"none");
 assert.equal(map.querySelector('[data-ground-outline="b"]').style.display,"none");
 assert.equal(map.querySelector('[data-ground-dots="b"]').style.display,"none");
 assert.equal(map.querySelector('[data-ground-cursor="b"]').style.visibility,"hidden");
+assert.equal(dot.style.visibility,"hidden");
+assert.equal(halo.style.visibility,"hidden");
 controller=context.window.OrbitComparison.render(container,result,{view:controller.snapshot()});
 assert.equal(controller.snapshot().groundZoom,2);assert.deepEqual(Array.from(controller.snapshot().hiddenTracks),["b"]);
 map=container.querySelector("[data-comparison-ground]");
@@ -188,6 +211,12 @@ assert.equal(controller.snapshot().spaceRange,"recent");
 assert.equal(target.charts.length,2);assert.equal(container.inputs.length,result.quantities.length+7);
 map=container.querySelector("[data-comparison-ground]");
 assert.ok(map.innerHTML.includes('data-ground-line="reference"')&&!map.innerHTML.includes('data-ground-line="b"'),"single assessment maps A and reference only");
+assert.match(map.innerHTML,/data-ground-center="reference"[^>]*fill="#7962b1"/);
+container.querySelector("[data-comparison-play]").fire("click");
+tick();
+assert.equal(controller.snapshot().index,1);
+assert.equal(map.querySelector('[data-ground-center="reference"]').style.visibility,"hidden","a missing reference position has no marker");
+assert.equal(timer,null);
 assert.ok(!target.markup.includes("Test B")&&!container.markup.includes("B − 参考")&&!container.markup.includes("RTN 分量"),"single assessment does not duplicate B or show zero A-B differences");
 const overlay=container.inputs.find(input=>input.value==="altitude_m");overlay.checked=true;overlay.fire("change");
 assert.ok(target.markup.includes('stroke="#7962b1"'),"reference keeps purple in single assessment");
@@ -220,6 +249,27 @@ assert.deepEqual(pages,[],"no upfront fetch of full tracks");
 assert.equal(spaceUpdates.at(-1)[3].columns.elapsed_s.length,100);
 map=container.querySelector("[data-comparison-ground]");
 assert.equal((map.querySelector('[data-ground-dots="a"]').d.match(/M/g)||[]).length,100,"at the beginning, forward-fill exactly 100 displayed map points");
+const play=container.querySelector("[data-comparison-play]"),speed=container.querySelector("[data-comparison-speed]");
+const wait=container.querySelector("[data-comparison-wait]"),slider=container.querySelector("[data-comparison-cursor]");
+assert.equal(speed.value,"samples");play.fire("click");
+assert.equal(timer.interval,200);assert.equal(play.textContent,"暂停");
+tick();assert.equal(controller.snapshot().index,0,"hold both projections while the next window is pending");
+await flush();tick();
+assert.equal(controller.snapshot().index,1);assert.equal(spaceUpdates.at(-1)[0],1);
+assert.equal(spaceUpdates.at(-1)[3].cursor_index,10);
+assert.equal(map.querySelector('[data-ground-center="b"]').cx,map.querySelector('[data-ground-cursor="b"]').cx);
+assert.match(container.querySelector("[data-ground-readout]").textContent,/1\.00000000/);
+assert.ok(container.querySelector("[data-comparison-time]").textContent.includes(long.columns.time_utc[1]));
+play.fire("click");assert.equal(timer,null);assert.equal(play.textContent,"播放");
+await flush();speed.value="1";speed.fire("change");play.fire("click");tick(5000);
+assert.equal(wait.textContent,"距下一点 5 秒");
+speed.value="10";speed.fire("change");tick(500);
+assert.equal(controller.snapshot().index,2,"changing speed keeps elapsed simulation time");
+slider.value="15";slider.fire("input");await flush();tick(100);
+assert.equal(controller.snapshot().index,15,"seeking resets elapsed simulation time");
+assert.equal(wait.textContent,"距下一点 1 秒");
+controller.setActive(false);assert.equal(timer,null);assert.equal(wait.hidden,true);
+controller.setActive(true);
 controller.update(15);await flush();assert.ok(container.querySelector("[data-ground-window]").textContent.includes("52–151"));
 controller.update(24);await flush();assert.ok(container.querySelector("[data-ground-window]").textContent.includes("142–241"));
 spaceRange.value="all";spaceRange.fire("change");await flush();
@@ -241,9 +291,19 @@ assert.ok(container.querySelector("[data-ground-delta]").textContent.includes("1
 assert.equal(spaceUpdates.at(-1)[3].start_index,141,"returning to recent after loading all finds the exact original UTC");
 controller=context.window.OrbitComparison.render(container,long,{view:controller.snapshot(),active:false,loadRecent});
 assert.equal(controller.snapshot().groundRange,"recent");assert.equal(controller.snapshot().spaceRange,"recent");
-controller.setActive(true);controller.setActive(false);controller.dispose();
+controller.setActive(true);
+assert.equal(container.querySelector("[data-comparison-speed]").value,"10");
+container.querySelector("[data-comparison-play]").fire("click");
+assert.equal(controller.snapshot().index,0,"replay returns to the first shared UTC");
+controller.setActive(false);assert.equal(timer,null);
+controller.setActive(true);container.querySelector("[data-comparison-play]").fire("click");
+controller.dispose();assert.equal(timer,null,"discarded comparisons stop playback");
 assert.ok(target.charts.every(chart=>chart.badge.removed),"closing a comparison releases every chart");
-assert.deepEqual(active.slice(-3),[false,true,false]);assert.equal(disposed,1);
+assert.deepEqual(active.slice(-4),[false,true,false,true]);assert.equal(disposed,1);
+const one={...long,shared_samples:1,columns:{...long.columns,elapsed_s:[0],time_utc:[long.start_utc]}};
+controller=context.window.OrbitComparison.render(container,one);
+assert.equal(container.querySelector("[data-comparison-play]").disabled,true);
+controller.dispose();
 let loaded=[],resolvers=new Map(),changes=0;
 const loader=context.window.OrbitPlots.createRecentWindowLoader(i=>new Promise(resolve=>{loaded.push(i);resolvers.set(i,resolve);}),()=>changes++);
 loader.request(0);loader.request(1);loader.request(2);
@@ -266,5 +326,6 @@ stale.read("all",0);stale.dispose();await flush();
 assert.equal(latePages,1);assert.equal(lateDraws,0,"a disposed comparison stops paging and drawing");
 console.log("13 check groups passed: quantity catalog; circle UTC; escaped provenance/statistics; shared UTC; selection; reference residuals; single assessment; map date-line/styles; zoom/visibility/click; map fallback; independent 100-point windows/start/middle/end; small angular separation; 3D lifecycle/state retention");
 console.log("2 regression groups passed: raw 100 points despite sparse curve nodes; request coalescing, stale responses, disposal and explicit errors");
+console.log("Comparison playback passed: centered dots, visibility, prefetch, synchronization, seek, speed, pause, replay and disposal");
 
 })().catch(error=>{console.error(error);process.exitCode=1;});

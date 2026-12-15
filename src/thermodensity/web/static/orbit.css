@@ -273,8 +273,21 @@ ul.orbit-comparison-warning { padding-left: 28px; }
 .orbit-comparison-kpi { display: grid; gap: 7px; padding: 12px; font-size: 12px; }
 .orbit-comparison-kpi strong { font-size: 19px; }
 .orbit-comparison-kpi small { font-weight: 400; font-size: 12px; }
-.orbit-comparison-navigation { margin: 14px 0 4px; padding: 8px 12px; }
-.orbit-comparison-navigation [data-comparison-cursor] { flex: 1; min-width: 80px; width: 80px; }
+.orbit-comparison-navigation { margin: 14px 0 10px; padding: 8px 12px; }
+.orbit-comparison-navigation .toolbar { align-items: center; margin-bottom: 6px; }
+.orbit-comparison-navigation .hint { margin: 0; text-wrap: balance; }
+.orbit-comparison-navigation [data-comparison-wait] { margin-inline-start: 8px; white-space: nowrap; }
+.orbit-comparison-seek { display: flex; align-items: center; gap: 8px; flex: 1 1 255px; min-width: 0; }
+.orbit-comparison-seek [data-comparison-cursor] { flex: 1; min-width: 0; width: 80px; }
+@media (min-width: 861px) and (min-height: 700px) {
+  .orbit-comparison-navigation {
+    position: sticky;
+    top: calc(-1 * var(--inset));
+    z-index: 4;
+    box-shadow: 0 0 0 6px var(--surface);
+  }
+  .orbit-comparison-tracks :is(button, select, input, [tabindex]) { scroll-margin-top: 100px; }
+}
 .orbit-comparison-separation { font-variant-numeric: tabular-nums; }
 .orbit-comparison-details code { font-size: 12px; }
 .orbit-comparison-ground, .orbit-comparison-space { margin: 16px 0; }

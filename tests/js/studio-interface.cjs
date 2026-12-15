@@ -327,6 +327,37 @@ async function checkOrbitResultDetails(page) {
     await page.locator(`[data-${kind}-window]`).filter({hasText:"1–100 / 121"}).waitFor();
   }
   await page.locator("[data-comparison-space] canvas").waitFor();
+  const compareCursor=page.locator("[data-comparison-cursor]"),comparePlay=page.locator("[data-comparison-play]");
+  assert.equal(await page.inputValue("[data-comparison-speed]"),"samples");
+  const lastDisplay=Number(await compareCursor.getAttribute("max"));
+  const startDisplay=lastDisplay-8;
+  await compareCursor.fill(String(startDisplay));
+  await page.locator("[data-ground-window]").filter({hasText:"共 100 点"}).waitFor();
+  const center=page.locator('[data-ground-center="b"]');
+  const beforePlay=await center.getAttribute("cx");
+  await comparePlay.click();
+  await page.waitForFunction(start=>Number(document.querySelector("[data-comparison-cursor]").value)>start,startDisplay);
+  await comparePlay.click();
+  const paused=Number(await compareCursor.inputValue());
+  assert.equal(await comparePlay.innerText(),"播放");
+  assert.notEqual(await center.getAttribute("cx"),beforePlay);
+  const outer=page.locator('[data-ground-cursor="b"]');
+  assert.equal(await outer.getAttribute("stroke-width"),"1.25");
+  for(const [selector,diameter] of [['[data-ground-cursor="a"]',10],['[data-ground-center="b"]',8],
+    ['[data-ground-halo="a"]',13],['[data-ground-halo="b"]',11]]){
+    const marker=await page.locator(selector).boundingBox();
+    assert.ok(Math.abs(marker.width-diameter)<.1,`expected ${diameter}px marker, got ${marker.width}px`);
+  }
+  for(const axis of ["cx","cy"])assert.equal(await center.getAttribute(axis),await outer.getAttribute(axis));
+  // The comparison retains extrema. Its display index can differ from the original 5 s cadence.
+  const clock=await page.innerText("[data-comparison-time]");
+  assert.ok(clock.includes(`${paused+1} / ${lastDisplay+1}`),clock);
+  const rawIndex=(Date.parse(clock.match(/2025-01-01T\S+/)[0])-Date.parse("2025-01-01T00:00:00Z"))/5000;
+  assert.ok(rawIndex>=100 && rawIndex<120,clock);
+  for(const kind of ["space","ground"]){
+    const range=await page.innerText(`[data-${kind}-window]`);
+    assert.ok(range.includes(`${rawIndex-98}–${rawIndex+1} / 121`),range);
+  }
   await page.click("[data-comparison-peak]");
   await page.locator("[data-ground-window]").filter({hasText:"22–121 / 121"}).waitFor();
   assert.match(await page.innerText("[data-ground-delta]"),/三维距离 [1-9].* m/);
@@ -340,8 +371,11 @@ async function checkOrbitResultDetails(page) {
   await page.selectOption("[data-ground-range]","all");
   assert.equal(await page.locator('[data-ground-dots="b"]').evaluate(p=>p.getAttribute("d").match(/M/g).length),121);
   await checkPage(page, "orbit");
+  await comparePlay.click();
+  await page.waitForFunction(last=>Number(document.querySelector("[data-comparison-cursor]").value)<last,lastDisplay);
   await page.click("#orbit-compare-swap");
   await page.locator("#orbit-comparison-stale").waitFor();
+  assert.equal(await comparePlay.innerText(),"播放","editing the comparison pauses the previous result");
   assert.deepEqual(await legend.locator("span").allTextContents(), original);
   await page.click("#orbit-compare");
   await legend.filter({hasText:"恒定密度 (A) · 合成轨道测试"}).waitFor({timeout:30000});

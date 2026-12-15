@@ -80,10 +80,23 @@
     const dots=lines.map(({key,color},i)=>`<path data-ground-dots="${key}" fill="none" stroke="${color}" stroke-width="${4-i}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`);
     const paths=lines.map(({key,color,dash})=>`<g data-ground-line="${key}" fill="none" stroke="${color}">
       <path data-ground-colored="${key}" stroke-width="2.6" stroke-dasharray="${dash}" vector-effect="non-scaling-stroke"/></g>`);
-    const markers=lines.map(({key,color},i)=>`<circle data-ground-cursor="${key}" fill="${i?"none":color}" stroke="${i?color:"white"}" stroke-width="${i?2.5:1.5}" vector-effect="non-scaling-stroke"/>`);
-    svg.innerHTML=window.OrbitPlots.groundBackground()+[...outlines,...dots,...paths,...markers].join("");
-    const cursors=lines.map(line=>svg.querySelector(`[data-ground-cursor="${line.key}"]`));
-    const viewport=window.OrbitPlots.groundViewport(svg,cursors,lines.map((_,i)=>4+i*5),{
+    const sizes=lines.map((_,i)=>window.OrbitPlots.comparisonMarker(i));
+    // Paint every white border beneath all the dots, including at identical coordinates.
+    const halos=lines.map(({key})=>`<circle data-ground-halo="${key}" fill="white"/>`);
+    const markers=lines.map(({key,color},i)=>{
+      const {ring,ringWidth}=sizes[i];
+      if(!ring)return `<circle data-ground-cursor="${key}" fill="${color}"/>`;
+      return `<circle data-ground-cursor="${key}" fill="none" stroke="${color}" stroke-width="${ringWidth}" vector-effect="non-scaling-stroke"/>
+        <circle data-ground-center="${key}" fill="${color}"/>`;
+    });
+    svg.innerHTML=window.OrbitPlots.groundBackground()+[...outlines,...dots,...paths,...halos,...markers].join("");
+    const cursors=lines.map(({key},i)=>{
+      const circles=[svg.querySelector(`[data-ground-halo="${key}"]`),svg.querySelector(`[data-ground-cursor="${key}"]`)];
+      if(sizes[i].ring)circles.push(svg.querySelector(`[data-ground-center="${key}"]`));
+      return circles;
+    });
+    const radii=sizes.flatMap(({halo,ring,dot})=>ring?[halo,ring,dot]:[halo,dot]);
+    const viewport=window.OrbitPlots.groundViewport(svg,cursors.flat(),radii,{
       zoom:view.groundZoom,x:view.groundX,y:view.groundY,onPick:pick,
     });
     const image=svg.querySelector("image");
@@ -95,7 +108,7 @@
       const windowData=windows.read(range,index);
       raw=windowData.raw;
       const key=`${range}:${raw?.start_index}:${raw?.stop_index}`;
-      lines.forEach(line=>{
+      lines.forEach((line,i)=>{
         const outline=svg.querySelector(`[data-ground-outline="${line.key}"]`);
         const dots=svg.querySelector(`[data-ground-dots="${line.key}"]`);
         if(windowKey!==key){
@@ -109,9 +122,11 @@
         dots.style.display=outline.style.display=svg.querySelector(`[data-ground-line="${line.key}"]`).style.display=visible?"":"none";
         const lon=c[`${line.key}_longitude_deg`]?.[index],lat=c[`${line.key}_latitude_deg`]?.[index];
         const valid=typeof lon==="number"&&Number.isFinite(lon)&&typeof lat==="number"&&Number.isFinite(lat);
-        const cursor=svg.querySelector(`[data-ground-cursor="${line.key}"]`);
-        cursor.style.visibility=visible&&valid?"visible":"hidden";
-        if(valid){const [x,y]=window.OrbitPlots.mapPoint(lon,lat);cursor.setAttribute("cx",x);cursor.setAttribute("cy",y);}
+        const point=valid?window.OrbitPlots.mapPoint(lon,lat):null;
+        for(const cursor of cursors[i]){
+          cursor.style.visibility=visible&&valid?"visible":"hidden";
+          if(point){cursor.setAttribute("cx",point[0]);cursor.setAttribute("cy",point[1]);}
+        }
       });
       windowKey=key;
       container.querySelector("[data-ground-readout]").textContent=lines.filter(line=>!hidden.has(line.key)).map(line=>`${line.short}: 经度 ${angle(c[`${line.key}_longitude_deg`]?.[index])}° · 纬度 ${angle(c[`${line.key}_latitude_deg`]?.[index])}°`).join("；");
@@ -151,7 +166,7 @@
       }
       if(picked!==null)onSelect(picked);
     }
-    return {update,focus,dispose:viewport.dispose,snapshot:()=>({groundZoom:viewport.snapshot().zoom,groundX:viewport.snapshot().x,groundY:viewport.snapshot().y,groundRange:range,hiddenTracks:[...hidden]})};
+    return {update,focus,get range(){return range;},dispose:viewport.dispose,snapshot:()=>({groundZoom:viewport.snapshot().zoom,groundX:viewport.snapshot().x,groundY:viewport.snapshot().y,groundRange:range,hiddenTracks:[...hidden]})};
   }
 
   function render(container, result, options={}) {
@@ -199,16 +214,28 @@
         ${ref?`<p><strong>${escape(referenceKinds[ref.kind])}</strong> · ${escape(ref.source)}</p>`:""}
         <div class="orbit-comparison-kpis">${kpis}</div>
       </div>
+      <div class="orbit-comparison-tracks">
       <div class="orbit-comparison-navigation">
-        <p data-comparison-time class="hint" aria-live="off"></p>
-        <div class="toolbar"><button type="button" data-comparison-prev aria-label="上一个比较样本">上一点</button><input type="range" data-comparison-cursor min="0" max="${c.elapsed_s.length-1}" value="0" aria-label="比较 UTC 游标"><button type="button" data-comparison-next aria-label="下一个比较样本">下一点</button></div>
-        <div class="toolbar">${pairs.map(({peak,title},i)=>peak<0?"":`<button type="button" data-comparison-peak="${i}">定位最大分离${ref?` · ${escape(title)}`:""}</button>`).join("")}</div>
-        <p class="hint">点击曲线或拖动游标联动所有比较图。全球视图中，位置差可能小于一个像素，请核对同一 UTC 的读数。</p>
+        <div class="toolbar">
+          <button type="button" data-comparison-play>播放</button>
+          <select data-comparison-speed aria-label="比较播放速度">
+            <option value="samples">逐点 · 5 点/秒</option>
+            <option value="1">1×</option><option value="10">10×</option><option value="100">100×</option>
+          </select>
+          <div class="orbit-comparison-seek">
+            <button type="button" data-comparison-prev aria-label="上一个比较样本">上一点</button>
+            <input type="range" data-comparison-cursor min="0" max="${c.elapsed_s.length-1}" value="0" aria-label="比较 UTC 游标">
+            <button type="button" data-comparison-next aria-label="下一个比较样本">下一点</button>
+          </div>
+        </div>
+        <div class="hint" aria-live="off"><span data-comparison-time></span> <span data-comparison-wait hidden></span></div>
       </div>
+      <div class="toolbar">${pairs.map(({peak,title},i)=>peak<0?"":`<button type="button" data-comparison-peak="${i}">定位最大分离${ref?` · ${escape(title)}`:""}</button>`).join("")}</div>
+      <p class="hint">点击曲线或拖动游标联动所有比较图。全球视图中，位置差可能小于一个像素，请核对同一 UTC 的读数。</p>
       <p data-comparison-separation class="orbit-comparison-separation" aria-live="off"></p>
       <section class="orbit-comparison-space">
         <h4>三维轨迹比较<button type="button" class="help-trigger" aria-label="三维轨迹比较说明" aria-describedby="globe-gestures orbit-compare-space-help"></button></h4>
-        <p id="orbit-compare-space-help" hidden>地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。实心点与圆环的中心表示位置，标记大小仅用于区分轨道。可取消勾选以查看重叠轨迹。</p>
+        <p id="orbit-compare-space-help" hidden>地固 ITRS 坐标，保留真实高度，不夸大差异。同一 UTC 的位置由亮色线连接。实心点的中心表示位置，细圆环和点的大小仅用于区分轨道。可取消勾选以查看重叠轨迹。</p>
         <div class="orbit-chart-legend">${lines.map(line=>`<label style="border-color:${line.color}"><input type="checkbox" data-space-toggle value="${line.key}" checked>${escape(line.label)}</label>`).join("")}</div>
         <div class="toolbar"><label>显示窗口 <select data-space-range aria-label="三维比较显示窗口">${trackOptions}</select></label><button type="button" data-space-focus>放大到当前点</button><button type="button" data-space-in>放大</button><button type="button" data-space-out>缩小</button><button type="button" data-space-reset>复位视角</button><button type="button" data-space-retry>重试加载</button></div>
         <p class="hint">单击图像解锁旋转与缩放</p>
@@ -225,6 +252,7 @@
         <p data-ground-delta class="orbit-comparison-separation" aria-live="off"></p>
         <p data-ground-readout class="hint" aria-live="off"></p><p data-ground-window class="hint"></p>
       </section>
+      </div>
       <div class="orbit-comparison-analysis">
       <aside class="orbit-comparison-options"><h4>选择比较物理量<button type="button" class="help-trigger" aria-label="比较物理量说明" aria-describedby="orbit-compare-quantities-help"></button></h4>
         <p id="orbit-compare-quantities-help" hidden>各量独立纵轴，共用 UTC。未计算或奇异角显示不可用。逐圈量使用各自完整圈与圈中点 UTC，仅叠加，不计算异圈差值，不含空间环境驱动。</p>
@@ -272,6 +300,12 @@
       space?.update(index,spaceRange,[...hiddenSpace],raw);
       container.querySelector("[data-space-window]").textContent=status;
     };
+    const button=container.querySelector("[data-comparison-play]"),speed=container.querySelector("[data-comparison-speed]");
+    speed.value=options.view?.playSpeed||"samples";
+    const playback=window.OrbitPlots.createPlayback({
+      times:c.elapsed_s,cursor,button,speed,wait:container.querySelector("[data-comparison-wait]"),render:update,
+      prepareFrame:i=>(spaceRange==="all"&&ground.range==="all")||windows.prepareRecent(i),
+    });
     const draw=()=>{
       const saved=chartViews?.snapshot()??options.view?.charts;
       chartViews?.dispose();
@@ -285,7 +319,7 @@
         return window.OrbitPlots.chartPanel(legend,c,{...panel,comparison:true,color:"#237fae"},series);
       }).join(""):'<p class="hint">请勾选至少一项显示曲线。</p>';
       const charts=Array.from(target.querySelectorAll("[data-comparison-chart]"));
-      chartViews=window.OrbitPlots.bindChartViews(charts,c.elapsed_s,update,saved);
+      chartViews=window.OrbitPlots.bindChartViews(charts,c.elapsed_s,playback.seek,saved);
       update(index);
     };
     const inputs=Array.from(container.querySelectorAll("[data-comparison-quantity]"));
@@ -295,15 +329,17 @@
     container.querySelector("[data-comparison-defaults]").addEventListener("click",()=>{
       selected=new Set(defaults);inputs.forEach(i=>i.checked=selected.has(i.value));draw();
     });
-    cursor.addEventListener("input",()=>update(cursor.value));
-    container.querySelector("[data-comparison-prev]").addEventListener("click",()=>update(index-1));
-    container.querySelector("[data-comparison-next]").addEventListener("click",()=>update(index+1));
-    ground=createGround(container,result,lines,update,windows,options.view);
+    button.addEventListener("click",playback.toggle);
+    speed.addEventListener("change",playback.changeSpeed);
+    cursor.addEventListener("input",()=>playback.seek(cursor.value));
+    container.querySelector("[data-comparison-prev]").addEventListener("click",()=>playback.seek(index-1));
+    container.querySelector("[data-comparison-next]").addEventListener("click",()=>playback.seek(index+1));
+    ground=createGround(container,result,lines,playback.seek,windows,options.view);
     if(window.OrbitComparison3D)space=window.OrbitComparison3D.create(container.querySelector("[data-comparison-space]"),result,{lines,view:options.view,ensureRuntime:options.ensureRuntime,onStatus:message=>container.querySelector("[data-space-status]").textContent=message});
     container.querySelector("[data-space-focus]").addEventListener("click",()=>space?.focus(true));
     pairs.forEach(({peak},i)=>{
       if(peak>=0)container.querySelector(`[data-comparison-peak="${i}"]`).addEventListener("click",()=>{
-        update(peak);ground.focus(false);space?.focus();
+        playback.seek(peak);ground.focus(false);space?.focus();
       });
     });
     const spaceSelector=container.querySelector("[data-space-range]");spaceSelector.value=spaceRange;spaceSelector.addEventListener("change",()=>{spaceRange=spaceSelector.value;update(index);});
@@ -312,9 +348,10 @@
     container.querySelector("[data-space-retry]").addEventListener("click",()=>space?.setActive(true));
     draw();
     space?.setActive(options.active!==false);
-    return {update,setActive:value=>space?.setActive(value),
-      dispose:()=>{windows.dispose();chartViews.dispose();ground?.dispose();space?.dispose();},
-      snapshot:()=>({index,selected:[...selected],charts:chartViews.snapshot(),spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()}),
+    return {update:playback.seek,pause:playback.pause,
+      setActive(value){if(!value)playback.pause();space?.setActive(value);},
+      dispose(){playback.pause();windows.dispose();chartViews.dispose();ground?.dispose();space?.dispose();},
+      snapshot:()=>({index,playSpeed:speed.value,selected:[...selected],charts:chartViews.snapshot(),spaceRange,hiddenSpaceTracks:[...hiddenSpace],...ground.snapshot(),...space?.snapshot()}),
     };
   }
   window.OrbitComparison={render,panels};

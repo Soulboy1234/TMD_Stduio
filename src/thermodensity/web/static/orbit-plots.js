@@ -132,6 +132,69 @@
     }
     return {read,prepareRecent:index=>Boolean(full)||recent.prepare(index),dispose(){closed=true;recent.dispose();full=local=null;}};
   }
+  // Each result owns its clock. Only explicit seeks rebase it, never a redraw or a late read.
+  function createPlayback({times,cursor,button,speed,wait,render,prepareFrame}) {
+    const last=times.length-1;
+    let timer=null,playTime=null;
+    button.disabled=last<1;
+    function show(index) {
+      cursor.value=index;
+      render(index);
+    }
+    function pause() {
+      if(timer!==null)clearInterval(timer);
+      timer=null;
+      button.textContent="播放";
+      wait.hidden=true;
+    }
+    function seek(index) {
+      const resume=timer!==null;
+      pause();
+      playTime=null;
+      const next=Math.max(0,Math.min(last,Number(index)||0));
+      show(next);
+      if(resume && next<last)play();
+    }
+    function play() {
+      if(last<1)return;
+      if(Number(cursor.value)===last)seek(0);
+      const bySample=speed.value==="samples", rate=Number(speed.value);
+      const began=performance.now(), start=playTime??times[Number(cursor.value)];
+      let pending=null, countdown=null;
+      button.textContent="暂停";
+      if(bySample)prepareFrame(Number(cursor.value)+1);
+      timer=setInterval(()=>{
+        const next=Number(cursor.value)+1;
+        if(bySample)pending=next;
+        else if(pending===null) {
+          // Numeric rates follow elapsed simulation seconds, including uneven sample gaps.
+          playTime=start+(performance.now()-began)*rate/1000;
+          const seconds=Math.ceil((times[next]-playTime)/rate);
+          wait.hidden=seconds<=0;
+          if(seconds>0) {
+            if(seconds!==countdown)wait.textContent=`距下一点 ${seconds} 秒`;
+            countdown=seconds;
+            return;
+          }
+          pending=next;
+          while(pending<last && times[pending+1]<=playTime)pending++;
+        }
+        // Hold the requested index until its raw window is ready, even on slow reads.
+        if(!prepareFrame(pending))return;
+        if(bySample)playTime=null;
+        show(pending);
+        if(pending===last)pause();
+        else if(bySample)prepareFrame(pending+1);
+        pending=null;
+      },bySample?200:100);
+    }
+    return {
+      pause,seek,
+      toggle(){timer===null?play():pause();},
+      changeSpeed(){if(timer!==null){pause();play();}},
+    };
+  }
+
   function groundPath(columns, start=0, stop=columns.longitude_deg.length, maxGap=Infinity) {
     let path="",previous=null;
     for(let i=start;i<stop;i++) {
@@ -173,6 +236,11 @@
       <circle data-map-cursor r="4.5" fill="#ff8e35" stroke="white" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
   }
 
+  // CSS pixels in both projections. Nested centers keep each color visible at coincidence.
+  function comparisonMarker(i) {
+    const dot=5-i;
+    return {dot,halo:dot+1.5,ring:i?4+i*5:0,ringWidth:1.25};
+  }
   function groundViewport(svg,cursors,radius,initial={}) {
     let previousZoom;
     function resizeMarkers(){
@@ -377,5 +445,5 @@
       });
     }};
   }
-  window.OrbitPlots = {quantities, displayWindow, trailWindow, createRecentWindowLoader, createTrackWindows, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
+  window.OrbitPlots = {quantities, displayWindow, trailWindow, createRecentWindowLoader, createTrackWindows, createPlayback, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, comparisonMarker, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
 })();

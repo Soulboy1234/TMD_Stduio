@@ -3,8 +3,8 @@
 (() => {
   const el = (id) => document.getElementById(`orbit-${id}`);
   const results = window.OrbitResults;
-  const O = { root:null, draft:null, run:null, data:null, history:[], view:"3d", generation:0, playTime:null,
-    sequence:0, historySequence:0, compareRevision:0, compareSubmitted:null, comparison:null, comparisonValid:false, compareState:"empty", compareMessage:"", compareView:null, compareSingle:false, auxiliaryPending:null, auxiliaryResult:null, auxiliaryJobIds:new Set(), globe:null, trackWindows:null, timer:null, active:false, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false, averages:null, averagesPending:null, averagesQueued:null };
+  const O = { root:null, draft:null, run:null, data:null, history:[], view:"3d", generation:0, playback:null,
+    sequence:0, historySequence:0, compareRevision:0, compareSubmitted:null, comparison:null, comparisonValid:false, compareState:"empty", compareMessage:"", compareView:null, compareSingle:false, auxiliaryPending:null, auxiliaryResult:null, auxiliaryJobIds:new Set(), globe:null, trackWindows:null, active:false, checked:null, configDirty:false, groundView:null, analysisView:null, context:null, contextPending:false, averages:null, averagesPending:null, averagesQueued:null };
   const initialFields = {
     elements:[["a_km","半长轴 (km)"],["e","偏心率"],["i_deg","倾角 (°)"],["raan_deg","升交点赤经 (°)"],["argp_deg","近地点幅角 (°)"],["nu_deg","真近点角 (°)"]],
     cartesian:[["position_km","位置 x,y,z (km)"],["velocity_km_s","速度 x,y,z (km/s)"]],
@@ -204,6 +204,7 @@
     el("no-drag-use-b").hidden=single;
   }
   function clearComparison(message="比较条件已修改，请重新计算。",discard=false){
+    O.compareView?.pause?.();
     O.compareRevision++;O.comparisonValid=false;
     O.compareState=O.comparison?"stale":"empty";
     O.compareMessage=O.comparison?message:"";
@@ -239,6 +240,7 @@
     if(problem){O.compareMessage=problem;syncComparison();return;}
     const single=singleReference(),ref=referenceMode();
     const pending={revision:O.compareRevision,generation:O.generation,single,reference:ref,id:null,a:el("compare-a").value,b:single?el("compare-a").value:el("compare-b").value};
+    O.compareView?.pause?.();
     O.compareSubmitted=pending;O.comparisonValid=false;O.compareState="submitting";O.compareMessage="正在准备比较输入…";
     el("compare-progress").removeAttribute("value");syncComparison();
     try{
@@ -383,7 +385,10 @@
     clearTrajectoryDisplay("");
     O.run = runId;
     O.data = data;
-    O.playTime = null;
+    O.playback=window.OrbitPlots.createPlayback({
+      times:data.columns.elapsed_s,cursor:el("cursor"),button:el("play"),speed:el("speed"),
+      wait:el("play-wait"),render:sample,prepareFrame,
+    });
     el("range").value = el("ground-range").value = "recent";
     const run=encodeURIComponent(runId);
     O.trackWindows=window.OrbitPlots.createTrackWindows({
@@ -420,7 +425,7 @@
         el(`view-${tab.dataset.orbitView}`).hidden = !active;
       }
       if (changed && view !== "3d") disposeGlobe();
-      if (view === "compare") pause();
+      if (view === "compare") O.playback?.pause();
       render();
     }
     tabs.forEach((tab, index) => {
@@ -476,6 +481,7 @@
     disposePlots();
     O.trackWindows?.dispose();
     O.trackWindows=null;
+    O.playback=null;
     O.run = null;
     syncRecordPickers();
     O.data = null;
@@ -533,7 +539,7 @@
     if(previous?.columns!==c||previous.key!==key||previous.context!==O.context||previous.averages!==O.averages) {
       const saved=previous?.columns===c?previous.controller.snapshot():undefined;
       previous?.controller.dispose();
-      const controller=window.OrbitPlots.createCharts(el("charts"),c,selected,seek,O.context,O.averages,saved);
+      const controller=window.OrbitPlots.createCharts(el("charts"),c,selected,O.playback.seek,O.context,O.averages,saved);
       O.analysisView={columns:c,key,context:O.context,averages:O.averages,controller};
       el("analysis-time").textContent=`共同 UTC 时间轴：${c.time_utc[0]} → ${c.time_utc.at(-1)}。各分析量使用独立纵轴。单击曲线联动游标并解锁，可独立缩放、拖动，双击复位。`;
     }
@@ -651,63 +657,11 @@
     if(inertial) {const matrix=new T.Matrix4().makeBasis(new T.Vector3(...c.earth_x_gcrs[index]),new T.Vector3(...c.earth_y_gcrs[index]),new T.Vector3(...c.earth_z_gcrs[index]));g.earth.quaternion.setFromRotationMatrix(matrix);} else g.earth.quaternion.identity();
   }
   function disposeGlobe() {const g=O.globe;if(!g)return;g.gestures.dispose();cancelAnimationFrame(g.frame);g.surface.dispose();g.geography.dispose();g.scene.traverse(obj=>{obj.geometry?.dispose();if(obj.material)obj.material.dispose();});g.renderer.dispose();g.renderer.forceContextLoss();O.globe=null;el("globe").replaceChildren();}
-  function dispose() {pause();disposeGlobe();}
-  function pause() {
-    clearInterval(O.timer);
-    O.timer=null;
-    el("play").textContent="播放";
-    el("play-wait").hidden=true;
-  }
-  function seek(index) {
-    const resume=O.timer!==null;
-    pause();
-    O.playTime=null;
-    el("cursor").value=index;
-    sample();
-    if(resume && index<Number(el("cursor").max))play();
-  }
+  function dispose() {O.playback?.pause();disposeGlobe();}
   function prepareFrame(index) {
     const recent=(O.view==="3d" && el("range").value==="recent") ||
       (O.view==="ground" && el("ground-range").value==="recent");
     return !recent || O.trackWindows.prepareRecent(index);
-  }
-  function play() {
-    const times=O.data?.columns.elapsed_s;
-    if(!times || times.length<2)return;
-    const cursor=el("cursor"), last=times.length-1;
-    if(Number(cursor.value)===last)seek(0);
-    const speed=el("speed").value, bySample=speed==="samples";
-    const wait=el("play-wait");
-    const began=performance.now(), start=O.playTime??times[Number(cursor.value)];
-    let pending=null, countdown=null;
-    el("play").textContent="暂停";
-    if(bySample)prepareFrame(Number(cursor.value)+1);
-    O.timer=setInterval(()=>{
-      const next=Number(cursor.value)+1;
-      if(bySample)pending=next;
-      else if(pending===null) {
-        // Numeric rates follow elapsed simulation seconds, including uneven sample gaps.
-        const rate=Number(speed);
-        O.playTime=start+(performance.now()-began)*rate/1000;
-        const seconds=Math.ceil((times[next]-O.playTime)/rate);
-        wait.hidden=seconds<=0;
-        if(seconds>0) {
-          if(seconds!==countdown)wait.textContent=`距下一点 ${seconds} 秒`;
-          countdown=seconds;
-          return;
-        }
-        pending=next;
-        while(pending<last && times[pending+1]<=O.playTime)pending++;
-      }
-      // Hold the requested index until its raw window is ready, even on slow reads.
-      if(!prepareFrame(pending))return;
-      cursor.value=pending;
-      if(bySample)O.playTime=null;
-      sample();
-      if(pending===last)pause();
-      else if(bySample)prepareFrame(pending+1);
-      pending=null;
-    },bySample?200:100);
   }
   function download(name,content,type="application/json"){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function duration(){if(el("duration-unit").value!=="end"){const result=await api("/api/orbit/duration",{epoch:el("epoch").value,value:Number(el("duration").value),unit:el("duration-unit").value});el("end").value=result.end;}}
@@ -768,7 +722,7 @@
     el("convert").onclick=attempt(async()=>{const converted=await api("/api/orbit/convert",read());el("mean-height").value=converted.mean_reference_height_km.toFixed(6);el("initial-info").textContent=JSON.stringify({mean_reference_height_km:converted.mean_reference_height_km,period_s:converted.period_s,elements:converted.elements,geodetic:converted.geodetic},null,2);});
     el("preview").onclick=attempt(()=>submit("preview",read()));
     el("revolution").onchange=()=>{
-      if(O.data)seek(window.OrbitPlots.nearestIndex(O.data.columns.elapsed_s,Number(el("revolution").value)));
+      O.playback?.seek(window.OrbitPlots.nearestIndex(O.data.columns.elapsed_s,Number(el("revolution").value)));
     };
     el("validate").onclick=attempt(async()=>{await duration();const d=read();syncJSON();O.checked=JSON.stringify(d);await submit("validate",d);});
     el("apply-json").onclick=attempt(async()=>{const d=await api("/api/orbit/normalize",JSON.parse(el("config").value));O.draft=d;O.configDirty=false;fill();});
@@ -830,9 +784,9 @@
     el("focus").onclick=()=>O.globe?.gestures.focus(O.globe.marker.position.toArray());
     el("quantities").innerHTML=window.OrbitPlots.quantities.map(q=>`<label><input type="checkbox" value="${q.key}" ${q.checked?"checked":""}>${escapeHtml(q.label)} (${escapeHtml(q.unit)})</label>`).join("");
     el("quantities").onchange=attempt(async event=>{if(O.data){chart();const q=window.OrbitPlots.quantities.find(q=>q.key===event.target.value);if(event.target.checked&&q?.average)await loadAverages();else if(event.target.checked&&q?.context)await loadContext();}});
-    el("cursor").oninput=()=>seek(Number(el("cursor").value));
-    el("play").onclick=()=>O.timer===null?play():pause();
-    el("speed").onchange=()=>{if(O.timer!==null){pause();play();}};
+    el("cursor").oninput=()=>O.playback?.seek(el("cursor").value);
+    el("play").onclick=()=>O.playback?.toggle();
+    el("speed").onchange=()=>O.playback?.changeSpeed();
     ["duration","duration-unit","epoch"].forEach(id=>el(id).addEventListener("change",attempt(duration)));
   }
   window.OrbitUI={
@@ -925,5 +879,5 @@
       }
     }
   };
-  bind(); syncComparison(); O.draft=template();O.autoName=O.draft.name;fill();window.addEventListener("pagehide",dispose);
+  bind(); syncComparison(); O.draft=template();O.autoName=O.draft.name;fill();window.addEventListener("pagehide",()=>{O.compareView?.pause?.();dispose();});
 })();

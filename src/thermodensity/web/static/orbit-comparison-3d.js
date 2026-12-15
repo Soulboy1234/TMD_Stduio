@@ -93,13 +93,22 @@
         let radius=1.1;
         for(const [i,line] of lines.entries()){
           const color=line.key==="a"?0x47c9ff:line.key==="b"?0xffa757:0xc5a3ff;
-          // Keep Earth's depth buffer, then layer strokes and open rings at the true coordinates.
+          // Keep Earth's depth buffer and layer concentric markers at the true coordinates.
           const style={color,depthWrite:false};
           const path=new T.LineSegments(new T.BufferGeometry(),i===0?new T.LineBasicMaterial(style):
             new T.LineDashedMaterial({...style,dashSize:line.key==="b"?0.036:0.012,gapSize:0.024}));
           const samples=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({...style,size:3-i*.75,sizeAttenuation:false}));
-          const cursor=new T.Mesh(i===0?new T.CircleGeometry(4,32):new T.RingGeometry(3+i*5,5.5+i*5,48),new T.MeshBasicMaterial(style));
-          samples.renderOrder=1+i;path.renderOrder=5+i;cursor.renderOrder=10+i;
+          const {dot,halo,ring,ringWidth}=window.OrbitPlots.comparisonMarker(i);
+          const shape=ring?new T.RingGeometry(ring-ringWidth/2,ring+ringWidth/2,48):new T.CircleGeometry(dot,32);
+          const cursor=new T.Mesh(shape,new T.MeshBasicMaterial(style));
+          const border=new T.Mesh(new T.CircleGeometry(halo,32),new T.MeshBasicMaterial({...style,color:0xffffff}));
+          border.name=`${line.key}-halo`;cursor.add(border);
+          samples.renderOrder=1+i;path.renderOrder=5+i;border.renderOrder=10;cursor.renderOrder=11+i;
+          if(ring){
+            const center=new T.Mesh(new T.CircleGeometry(dot,32),new T.MeshBasicMaterial(style));
+            center.name=`${line.key}-center`;center.renderOrder=cursor.renderOrder;
+            cursor.add(center);
+          }
           path.name=`${line.key}-trajectory`;samples.name=`${line.key}-samples`;cursor.name=`${line.key}-cursor`;
           scene.add(path,samples,cursor);g.tracks[line.key]={path,samples,cursor};
           for(const p of result.spatial_tracks?.[line.key]?.position_itrs_m||[])if(valid(p))radius=Math.max(radius,Math.hypot(...p)/RADIUS);

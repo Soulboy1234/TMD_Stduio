@@ -129,7 +129,26 @@ function checkInertia(canvas,globe) {
   const aMarker=scene.getObjectByName("a-cursor"),bMarker=scene.getObjectByName("b-cursor");
   assert.ok(aMarker.geometry.isBufferGeometry&&bMarker.geometry.type==="RingGeometry");
   assert.ok(bMarker.geometry.parameters.innerRadius>aMarker.geometry.parameters.radius,"the outer marker leaves the inner one visible");
-  for(const name of ["a-trajectory","b-trajectory","a-samples","b-samples","a-cursor","b-cursor"]){
+  assert.equal(aMarker.geometry.parameters.radius,5);
+  for(const [key,radius] of [["a",5],["b",4],["reference",3]]){
+    const halo=scene.getObjectByName(`${key}-halo`);
+    assert.equal(halo.parent,scene.getObjectByName(`${key}-cursor`));
+    assert.equal(halo.geometry.parameters.radius,radius+1.5);
+    assert.equal(halo.material.color.getHex(),0xffffff);
+    assert.ok(halo.renderOrder<aMarker.renderOrder,"a white border cannot erase another satellite");
+    assert.equal(halo.material.depthWrite,false);
+  }
+  for(const [key,radius] of [["b",4],["reference",3]]){
+    const ring=scene.getObjectByName(`${key}-cursor`),dot=ring.getObjectByName(`${key}-center`);
+    const {outerRadius,innerRadius}=ring.geometry.parameters;
+    assert.equal(outerRadius-innerRadius,1.25);
+    assert.equal(dot.geometry.type,"CircleGeometry");
+    assert.equal(dot.geometry.parameters.radius,radius);
+    assert.ok(dot.material.color.equals(ring.material.color));
+    assert.equal(dot.parent,ring,"dot inherits visibility, scale and camera orientation");
+    assert.equal(dot.position.length(),0,"dot and ring share the same ITRS position");
+  }
+  for(const name of ["a-trajectory","b-trajectory","a-samples","b-samples","a-cursor","b-cursor","b-center","reference-center"]){
     const {material}=scene.getObjectByName(name);
     assert.equal(material.depthWrite,false,"overlapping tracks must not mask one another");
     assert.equal(material.depthTest,true,"Earth still occludes the far side");
