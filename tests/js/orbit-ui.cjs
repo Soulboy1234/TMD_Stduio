@@ -81,7 +81,7 @@ const api=async(url,payload)=>{
     return trajectory(id);
   }
   if(url==="/api/orbit/options")return {models:[
-    {id:"tmd_resnet",name:"ResNet",enabled:true,altitude_range_km:[300,460],supported_driver_modes:["manual","database"],orbit_model_options:{mc_samples:"30",mc_seed:"0",current_gap:"linear"},model_options:{mc_samples:["10","30","60"],current_gap:["linear","error"]}},
+    {id:"tmd_resnet",name:"ResNet",enabled:true,altitude_range_km:[300,460],supported_driver_modes:["manual","database"],orbit_model_options:{mc_samples:"30",mc_seed:"0",current_gap:"linear"},model_options:{mc_samples:["10","30","60"],mc_seed:["0","42"],current_gap:["linear","error"]}},
     {id:"jb2008",name:"JB2008",enabled:true,supported_driver_modes:["manual","database","automatic"]},
   ],next_name:"Run502"};
   if(url==="/api/orbit/environment-import"){environmentImports.push(payload);return {drivers:[]};}
@@ -128,11 +128,20 @@ const context={
   clearInterval:timer=>timers.delete(timer),
   btoa:text=>Buffer.from(text,"binary").toString("base64"),api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
 };
+context.S.bootstrap={models:[{
+  id:"tmd_resnet", default_database_interpolation:"linear", driver_interpolations:["step","minute_linear","linear"],
+  option_help:{
+    driver_interpolation:{values:{step:"保持",minute_linear:"仅分钟",linear:"全部"}},
+    mc_samples:{title:"随机采样次数"},mc_seed:{title:"随机种子"},current_gap:{title:"分钟缺测处理"},
+    batch_rows:{title:"推理批量上限"},
+  },
+}]};
 const loadScript=file=>vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
 const createCharts=context.window.OrbitPlots.createCharts;
 loadScript("orbit-plots.js");
 context.window.OrbitPlots.createCharts=createCharts;
 loadScript("orbit-results.js");
+loadScript("model-options.js");
 loadScript("orbit.js");
 (async()=>{
   const ui=context.window.OrbitUI;
@@ -192,10 +201,11 @@ loadScript("orbit.js");
   assert.equal(draft().environment.scenario,"historical");
   const sampling=el("orbit-tmd-driver-interpolation"),csvSampling=el("orbit-driver-interpolation");
   assert.equal(el("orbit-tmd-driver-controls").hidden,false);
-  assert.equal(sampling.value,"minute_linear");
-  assert.equal(draft().environment.tmd_driver_interpolation,"minute_linear");
+  assert.equal(sampling.value,"linear");
+  assert.equal(draft().environment.tmd_driver_interpolation,"linear");
   assert.equal(draft().output_step_s,60);
   const frozen=draft();
+  frozen.environment.tmd_driver_interpolation="minute_linear";
   Object.assign(frozen.environment,{snapshot:[{name:"synthetic"}],snapshot_provider:"fixture"});
   el("orbit-config").value=JSON.stringify(frozen);
   await el("orbit-apply-json").onclick();
@@ -258,7 +268,7 @@ loadScript("orbit.js");
   await el("orbit-driver-input").fire("change");
   assert.equal(el("orbit-tmd-driver-controls").hidden,true);
   assert.equal(draft().environment.tmd_driver_interpolation,undefined);
-  assert.equal(csvSampling.value,"tmd_minute_linear");
+  assert.equal(csvSampling.value,"linear");
   const upload={target:{files:[{name:"synthetic-test.csv",size:1,arrayBuffer:async()=>new Uint8Array([1])}]}};
   for(const method of ["tmd_minute_linear","linear","step"]){
     csvSampling.value=method;

@@ -60,7 +60,7 @@ def test_density_tmd_sampling_is_separate_from_model_options_across_outputs(cons
     adapter.metadata = replace(
         adapter.metadata,
         default_driver_mode=DriverMode.DATABASE,
-        default_database_interpolation=DriverInterpolation.MINUTE_LINEAR,
+        default_database_interpolation=DriverInterpolation.LINEAR,
     )
     console = console_factory(adapters=(adapter,))
     for output, selection in (
@@ -84,7 +84,7 @@ def test_density_tmd_sampling_is_separate_from_model_options_across_outputs(cons
         result = wait_job(console.client, job["id"])
         assert result["status"] == "completed", result
         saved = result["result"]["records"][0]["request"]
-        assert saved["driver_interpolation"] == (selection or "minute_linear")
+        assert saved["driver_interpolation"] == (selection or "linear")
         assert saved["model_options"] == {"current_gap": "error"}
     for mode, bad in (("database", "bogus"), ("manual", "linear")):
         payload = grid_payload(

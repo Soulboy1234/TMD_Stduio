@@ -121,7 +121,7 @@ N为[1e−10,1000] cm⁻³，V为(0,3000] km/s，T为[1e−10,1e8] K。
 
 ### TMD 驱动时间取样
 
-[密度模拟](USER_GUIDE.md#tmd_resnetmodel-数据库计算)和[轨道模拟](ORBIT_DYNAMICS.md#卫星和环境)共用以下取样定义。新建 Database 任务默认 `minute_linear`，另可选 `step` 或 `linear`。手工密度输入已在目标时标上，直接使用提交值。
+[密度模拟](USER_GUIDE.md#tmd_resnetmodel-数据库计算)和[轨道模拟](ORBIT_DYNAMICS.md#卫星和环境)共用以下取样定义。新建 Database 任务默认 `linear`，另可选 `step` 或 `minute_linear`。手工密度输入已在目标时标上，直接使用提交值。
 
 - `step` 延续原有窗口规则。当前值取所在分钟，历史均值按原始半开窗口选取标签，太阳量取当日值。
 - `minute_linear` 在相邻整分钟独立构建全部八组窗口，按模型规定应用延迟与下面的缺测策略。再对每组当前值和六个历史均值分别做线性插值，太阳量取当日值。

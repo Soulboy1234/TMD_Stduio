@@ -139,7 +139,7 @@ class OrbitService:
                     metadata, str(payload["start"]), str(payload["end"])
                 )
             }
-        default = "tmd_minute_linear" if metadata.model_id == "tmd_resnet" else "step"
+        default = "linear" if metadata.model_id == "tmd_resnet" else "step"
         return {
             "drivers": import_environment_csv(
                 content,

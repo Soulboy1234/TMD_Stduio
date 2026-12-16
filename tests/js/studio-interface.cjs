@@ -126,10 +126,10 @@ async function checkTmdDensityOptions(page) {
   const gap = row.locator('[data-option="current_gap"]');
   const mode = row.locator("[data-mode]");
   const payload = () => page.evaluate(()=>simulationPayload().models.find(m=>m.model==="tmd_resnet"));
-  assert.equal(await sampling.inputValue(),"minute_linear");
+  assert.equal(await sampling.inputValue(),"linear");
   assert.deepEqual(await sampling.locator("option").evaluateAll(nodes=>nodes.map(n=>n.value)),
     ["step","minute_linear","linear"]);
-  assert.equal((await payload()).driver_interpolation, "minute_linear");
+  assert.equal((await payload()).driver_interpolation, "linear");
   const hoverHelp = async (field, pattern) => {
     await page.mouse.move(1, 1); // Re-enter even after a keyboard-only change to this field.
     const help = field.locator(".help-trigger");
@@ -141,9 +141,11 @@ async function checkTmdDensityOptions(page) {
     await page.keyboard.press("Escape");
     await tip.waitFor({state:"hidden"});
   };
-  for(const [index, pattern] of [/历史库/,/整分钟/,/双侧/,/标准差/,/种子/,/内存/].entries()){
+  for(const [index, pattern] of [/历史库/,/41 天/,/双侧/,/标准差/,/种子/,/内存/].entries()){
     await hoverHelp(inputs.nth(index),pattern);
   }
+  await sampling.selectOption("minute_linear");
+  await hoverHelp(inputs.nth(1),/按.*自然日/);
   await sampling.selectOption("step");
   await hoverHelp(inputs.nth(1),/复现旧结果/);
   await gap.selectOption("error");
@@ -165,6 +167,51 @@ async function checkTmdDensityOptions(page) {
   await hoverHelp(inputs.first(),/文件/);
   await mode.selectOption("database");
   assert.deepEqual(await payload(),selected);
+  await page.click('[data-page="orbit"]');
+  await page.locator('#orbit-model option[value="tmd_resnet"]').waitFor({state:"attached"});
+  await page.selectOption("#orbit-density-mode","model");
+  await page.selectOption("#orbit-model","tmd_resnet");
+  const orbit = page.locator("#orbit-model-controls");
+  const fields = orbit.locator(".orbit-field-title:visible");
+  assert.deepEqual(await fields.locator("label").allTextContents(),
+    ["密度模型",...await inputs.locator("label").allTextContents()]);
+  const controls = orbit.locator("select:visible");
+  for (let i=0; i<5; i++) {
+    assert.deepEqual(await controls.nth(i+1).locator("option").allTextContents(),
+      await inputs.nth(i).locator("option").allTextContents());
+  }
+  assert.doesNotMatch(await page.innerText("#orbit-model-info"), /Database|Manual|Dropout|experimental/);
+  assert.match(await page.innerText("#orbit-scenario-status"),/本地历史库/);
+  assert.equal(await page.inputValue("#orbit-tmd-driver-interpolation"), "linear");
+  const env = async () => JSON.parse(await page.inputValue("#orbit-config")).environment;
+  assert.equal((await env()).tmd_driver_interpolation, "linear");
+  for (const [i, pattern] of [/密度/,/历史库/,/41 天/,/双侧/,/标准差/,/种子/,/一个位置/].entries()) {
+    await hoverHelp(fields.nth(i),pattern);
+  }
+  await page.selectOption('[data-orbit-model-option="current_gap"]',"error");
+  await page.selectOption('[data-orbit-model-option="mc_samples"]',"60");
+  await page.selectOption('[data-orbit-model-option="mc_seed"]',"42");
+  await page.selectOption("#orbit-tmd-driver-interpolation","minute_linear");
+  await hoverHelp(fields.nth(2),/自然日/);
+  await hoverHelp(fields.nth(3),/不补缺/);
+  assert.equal((await env()).tmd_driver_interpolation,"minute_linear");
+  assert.deepEqual(Object.fromEntries((await env()).model_options),{current_gap:"error",mc_samples:"60",mc_seed:"42"});
+  assert.match(await page.inputValue("#orbit-tmd-batch_rows"),/^60 行/);
+  assert.ok(await page.locator("#orbit-tmd-batch_rows").evaluate(el=>el.readOnly));
+  await page.selectOption("#orbit-driver-input","manual");
+  assert.equal(await page.inputValue("#orbit-driver-interpolation"),"linear");
+  assert.equal((await env()).tmd_driver_interpolation,undefined);
+  assert.deepEqual(await fields.locator("label").allTextContents(),
+    ["密度模型","驱动模式","驱动时间取样","随机采样次数","随机种子","推理批量上限","上传空间环境序列 · UTF-8，最大 2 MiB"]);
+  await hoverHelp(fields.nth(1),/文件/);
+  await hoverHelp(fields.nth(2),/下次导入/);
+  await page.selectOption("#orbit-driver-interpolation","tmd_minute_linear");
+  await hoverHelp(fields.nth(2),/左侧/);
+  await page.selectOption("#orbit-model","synthetic-a");
+  assert.equal(await page.inputValue("#orbit-driver-interpolation"),"step");
+  await page.selectOption("#orbit-driver-input","period");
+  assert.ok(await page.isVisible("#orbit-period-source"));
+  await page.selectOption("#orbit-density-mode","constant");
   await page.click('[data-page="models"]');
   await page.uncheck(enable);
   await page.locator(choice).waitFor({state:"detached"});

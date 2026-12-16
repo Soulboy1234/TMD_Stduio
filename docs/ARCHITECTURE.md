@@ -76,7 +76,7 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 模型原生缓存独立于历史数据库。DuckDB 保存可长期查询的研究资料，也可供后续空间环境分析与机器学习使用。 [历史同步](DATA_DICTIONARY.md#历史同步与覆盖) · [模型与驱动速查](MODEL_VALIDATION.md#模型与驱动速查)
 
-驱动时间插值由 `SimulationRequest.driver_interpolation` 携带，`DriverResolver` 在分派前核对该值是否在模型元数据的 `driver_interpolations` 内，Provider 再按值决定取数窗口。控制台 TMD 本地历史库通过每个模型的 `driver_interpolation` 字段选择[驱动时间取样](MODEL_VALIDATION.md#tmd-驱动时间取样)，独立于 `options.current_gap`。控制台、网格 CLI 和 `ModelService.calculate` 新建数据库任务时采用模型声明的默认值。直接构造底层请求仍默认 `step`，历史任务按已保存的选择重放。密度任务在 Provider 内对原生窗口结果取样。沿轨任务冻结原生节点后由传播器各阶段取样，避免重复插值。
+驱动时间插值由 `SimulationRequest.driver_interpolation` 携带，`DriverResolver` 在分派前核对该值是否在模型元数据的 `driver_interpolations` 内，Provider 再按值决定取数窗口。控制台 TMD 本地历史库通过每个模型的 `driver_interpolation` 字段选择[驱动时间取样](MODEL_VALIDATION.md#tmd-驱动时间取样)，独立于 `options.current_gap`。控制台、网格 CLI 和 `ModelService.calculate` 新建数据库任务时采用模型声明的默认值，TMD 为 `linear`。直接构造底层请求仍默认 `step`，历史任务按已保存的选择重放。密度任务在 Provider 内对原生窗口结果取样。沿轨任务冻结原生节点后由传播器各阶段取样，避免重复插值。
 
 NRLMSIS 把 `storm` 与线性映射合成一个地磁活动取值 `storm_interp`，由 `StudioState` 按模型选项推导请求字段，模型层再用 `validate_inputs` 确认两者一致；命令行用 `--driver-interpolation` 覆盖，缺省时同样按选项推导。`step` 保持已发布样本直到下一个边界；`linear` 需要额外的后继样本，故 Provider 会多读一日 F10.7 与 Ap、多读一个 3 h bin，并按 `models/drivers/interpolation.py` 的 `day_fraction`、`bin_fraction`、`blend` 求值。Automatic 直接采用 pymsis `interpolate=True` 的结果，再用本地 CSV 行独立复算逐项核对，偏差超过 `BLEND_TOLERANCE` 即报错；该容差只吸收 pymsis 以累计小时数取模造成的浮点噪声。Manual 的驱动已是模型时标上的值，要求 `step`；JB2008 未声明该能力。启用线性时，各参数来源的 `interpolation_status` 记为 `time_linear`，`method` 以「linear time interpolation between the two bracketing samples;」开头并保留原参数说明。两种线性取样均将该字段纳入缓存键，阶梯方式继续沿用旧键。
 

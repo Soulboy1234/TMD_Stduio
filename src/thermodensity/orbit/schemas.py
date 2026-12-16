@@ -168,10 +168,10 @@ class EnvironmentConfig(FrozenInput):
     snapshot_provider: str | None = None
     snapshot_status: ProvenanceStatus = ProvenanceStatus.PARTIAL
     # Old TMD snapshots froze both sides of each minute for left-hold sampling.
-    # A new database request instead freezes just the bracketing minute nodes.
+    # New database requests also interpolate the daily solar inputs by default.
     tmd_driver_interpolation: Literal["step", "minute_linear", "linear"] | None = Field(
         default_factory=lambda data: (
-            ("step" if data["snapshot"] else "minute_linear")
+            ("step" if data["snapshot"] else "linear")
             if data["model"] == "tmd_resnet" and data["driver_mode"] == "database"
             else None
         ),

@@ -88,7 +88,7 @@ class TmdResNet:
             required_drivers=REQUIREMENTS,
             supported_driver_modes=frozenset({DriverMode.DATABASE, DriverMode.MANUAL}),
             available_outputs=("density", "density_std"),
-            license_status="Author authorized local integration/testing; redistribution unverified",
+            license_status="作者已授权本地集成和测试，尚未核实再分发许可。",
             validation_status=reason
             or "experimental: local reference; independent benchmark pending",
             status=ModelStatus.UNAVAILABLE if reason else ModelStatus.EXPERIMENTAL,
@@ -99,7 +99,7 @@ class TmdResNet:
                 DriverInterpolation.MINUTE_LINEAR,
                 DriverInterpolation.LINEAR,
             ),
-            default_database_interpolation=DriverInterpolation.MINUTE_LINEAR,
+            default_database_interpolation=DriverInterpolation.LINEAR,
             model_options={
                 "mc_samples": ("10", "30", "60"),
                 "batch_rows": tuple(map(str, ROW_LIMITS)),
@@ -112,9 +112,10 @@ class TmdResNet:
             orbit_model_options={"mc_samples": "30", "mc_seed": "0", "current_gap": "linear"},
             orbit_warnings=(
                 POLE_WARNING,
-                "研究试验，仅限椭球高 300–460 km。沿轨固定 Dropout 掩码，"
+                "研究试验，仅限椭球高 300–460 km。沿轨固定随机失活掩码，"
                 "均值用于阻力，标准差仅表示密度采样离散度。",
-                "Database 需要 OMNI 分钟历史及居中 81 日 F10.7。独立科学基准和多种子轨道收敛待核。",
+                "本地历史库需要 OMNI 分钟数据、太阳通量及其居中 81 日均值。"
+                "独立科学基准和多种子轨道收敛待核。",
             ),
         )
 

@@ -34,7 +34,11 @@
   }
   const missingModelHint = "请重新选择可用的沿轨密度模型，或切换密度模式。";
   const tmdDatabase=env=>env.model==="tmd_resnet"&&env.driver_mode==="database";
-  const tmdSampling=env=>env.tmd_driver_interpolation??(env.snapshot?.length?"step":"minute_linear");
+  const tmdMeta=()=>S.bootstrap?.models.find(model=>model.id==="tmd_resnet");
+  const tmdSampling=env=>env.tmd_driver_interpolation??(env.snapshot?.length?"step":tmdMeta().default_database_interpolation);
+  const optionLabels=id=>Object.fromEntries(Array.from(el(id).options,o=>[o.value,o.textContent]));
+  const driverLabels=optionLabels("driver-input"), csvLabels=optionLabels("driver-interpolation");
+  const driverHelp=el("driver-help").textContent;
   let science;
   let modelRevision = 0;
   function dirty() { O.checked=null; el("preflight").textContent="配置已修改，需要重新检查覆盖；正在查看的结果仍属于其冻结快照。"; }
@@ -81,19 +85,21 @@
     const legacyForecast=period&&env.scenario==="forecast";
     el("use-historical").hidden=!legacyForecast;
     const status=el("scenario-status");
+    const source=env.model==="tmd_resnet"?window.ModelOptions.tmdModes[env.driver_mode]:env.driver_mode;
+    const manual=env.model==="tmd_resnet"?window.ModelOptions.tmdModes.manual:"给定空间环境输入序列";
     if (env.kind==="series") {
       status.textContent="按输入 UTC 使用原路径的密度，仅用于回算或合成验证。";
     } else if (legacyForecast) {
-      status.textContent=`此配置使用 ${env.driver_mode}，无法核验签发时（${env.issued_at}）的驱动可得性，不能用于预报。可将当前配置改为历史回算，或选择“给定空间环境输入序列”并提供外部预报。原记录保持不变。`;
+      status.textContent=`此配置使用 ${source}，无法核验签发时（${env.issued_at}）的驱动可得性，不能用于预报。可将当前配置改为历史回算，或选择“${manual}”并提供外部预报。原记录保持不变。`;
     } else if (period) {
-      status.textContent=`使用 ${env.driver_mode} 的对应时段环境变化进行历史回算。${env.snapshot?.length?"本配置已有冻结快照，切换输入来源可重新取数。":"预检和运行会检查真实模型驱动覆盖。"}`;
+      status.textContent=`使用 ${source} 的对应时段环境变化进行历史回算。${env.snapshot?.length?"本配置已有冻结快照，切换输入来源可重新取数。":"预检和运行会检查真实模型驱动覆盖。"}`;
     } else {
       status.textContent=!model?"合成恒密度只支持假设情景。":
         scenario==="hypothetical"?"请上传自定义模型驱动序列，用于合成对照实验。":
         scenario==="historical"?"请上传历史驱动并核对来源、模型时标与覆盖。":
         "请提供预报驱动并填写签发时间及有效期。来源与签发时间由用户声明，软件不自动预报或外推。";
     }
-    el("driver-summary").textContent=model?"当前驱动（完整值及来源见配置 JSON）：\n"+(env.drivers||[]).map(([name,parts])=>`${name}: ${parts.map(p=>p.mode==="series"?`${p.samples.length} 点时序 · ${p.interpolation}`:`${p.value} ${p.unit}`).join(" / ")} · ${[...new Set(parts.map(p=>p.source))].join("；")}`).join("\n"):"";
+    el("driver-summary").textContent=model?"当前驱动（完整值及来源见配置 JSON）：\n"+(env.drivers||[]).map(([name,parts])=>`${name}: ${parts.map(p=>p.mode==="series"?`${p.samples.length} 点时序 · ${p.interpolation==="linear"?"线性插值":"左保持阶梯"}`:`${p.value} ${p.unit}`).join(" / ")} · ${[...new Set(parts.map(p=>p.source))].join("；")}`).join("\n"):"";
   }
   function heightDisplay(summary) {
     const i=O.draft.initial_state;
@@ -183,16 +189,95 @@
     if(changed){delete env.snapshot;delete env.snapshot_provider;delete env.snapshot_status;}
     env.model_options=updated;
   }
-  function modelInfo() {
-    const env=O.draft.environment, id=env.model, m=(O.options?.models||[]).find(x=>x.id===id);
-    el("tmd-driver-controls").hidden=!tmdDatabase(env);
-    if(tmdDatabase(env))el("tmd-driver-interpolation").value=tmdSampling(env);
-    const csv=el("driver-interpolation"), tmdCSV=el("tmd-csv-sampling");
-    const tmdManual=id==="tmd_resnet"&&env.driver_mode==="manual";
+  function tmdOptionMarkup(values, help, preferred, selected) {
+    return values.map(value=>{
+      const label=window.ModelOptions.label(value,help,preferred);
+      return `<option value="${escapeHtml(value)}"${value===selected?" selected":""}>${escapeHtml(label)}</option>`;
+    }).join("");
+  }
+  function renderTmdOptions(model, options, manual) {
+    const help=tmdMeta().option_help;
+    // Orbital integration evaluates one point at a time. Never submit the grid batch option.
+    el("model-options").innerHTML=window.ModelOptions.tmdOrder.map(key=>{
+      if(key==="driver_interpolation" || (key==="current_gap" && manual))return "";
+      const id=`orbit-tmd-${key}`, info=help[key], title=escapeHtml(info.title);
+      const attrs=`id="${id}" aria-describedby="${id}-help"`;
+      const control=key==="batch_rows" ? `<input ${attrs} readonly>` :
+        `<select ${attrs} data-orbit-model-option="${key}">${tmdOptionMarkup(
+          model.model_options[key],info,model.orbit_model_options[key],options.get(key))}</select>`;
+      return `<div class="orbit-field-title">
+          <label for="${id}">${title}</label>
+          <button type="button" class="help-trigger" aria-label="${title}说明" aria-describedby="${id}-help"></button>
+        </div>${control}<p id="${id}-help" hidden></p>`;
+    }).join("");
+  }
+  function syncTmdHelp() {
+    const env=O.draft.environment;
+    if(env.model!=="tmd_resnet"||!el("model").value)return;
+    const help=tmdMeta().option_help;
+    if(tmdDatabase(env)) {
+      el("tmd-driver-help").textContent=help.driver_interpolation.values[el("tmd-driver-interpolation").value]
+        +" 切换后将重新读取本地驱动。需要逐秒结果时，请把输出间隔设为 1 秒。";
+    } else {
+      const description={
+        step:"所有驱动保持左侧节点值，直到下一节点。",
+        tmd_minute_linear:"八组分钟驱动在文件相邻节点间线性插值，太阳通量及其居中 81 日均值取左侧节点值。",
+        linear:"所有驱动在文件相邻节点间线性插值，包括太阳通量及其居中 81 日均值。",
+      };
+      el("csv-sampling-help").textContent=description[el("driver-interpolation").value]
+        +" 只影响下次导入。更改已载入序列的取样方式需要重新导入文件。";
+    }
+    for(const key of window.ModelOptions.tmdOrder) {
+      if(key==="driver_interpolation")continue;
+      const input=el("tmd-"+key);
+      if(!input)continue;
+      const info=help[key];
+      if(key==="batch_rows")input.value=el("tmd-mc_samples").value+" 行（随随机采样次数）";
+      el("tmd-"+key+"-help").textContent=info.orbit_values?.[input.value]||info.values?.[input.value]
+        ||info.orbit_description||info.description;
+    }
+  }
+  function driverControls(env) {
+    const meta=env.model==="tmd_resnet"?tmdMeta():null;
+    const tmd=!!meta, manual=env.driver_mode==="manual";
+    const mode=window.ModelOptions.tmdModes, input=el("driver-input");
+    el("driver-title").textContent=tmd?"驱动模式":"空间环境输入";
+    el("driver-trigger").setAttribute("aria-label",el("driver-title").textContent+"说明");
+    for(const option of input.options) {
+      option.textContent=tmd?mode[option.value==="period"?"database":"manual"]:driverLabels[option.value];
+    }
+    el("driver-help").textContent=!tmd?driverHelp:manual?
+      "使用手工驱动文件。请按模板准备完整的太阳通量、居中 81 日均值和八组分钟驱动，时间范围须覆盖整个模拟时段。文件缺测不自动补齐。":
+      "只从本地历史库读取驱动，运行前冻结输入和来源。需此前 57 小时加 8 分钟的分钟数据和目标日前后各 40 天的太阳通量。线性取样还需要后继节点。缺少资料请到数据源管理同步。";
+    el("period-source-field").hidden=tmd;
+    el("tmd-driver-controls").hidden=!tmd||!tmdDatabase(env);
+    if(tmd && tmdDatabase(env)) {
+      const sampling=el("tmd-driver-interpolation");
+      sampling.innerHTML=tmdOptionMarkup(meta.driver_interpolations,meta.option_help.driver_interpolation,
+        meta.default_database_interpolation,tmdSampling(env));
+      sampling.value=tmdSampling(env);
+    }
+    const csv=el("driver-interpolation"), tmdCSV=el("tmd-csv-sampling"), tmdManual=tmd&&manual;
+    el("csv-sampling-controls").hidden=env.kind!=="model"||!manual;
+    el("csv-sampling-title").textContent=tmd?"驱动时间取样":"下次导入的序列取样";
+    el("csv-sampling-trigger").setAttribute("aria-label",el("csv-sampling-title").textContent+"说明");
+    el("csv-sampling-help").textContent="按上传文件的相邻时间节点取样。设置只影响下次导入，已导入的序列保留原取样方式。";
     // Keep a deliberate CSV choice while editing the same model.
     const wasTmdManual=!tmdCSV.disabled;
-    tmdCSV.hidden=tmdCSV.disabled=!tmdManual;
-    if(tmdManual!==wasTmdManual)csv.value=tmdManual?"tmd_minute_linear":"step";
+    if(tmdManual!==wasTmdManual) {
+      tmdCSV.hidden=tmdCSV.disabled=!tmdManual;
+      csv.value=tmdManual?meta.default_database_interpolation:"step";
+      for(const option of csv.options) {
+        const key=option.value==="tmd_minute_linear"?"minute_linear":option.value;
+        option.textContent=tmdManual?
+          window.ModelOptions.label(key,meta.option_help.driver_interpolation,meta.default_database_interpolation):
+          csvLabels[option.value];
+      }
+    }
+  }
+  function modelInfo() {
+    const env=O.draft.environment, id=env.model, m=(O.options?.models||[]).find(x=>x.id===id);
+    driverControls(env);
     el("model").value=m?.id||"";
     el("density-input").hidden=O.draft.environment.kind!=="series";
     el("model-info").hidden=O.draft.environment.kind==="series";
@@ -200,10 +285,17 @@
     for (const option of el("period-source").options) {
       option.disabled=!!m?.supported_driver_modes && !m.supported_driver_modes.includes(option.value);
     }
-    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n驱动在积分前冻结；沿轨原生验证仍待补齐\n${(m.warnings||[]).join("；")}`:
+    const modelTitle=id==="tmd_resnet"?m?.name:`${m?.name} ${m?.version}`;
+    el("model-info").textContent=m?`${modelTitle} · ${window.ModelOptions.status(m.status)}\n${m.license}\n驱动在积分前冻结；沿轨原生验证仍待补齐\n${(m.warnings||[]).join("；")}`:
       O.draft.environment.kind==="model"?missingModelHint:"恒密度为合成假设，不代表真实热层观测或预报。";
     const options=new Map([...Object.entries(m?.orbit_model_options||{}),...(O.draft.environment.model_options||[])]);
-    const optionNames={latitude_convention:"内核纬度",geomagnetic_activity:"地磁活动",mc_samples:"Dropout 采样次数",mc_seed:"随机种子",current_gap:"分钟缺测处理（Database）"};
+    el("model-options").className=id==="tmd_resnet"?"":"field-grid";
+    if(m && id==="tmd_resnet"){
+      renderTmdOptions(m,options,env.driver_mode==="manual");
+      syncTmdHelp();
+      return;
+    }
+    const optionNames={latitude_convention:"内核纬度",geomagnetic_activity:"地磁活动"};
     el("model-options").innerHTML=Object.entries(m?.model_options||{}).filter(([key])=>key!=="time_sampling" && !(key==="current_gap" && O.draft.environment.driver_mode==="manual")).map(([key,values])=>`<label>${optionNames[key]||escapeHtml(key)}<select data-orbit-model-option="${escapeHtml(key)}">${values.map(value=>`<option value="${escapeHtml(value)}" ${(options.get(key)||"storm")===value?"selected":""} ${value==="storm_interp"&&O.draft.environment.driver_mode==="manual"?"disabled":""}>${escapeHtml(({geodetic:"大地纬度",geocentric:"地心纬度（敏感性分析）",linear:"双侧观测线性补缺",error:"遇缺测报错",daily:"daily · 日 Ap",storm:"storm · 暴时 ap 历史（磁暴推荐）",storm_interp:"storm_interp · 暴时历史线性过渡"})[value]||value)}</option>`).join("")}</select></label>`).join("");
   }
   function syncRecordPickers() {
@@ -743,10 +835,13 @@
     el("form").addEventListener("submit",attempt(async e=>{e.preventDefault();if(science?.auto())return science.startFit();await duration();await history();const d=read();syncJSON();await submit("run",d);}));
     el("form").addEventListener("change",event=>{
       dirty();
+      const modelChanged=event.target===el("tmd-driver-interpolation")||
+        event.target===el("driver-interpolation")||event.target.dataset.orbitModelOption;
+      if(modelChanged)syncTmdHelp();
       if(!O.configDirty){
         try{
           read();syncJSON();
-          if(event.target===el("tmd-driver-interpolation")||event.target.dataset.orbitModelOption)scenarioInfo();
+          if(modelChanged)scenarioInfo();
         }catch(_){}
       }
     });
@@ -968,7 +1063,7 @@
           const models = options.models.filter(m => m.enabled);
           const prompt = models.length ? "请选择模型" : "暂无可用的沿轨密度模型";
           el("model").innerHTML = `<option value="" disabled>${prompt}</option>` + models.map(m =>
-            `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} · ${escapeHtml(m.status)}</option>`).join("");
+            `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} · ${escapeHtml(window.ModelOptions.status(m.status))}</option>`).join("");
           science?.setModels(models);
           if (!O.options) {
             O.options = {...options, models};

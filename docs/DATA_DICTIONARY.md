@@ -303,8 +303,9 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 [TMD 合成示例](examples/tmd_resnet_orbit_synthetic.csv)含 59 列，分别为 UTC、两个太阳标量和八组七分量向量。向量顺序与延迟见 [TMD 驱动](MODEL_VALIDATION.md#tmd_resnetmodel)。
 每个字段通过模型单位、范围和有限性校验；JB2008 Manual dTc 只接受整数 K 的阶梯
 序列。模板含 REPLACE_WITH_VALUE 占位符，未填写时不能用于模拟，也不代表观测。
-TMD 新导入默认采用 `tmd_minute_linear`，对八组分钟量的各分量在上传的相邻 UTC 节点间线性取样，
-两个太阳量左保持。显式 `linear`、`step` 分别对所有分量线性或左保持，已有 JSON 依各分量的声明取样。
+TMD 新导入默认采用 `linear`，在文件相邻 UTC 节点间对全部分量线性插值。
+`tmd_minute_linear` 仅对八组分钟量的各分量插值，两个太阳量左保持。
+`step` 对所有分量左保持。已有 JSON 依各分量的声明取样。
 原字节 SHA-256 与来源标签保存在每个分量的 Parameter 中，
 完整配置随运行冻结；这是用户提供的输入，软件不替用户核实其观测真实性。
 

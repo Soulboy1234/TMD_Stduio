@@ -239,7 +239,7 @@ function renderModelRows() {
   models.forEach((model, index) => {
     const prior = previous.find((item) => item.model === model.id);
     const tmd = model.id === "tmd_resnet";
-    const status = ({experimental: "实验性", available: "可用"})[model.status] || model.status;
+    const status = window.ModelOptions.status(model.status);
     const checked = prior ? prior.checked : index === 0;
     const altitude = model.altitude
       ? `${model.altitude[0]}–${model.altitude[1]} km`
@@ -262,7 +262,7 @@ function renderModelRows() {
     for (const mode of model.modes) {
       const option = document.createElement("option");
       option.value = mode;
-      const label = tmd && ({database: "本地历史库", manual: "手工驱动文件"})[mode];
+      const label = tmd && window.ModelOptions.tmdModes[mode];
       option.textContent = label || S.bootstrap.modes[mode] || mode;
       select.appendChild(option);
     }
@@ -281,7 +281,7 @@ function renderModelRows() {
     }
     const names = Object.keys(choices);
     if (tmd) {
-      const order = ["driver_interpolation", "current_gap", "mc_samples", "mc_seed", "batch_rows"];
+      const order = window.ModelOptions.tmdOrder;
       const rank = name => order.includes(name) ? order.indexOf(name) : order.length;
       names.sort((a, b) => rank(a) - rank(b));
     }
@@ -305,8 +305,8 @@ function renderModelRows() {
       const preferred = sampling ? model.default_database_interpolation : (tmd ? helpData.default : "");
       if (!preferred) combo.add(new Option(helpData.default_label || "模型默认", ""));
       for (const value of values) {
-        const label = labels[value] || value + (helpData.suffix || "");
-        combo.add(new Option(label + (value === preferred ? "（默认）" : ""), value));
+        const label = window.ModelOptions.label(value, { ...helpData, labels }, preferred);
+        combo.add(new Option(label, value));
       }
       const previousValue = sampling ? prior?.driver_interpolation : prior?.options[name];
       combo.value = values.includes(previousValue) ? previousValue : preferred || "";

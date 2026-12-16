@@ -188,6 +188,7 @@ def test_orbit_minute_brackets_required_and_continuous(tmp_path, monkeypatch):
         source="synthetic offline",
         valid_start=start,
         valid_end=end + MINUTE,
+        tmd_driver_interpolation="minute_linear",
     )
     runtime = models.registry.get("tmd_resnet").runtime
     # A nonlinear response detects accidental blending of encoded or output values.
@@ -256,7 +257,7 @@ def test_orbit_minute_brackets_required_and_continuous(tmp_path, monkeypatch):
         models.close()
 
 
-def test_orbit_csv_tmd_minute_default_and_explicit_overrides(tmp_path):
+def test_orbit_csv_tmd_all_linear_default_and_explicit_overrides(tmp_path):
     from pathlib import Path
 
     from thermodensity.services.orbit_service import OrbitService
@@ -272,8 +273,8 @@ def test_orbit_csv_tmd_minute_default_and_explicit_overrides(tmp_path):
             imported = orbit.environment_input(payload, data)
             for name, components in imported["drivers"]:
                 expected = (
-                    mode
-                    if mode in {"step", "linear"}
+                    (mode or "linear")
+                    if mode != "tmd_minute_linear"
                     else ("linear" if name in PARAMETERS else "step")
                 )
                 assert all(field["interpolation"] == expected for field in components)
@@ -340,7 +341,7 @@ def test_cli_omitted_mode_uses_database(tmp_path, monkeypatch, capsys):
 
         def export(self, fields, path, **kwargs):
             assert fields[0].driver_mode.value == "database"
-            assert fields[0].request.driver_interpolation == "minute_linear"
+            assert fields[0].request.driver_interpolation == "linear"
             path.mkdir(parents=True, exist_ok=True)
             (path / "summary.json").write_text(json.dumps({"map_warnings": []}))
             return path
@@ -418,7 +419,7 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch, samp
             valid_start=STAMP.isoformat(),
             valid_end=payload["end"],
         )
-        if sampling != "minute_linear":
+        if sampling != "linear":
             payload["environment"]["tmd_driver_interpolation"] = sampling
         if sampling == "linear":
             # Sampling complete inputs linearly cannot override a strict gap policy.
@@ -634,7 +635,8 @@ def test_density_interpolates_like_orbit_and_records_independent_gap_policy(tmp_
     try:
         for mode, current, history, solar, average in (
             ("step", -186, -7, 120, 121),
-            (None, -96, -6.5, 120, 121),
+            ("minute_linear", -96, -6.5, 120, 121),
+            (None, -96, -6.5, 120 + 81 / 2880, 121 + 1 / 2880),
             ("linear", -96, -6.5, 120 + 81 / 2880, 121 + 1 / 2880),
         ):
             if mode is None:
@@ -642,7 +644,7 @@ def test_density_interpolates_like_orbit_and_records_independent_gap_policy(tmp_
             else:
                 field = models.calculate(**args, driver_interpolation=mode)
             row = models.history.get(field.run_id)
-            assert row["request"]["driver_interpolation"] == (mode or "minute_linear")
+            assert row["request"]["driver_interpolation"] == (mode or "linear")
             inputs = {v["parameter"]: v for v in row["inputs"]}
             assert inputs["symh"]["actual_driver_values"][:2] == [current, history]
             assert inputs["f107"]["actual_driver_values"] == pytest.approx(solar)
@@ -684,9 +686,9 @@ def test_density_only_reads_successors_needed_for_sampling(tmp_path):
     args["time"] = STAMP + timedelta(microseconds=1)
     try:
         with pytest.raises(DriverError, match="SYM-H.*00:01:00"):
-            models.calculate(**args)
+            models.calculate(**args, driver_interpolation="minute_linear")
         with pytest.raises(DriverError, match="F10.7.*2025-02-11"):
-            models.calculate(**args, driver_interpolation="linear")
+            models.calculate(**args)
         assert models.calculate(**args, driver_interpolation="step").density_kg_m3 > 0
     finally:
         models.close()

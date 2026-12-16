@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层中性大气质量密度模拟与可视化工具。当前版本为 **[5.1.1 开发基线](docs/ACCEPTANCE.md#511-开发基线)**。密度模拟和轨道模拟只列出已启用且适用于当前任务的模型。仍可在「模型管理」查看完整列表。详见[更新日志](CHANGELOG.md#511--2026-12-16--开发基线)。
+ThermoDensity Studio 是本地热层中性大气质量密度模拟与可视化工具。当前版本为 **[5.1.2 开发基线](docs/ACCEPTANCE.md#512-开发基线)**。密度模拟和轨道模拟的 TMD 选项统一使用中文，默认对全部驱动线性插值。轨道分析按逐点、逐圈、逐日和驱动来源分组。详见[更新日志](CHANGELOG.md#512--2026-12-16--开发基线)。
 
 浏览器控制台支持同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，计算、比较和导出全球密度场、定点时序及时变剖面，查看交互球面及相对平静参考的扰动。轨道模拟可设置三种初值、传播轨迹、对比历史结果并导出科学文件，范围见[轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量)。
 
@@ -37,7 +37,7 @@ Apple Silicon 的原生 arm64 环境会随该选项安装 Metal。更新依赖�
 “推理批量上限（行）”保留模型默认即可在 Apple Silicon 上按内存余量和压力自动选择。
 历史网格重跑自动沿用已记录的 `max_batch_rows`。新建任务复现时可手动选择同一档位。详见[批量选择](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
-每个模拟时刻需要此前 57 小时加 8 分钟的 OMNI 分钟数据，以及目标日前后各 40 天的日 F10.7。新建数据库任务默认在整分钟间线性插值，需备齐相邻分钟。选择全部驱动线性插值时还需覆盖下一日的居中窗口。居中窗口可能用到事后观测，请选择资料齐全的历史时段。缺测处理和数据库准备见[用户指南](docs/USER_GUIDE.md#tmd_resnetmodel-数据库计算)。也可在密度模拟 Manual 模式导入[合成情景](docs/examples/tmd_resnet_manual.json)，对应 2008-08-08 12:00 UTC、400 km。标准差与采样细节见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
+每个模拟时刻需要此前 57 小时加 8 分钟的 OMNI 分钟数据，以及目标日前后各 40 天的日 F10.7。新建数据库任务默认使用「全部驱动线性插值」，需备齐相邻分钟和相邻 UTC 零时所对应的日值与居中窗口，最远用到目标日后第 41 天。居中窗口可能用到事后观测，请选择资料齐全的历史时段。缺测处理和数据库准备见[用户指南](docs/USER_GUIDE.md#tmd_resnetmodel-数据库计算)。也可在密度模拟的「手工驱动文件」模式导入[合成情景](docs/examples/tmd_resnet_manual.json)，对应 2008-08-08 12:00 UTC、400 km。标准差与采样细节见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 ### 一键启动与关闭
 

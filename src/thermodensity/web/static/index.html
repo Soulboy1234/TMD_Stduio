@@ -114,42 +114,50 @@
               <div id="orbit-density-info" role="status" class="hint orbit-research"></div>
             </div>
             <div id="orbit-model-controls">
-            <label>密度模型 <select id="orbit-model"><option value="">请选择模型</option></select></label>
             <div class="orbit-field-title">
-              <label for="orbit-driver-input">空间环境输入</label>
-              <button type="button" class="help-trigger" aria-label="空间环境输入说明" aria-describedby="orbit-driver-help"></button>
+              <label for="orbit-model">密度模型</label>
+              <button type="button" class="help-trigger" aria-label="密度模型说明" aria-describedby="orbit-model-help"></button>
+            </div>
+            <select id="orbit-model" aria-describedby="orbit-model-help"><option value="">请选择模型</option></select>
+            <p id="orbit-model-help" hidden>选择沿轨推算大气密度的模型。运行前请核对适用高度和驱动覆盖范围。模型管理中可查看版本和验证状态。</p>
+            <div class="orbit-field-title">
+              <label for="orbit-driver-input" id="orbit-driver-title">空间环境输入</label>
+              <button type="button" class="help-trigger" id="orbit-driver-trigger" aria-label="空间环境输入说明" aria-describedby="orbit-driver-help"></button>
             </div>
             <select id="orbit-driver-input" aria-describedby="orbit-driver-help"><option value="period">使用对应时段的空间环境变化</option><option value="manual">给定空间环境输入序列</option></select>
             <p id="orbit-driver-help" hidden>记录情景、参考系和主要假设。运行前冻结完整驱动序列、来源、质量与文件哈希，逐输出点保存实际驱动，可导出核对。使用对应时段数据时，Database 只读本地，缺测请到数据源管理同步。Automatic 可按模型规则联网获取数据。AE、SYM-H 等对照观测不会自动替代模型驱动。</p>
             <div id="orbit-period-controls">
-              <label>环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
+              <label id="orbit-period-source-field">环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
               <div id="orbit-tmd-driver-controls" hidden>
                 <div class="orbit-field-title">
                   <label for="orbit-tmd-driver-interpolation">驱动时间取样</label>
                   <button type="button" class="help-trigger" aria-label="驱动时间取样说明" aria-describedby="orbit-tmd-driver-help"></button>
                 </div>
-                <select id="orbit-tmd-driver-interpolation" aria-describedby="orbit-tmd-driver-help">
-                  <option value="step">左保持阶梯</option>
-                  <option value="minute_linear" selected>仅分钟驱动线性插值</option>
-                  <option value="linear">全部驱动线性插值</option>
-                </select>
-                <p id="orbit-tmd-driver-help" hidden>默认在相邻整分钟之间对 SYM-H、AE、磁场和太阳风的当前值及历史均值插值，太阳通量按日取值。选择「全部驱动线性插值」还会在相邻 UTC 零时之间对 F10.7 及其 81 日均值插值，需要下一日的通量及相应的居中平均资料。取样不外推，分钟缺测处理单独设置。切换取样方式后，预检和运行会重新读取本地驱动。要查看逐秒结果，可把输出间隔设为 1 秒。</p>
+                <select id="orbit-tmd-driver-interpolation" aria-describedby="orbit-tmd-driver-help"></select>
+                <p id="orbit-tmd-driver-help" hidden></p>
               </div>
             </div>
-            <div id="orbit-model-options" class="field-grid"></div>
-            <div id="orbit-manual-controls">
-              <label>下次导入的序列取样 <select id="orbit-driver-interpolation">
+            <div id="orbit-csv-sampling-controls" hidden>
+              <div class="orbit-field-title">
+                <label id="orbit-csv-sampling-title" for="orbit-driver-interpolation">下次导入的序列取样</label>
+                <button type="button" class="help-trigger" id="orbit-csv-sampling-trigger" aria-label="下次导入的序列取样说明" aria-describedby="orbit-csv-sampling-help"></button>
+              </div>
+              <select id="orbit-driver-interpolation" aria-describedby="orbit-csv-sampling-help">
                 <option value="step">左保持阶梯</option>
                 <option id="orbit-tmd-csv-sampling" value="tmd_minute_linear" hidden disabled>仅分钟驱动线性插值</option>
                 <option value="linear">全部驱动线性插值</option>
-              </select></label>
+              </select>
+              <p id="orbit-csv-sampling-help" hidden></p>
+            </div>
+            <div id="orbit-model-options" class="field-grid"></div>
+            <div id="orbit-manual-controls">
               <button id="orbit-environment-template" type="button">下载当前模型 CSV 模板</button>
               <div class="orbit-field-title">
                 <label for="orbit-environment-csv">上传空间环境序列 · UTF-8，最大 2 MiB</label>
                 <button type="button" class="help-trigger" aria-label="空间环境序列格式说明" aria-describedby="orbit-environment-help"></button>
               </div>
               <input id="orbit-environment-csv" type="file" accept=".csv,text/csv" aria-describedby="orbit-environment-help">
-              <p id="orbit-environment-help" hidden>模板表头含单位，向量分量逐列给出。请替换全部占位值，按模型时标准备滞后值、平均值和完整 ap 历史。插值使用上传序列的相邻 UTC 节点。TMD 仅插值分钟驱动时，太阳通量和 81 日均值按左侧节点取值。JB2008 Manual dTc 只接受整数 K 的阶梯序列。UTC 须严格递增并覆盖模拟时段，软件不补缺或外推。</p>
+              <p id="orbit-environment-help" hidden>模板表头含单位，向量分量逐列给出。请替换全部占位值，按模型时标准备滞后值、平均值和完整 ap 历史。插值使用上传序列的相邻 UTC 节点。TMD 仅插值分钟驱动时，太阳通量和 81 日均值按左侧节点取值。JB2008 手工输入的 dTc 只接受整数 K 的阶梯序列。UTC 须严格递增并覆盖模拟时段，软件不补缺或外推。</p>
             </div></div>
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
@@ -161,7 +169,7 @@
               <button type="button" class="help-trigger" aria-label="上传数据用途与来源备注说明" aria-describedby="orbit-scenario-help orbit-source-help"></button>
             </div>
             <select id="orbit-scenario" aria-describedby="orbit-scenario-help"><option value="hypothetical">自定义 / 合成输入</option><option value="historical">历史数据</option><option value="forecast">外部预报数据</option></select>
-            <p id="orbit-scenario-help" hidden>用途标记不会获取或替换输入序列。外部预报须提供 Manual 驱动、签发 UTC 和有效期。软件校验输入字段与时段覆盖，来源及签发时能否取得这些数据需由你核实。</p>
+            <p id="orbit-scenario-help" hidden>用途标记不会获取或替换输入序列。外部预报须提供手工驱动文件、签发 UTC 和有效期。软件校验输入字段与时段覆盖，来源及签发时能否取得这些数据需由你核实。</p>
             <label>来源备注（可选，仅用于记录）<input id="orbit-source" value="合成恒密度示例，非观测" aria-describedby="orbit-source-help"></label>
             <p id="orbit-source-help" hidden>来源备注可记录文件提供方或版本，不参与密度计算，也不会切换数据版本。上传文件的名称和 SHA-256 自动保存。对应时段环境的实际来源与版本由数据读取结果记录。</p>
             <div id="orbit-environment-window">
@@ -1210,6 +1218,7 @@
 
 <script src="/static/context-help.js"></script>
 <script src="/static/view-gestures.js"></script>
+<script src="/static/model-options.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/orbit-earth.js"></script>
 <script src="/static/orbit-plots.js"></script>

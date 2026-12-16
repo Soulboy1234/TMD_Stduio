@@ -51,8 +51,8 @@ def main() -> int:
         choices=tuple(DriverInterpolation),
         default=None,
         help=(
-            "Driver time mapping. Defaults to minute_linear for TMD Database, "
-            "linear for geomagnetic_activity=storm_interp, step otherwise"
+            "Driver time mapping. Defaults to linear for TMD Database and "
+            "geomagnetic_activity=storm_interp, step otherwise"
         ),
     )
     parser.add_argument("--resolution", type=int, choices=(5, 2, 1), default=2)
