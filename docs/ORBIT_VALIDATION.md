@@ -13,7 +13,7 @@ SRC-01，原第七项只检验模型扩展与禁用行为。保留[历史日志]
 | 编号 | 目标 | 可查证据与未完成项 |
 | --- | --- | --- |
 | V06 | 两个现有模型的沿轨求值与原有 ModelService 对照 | [驱动取样用例](../tests/orbit/test_environment_drivers.py)使用替身。待在核实使用条件后按[模型验证](MODEL_VALIDATION.md)逐项比对两个实际后端。 |
-| V07 | 伪第三模型及不可用模型 | [test_generic_third_model_24h](../tests/orbit/test_services.py)检查合成第三模型传播。[test_orbit_http_run_history_compare_and_export](../tests/web/test_orbit.py)检查不可用状态。单凭这两项不能确认完整表单和禁用原因展示。 |
+| V07 | 伪第三模型及不可用模型 | [test_generic_third_model_24h](../tests/orbit/test_services.py)检查合成第三模型传播。[test_orbit_http_run_history_compare_and_export](../tests/web/test_orbit.py)检查不可用状态。原计划要求表单展示禁用原因。按[现行需求](REQUIREMENTS.md#浏览器页面)，模拟表单隐藏不可用项，模型管理保留状态。[Chrome 回归](../tests/js/studio-interface.cjs)核对选项、启停和空列表。 |
 | SRC-01 | 真实源端到端核验 | 待按[真实源限制](OPEN_ISSUES.md)核实使用条件，在隔离根人工验证源产品、UTC、修订、哈希、质量、冻结重放和模型实际输入。合成库不计入。 |
 
 ## 2003 年 11 月双星回算

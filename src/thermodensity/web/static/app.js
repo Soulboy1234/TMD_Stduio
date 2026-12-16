@@ -315,22 +315,11 @@ function renderModelRows() {
     syncModeHelp();
     showConfig();
   });
-  for (const model of S.bootstrap.models.filter((item) => !item.enabled)) {
-    const row = document.createElement("div");
-    row.className = "model-row unavailable";
-    row.innerHTML = `
-      <label class="model-head">
-        <input type="checkbox" disabled>
-        <span class="model-name">${escapeHtml(model.name)}</span>
-        <span class="meta">${model.runnable ? "已停用" : "暂不可用"}</span>
-      </label>`;
-    container.appendChild(row);
-  }
   updateManualVisibility();
 }
 
 function readSimulationModels() {
-  const rows = [...document.querySelectorAll("#model-rows .model-row:not(.unavailable)")];
+  const rows = [...document.querySelectorAll("#model-rows .model-row")];
   return rows.map((row) => {
     const check = row.querySelector("[data-model]");
     const mode = row.querySelector("[data-mode]");
@@ -423,6 +412,7 @@ function showModelDetails(id) {
 async function toggleModel(id, enabled) {
   try {
     applyBootstrap(await api("/api/settings", { model: id, enabled }));
+    window.OrbitUI?.modelsChanged();
     toast(`${enabled ? "已启用" : "已停用"}模型 ${id}`);
   } catch (error) {
     renderModelList();

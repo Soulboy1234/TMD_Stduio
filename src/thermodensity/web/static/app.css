@@ -447,7 +447,6 @@ legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
 }
 .model-row .model-head input { margin: 0; flex: none; accent-color: var(--accent); }
 .model-row .model-name { font-size: 13px; font-weight: 650; color: var(--text); }
-.model-row.unavailable .model-name { color: var(--muted); }
 .model-row .meta { width: 100%; color: var(--muted); font-size: 12px; padding-left: 23px; }
 .model-body {
   display: flex;

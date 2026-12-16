@@ -9,6 +9,13 @@
 | 3.x | [轨道增量](#2026-12-08--v3-轨道开发增量) · [时变驱动](#2026-12-09--轨道时变环境驱动序列输入与分析分组) · [物理计算审查](#2026-12-10--310-物理计算审查与缺陷修复) |
 | 初始阶段与 1.x、2.x | [初始化](#2026-11-20--phase-0-项目初始化) · [1.0.0 基线](#2026-11-22--v100-本地开发基线) · [浏览器控制台](#2026-11-24--windows-迁移与浏览器控制台) · [2.1.0 基线](#2026-12-08--v210-本地开发基线与-github-同步) |
 
+## 2026-12-16 模拟页面隐藏不可用模型
+
+在 `fix/hide-unavailable-simulation-models` 分支基于 `249ffc5` 修改[密度模拟](../src/thermodensity/web/static/app.js)、[轨道模拟](../src/thermodensity/web/static/orbit.js)和[科学验证](../src/thermodensity/web/static/orbit-science.js)。按[当前用途](REQUIREMENTS.md#浏览器页面)筛选已启用模型。停用草稿所选的沿轨模型后提示重新选择，保留原配置。模型管理、历史记录、接口、驱动和计算未改动。
+
+- macOS arm64、Python 3.11.18 下执行 `pytest -q -m "not native_model" tests/web`，209 通过、0 失败。9 个纯 Node 入口和 `node tests/js/studio-interface.cjs` 全部通过。Chrome 159 使用临时工作区和合成模型，先复现不可用项出现在密度页，再验证三处选择器、Database 限制、全部停用和逐个恢复。
+- 复核[未决问题](OPEN_ISSUES.md)和[轨道验收范围](ORBIT_VALIDATION.md#验收编号与证据索引)。本次只验证界面筛选，未运行原生模型或访问真实数据源。
+
 ## 2026-12-16 十一月磁暴双星评估
 
 在 `docs/november-2003-dual-orbit` 分支基于 `f447984` 完成[选例后的评估](PROMO_STORM.md#2003-年-11-月事件评估)。

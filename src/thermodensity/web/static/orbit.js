@@ -32,7 +32,9 @@
       end,output_step_s:60,stop_altitude_km:120};
     return request;
   }
+  const missingModelHint = "请重新选择可用的沿轨密度模型，或切换密度模式。";
   let science;
+  let modelRevision = 0;
   function dirty() { O.checked=null; el("preflight").textContent="配置已修改，需要重新检查覆盖；正在查看的结果仍属于其冻结快照。"; }
   function fields() {
     const i=O.draft.initial_state;
@@ -50,7 +52,7 @@
     const d=O.draft;
     el("name").value=d.name; el("epoch").value=d.initial_state.epoch; el("mode").value=d.initial_state.mode;
     el("parameterization").value=d.spacecraft.parameterization;
-    el("model").value=d.environment.model||""; el("density").value=d.environment.density_kg_m3??4e-12;
+    el("density").value=d.environment.density_kg_m3??4e-12;
     el("density-mode").value=d.environment.kind;
     el("driver-input").value=d.environment.kind==="constant"||d.environment.driver_mode!=="manual"?"period":"manual";
     el("period-source").value=d.environment.driver_mode==="automatic"?"automatic":"database";
@@ -120,6 +122,9 @@
   function read() {
     if(O.configDirty) throw new Error("完整 JSON 尚未应用，请先点“应用配置”");
     const d=structuredClone(O.draft), i=d.initial_state;
+    if (d.environment.kind === "model" && el("density-mode").value === "model" && !el("model").value) {
+      throw new Error(missingModelHint);
+    }
     d.name=el("name").value.trim()||O.options?.next_name||defaultName(); i.epoch=el("epoch").value;
     document.querySelectorAll("[data-orbit-initial]").forEach(input=>{
       i[input.dataset.orbitInitial]=initialValue(input,i.mode);
@@ -165,13 +170,15 @@
   function syncJSON() { el("config").value=JSON.stringify(O.draft,null,2); O.configDirty=false; }
   function modelInfo() {
     const id=O.draft.environment.model, m=(O.options?.models||[]).find(x=>x.id===id);
+    el("model").value=m?.id||"";
     el("density-input").hidden=O.draft.environment.kind!=="series";
     el("model-info").hidden=O.draft.environment.kind==="series";
     el("density-label").hidden=O.draft.environment.kind!=="constant";
     for (const option of el("period-source").options) {
       option.disabled=!!m?.supported_driver_modes && !m.supported_driver_modes.includes(option.value);
     }
-    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n${m.disabled_reason||"驱动在积分前冻结；沿轨原生验证仍待补齐"}\n${(m.warnings||[]).join("；")}`:"恒密度为合成假设，不代表真实热层观测或预报。";
+    el("model-info").textContent=m?`${m.name} ${m.version} · ${m.status}\n${m.license}\n驱动在积分前冻结；沿轨原生验证仍待补齐\n${(m.warnings||[]).join("；")}`:
+      O.draft.environment.kind==="model"?missingModelHint:"恒密度为合成假设，不代表真实热层观测或预报。";
     const options=new Map([...Object.entries(m?.orbit_model_options||{}),...(O.draft.environment.model_options||[])]);
     const optionNames={latitude_convention:"内核纬度",geomagnetic_activity:"地磁活动",mc_samples:"Dropout 采样次数",mc_seed:"随机种子",current_gap:"分钟缺测处理（Database）"};
     el("model-options").innerHTML=Object.entries(m?.model_options||{}).filter(([key])=>key!=="time_sampling" && !(key==="current_gap" && O.draft.environment.driver_mode==="manual")).map(([key,values])=>`<label>${optionNames[key]||escapeHtml(key)}<select data-orbit-model-option="${escapeHtml(key)}">${values.map(value=>`<option value="${escapeHtml(value)}" ${(options.get(key)||"storm")===value?"selected":""} ${value==="storm_interp"&&O.draft.environment.driver_mode==="manual"?"disabled":""}>${escapeHtml(({geodetic:"大地纬度",geocentric:"地心纬度（敏感性分析）",linear:"双侧观测线性补缺",error:"遇缺测报错",daily:"daily · 日 Ap",storm:"storm · 暴时 ap 历史（磁暴推荐）",storm_interp:"storm_interp · 暴时历史线性过渡"})[value]||value)}</option>`).join("")}</select></label>`).join("");
@@ -733,13 +740,17 @@
       } else if(el("density-mode").value==="constant") {
         O.draft.environment={...template().environment,valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end};
       } else {
-        const id=el("model").value||O.options?.models.find(m=>m.enabled)?.id;
-        if(!id)throw new Error("当前没有可用的沿轨密度模型");
-        const model=O.options.models.find(m=>m.id===id);
+        const models = O.options?.models || [];
+        const id = el("model").value || models[0]?.id;
+        const model = models.find(m => m.id === id);
+        if (!model) {
+          el("density-mode").value = O.draft.environment.kind;
+          throw new Error("当前没有可用的沿轨密度模型");
+        }
         const period=el("period-source").value;
         const mode=el("driver-input").value==="manual"?"manual":
-          model?.supported_driver_modes && !model.supported_driver_modes.includes(period)?"database":period;
-        const lower=model?.altitude_range_km?.[0];
+          model.supported_driver_modes && !model.supported_driver_modes.includes(period)?"database":period;
+        const lower=model.altitude_range_km?.[0];
         if(id==="tmd_resnet" && O.draft.stop_altitude_km<lower) O.draft.stop_altitude_km=lower;
         O.draft.environment={kind:"model",model:id,driver_mode:mode,scenario:mode==="manual"?"hypothetical":"historical",source:mode==="manual"?"用户上传的模型时标输入":"对应时段的模型驱动与来源",valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end,drivers:[],model_options:id==="nrlmsis21"?[["geomagnetic_activity","storm"]]:Object.entries(model?.orbit_model_options||{})};
       }
@@ -882,7 +893,41 @@
       O.options = null;
       syncComparison();
     },
-    async show(page){O.active=page==="orbit";if(!O.active){O.compareView?.setActive?.(false);dispose();return;}try{if(!O.options){const generation=O.generation;const options=await api("/api/orbit/options");if(generation!==O.generation)return;O.options=options;el("model").innerHTML='<option value="">请选择模型</option>'+options.models.map(m=>`<option value="${escapeHtml(m.id)}" ${m.enabled?"":"disabled"}>${escapeHtml(m.name)} · ${m.status}${m.enabled?"":" · "+escapeHtml(m.disabled_reason)}</option>`).join("");if(!O.draft)O.draft=template();fill();await history();}render();}catch(error){showError(error);}},
+    modelsChanged() {
+      modelRevision++;
+      if (O.active) this.show("orbit");
+    },
+    async show(page) {
+      O.active = page === "orbit";
+      if (!O.active) {
+        O.compareView?.setActive?.(false);
+        dispose();
+        return;
+      }
+      try {
+        if (!O.options || O.loadedModelRevision !== modelRevision) {
+          const generation = O.generation, revision = modelRevision;
+          const options = await api("/api/orbit/options");
+          if (generation !== O.generation || revision !== modelRevision) return;
+          O.loadedModelRevision = revision;
+          const models = options.models.filter(m => m.enabled);
+          const prompt = models.length ? "请选择模型" : "暂无可用的沿轨密度模型";
+          el("model").innerHTML = `<option value="" disabled>${prompt}</option>` + models.map(m =>
+            `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} · ${escapeHtml(m.status)}</option>`).join("");
+          science?.setModels(models);
+          if (!O.options) {
+            O.options = {...options, models};
+            fill();
+            await history();
+          } else {
+            // A settings change must not overwrite the rest of the orbit draft.
+            O.options.models = models;
+            modelInfo();
+          }
+        }
+        render();
+      } catch (error) { showError(error); }
+    },
     async afterJob(job) {
       if (job.kind==="orbit_ingest"||job.kind==="orbit_science")return science?.afterJob(job);
       if (job.kind === "orbit_compare") return afterComparison(job);

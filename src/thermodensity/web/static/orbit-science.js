@@ -59,17 +59,27 @@ window.OrbitScience = function({el,O,read,fill,history,submit,download,attempt,o
     el("state-info").textContent=el("science-ref").textContent=info;
     el("state-use").disabled=!ref;
   }
+  function setModels(models) {
+    const list = el("science-list");
+    const checked = new Set(Array.from(list.querySelectorAll("input:checked"), box => box.value));
+    list.replaceChildren();
+    for (const m of models) {
+      if (!m.supported_driver_modes?.includes("database")) continue;
+      const label = text("label", ""), box = document.createElement("input");
+      label.className = "result-check";
+      box.type = "checkbox";
+      box.value = m.id;
+      box.checked = checked.has(m.id);
+      const altitude = m.altitude_range_km ? " · " + m.altitude_range_km.join("–") + " km" : "";
+      label.append(box, m.name + altitude);
+      list.append(label);
+    }
+    if (!list.childElementCount) list.textContent = "暂无支持本地历史库的沿轨模型。";
+  }
   function show(d){
     if(options!==O.options){
       options=O.options;records=options?.calibrations||[];
       gravity=options?.egm96_sha256||null;
-      const list=el("science-list");list.replaceChildren();
-      for(const m of options?.models||[]){
-        const label=text("label",""),box=document.createElement("input");
-        label.className="result-check";box.type="checkbox";box.value=m.id;
-        box.disabled=!m.enabled||!m.supported_driver_modes?.includes("database");
-        label.append(box,document.createTextNode(m.name+(box.disabled?" · 不可用":m.altitude_range_km?" · "+m.altitude_range_km.join("–")+" km":"")));list.append(label);
-      }
     }
     if(d.environment.series){
       series=d.environment;
@@ -218,7 +228,7 @@ window.OrbitScience = function({el,O,read,fill,history,submit,download,attempt,o
   }
   function reset(){
     pending=ref=series=gravity=last=options=null;records=[];
-    for(const k of ["fit-result","science-result","science-status","density-info","state-info"])el(k).replaceChildren();
+    for(const k of ["fit-result","science-result","science-list","science-status","density-info","state-info"])el(k).replaceChildren();
     for(const type of ["state","density","gravity","eop"]){
       el(type+"-file").value="";
       if(el(type+"-source"))el(type+"-source").value="";
@@ -236,6 +246,6 @@ window.OrbitScience = function({el,O,read,fill,history,submit,download,attempt,o
   el("science-start").onclick=attempt(async()=>{try{await start(false);}catch(e){status(e.message);throw e;}});
   el("science-cancel").onclick=attempt(()=>pending?.id&&api("/api/job/cancel",{id:pending.id}));
   el("science-export").onclick=()=>{if(last)download("orbit-validation.json",JSON.stringify(last,null,2));};
-  return {fill:show,read:collect,reset,series:()=>series,auto,startFit:()=>start(true),afterJob,
+  return {fill:show,read:collect,reset,setModels,series:()=>series,auto,startFit:()=>start(true),afterJob,
     removed(ids){if(last?.runs.some(run=>ids.includes(run.run_id))){last=null;el("science-result").replaceChildren();el("science-export").disabled=true;status("原轨迹已移除");}}};
 };

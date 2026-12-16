@@ -13,11 +13,13 @@ const pollingDate = "2025-01-04";
 const fixture = `
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
 from scripts.acceptance.verify_web_console import open_console, SyntheticModel, ModelRegistry
 from thermodensity.core.operation import wait_before_retry
+from thermodensity.models.base import DriverMode, ModelStatus
 
 class CancellableModel(SyntheticModel):
     def calculate(self, request, drivers):
@@ -32,9 +34,14 @@ with TemporaryDirectory(prefix="studio-ui-") as tmp:
     os.environ["MPLCONFIGDIR"] = str(root / "matplotlib")
     console = open_console(root / "data", root / "preferences.json", synthetic=True)
     try:
-        console.state.workspace.simulation.models.registry = ModelRegistry(
-            [CancellableModel("synthetic-a"), SyntheticModel("synthetic-b")]
-        )
+        # Synthetic capabilities for testing the three model selectors only.
+        a, b = CancellableModel("synthetic-a"), SyntheticModel("synthetic-b")
+        a.metadata = replace(a.metadata, orbit_supported=True, orbit_disabled_reason="")
+        b.metadata = replace(b.metadata, orbit_supported=True, orbit_disabled_reason="",
+                             supported_driver_modes=frozenset({DriverMode.AUTOMATIC, DriverMode.MANUAL}))
+        blocked = SyntheticModel("synthetic-blocked")
+        blocked.metadata = replace(blocked.metadata, status=ModelStatus.UNAVAILABLE)
+        console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked])
         print(console.client.base, flush=True)
         sys.stdin.read()
     finally:
@@ -52,6 +59,47 @@ async function checkPage(page, name) {
   const excess = await page.locator("main").evaluate(main =>
     Math.max(main.scrollWidth - main.clientWidth, document.documentElement.scrollWidth - innerWidth));
   assert.ok(excess <= 1, `${name} at ${page.viewportSize().width}px overflows by ${excess}px`);
+}
+
+async function checkModelChoices(page) {
+  const density = page.locator("#model-rows .model-name");
+  const orbit = page.locator('#orbit-model option[value]:not([value=""])');
+  const science = page.locator("#orbit-science-list input");
+  const values = locator => locator.evaluateAll(nodes => nodes.map(node => node.value));
+  const a = "synthetic-a", b = "synthetic-b", both = [a, b];
+  assert.deepEqual(await density.allTextContents(), both);
+  assert.ok(await page.isDisabled('#model-list [data-model="synthetic-blocked"] input'));
+  assert.equal(await page.locator('#history-model option[value="synthetic-blocked"]').count(), 1);
+  await page.click('[data-page="orbit"]');
+  await orbit.first().waitFor({ state: "attached" });
+  assert.deepEqual(await values(orbit), both);
+  assert.deepEqual(await values(science), [a]);
+  await page.selectOption("#orbit-density-mode", "model");
+  assert.equal(await page.inputValue("#orbit-model"), a);
+
+  for (const [id, enabled, expected] of [
+    [a, false, [b]], [b, false, []], [a, true, [a]], [b, true, both],
+  ]) {
+    await page.click('[data-page="models"]');
+    const state = enabled ? "attached" : "detached";
+    await page.setChecked(`#model-list [data-model="${id}"] input`, enabled);
+    await page.locator(`#model-rows [data-model="${id}"]`).waitFor({ state });
+    assert.deepEqual(await density.allTextContents(), expected);
+    if (!expected.length) assert.match(await page.textContent("#model-rows"), /模型管理/);
+    await page.click('[data-page="orbit"]');
+    await page.locator(`#orbit-model option[value="${id}"]`).waitFor({ state });
+    assert.deepEqual(await values(orbit), expected);
+    if (!expected.length) assert.match(await page.textContent("#orbit-model"), /暂无可用/);
+    assert.deepEqual(await values(science), expected.includes(a) ? [a] : []);
+    assert.equal(await page.inputValue("#orbit-model"), expected.includes(a) ? a : "");
+    assert.equal(JSON.parse(await page.inputValue("#orbit-config")).environment.model, a);
+    if (!expected.includes(a)) {
+      assert.match(await page.textContent("#orbit-model-info"), /重新选择/);
+      assert.match(await page.textContent("#orbit-science-list"), /暂无/);
+    }
+  }
+  await page.selectOption("#orbit-density-mode", "constant");
+  await page.click('[data-page="simulation"]');
 }
 
 async function checkOrbit(page) {
@@ -986,6 +1034,7 @@ async function verify(browser, url) {
   await page.goto(url);
   await page.locator("#version:not(:empty)").waitFor({ state: "attached" });
   await checkPage(page, "simulation");
+  await checkModelChoices(page);
   assert.equal(await page.locator("#nav [data-page]").count(), pages.length);
   const sidebar = page.locator("#toggle-sidebar");
   const width = await page.locator("main").evaluate(el => el.clientWidth);
