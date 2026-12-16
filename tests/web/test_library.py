@@ -78,8 +78,10 @@ def test_each_kind_retains_at_least_five_groups(
     assert series["results"][0]["samples"] == 4
     assert len(library(console, "grid")["results"]) == grids["retention"]
     reopened = console_factory(console.state.settings)
-    assert library(reopened, "grid") == grids
-    assert library(reopened, "series") == series
+    generation = reopened.client.get("/api/bootstrap")[1]["workspace_id"]
+    assert generation != grids["workspace_id"] == series["workspace_id"]
+    assert library(reopened, "grid") == {**grids, "workspace_id": generation}
+    assert library(reopened, "series") == {**series, "workspace_id": generation}
 
     status, body = console.client.get("/api/library?kind=unknown")
     assert status == 400 and "未知结果类型" in body["error"]
@@ -475,7 +477,12 @@ def test_restart_defers_sample_drivers_and_reads_grid_records_once(
     monkeypatch.setattr(HistoryService, "details", track)
     reopened = console_factory(first.state.settings)
     assert reopened.client.get("/api/results?page=simulation")[1]["kind"] == "grid"
-    assert library(reopened, "section") == listing
+    generation = reopened.client.get("/api/bootstrap")[1]["workspace_id"]
+    assert generation != listing["workspace_id"]
+    assert library(reopened, "section") == {**listing, "workspace_id": generation}
+    for _, body in (expected, drivers):
+        assert body["workspace_id"] == listing["workspace_id"]
+        body["workspace_id"] = generation
     assert calls == grid_ids
     key = listing["current_id"]
     ids = [m["run_id"] for m in listing["results"][0]["models"]]

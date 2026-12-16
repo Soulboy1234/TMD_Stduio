@@ -14,20 +14,33 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
+import re
+from collections.abc import Callable
+from contextlib import nullcontext, suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
+from uuid import uuid4
 
 import numpy as np
 
+from thermodensity.core.exceptions import StorageError
 from thermodensity.core.files import atomic_output, file_sha256
 from thermodensity.core.schemas import DensityField, FloatArray
 from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.types import parse_utc
-from thermodensity.services.perturbation_service import PerturbationStats, ReferenceInput
+from thermodensity.services.perturbation_service import (
+    PerturbationStats,
+    ReferenceInput,
+    validate_saved_tmd_pair,
+)
 
 STORE_VERSION = 1
+_VERSIONED_ARRAY = re.compile(r"([0-9a-f]{32})\.[0-9a-f]{32}\.npy")
+_READ_ERRORS = (OSError, ValueError, KeyError, TypeError, EOFError, OverflowError)
 PerturbationKind = Literal["series", "section"]
 
 
@@ -128,17 +141,125 @@ def fingerprint(
     return digest.hexdigest()
 
 
+def _manifest(path: Path) -> dict[str, Any]:
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("扰动值目录或清单不能是符号链接")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("manifest 不是对象")
+    return payload
+
+
+def perturbation_array(path: Path, payload: dict[str, Any]) -> Path:
+    """Resolve only a v1 array owned by this record, including its legacy fixed name."""
+    if payload["version"] != STORE_VERSION:
+        raise ValueError(f"版本 {payload['version']} 不受支持")
+    kind = payload["kind"]
+    if kind not in ("series", "section"):
+        raise ValueError("结果类型不匹配")
+    if not all(isinstance(payload[k], str) and payload[k] for k in ("source_run_id", "model_id")):
+        raise ValueError("扰动值来源或模型无效")
+    key = _record_key(payload["source_run_id"], payload["model_id"], kind)
+    if payload["key"] != key or path.stem != key:
+        raise ValueError("记录键不匹配")
+    name = payload["array"]
+    if not isinstance(name, str) or Path(name).name != name or "\\" in name:
+        raise ValueError("数组文件名无效")
+    array = path.parent / name
+    if array.is_symlink():
+        raise ValueError("数组文件名无效")
+    if not array.is_file():
+        raise ValueError(f"数组文件缺失：{name}")
+    match = _VERSIONED_ARRAY.fullmatch(name)
+    if name != f"{key}.npy" and (not match or match[1] != key):
+        raise ValueError("数组文件名无效")
+    if file_sha256(array) != payload["array_sha256"]:
+        raise ValueError(f"数组校验失败：{name}")
+    return array
+
+
+def _previous_array(path: Path) -> Path | None:
+    # Never infer ownership of a stale, unrelated or corrupt file from a glob.
+    with suppress(*_READ_ERRORS):
+        return perturbation_array(path, _manifest(path))
+    return None
+
+
+def _read_record(path: Path, payload: dict[str, Any]) -> StoredPerturbation:
+    array = perturbation_array(path, payload)
+    if not re.fullmatch(r"[0-9a-f]{64}", payload["fingerprint"]):
+        raise ValueError("扰动值坐标指纹无效")
+    with array.open("rb") as handle:
+        if handle.read(6) != b"\x93NUMPY":
+            raise ValueError("扰动值不是单个 NPY 数组")
+        handle.seek(0)
+        values = np.load(handle, allow_pickle=False)
+    if values.dtype != np.float64 or payload["array_dtype"] != "float64":
+        raise ValueError(f"数组类型为 {values.dtype}，应为 float64")
+    if list(values.shape) != payload["shape"]:
+        raise ValueError("扰动值数组与清单的形状不一致")
+    stats = PerturbationStats(**payload["stats"])
+    # Extrema select stored values. Reductions (mean, RMS) can differ in their
+    # final bits across NumPy builds; preserve the originating calculation.
+    if (
+        not np.isfinite(values).all()
+        or not all(math.isfinite(value) for value in asdict(stats).values())
+        or stats.minimum != values.min()
+        or stats.maximum != values.max()
+    ):
+        raise ValueError("扰动值数组与统计不一致")
+    values.setflags(write=False)
+    return StoredPerturbation(
+        model_id=payload["model_id"],
+        model_name=payload["model_name"],
+        source_run_id=payload["source_run_id"],
+        reference_run_id=payload.get("reference_run_id"),
+        kind=payload["kind"],
+        delta=values,
+        inputs=tuple(ReferenceInput(**item) for item in payload["inputs"]),
+        stats=stats,
+        created_at=parse_utc(payload["created_at"]),
+        axis=payload.get("axis"),
+        fixed=payload.get("fixed"),
+        resolution_deg=payload.get("resolution_deg"),
+    )
+
+
+def unpublished_perturbation(path: Path) -> bool:
+    """Skip uncommitted generations left by a process exit, without deleting files."""
+    match = _VERSIONED_ARRAY.fullmatch(path.name)
+    if not match:
+        return False
+    manifest = path.with_name(f"{match[1]}.json")
+    with suppress(*_READ_ERRORS):
+        return str(_manifest(manifest)["array"]) != path.name
+    return not manifest.exists()
+
+
+def verify_perturbations(directory: Path) -> None:
+    """Validate immutable snapshot pairs without writing a lock into the snapshot."""
+    for path in directory.glob("*.json"):
+        if re.fullmatch("[0-9a-f]{32}", path.stem):
+            try:
+                _read_record(path, _manifest(path))
+            except _READ_ERRORS as error:
+                raise StorageError(f"扰动值记录无法读取：{path.name}：{error}") from error
+
+
 class PerturbationStore:
     """One directory of manifests and Δρ arrays, created lazily on first save."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        reference_lookup: Callable[[str], dict[str, Any] | None] | None = None,
+    ) -> None:
         self.directory = directory
+        self._reference_lookup = reference_lookup
 
     def _manifest_path(self, key: str) -> Path:
         return self.directory / f"{key}.json"
-
-    def _array_path(self, key: str) -> Path:
-        return self.directory / f"{key}.npy"
 
     def exists(self, field: DensityField, kind: PerturbationKind) -> bool:
         if not field.run_id:
@@ -161,9 +282,8 @@ class PerturbationStore:
     ) -> StoredPerturbation:
         """Write one record atomically, replacing a previous Δρ for the same run.
 
-        The array is written first and the manifest second, so a reader never
-        sees a manifest that points at missing bytes. Both files are replaced
-        through ``os.replace`` on the same directory.
+        Each generation owns its array. Only replacing the v1 manifest commits
+        a generation, so a crash on either side leaves one readable pair.
         """
         if not field.run_id:
             raise ValueError("结果缺少运行 ID，无法保存扰动值")
@@ -188,30 +308,54 @@ class PerturbationStore:
             if kind == "section" and resolution_deg is not None
             else None,
         )
-        array_path = self._array_path(key)
-        # A workspace backup must see the matching array and manifest together.
+        manifest_path = self._manifest_path(key)
+        array_path = self.directory / f"{key}.{uuid4().hex}.npy"
+        manifest = {
+            "version": STORE_VERSION,
+            "key": key,
+            **record.payload(),
+            "fingerprint": fingerprint(
+                field,
+                kind,
+                axis=record.axis,
+                fixed=record.fixed,
+                resolution_deg=record.resolution_deg,
+            ),
+            "array": array_path.name,
+            "array_dtype": "float64",
+        }
         with workspace_lock(self.directory.parent):
-            with atomic_output(array_path) as temporary, temporary.open("wb") as handle:
-                np.save(handle, values, allow_pickle=False)
-            manifest = {
-                "version": STORE_VERSION,
-                "key": key,
-                **record.payload(),
-                "fingerprint": fingerprint(
-                    field,
-                    kind,
-                    axis=record.axis,
-                    fixed=record.fixed,
-                    resolution_deg=record.resolution_deg,
-                ),
-                "array": array_path.name,
-                "array_sha256": file_sha256(array_path),
-                "array_dtype": "float64",
-            }
-            with atomic_output(self._manifest_path(key)) as temporary:
-                temporary.write_text(
-                    json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-                )
+            if self.directory.is_symlink() or manifest_path.is_symlink():
+                raise ValueError("扰动值目录或清单不能是符号链接")
+            if array_path.exists() or array_path.is_symlink():
+                raise FileExistsError(array_path)
+            previous = _previous_array(manifest_path)
+            try:
+                with atomic_output(array_path) as temporary, temporary.open("wb") as handle:
+                    np.save(handle, values, allow_pickle=False)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                manifest["array_sha256"] = file_sha256(array_path)
+                with atomic_output(manifest_path) as temporary:
+                    temporary.write_text(
+                        json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+                        encoding="utf-8",
+                    )
+                    with temporary.open("r+b") as stream:
+                        os.fsync(stream.fileno())
+                    _read_record(manifest_path, _manifest(temporary))
+            except BaseException:
+                # A failure may also be reported *after* the atomic rename.
+                with suppress(*_READ_ERRORS):
+                    if (
+                        not manifest_path.exists()
+                        or _manifest(manifest_path)["array"] != array_path.name
+                    ):
+                        array_path.unlink(missing_ok=True)
+                raise
+            if previous is not None:
+                with suppress(OSError):
+                    previous.unlink(missing_ok=True)
         return record
 
     def load(
@@ -231,54 +375,31 @@ class PerturbationStore:
         if not manifest_path.is_file():
             return LoadOutcome()
         try:
-            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict):
-                raise ValueError("manifest 不是对象")
-            if int(payload["version"]) != STORE_VERSION:
-                raise ValueError(f"版本 {payload['version']} 不受支持")
-            if str(payload["key"]) != key:
-                raise ValueError("记录键不匹配")
-            if str(payload["kind"]) != kind:
-                raise ValueError("结果类型不匹配")
-            expected = fingerprint(
-                field, kind, axis=axis, fixed=fixed, resolution_deg=resolution_deg
-            )
-            if str(payload["fingerprint"]) != expected:
-                return LoadOutcome(problem="已保存的扰动值与当前结果的时间轴或坐标不一致，未使用")
-            array_name = str(payload["array"])
-            if Path(array_name).name != array_name:
-                raise ValueError("数组文件名无效")
-            array_path = self.directory / array_name
-            if not array_path.is_file():
-                raise ValueError(f"数组文件缺失：{array_name}")
-            if file_sha256(array_path) != str(payload["array_sha256"]):
-                raise ValueError(f"数组校验失败：{array_name}")
-            with array_path.open("rb") as handle:
-                values = cast(FloatArray, np.load(handle, allow_pickle=False))
-            if values.dtype != np.float64:
-                raise ValueError(f"数组类型为 {values.dtype}，应为 float64")
-            if values.shape != field.request.shape:
-                raise ValueError("扰动值数组与当前结果的形状不一致")
-            values.setflags(write=False)
-            inputs = tuple(
-                ReferenceInput(**cast(dict[str, Any], item))
-                for item in cast(list[Any], payload["inputs"])
-            )
-            stats = PerturbationStats(**cast(dict[str, Any], payload["stats"]))
-            record = StoredPerturbation(
-                model_id=str(payload["model_id"]),
-                model_name=str(payload["model_name"]),
-                source_run_id=str(payload["source_run_id"]),
-                reference_run_id=cast(str | None, payload.get("reference_run_id")),
-                kind=kind,
-                delta=values,
-                inputs=inputs,
-                stats=stats,
-                created_at=parse_utc(str(payload["created_at"])),
-                axis=cast(str | None, payload.get("axis")),
-                fixed=cast(float | None, payload.get("fixed")),
-                resolution_deg=cast(int | None, payload.get("resolution_deg")),
-            )
-        except (OSError, ValueError, KeyError, TypeError) as error:
+            # Writers create the workspace lock before saving. A read-only copy
+            # (notably a backup payload) must never acquire a new inventory file.
+            root = self.directory.parent
+            with workspace_lock(root) if (root / ".thermodensity.lock").exists() else nullcontext():
+                payload = _manifest(manifest_path)
+                if payload["kind"] != kind:
+                    raise ValueError("结果类型不匹配")
+                expected = fingerprint(
+                    field, kind, axis=axis, fixed=fixed, resolution_deg=resolution_deg
+                )
+                if payload["fingerprint"] != expected:
+                    return LoadOutcome(
+                        problem="已保存的扰动值与当前结果的时间轴或坐标不一致，未使用"
+                    )
+                record = _read_record(manifest_path, payload)
+                if record.shape != field.request.shape:
+                    raise ValueError("扰动值数组与当前结果的形状不一致")
+                if field.model_id == "tmd_resnet":
+                    ref_id = record.reference_run_id
+                    reference = (
+                        self._reference_lookup(ref_id)
+                        if self._reference_lookup and isinstance(ref_id, str)
+                        else None
+                    )
+                    validate_saved_tmd_pair(field, reference)
+        except (*_READ_ERRORS, StorageError) as error:
             return LoadOutcome(problem=f"已保存的扰动值无法读取：{error}")
         return LoadOutcome(record=record)

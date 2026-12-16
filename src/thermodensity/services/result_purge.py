@@ -15,6 +15,7 @@ from thermodensity.core.workspace_paths import WorkspacePaths, relative_file
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.data.repositories.result_lifecycle import ResultLifecycleRepository
 from thermodensity.services.orbit_store import OrbitStore
+from thermodensity.services.perturbation_store import perturbation_array
 
 
 class ResultPurger:
@@ -124,7 +125,13 @@ class ResultPurger:
             data = json.loads(checked.read_text("utf-8"))
             if data.get("source_run_id") in selected:
                 chosen.add(checked)
-                array = self.local(str(checked.with_suffix(".npy")))
+                # Pre-manifest artifacts used only a source ID and a fixed sibling.
+                candidate = (
+                    checked.with_suffix(".npy")
+                    if set(data) == {"source_run_id"}
+                    else perturbation_array(checked, data)
+                )
+                array = self.local(str(candidate))
                 if array is not None and array.is_file():
                     chosen.add(array)
         for archive in (self.root / "exports/results").glob("*.zip"):

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from conftest import Console, grid_payload, wait_job
+from conftest import Console, grid_payload, perturbation_source, wait_job
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -72,7 +72,12 @@ def test_perturbation_compute_subtracts_the_quiet_reference(
     console = console_factory()
     run_series(console)
     status, job = console.client.post(
-        "/api/perturbation", {"model": "first", "reference": {"flux": 1}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "first",
+            "reference": {"flux": 1},
+        },
     )
     assert status == 202, job
     finished = wait_job(console.client, job["id"])
@@ -104,7 +109,12 @@ def test_perturbation_is_saved_under_the_data_root_and_restored(
     console = console_factory()
     run_series(console)
     status, job = console.client.post(
-        "/api/perturbation", {"model": "first", "reference": {"flux": 1}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "first",
+            "reference": {"flux": 1},
+        },
     )
     assert status == 202, job
     finished = wait_job(console.client, job["id"])
@@ -138,7 +148,12 @@ def test_perturbation_keeps_one_row_per_model(console_factory: Callable[..., Con
     run_series(console)
     for model, flux in (("first", 1), ("second", 2)):
         status, job = console.client.post(
-            "/api/perturbation", {"model": model, "reference": {"flux": flux}}
+            "/api/perturbation",
+            {
+                **perturbation_source(console.client, model),
+                "model": model,
+                "reference": {"flux": flux},
+            },
         )
         assert status == 202, job
         finished = wait_job(console.client, job["id"])
@@ -150,7 +165,12 @@ def test_perturbation_keeps_one_row_per_model(console_factory: Callable[..., Con
 
     # 重算一个模型只替换该模型那一行。
     status, job = console.client.post(
-        "/api/perturbation", {"model": "second", "reference": {"flux": 20}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "second"),
+            "model": "second",
+            "reference": {"flux": 20},
+        },
     )
     assert status == 202, job
     finished = wait_job(console.client, job["id"])
@@ -169,7 +189,12 @@ def test_perturbation_on_a_section_result(console_factory: Callable[..., Console
     assert [model["model_id"] for model in inputs["models"]] == ["first", "second"]
 
     status, job = console.client.post(
-        "/api/perturbation", {"model": "first", "reference": {"flux": 10}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "first",
+            "reference": {"flux": 10},
+        },
     )
     assert status == 202, job
     finished = wait_job(console.client, job["id"])
@@ -185,20 +210,37 @@ def test_perturbation_rejects_bad_requests(console_factory: Callable[..., Consol
 
     run_series(console)
     status, body = console.client.post(
-        "/api/perturbation", {"model": "missing", "reference": {"flux": 1}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "missing",
+            "reference": {"flux": 1},
+        },
     )
     assert status == 400 and "不包含该模型" in body["error"]
 
-    status, body = console.client.post("/api/perturbation", {"model": "first"})
+    status, body = console.client.post(
+        "/api/perturbation", {**perturbation_source(console.client, "first"), "model": "first"}
+    )
     assert status == 400 and "参考值" in body["error"]
 
     status, body = console.client.post(
-        "/api/perturbation", {"model": "first", "reference": {"flux": 900}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "first",
+            "reference": {"flux": 900},
+        },
     )
     assert status == 400 and "参考值需在" in body["error"]
 
     status, body = console.client.post(
-        "/api/perturbation", {"model": "first", "reference": {"other": 1}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "first",
+            "reference": {"other": 1},
+        },
     )
     assert status == 400 and "缺少参考值" in body["error"]
 
@@ -219,7 +261,12 @@ def test_perturbation_clears_when_the_result_changes(
     console = console_factory()
     run_series(console)
     status, job = console.client.post(
-        "/api/perturbation", {"model": "first", "reference": {"flux": 1}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "first",
+            "reference": {"flux": 1},
+        },
     )
     assert status == 202, job
     wait_job(console.client, job["id"])

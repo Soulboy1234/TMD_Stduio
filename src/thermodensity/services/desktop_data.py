@@ -439,8 +439,11 @@ class DesktopDataService:
 
     @staticmethod
     def export_csv(path: Path, data: BrowseResult) -> Path:
-        with atomic_output(path) as temporary:
-            data.records.to_csv(temporary, index=False)
+        try:
+            with atomic_output(path, replace=False) as temporary:
+                data.records.to_csv(temporary, index=False)
+        except FileExistsError as error:
+            raise FileExistsError(f"CSV 文件已存在，请选择其他文件名：{path}") from error
         return path
 
 

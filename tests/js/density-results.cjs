@@ -21,7 +21,12 @@ const groups = [
   { kind: "section", axis: "latitude", id: "lat" },
   { kind: "section", axis: "longitude", id: "lon" },
 ];
-const state = {};
+const state = {bootstrap: {workspace_id:"fixture"}};
+for (const group of groups) {
+  group.workspace_id = state.bootstrap.workspace_id;
+  group.result_id = group.id;
+  group.fields = group.models = [{run_id: `run-${group.id}`}];
+}
 const requests = [];
 let delay;
 const context = vm.createContext({
@@ -34,7 +39,7 @@ const context = vm.createContext({
     if (url === "/api/results?page=grid") return groups[0];
     const kind = url.split("=")[1];
     if (kind === "series" && delay) await delay;
-    return { current_id: "new", results: groups.filter(g => g.kind === kind) };
+    return { workspace_id: "fixture", current_id: "new", results: groups.filter(g => g.kind === kind) };
   },
 });
 vm.runInContext(script.slice(script.indexOf("const densitySelections"), script.indexOf("function driverFillNote")), context);

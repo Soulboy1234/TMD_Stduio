@@ -194,6 +194,19 @@ class PreparedModelEnvironment:
                 if config.driver_mode != "manual":
                     if part.interpolation != self._interpolation(name) or part.mode != "series":
                         raise ValueError("environment.snapshot: inconsistent driver sampling")
+                    if name in metadata.orbit_integer_drivers:
+                        first = sampler.times[0]
+                        midnight = first.replace(hour=0, minute=0, second=0, microsecond=0)
+                        cadence = timedelta(seconds=metadata.orbit_driver_cadence_s or 0)
+                        if (
+                            not cadence
+                            or (first - midnight) % cadence
+                            or any(not value.is_integer() for _, value in part.samples)
+                            or any(b - a != cadence for a, b in pairwise(sampler.times))
+                        ):
+                            raise ValueError(
+                                f"environment.snapshot: {name} requires adjacent integer samples"
+                            )
                     if self.tmd_minute_linear and part.interpolation == "linear":
                         first = sampler.times[0]
                         cadence = MINUTE if name in HISTORY_NAMES else DAY
@@ -419,9 +432,10 @@ class PreparedModelEnvironment:
         driver_key: list[object] = []
         for name in self.fields:
             spec = self._requirements[name]
-            values = [sampler.at(stamp) for sampler in self._samplers[name]]
-            if self.config.driver_mode != "manual" and name in self.metadata.orbit_integer_drivers:
-                values = [float(int(value + 0.5)) for value in values]
+            integer = (
+                self.config.driver_mode != "manual" and name in self.metadata.orbit_integer_drivers
+            )
+            values = [sampler.at(stamp, integer=integer) for sampler in self._samplers[name]]
             tags = spec.time_tags(request.time_utc.item())
             driver_key.append((name, tuple(values), tags))
             manual[name] = ManualValue(

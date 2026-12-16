@@ -147,6 +147,9 @@ class HistoryService:
     ) -> list[dict[str, Any]]:
         return self.repository.list_runs(model=model, task=task, limit=limit, offset=offset)
 
+    def reference_metadata(self, run_id: str) -> dict[str, Any] | None:
+        return self.repository.reference_metadata(run_id)
+
     def details(self, run_id: str) -> dict[str, Any]:
         row = self.repository.get(run_id)
         if row is None:

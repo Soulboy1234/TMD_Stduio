@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import cast
 
 from thermodensity.core.exceptions import DriverError
+from thermodensity.core.interpolation import interpolate_integer
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest
 from thermodensity.data.providers.jb2008_drivers import JB2008DriverProvider
 from thermodensity.data.types import Product, TimeWindow
@@ -62,12 +63,16 @@ def assemble(
                 output[requirement.name][time] = index.values[requirement.time_tags(time)[0]]
                 continue
             hours = dtc_hours(time)
-            if any(not 0 <= index.values[hour] <= 2000 for hour in hours):
+            if any(
+                not 0 <= index.values[hour] <= 2000 or not float(index.values[hour]).is_integer()
+                for hour in hours
+            ):
                 raise DriverError(f"Invalid SET dTc in source hour(s) for {time.isoformat()}")
             value = index.values[hours[0]]
             if len(hours) == 2:
-                fraction = (time - hours[0]) / HOUR
-                value = int(value + fraction * (index.values[hours[1]] - value) + 0.5)
+                value = interpolate_integer(
+                    int(value), int(index.values[hours[1]]), time - hours[0], HOUR
+                )
             output["dTc"][time] = value
     if any(len(dtc_hours(time)) > 1 for time in times):
         source_details["dTc"] = tuple(

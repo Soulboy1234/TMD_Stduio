@@ -432,6 +432,26 @@ def test_jb2008_dtc_hourly_rounding_and_solar_lags(setup_models):
     )
 
 
+@pytest.mark.parametrize("fault", ["gap", "fraction", "off_hour"])
+def test_jb2008_rejects_invalid_frozen_dtc_nodes(setup_models, fault):
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    env = models.prepare_orbit_evaluator(configuration("jb2008"), (START, END))
+    reader.fail = True
+    payload = env.config.model_dump(mode="json")
+    driver = next(d for d in payload["snapshot"] if d["name"] == "dTc")
+    samples = driver["components"][0]["samples"]
+    if fault == "gap":
+        del samples[1]
+    elif fault == "fraction":
+        samples[1][1] += 0.25
+    else:
+        for sample in samples:
+            sample[0] = (utc(sample[0]) + timedelta(minutes=1)).isoformat()
+    with pytest.raises(ValueError, match="dTc requires adjacent integer samples"):
+        models.prepare_orbit_evaluator(EnvironmentConfig.model_validate(payload), (START, END))
+
+
 def test_missing_predicted_and_cancelled_freeze_fail_closed(setup_models):
     workspace, reader = setup_models
     models = workspace.simulation.models
@@ -670,3 +690,57 @@ def test_reference_path_freeze_and_replay(setup_models, orbit_request, monkeypat
     }
     with pytest.raises(ValueError, match="卫星编号"):
         svc.preflight(payload)
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "minute"),
+    [(0, 45, 42), (0, 75, 22), (100, 10, 31), (50, 0, 33), (10, 15, 30), (45, 0, 42)],
+)
+def test_jb2008_density_and_frozen_orbit_half_kelvin(
+    setup_models, monkeypatch, left, right, minute
+):
+    """Compare both driver paths to decimal half-up, without a native model."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    from thermodensity.core.schemas import SimulationRequest
+
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    start = utc("2024-12-31T23:00:00Z")
+    end = start + timedelta(hours=1)
+    read = reader.read
+
+    def source(product, parameter, times, unit, *, synchronize):
+        data = read(product, parameter, times, unit, synchronize=synchronize)
+        if parameter != "dTc":
+            return data
+        assert set(times) == {start, end}
+        return IndexedValues({start: left, end: right}, data.sources)
+
+    monkeypatch.setattr(reader, "read", source)
+    middle = start + timedelta(minutes=minute)
+    us = timedelta(microseconds=1)
+    stamps = [start, middle - us, middle, middle + us, end]
+    expected = []
+    for stamp in stamps:
+        delta = Decimal((stamp - start) // us) * (right - left) / Decimal(3_600_000_000)
+        expected.append(int((left + delta).to_integral_value(rounding=ROUND_HALF_UP)))
+
+    request = SimulationRequest(
+        model="jb2008",
+        time=stamps,
+        altitude_km=400,
+        latitude=0,
+        longitude=0,
+        driver_mode="database",
+        synchronize=False,
+    )
+    direct = models.resolve_drivers(request, Jb2008().get_metadata(), None)
+    config = configuration("jb2008").model_copy(update={"valid_start": start, "valid_end": end})
+    env = models.prepare_orbit_evaluator(config, (start, end))
+    reader.fail = True
+    replay = models.prepare_orbit_evaluator(env.config, (start, end))
+    for path in (env, replay):
+        values = [json.loads(path.sample(t, 0, 0, 400000).drivers)["dTc"]["value"] for t in stamps]
+        assert values == expected
+    assert direct.values["dTc"].tolist() == expected

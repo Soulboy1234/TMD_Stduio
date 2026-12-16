@@ -572,12 +572,18 @@ class StudioState:
         self.settings = settings
         self.preferences = preferences
         self.workspace = workspace
+        # A different generation even if a tab switches away and then reopens
+        # the same data root, or opens a backup with identical persisted IDs.
+        self.workspace_id = uuid4().hex
         self.grid: GridOutcome | None = None
         self.series: SeriesOutcome | None = None
         self.section: SectionOutcome | None = None
         #: Keyed by source run ID: the same model can appear in several groups.
         self.perturbations: dict[str, PerturbationRecord] = {}
-        self.perturbation_store = PerturbationStore(settings.data_root / "perturbations")
+        self.perturbation_store = PerturbationStore(
+            settings.data_root / "perturbations",
+            reference_lookup=workspace.history.reference_metadata,
+        )
         self.library = ResultLibrary()
         self.browse_result: BrowseResult | None = None
         self._job: Job | None = None
@@ -602,15 +608,19 @@ class StudioState:
         )
 
     def bootstrap(self) -> dict[str, Any]:
-        workspace = self.workspace
-        metadata = self._ordered_models()
+        with self._lock:
+            workspace = self.workspace
+            workspace_id = self.workspace_id
+            settings = self.settings
+            metadata = self._ordered_models()
         disabled_models = self.preferences.disabled("models")
         disabled_sources = self.preferences.disabled("sources")
         return {
             "app_name": APP_NAME,
             "version": __version__,
-            "data_root": str(self.settings.data_root),
-            "log_dir": str(self.settings.log_dir),
+            "workspace_id": workspace_id,
+            "data_root": str(settings.data_root),
+            "log_dir": str(settings.log_dir),
             "pinned": self.preferences.root_pinned,
             "preferences": self.preferences.as_dict(),
             "models": [self._model_payload(item, disabled_models) for item in metadata],
@@ -781,12 +791,14 @@ class StudioState:
     def library_payload(self, kind: str) -> dict[str, Any]:
         if kind not in RESULT_KINDS:
             raise ApiError("未知结果类型")
-        entries = self.library.entries(kind)
+        with self._lock:
+            workspace_id = self.workspace_id
+            entries = self.library.entries(kind)
+            current = getattr(self, kind)
         return {
             "kind": kind,
-            "current_id": next(
-                (e.result_id for e in entries if e.outcome is getattr(self, kind)), None
-            ),
+            "workspace_id": workspace_id,
+            "current_id": next((e.result_id for e in entries if e.outcome is current), None),
             "retention": self.library.retention,
             "results": [entry.payload() for entry in entries],
             "note": (
@@ -803,7 +815,11 @@ class StudioState:
     def select_result(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Activate a retained group for rendering, sampling, drivers and export."""
         self.ensure_idle()
-        entry = self.library.get(str(payload.get("result_id", "")))
+        entry = (
+            self._time_entry(payload)
+            if "workspace_id" in payload or "run_ids" in payload
+            else self.library.get(str(payload.get("result_id", "")))
+        )
         if entry is None:
             raise ApiError("所选结果组不存在，请刷新")
         # Finish the potentially slow read before changing the active result.
@@ -818,7 +834,7 @@ class StudioState:
             self._legacy_sample_ids.clear()
             self._globe_cache.clear()
             self.perturbations.clear()
-        return self.results(entry.kind)
+            return self.results(entry.kind)
 
     def manage_results(
         self,
@@ -828,8 +844,17 @@ class StudioState:
         purge: bool = False,
         cancelled: Event | None = None,
     ) -> dict[str, Any]:
-        if not purge:
+        # Trash/restore and starting a reference job must not both pass an
+        # idle check for the same group. Purge already owns the active job.
+        if purge:
+            return self._manage_results(payload, restore, purge, cancelled)
+        with self._lock:
             self.ensure_idle()
+            return self._manage_results(payload, restore, purge, cancelled)
+
+    def _manage_results(
+        self, payload: dict[str, Any], restore: bool, purge: bool, cancelled: Event | None
+    ) -> dict[str, Any]:
         kind = str(payload.get("kind", "model"))
         ids = payload.get("run_ids", [])
         if payload.get("result_ids"):
@@ -1505,12 +1530,17 @@ class StudioState:
             ),
         }
 
+    def _time_result_id(self, kind: ResultKind, outcome: SeriesOutcome) -> str | None:
+        return next((e.result_id for e in self.library.entries(kind) if e.outcome is outcome), None)
+
     def _series_payload(self) -> dict[str, Any]:
         outcome = self.series
         if outcome is None:
             return {"kind": None, "fields": [], "records": []}
         return {
             "kind": "series",
+            "workspace_id": self.workspace_id,
+            "result_id": self._time_result_id("series", outcome),
             "fields": [
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
@@ -1531,6 +1561,8 @@ class StudioState:
             }
         return {
             "kind": "section",
+            "workspace_id": self.workspace_id,
+            "result_id": self._time_result_id("section", outcome),
             "fields": [
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
@@ -1921,7 +1953,11 @@ class StudioState:
             payload["quantities"] = self._series_quantities(entries, field_a, field_b)
             payload["analysis"] = self._series_analysis(entries, field_a, field_b, quantity)
             return payload
-        outcome = self.series
+        outcome = (
+            self._time_entry(query, kind="series").outcome
+            if {"workspace_id", "result_id", "run_ids"}.intersection(query)
+            else self.series
+        )
         if outcome is None or not outcome.fields:
             raise ApiError("暂无时间序列结果")
         return series_view(outcome.fields, scale=scale)
@@ -2425,7 +2461,11 @@ class StudioState:
             payload["quantities"] = self._section_quantities(entries, field_a, field_b)
             payload["analysis"] = self._section_analysis(entries, field_a, field_b, quantity)
             return payload
-        outcome = self.section
+        outcome = (
+            self._time_entry(query, kind="section").outcome
+            if {"workspace_id", "result_id", "run_ids"}.intersection(query)
+            else self.section
+        )
         if outcome is None or not outcome.fields:
             raise ApiError("暂无时变剖面结果")
         return section_view(
@@ -2605,21 +2645,54 @@ class StudioState:
 
     # ------------------------------------------------------------ perturbation
 
-    def _time_outcome(self) -> tuple[SeriesOutcome, str]:
-        """The time-varying result the page is showing, never a stale one."""
-        if self.last_output == "series" and self.series is not None and self.series.fields:
-            return self.series, "series"
-        if self.last_output == "section" and self.section is not None and self.section.fields:
-            return self.section, "section"
-        raise ApiError("扰动值需要当前显示的定点时间序列或时变剖面结果")
+    def _time_entry(
+        self, selection: Mapping[str, Any], *, kind: str | None = None, writing: bool = False
+    ) -> ResultEntry:
+        """Resolve the page's retained source without activating it for other clients."""
+        with self._lock:
+            if selection.get("workspace_id") != self.workspace_id:
+                raise ApiError("工作区已变更或未指定，请刷新页面并重新选择结果组", 409)
+            result_id = selection.get("result_id")
+            if not isinstance(result_id, str) or not result_id:
+                raise ApiError("请指定当前显示的结果组")
+            entry = self.library.get(result_id)
+            if (
+                entry is None
+                or entry.kind not in ("series", "section")
+                or (kind is not None and entry.kind != kind)
+            ):
+                raise ApiError("所选时序或剖面结果组已失效，请重新选择", 409)
+            if not writing and selection.get("run_ids") != ",".join(entry.run_ids):
+                raise ApiError("结果组与源运行不匹配，请重新选择", 409)
+            return entry
 
     @staticmethod
     def _traces(outcome: SeriesOutcome, model_id: str) -> tuple[DriverTrace, ...]:
         return tuple(trace for trace in outcome.drivers if trace.model == model_id)
 
-    def perturbation_inputs(self) -> dict[str, Any]:
+    def perturbation_inputs(self, query: Mapping[str, str]) -> dict[str, Any]:
         """Driver curves as used and the default quiet constants per model."""
-        outcome, kind = self._time_outcome()
+        with self._lock:
+            entry: ResultEntry | None
+            if query:
+                entry = self._time_entry(query)
+            else:
+                # Backwards-compatible read only. Writes never use the active group.
+                entry = next(
+                    (
+                        e
+                        for e in self.library.entries(cast(ResultKind, self.last_output))
+                        if e.outcome is getattr(self, self.last_output)
+                    ),
+                    None,
+                )
+                if entry is None or entry.kind not in ("series", "section"):
+                    raise ApiError("扰动值需要当前显示的定点时间序列或时变剖面结果")
+            return self._perturbation_inputs(entry)
+
+    def _perturbation_inputs(self, entry: ResultEntry) -> dict[str, Any]:
+        outcome = cast(SeriesOutcome, entry.outcome)
+        kind = cast(PerturbationKind, entry.kind)
         metadata = self._metadata()
         models = []
         truncated = False
@@ -2643,11 +2716,13 @@ class StudioState:
         times = np.asarray(reference.request.time_utc).reshape(reference.request.shape[0], -1)[:, 0]
         stored = any(
             self._perturbation_key(field) in self.perturbations
-            or self.perturbation_store.exists(field, cast(PerturbationKind, kind))
+            or self.perturbation_store.exists(field, kind)
             for field in outcome.fields
         )
         return {
             "kind": kind,
+            "workspace_id": self.workspace_id,
+            "result_id": entry.result_id,
             "window": {
                 "start": _utc_text(cast(datetime, times[0])),
                 "end": _utc_text(cast(datetime, times[-1])),
@@ -2655,17 +2730,27 @@ class StudioState:
             },
             "models": models,
             "truncated": truncated,
-            "result": self._perturbation_payload() if stored else None,
+            "result": self._perturbation_payload(entry) if stored else None,
         }
 
     def start_perturbation(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Recompute one model with constant drivers and keep Δρ for comparison."""
-        outcome, kind_name = self._time_outcome()
-        kind = cast(PerturbationKind, kind_name)
+        # Keep validation and job registration atomic against root switches
+        # and deletion. The job then owns this entry until it completes.
+        with self._lock:
+            self.ensure_idle()
+            entry = self._time_entry(payload, writing=True)
+            return self._start_reference(entry, payload)
+
+    def _start_reference(self, entry: ResultEntry, payload: dict[str, Any]) -> dict[str, Any]:
+        outcome = cast(SeriesOutcome, entry.outcome)
+        kind = cast(PerturbationKind, entry.kind)
         model_id = str(payload.get("model", ""))
         field = next((item for item in outcome.fields if item.model_id == model_id), None)
         if field is None:
             raise ApiError("当前结果不包含该模型")
+        if not field.run_id or payload.get("run_id") != field.run_id:
+            raise ApiError("所选模型与源运行不匹配，请重新选择结果组", 409)
         values = payload.get("reference")
         if not isinstance(values, dict):
             raise ApiError("缺少平静参考值")
@@ -2715,7 +2800,12 @@ class StudioState:
             else:
                 record = replace(record, persisted=True)
             self.perturbations[self._perturbation_key(field)] = record
-            return self._perturbation_payload((note,) if note else ())
+            return {
+                **self._perturbation_payload(entry, (note,) if note else ()),
+                "workspace_id": self.workspace_id,
+                "result_id": entry.result_id,
+                "run_id": field.run_id,
+            }
 
         return self._start("perturbation", operation).view()
 
@@ -2792,9 +2882,12 @@ class StudioState:
         self.perturbations[key] = record
         return record, None
 
-    def _perturbation_payload(self, notes: Sequence[str] = ()) -> dict[str, Any]:
-        outcome, kind_name = self._time_outcome()
-        records, problems = self._perturbation_records(outcome, cast(PerturbationKind, kind_name))
+    def _perturbation_payload(
+        self, entry: ResultEntry, notes: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        outcome = cast(SeriesOutcome, entry.outcome)
+        kind_name = cast(PerturbationKind, entry.kind)
+        records, problems = self._perturbation_records(outcome, kind_name)
         empty: dict[str, Any] = {
             "image": None,
             "width": 0,
@@ -3346,7 +3439,7 @@ class StudioState:
                 raise ApiError("导出文件须以 .csv 结尾")
         else:
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            path = self.settings.data_root / "exports" / f"observations-{stamp}.csv"
+            path = self.settings.data_root / "exports" / f"observations-{stamp}-{uuid4().hex}.csv"
         workspace = self.workspace
 
         def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
@@ -3609,12 +3702,16 @@ class StudioState:
                 raise ApiError(f"无法打开数据根：{error}", 500) from error
             previous = self.workspace
             self.workspace = workspace
+            self.workspace_id = uuid4().hex
             self.settings = workspace.settings
             self.grid = None
             self.series = None
             self.section = None
             self.perturbations.clear()
-            self.perturbation_store = PerturbationStore(self.settings.data_root / "perturbations")
+            self.perturbation_store = PerturbationStore(
+                self.settings.data_root / "perturbations",
+                reference_lookup=workspace.history.reference_metadata,
+            )
             self.library.clear()
             self.last_output = "grid"
             self._restore_groups()

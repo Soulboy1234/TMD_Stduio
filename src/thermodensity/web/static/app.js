@@ -68,7 +68,9 @@ async function api(path, body, signal) {
   let data = null;
   try { data = await response.json(); } catch (_) { data = null; }
   if (!response.ok) {
-    throw new Error((data && data.error) || `HTTP ${response.status}`);
+    const error = new Error((data && data.error) || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -770,10 +772,21 @@ async function afterJob(job) {
   if (kind === "result_purge") { await window.ResultControls.afterPurge(job); return; }
   if (kind === "result_download") { window.ResultControls.downloadURL(job.result.download_url,"simulation-results.zip"); return; }
   if (["grid", "series", "section", "open", "rerun"].includes(kind)) {
-    await refreshResults(job.result?.kind || "grid");
+    // A different tab can activate another group before the final poll.
+    const result = job.result;
+    if (result?.kind === "series" || result?.kind === "section") {
+      await refreshResults(result.kind, result.result_id, result);
+    } else {
+      await refreshResults("grid");
+    }
     if (kind === "open" && S.page === "settings") showPage("simulation");
   } else if (kind === "perturbation") {
-    renderPerturbResult(job.result || null);
+    const result = job.result;
+    if (matchesTimeSelection(result) &&
+        S.perturb?.models.some(model => model.run_id === result.run_id)) {
+      S.perturb.result = result;
+      renderPerturbResult(result);
+    }
   } else if (kind === "export") {
     const result = job.result || {};
     $("export-status").textContent = `导出位置 ${result.path} · ${result.count || 0} 个文件`;
@@ -817,7 +830,7 @@ function densityOutput(result) {
   return result.kind === "series" ? "time_series" : "global_grid";
 }
 
-async function refreshResults(page = "", requestedId = "") {
+async function refreshResults(page = "", requestedId = "", completed = null) {
   const revision = ++densityRevision;
   const picker = $("density-group");
   selectingDensity = true;
@@ -828,7 +841,7 @@ async function refreshResults(page = "", requestedId = "") {
   renderSimulation(opening ? "loading" : "ready");
   try {
     // Only a completed job (including a history open) should choose the output for us.
-    const current = page ? await api(`/api/results?page=${encodeURIComponent(page)}`) : null;
+    const current = completed || (page ? await api(`/api/results?page=${encodeURIComponent(page)}`) : null);
     if (revision !== densityRevision) return;
     if (current?.kind) {
       $("output").value = densityOutput(current);
@@ -839,6 +852,9 @@ async function refreshResults(page = "", requestedId = "") {
     const kind = output === "global_grid" ? "grid" : output === "time_series" ? "series" : "section";
     const library = await api(`/api/library?kind=${kind}`);
     if (revision !== densityRevision) return;
+    if (kind !== "grid" && library.workspace_id !== S.bootstrap.workspace_id) {
+      throw new Error("工作区已变更，请刷新页面并重新选择结果组");
+    }
     const groups = library.results.filter(group => densityOutput(group) === output);
     const preferred = requestedId || (current?.kind
       ? current.result_id || library.current_id : densitySelections.get(output));
@@ -858,11 +874,19 @@ async function refreshResults(page = "", requestedId = "") {
         // Serialize changes to the server's active group even when output changes rapidly.
         await pendingSelection;
         if (revision !== densityRevision) return;
-        const request = api("/api/results/select", { result_id: group.id });
+        const request = api("/api/results/select", kind === "grid" ? { result_id: group.id } : {
+          workspace_id: library.workspace_id, result_id: group.id,
+          run_ids: group.models.map(model => model.run_id).join(","),
+        });
         pendingSelection = request.catch(() => {});
         result = await request;
       }
       if (revision !== densityRevision) return;
+      if (kind !== "grid" && (result.workspace_id !== S.bootstrap.workspace_id ||
+          result.result_id !== group.id || densityOutput(result) !== output ||
+          result.fields.map(field => field.run_id).join(",") !== group.models.map(model => model.run_id).join(","))) {
+        throw new Error("所选时序或剖面已失效，请重新选择结果组");
+      }
       S.results = result;
       S.densityId = group.id;
       densitySelections.set(output, group.id);
@@ -941,12 +965,9 @@ function renderSimulation(phase = "loading") {
   $("perturb-window").textContent = "";
   $("perturb-legend").replaceChildren();
   $("perturb-note").textContent = "";
-  if (timeSeries) {
-    loadPerturbation();
-  } else {
-    S.perturb = null;
-    S.perturbView = null;
-  }
+  S.perturb = null;
+  S.perturbView = null;
+  if (timeSeries) loadPerturbation();
   if (grid) {
     fillViewSelect($("view-select"), result.views, S.map.view);
     S.map.view = $("view-select").value;
@@ -1105,13 +1126,37 @@ function loadSection() {
     "要并排比较保留的剖面结果，请到「多模型比较」选择结果类型「时变剖面」。");
 }
 
+function matchesTimeSelection(source) {
+  return Boolean(S.densityId && source?.result_id === S.densityId &&
+    source.workspace_id === S.bootstrap.workspace_id && source.kind === S.results?.kind);
+}
+
+function timeSelection() {
+  if (!matchesTimeSelection(S.results)) throw new Error("请重新选择时序或剖面结果组");
+  return {
+    workspace_id: S.results.workspace_id, result_id: S.densityId,
+    run_ids: S.results.fields.map(field => field.run_id).join(","),
+  };
+}
+
+function clearExpiredTimeSelection(message) {
+  ++densityRevision;
+  densitySelections.delete($("output").value);
+  S.results = null;
+  S.densityId = "";
+  $("density-group").value = "";
+  renderSimulation("failed");
+  toast(message, true);
+}
+
 async function loadTimeImage(kind, scale, note) {
   const image = $(`${kind}-image`), empty = $("empty-figure");
   const revision = densityRevision;
   const current = startChartRequest(image, empty);
   const stale = () => !current() || revision !== densityRevision;
   try {
-    const data = await api(`/api/${kind}?scale=${encodeURIComponent(scale)}`);
+    const params = new URLSearchParams({ ...timeSelection(), scale });
+    const data = await api(`/api/${kind}?${params}`);
     if (stale()) return;
     if (image.src !== data.image) image.src = data.image;
     await image.decode?.();
@@ -1121,6 +1166,7 @@ async function loadTimeImage(kind, scale, note) {
     $("map-diagnostics").textContent = [...(data.diagnostics || []), note].join("\n");
   } catch (error) {
     if (stale()) return;
+    if (error.status === 409) return clearExpiredTimeSelection(error.message);
     empty.textContent = "无法显示图表，请查看诊断信息。";
     $("map-diagnostics").textContent = error.message;
   }
@@ -2010,12 +2056,17 @@ function perturbDashSvg(component) {
 async function loadPerturbation() {
   const revision = densityRevision;
   try {
-    const data = await api("/api/perturbation/inputs");
+    const selection = timeSelection();
+    const data = await api(`/api/perturbation/inputs?${new URLSearchParams(selection)}`);
     if (revision !== densityRevision) return;
+    if (!matchesTimeSelection(data) || data.models.map(model => model.run_id).join(",") !== selection.run_ids) {
+      return clearExpiredTimeSelection("扰动输入与所选结果不匹配，请重新选择结果组");
+    }
     S.perturb = data;
     renderPerturbation(data);
   } catch (error) {
     if (revision !== densityRevision) return;
+    if (error.status === 409) return clearExpiredTimeSelection(error.message);
     S.perturb = null;
     S.perturbView = null;
     $("perturb-legend").innerHTML = "";
@@ -2155,6 +2206,10 @@ function renderPerturbForms(data) {
 }
 
 async function computePerturbation(model) {
+  const panel = S.perturb;
+  if (!matchesTimeSelection(panel) || !panel.models.includes(model)) {
+    return toast("扰动输入已失效，请重新选择结果组", true);
+  }
   const card = [...document.querySelectorAll(".perturb-form")]
     .find((item) => item.dataset.model === model.model_id);
   if (!card) return;
@@ -2171,7 +2226,10 @@ async function computePerturbation(model) {
   const status = card.querySelector("[data-status]");
   status.textContent = "已提交…";
   try {
-    trackJob(await api("/api/perturbation", { model: model.model_id, reference }));
+    trackJob(await api("/api/perturbation", {
+      workspace_id: panel.workspace_id, result_id: panel.result_id, run_id: model.run_id,
+      model: model.model_id, reference,
+    }));
   } catch (error) {
     status.textContent = "";
     toast(error.message, true);

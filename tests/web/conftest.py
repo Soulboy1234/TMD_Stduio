@@ -209,6 +209,18 @@ def console_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable
             console.stop()
 
 
+def perturbation_source(client: Client, model: str) -> dict[str, str]:
+    """Bind a single-client test to the panel's actual group and source run."""
+    status, panel = client.get("/api/perturbation/inputs")
+    assert status == 200, panel
+    field = next(item for item in panel["models"] if item["model_id"] == model)
+    return {
+        "workspace_id": panel["workspace_id"],
+        "result_id": panel["result_id"],
+        "run_id": field["run_id"],
+    }
+
+
 def wait_job(client: Client, job_id: str, timeout: float = 30) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

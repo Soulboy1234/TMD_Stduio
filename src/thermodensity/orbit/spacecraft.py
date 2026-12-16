@@ -4,6 +4,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime
 
+from thermodensity.core.interpolation import interpolate_integer
 from thermodensity.orbit.schemas import Parameter, SpacecraftConfig
 from thermodensity.orbit.time_system import utc
 
@@ -21,7 +22,7 @@ class ParameterSampler:
         self.parameter = parameter
         self.times = tuple(utc(t) for t, _ in parameter.samples)
 
-    def at(self, stamp: datetime) -> float:
+    def at(self, stamp: datetime, *, integer: bool = False) -> float:
         parameter, times = self.parameter, self.times
         if parameter.mode == "constant":
             assert parameter.value is not None
@@ -34,9 +35,11 @@ class ParameterSampler:
         left = parameter.samples[i][1]
         if parameter.interpolation == "step" or i == len(times) - 1:
             return left
-        return left + (parameter.samples[i + 1][1] - left) * (
-            (stamp - times[i]) / (times[i + 1] - times[i])
-        )
+        right = parameter.samples[i + 1][1]
+        elapsed, interval = stamp - times[i], times[i + 1] - times[i]
+        if integer:
+            return interpolate_integer(int(left), int(right), elapsed, interval)
+        return left + (right - left) * (elapsed / interval)
 
 
 def sample(parameter: Parameter, stamp: datetime) -> float:

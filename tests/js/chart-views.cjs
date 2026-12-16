@@ -82,8 +82,19 @@ async function lateReplies() {
   // Changing scale or swapping A/B keeps the same result IDs. A late response must not
   // replace the user's new image, diagnostics or manually adjusted viewport.
   const queue = [];
-  scope.api = () => new Promise(resolve => queue.push(resolve));
+  scope.api = url => {
+    if (!url.includes("results=")) {
+      const params = new URL(url, "http://localhost").searchParams;
+      assert.equal(params.get("workspace_id"), "workspace");
+      assert.equal(params.get("result_id"), "group");
+      assert.equal(params.get("run_ids"), "source");
+    }
+    return new Promise(resolve => queue.push(resolve));
+  };
   for (const kind of ["series", "section"]) {
+    state.bootstrap = {workspace_id:"workspace"};
+    state.densityId = "group";
+    state.results = {kind, workspace_id:"workspace", result_id:"group", fields:[{run_id:"source"}]};
     const load = kind === "series" ? scope.loadSeries : scope.loadSection;
     const old = load();
     state[kind + "Scale"] = "linear";
@@ -93,6 +104,24 @@ async function lateReplies() {
     queue.pop()({image: "old"});
     await old;
     assert.equal(field(kind + "-image").src, "new");
+
+    // Delayed quiet inputs and terminal jobs must never replace another panel.
+    const pending = scope.loadPerturbation();
+    vm.runInContext("densityRevision += 1", scope);
+    const panel = {kind, workspace_id:"workspace", result_id:"group", models:[{run_id:"source"}]};
+    state.perturb = panel;
+    queue.pop()({...panel, result_id:"old"});
+    await pending;
+    assert.equal(state.perturb, panel);
+    scope.window = {};
+    scope.document.querySelectorAll = () => [];
+    const rendered = [];
+    scope.renderPerturbResult = result => rendered.push(result);
+    const expected = {kind, workspace_id:"workspace", result_id:"group", run_id:"source"};
+    for (const delta of [{workspace_id:"old"}, {result_id:"old"}, {run_id:"old"}, {}]) {
+      await scope.afterJob({kind:"perturbation", status:"completed", result:{...expected, ...delta}});
+    }
+    assert.deepEqual(rendered, [expected]);
     const config = {
       kind, image: field("comparison-" + kind + "-image"), empty: {}, select: {}, diagnostics: {},
       ids: ["fixture"], view: () => "overlay", setView() {},

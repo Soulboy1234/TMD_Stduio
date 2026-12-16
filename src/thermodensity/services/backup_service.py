@@ -22,6 +22,7 @@ from thermodensity.core.workspace_paths import RELOCATION_FILE, WorkspacePaths, 
 from thermodensity.data.database.backup import StoredFile, file_references, schema_version
 from thermodensity.data.database.schema import connect, initialize_database
 from thermodensity.data.repositories.model_runs import ModelRunRepository
+from thermodensity.services.perturbation_store import unpublished_perturbation, verify_perturbations
 
 _DATABASE = "db/thermodensity.duckdb"
 _MANIFEST = "manifest.json"
@@ -214,7 +215,9 @@ def _transient(root: Path, name: str) -> bool:
     if parts[0] == "orbit_inputs":
         return parts[-1].endswith(".tmp") or bool(re.fullmatch(r"upload-[0-9a-f]{32}", parts[-1]))
     if parts[0] == "perturbations":
-        return parts[-1].endswith(".tmp")
+        return parts[-1].endswith(".tmp") or (
+            len(parts) == 2 and unpublished_perturbation(root / name)
+        )
     if parts[:2] == ("cache", "model_results"):
         return parts[-1].startswith(".thermodensity-grid-") and parts[-1].endswith(".tmp")
     if parts[0] == "exports" and len(parts) > 2:
@@ -296,6 +299,7 @@ def _verify_inventory(payload: Path, manifest: BackupManifest) -> None:
         path = _regular_file(payload, entry.path)
         if path.stat().st_size != entry.size or file_sha256(path) != entry.sha256:
             raise StorageError(f"Backup file checksum or size mismatch: {entry.path}")
+    verify_perturbations(payload / "perturbations")
 
 
 def verify_backup(snapshot: Path) -> BackupManifest:

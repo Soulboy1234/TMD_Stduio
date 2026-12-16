@@ -77,7 +77,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Host 不被允许"}, HTTPStatus.FORBIDDEN)
             return
         parsed = urlparse(self.path)
-        query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
+        # Empty selection keys must not silently become a legacy unscoped read.
+        scoped = parsed.path in {"/api/series", "/api/section", "/api/perturbation/inputs"}
+        params = parse_qs(parsed.query, keep_blank_values=scoped)
+        query = {key: values[0] for key, values in params.items()}
         try:
             payload = self._read_json() if method == "POST" else {}
             self._route(method, parsed.path, query, payload)
@@ -245,7 +248,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif method == "GET" and path == "/api/section":
             self._send_json(state.section_payload(query))
         elif method == "GET" and path == "/api/perturbation/inputs":
-            self._send_json(state.perturbation_inputs())
+            self._send_json(state.perturbation_inputs(query))
         elif method == "GET" and path == "/api/overview":
             self._send_json(state.overview())
         elif method == "GET" and path == "/api/history":

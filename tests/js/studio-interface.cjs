@@ -1183,6 +1183,87 @@ async function checkOrbitAverages(page) {
   }
 }
 
+// Both tabs share one synthetic console. The last group activated on the server
+// must never determine the other tab's chart, quiet inputs or write target.
+async function checkTimeTabs(browser, url) {
+  const context = await browser.newContext({viewport: {width:1366, height:840}});
+  await context.route("**/*", route => new URL(route.request().url()).origin === url
+    ? route.continue() : route.abort());
+  try {
+    const [a, b] = await Promise.all([context.newPage(), context.newPage()]);
+    for (const output of ["time_series", "latitude_time", "longitude_time"]) {
+      const kind = output === "time_series" ? "series" : "section";
+      const start = async (tab, day) => {
+        await tab.bringToFront();
+        await tab.goto(url);
+        await tab.locator("#version:not(:empty)").waitFor({state:"attached"});
+        await tab.uncheck("#sync");
+        await tab.selectOption("[data-mode=synthetic-a]", "database");
+        await tab.selectOption("#output", output);
+        await tab.fill("#time", `2025-01-0${day}T00:00:00Z`);
+        await tab.fill("#series-end", `2025-01-0${day}T0${day * 2}:00:00Z`);
+        await tab.fill("#series-step", "1");
+        if (kind === "section") {
+          await tab.fill(output === "latitude_time" ? "#section-longitude" : "#section-latitude", "0");
+          await tab.selectOption("#section-resolution", "5");
+        }
+        const [inputs] = await Promise.all([
+          tab.waitForResponse(resp => new URL(resp.url()).pathname === "/api/perturbation/inputs"),
+          tab.click("#start"),
+        ]);
+        await tab.locator(`#${kind}-image`).waitFor({timeout:60000});
+        await tab.locator("#perturb-forms [data-compute]").waitFor();
+        const selection = await tab.evaluate(() => ({group:S.densityId, run:S.perturb.models[0].run_id}));
+        const params = new URL(inputs.url()).searchParams;
+        assert.equal(params.get("workspace_id"), await tab.evaluate(() => S.bootstrap.workspace_id));
+        assert.equal(params.get("result_id"), selection.group);
+        assert.equal(params.get("run_ids"), selection.run);
+        return selection;
+      };
+      const perturb = async (tab, flux) => {
+        await tab.fill("#perturb-forms [data-driver=flux]", String(flux));
+        const [response] = await Promise.all([
+          tab.waitForResponse("**/api/perturbation"), tab.click("#perturb-forms [data-compute]"),
+        ]);
+        assert.equal(response.status(), 202);
+        await tab.waitForFunction(id => S.job?.id === id && S.job.status !== "running",
+          (await response.json()).id, {timeout:45000});
+        await tab.locator("#perturb-image").waitFor();
+        return tab.evaluate(() => S.job.result.rows[0][1]);
+      };
+      const reopen = async (tab, selection, reference, samples) => {
+        await tab.bringToFront();
+        await tab.reload();
+        await tab.selectOption("#output", output);
+        await tab.selectOption("#density-group", selection.group);
+        await tab.click("#density-switch");
+        await tab.locator("#perturb-forms [data-compute]").waitFor();
+        assert.deepEqual(await tab.evaluate(() => ({
+          group:S.densityId, run:S.perturb.models[0].run_id,
+          reference:S.perturb.result?.rows[0][1], samples:S.perturb.window.samples,
+        })), {...selection, reference, samples}, output);
+      };
+      const first = await start(a, 1);
+      const second = await start(b, 2);
+      const referenceB = await perturb(b, 9);
+      await a.bringToFront();
+      await a.click('[data-page="models"]');
+      const [chart] = await Promise.all([
+        a.waitForResponse(resp => new URL(resp.url()).pathname === `/api/${kind}`),
+        a.click('[data-page="simulation"]'),
+      ]);
+      const referenceA = await perturb(a, 2);
+      const diagnostics = (await chart.json()).diagnostics[0];
+      await reopen(b, second, referenceB, 5);
+      await reopen(a, first, referenceA, 3);
+      assert.match(diagnostics, /3 个 UTC 采样点 · 2025-01-01/);
+      console.log(output, "two tabs preserved both synthetic references and UTC windows");
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 async function verify(browser, url) {
   const page = await browser.newPage({
     viewport: { width: 1366, height: 840 }, colorScheme: "light", reducedMotion: "no-preference", hasTouch:true,
@@ -1255,6 +1336,7 @@ async function verify(browser, url) {
   await checkResultManagement(page);
   await checkScience(browser,url);
   await checkOrbitAverages(page);
+  await checkTimeTabs(browser, url);
   assert.deepEqual(errors, []);
 }
 

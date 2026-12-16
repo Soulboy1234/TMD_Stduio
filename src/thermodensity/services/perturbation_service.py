@@ -26,6 +26,11 @@ from thermodensity.core.schemas import (
 )
 from thermodensity.models.base import DriverRequirement, ModelMetadata
 from thermodensity.models.drivers.manual import ManualValue
+from thermodensity.models.tmd_resnet.adapter import (
+    NATIVE_SAMPLING,
+    TmdResNet,
+    native_replay_options,
+)
 from thermodensity.services.model_service import ModelService
 
 #: 用户给定的常数不是观测，也不是预报或插值；质量策略不应把它当作缺测拦截。
@@ -133,7 +138,9 @@ def reference_inputs(
     )
 
 
-def quiet_request(request: SimulationRequest) -> SimulationRequest:
+def quiet_request(
+    request: SimulationRequest, *, replay_options: Mapping[str, str] | None = None
+) -> SimulationRequest:
     """Keep every coordinate and switch only the driver mode and mapping.
 
     ``storm_interp`` exists to blend two published samples; with constant drivers
@@ -141,6 +148,8 @@ def quiet_request(request: SimulationRequest) -> SimulationRequest:
     ``storm`` instead of claiming an interpolation that no longer happens.
     """
     options = dict(request.model_options)
+    if replay_options:
+        options.update(replay_options)
     if options.get("geomagnetic_activity") == "storm_interp":
         options["geomagnetic_activity"] = "storm"
     return SimulationRequest(
@@ -228,6 +237,40 @@ def manual_values(
     return supplied
 
 
+def _check_tmd_pair(
+    field: DensityField, version: object, reference: Mapping[str, Any] | None
+) -> None:
+    """Compare actual execution records, independent of the two driver providers."""
+    native_replay_options(field)
+    if version != field.model_version or not isinstance(reference, Mapping):
+        raise ValueError("TMD 参考模型版本或采样记录无法核实，请复核扰动值")
+    for key in (
+        *NATIVE_SAMPLING,
+        "runtime",
+        "chunk_size",
+        "max_batch_rows",
+        "mc_samples",
+        "mc_seed",
+    ):
+        expected = field.calculation_metadata[key]
+        if type(reference.get(key)) is not type(expected) or reference[key] != expected:
+            raise ValueError(f"TMD 参考采样 {key} 缺失或与源运行不一致，请复核扰动值")
+
+
+def validate_saved_tmd_pair(field: DensityField, reference: Mapping[str, Any] | None) -> None:
+    """Check a saved reference history row without loading a model or changing old records."""
+    if field.model_id != "tmd_resnet":
+        return
+    if (
+        not reference
+        or reference.get("model_id") != field.model_id
+        or reference.get("status") != "success"
+        or reference.get("driver_mode") != DriverMode.MANUAL
+    ):
+        raise ValueError("TMD 缺少有效的手工参考运行，请复核扰动值")
+    _check_tmd_pair(field, reference.get("model_version"), reference.get("calculation_metadata"))
+
+
 def perturbation_delta(current: DensityField, reference: DensityField) -> FloatArray:
     """Δρ = ρ − ρ_ref on identical coordinates."""
     if current.request.shape != reference.request.shape:
@@ -237,6 +280,8 @@ def perturbation_delta(current: DensityField, reference: DensityField) -> FloatA
             raise ValueError("扰动计算要求当前结果与参考结果使用同一 UTC 轴和空间坐标")
     if current.model_id != reference.model_id:
         raise ValueError("扰动计算要求当前结果与参考结果来自同一模型")
+    if current.model_id == "tmd_resnet":
+        _check_tmd_pair(current, reference.model_version, reference.calculation_metadata)
     return np.asarray(current.density_kg_m3, dtype=np.float64) - np.asarray(
         reference.density_kg_m3, dtype=np.float64
     )
@@ -259,8 +304,16 @@ def run_reference(
     inputs: tuple[ReferenceInput, ...],
 ) -> ReferenceRun:
     """Recompute the same request with constant drivers and record it as a run."""
-    metadata = models.registry.get(field.model_id).get_metadata()
-    request = quiet_request(field.request)
+    adapter = models.registry.get(field.model_id)
+    metadata = adapter.get_metadata()
+    # The original request may have omitted batch_rows. Re-probing memory now
+    # would assign different Dropout draws to points even with the same seed.
+    replay = native_replay_options(field) if field.model_id == "tmd_resnet" else None
+    if replay and isinstance(adapter, TmdResNet):
+        adapter.check_replay_runtime(field.calculation_metadata["runtime"])
+    request = quiet_request(field.request, replay_options=replay)
     supplied = manual_values(request, metadata, inputs)
     reference, _ = models.run_with_drivers(request, supplied)
+    if replay:
+        _check_tmd_pair(field, reference.model_version, reference.calculation_metadata)
     return ReferenceRun(reference, inputs)

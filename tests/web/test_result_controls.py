@@ -13,7 +13,7 @@ from zipfile import ZipFile
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import grid_payload, wait_job
+from conftest import grid_payload, perturbation_source, wait_job
 
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.orbit.constants import J2, MU
@@ -296,7 +296,11 @@ def test_download_saved_perturbation_and_misaligned_overlays(console_factory):
     run(client, "/api/simulation", grid_payload(output="time_series", series=options))
     first = client.get("/api/library?kind=series")[1]["results"][0]
     for model in ("first", "second"):
-        run(client, "/api/perturbation", {"model": model, "reference": {"flux": 1}})
+        run(
+            client,
+            "/api/perturbation",
+            {**perturbation_source(client, model), "model": model, "reference": {"flux": 1}},
+        )
     pair = [f"{first['id']}:{model['model_id']}" for model in first["models"]]
     with archive(
         client, {"result_ids": [first["id"]], "pair": pair, "view": {"quantity": "perturbation"}}

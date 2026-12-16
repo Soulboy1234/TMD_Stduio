@@ -416,6 +416,19 @@ def check_series_workflow(client: Client) -> dict[str, Any]:
     }
 
 
+def reference_request(
+    panel: dict[str, Any], model: str, reference: dict[str, Any]
+) -> dict[str, Any]:
+    source = next(item for item in panel["models"] if item["model_id"] == model)
+    return {
+        "workspace_id": panel["workspace_id"],
+        "result_id": panel["result_id"],
+        "run_id": source["run_id"],
+        "model": model,
+        "reference": reference,
+    }
+
+
 def check_section_workflow(client: Client) -> dict[str, Any]:
     """剖面比较同样按 A/B 指定模型，相对差与偏差统计与时序同口径。"""
 
@@ -489,7 +502,7 @@ def check_section_workflow(client: Client) -> dict[str, Any]:
     defaults = {item["name"]: item["value"] for item in model["reference"]}
     assert defaults, inputs
     status, job = client.post(
-        "/api/perturbation", {"model": model["model_id"], "reference": defaults}
+        "/api/perturbation", reference_request(inputs, model["model_id"], defaults)
     )
     assert status == 202, job
     assert wait_job(client, job["id"])["status"] == "completed"
@@ -536,7 +549,9 @@ def check_section_workflow(client: Client) -> dict[str, Any]:
     }
     assert len(defaults) == 2, inputs
     for model_id, reference in defaults.items():
-        status, job = client.post("/api/perturbation", {"model": model_id, "reference": reference})
+        status, job = client.post(
+            "/api/perturbation", reference_request(inputs, model_id, reference)
+        )
         assert status == 202, job
         assert wait_job(client, job["id"])["status"] == "completed"
     mixed_url = f"/api/section?scale=log10&results={mixed_group['id']}&quantity=perturbation"
@@ -573,12 +588,12 @@ def check_perturbation(client: Client) -> dict[str, Any]:
     first = sorted(defaults)[0]
     status, error = client.post(
         "/api/perturbation",
-        {"model": model["model_id"], "reference": {**defaults, first: 1e9}},
+        reference_request(inputs, model["model_id"], {**defaults, first: 1e9}),
     )
     assert status == 400 and "参考值" in str(error.get("error", "")), error
 
     status, job = client.post(
-        "/api/perturbation", {"model": model["model_id"], "reference": defaults}
+        "/api/perturbation", reference_request(inputs, model["model_id"], defaults)
     )
     assert status == 202, job
     finished = wait_job(client, job["id"])
@@ -796,7 +811,6 @@ def main() -> int:
         report.run("grid_workflow", grid_step)
         report.run("series_workflow", lambda: check_series_workflow(console.client))
         report.run("perturbation", lambda: check_perturbation(console.client))
-        # 扰动面板读当前显示的结果，剖面必须等它跑完再切，否则会切走时序上下文。
         report.run("section_workflow", lambda: check_section_workflow(console.client))
         report.run("export", lambda: check_export(console.client, scratch / "exports"))
         if grid:

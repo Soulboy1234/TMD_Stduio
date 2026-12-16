@@ -164,11 +164,11 @@ Schema v2 复用 `model_runs` 和 `model_run_inputs`。一次广播请求的完�
 
 来源对象固定为 `data_source=user`、`product_id=quiet-reference`，`source_version` 对独立参数为 `manual constant`、对派生分量为 `manual constant from <源驱动>`，`quality_flags` 为 `synthetic`、`not_predicted`、`not_interpolated`，`interpolation_status=none`、`prediction_status=not_predicted`。这组标记说明该值由用户给定、既非观测也非预报，同时避免被缺测、预测与插值策略拦截；它不表示数据可信度，不得当作观测证据引用。
 
-Δρ = 当前结果 − 参考结果，只要求两者形状、UTC 轴、空间坐标与模型一致；Δρ 的最小值、最大值、均值、中位数与 RMS 用于面板表格、诊断文案与多模型比较。Δρ 按源运行 ID 保存在数据根的 `perturbations/` 下，可跨会话读取，也可随[面板数据下载包](#面板数据下载包)导出。Δρ 自身不写入 `model_runs` 或网格缓存。参考运行按普通 Manual 运行登记，可凭面板中的 `run_id` 复查常量与来源。面板只使用与当前源运行及坐标指纹匹配的记录。
+Δρ = 当前结果 − 参考结果，要求两者形状、UTC 轴、空间坐标与模型一致。TMD 还须满足[随机采样配对条件](MODEL_VALIDATION.md#tmd_resnetmodel)。Δρ 的最小值、最大值、均值、中位数与 RMS 用于面板表格、诊断文案与多模型比较。Δρ 按源运行 ID 保存在数据根的 `perturbations/` 下，可跨会话读取，也可随[面板数据下载包](#面板数据下载包)导出。Δρ 自身不写入 `model_runs` 或网格缓存。参考运行按普通 Manual 运行登记，可凭面板中的 `run_id` 复查常量与来源。面板只使用与当前源运行及坐标指纹匹配的记录。
 
 ### 扰动值记录
 
-`perturbations/` 下每条记录由 `<key>.json` 与 `<key>.npy` 组成，`key = sha256(源运行 ID + 模型 ID + 结果类型)[:32]`。JSON 清单字段：
+`perturbations/` 下每条记录由 `<key>.json` 与其 `array` 指向的一个数组组成。新数组名为 `<key>.<32 位十六进制随机标识>.npy`，旧版 `<key>.npy` 仍可读取。将源运行 ID、模型 ID、结果类型依次用 NUL 字节分隔，键取 UTF-8 字节的 SHA-256 十六进制前 32 位。清单字段如下。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -186,7 +186,7 @@ Schema v2 复用 `model_runs` 和 `model_run_inputs`。一次广播请求的完�
 | `stats` | 最小值、最大值、均值、中位数与 RMS |
 | `array` / `array_sha256` / `array_dtype` | Δρ 数组文件名、SHA-256 与 `float64` |
 
-写入时先替换 `.npy`、再替换 `.json`，读取时核对版本、键、结果类型、坐标指纹、数组哈希、`dtype` 与形状；任一不符即视为不可用并返回中文原因，不以零、前值或插值补齐。记录随数据根迁移；切换数据根只读取新根下的记录。
+写入时持有工作区锁。先写入并验证独立的新数组，再原子替换 JSON 清单。清单发布后才清理已核验归属的上一份数组。中断遗留的新数组不作为有效结果。备份创建、核验和恢复均检查清单与数组的关联、哈希、类型、形状及数值有效性。显示时还核对源运行及坐标指纹，失配时保留文件并给出原因。切换数据根后只读取新根下的记录。
 
 ## 模型运行追溯
 

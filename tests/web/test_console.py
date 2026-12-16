@@ -11,7 +11,15 @@ from xml.etree import ElementTree
 
 import httpx
 import pytest
-from conftest import TIME, Console, ExampleAdapter, grid_payload, mock_http, wait_job
+from conftest import (
+    TIME,
+    Console,
+    ExampleAdapter,
+    grid_payload,
+    mock_http,
+    perturbation_source,
+    wait_job,
+)
 
 from thermodensity import __version__
 from thermodensity.core.config import AppSettings
@@ -630,7 +638,12 @@ def test_series_comparison_offers_saved_perturbation_values(
     assert status == 400 and "没有已保存的扰动值" in body["error"]
 
     status, job = console.client.post(
-        "/api/perturbation", {"model": "first", "reference": {"flux": 1}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "first"),
+            "model": "first",
+            "reference": {"flux": 1},
+        },
     )
     assert status == 202, job
     assert wait_job(console.client, job["id"])["status"] == "completed"
@@ -652,7 +665,12 @@ def test_series_comparison_offers_saved_perturbation_values(
     assert status == 400 and "扰动值差值需要 A、B 都有已保存的 Δρ" in body["error"]
 
     status, job = console.client.post(
-        "/api/perturbation", {"model": "second", "reference": {"flux": 2}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "second"),
+            "model": "second",
+            "reference": {"flux": 2},
+        },
     )
     assert status == 202, job
     assert wait_job(console.client, job["id"])["status"] == "completed"
@@ -896,7 +914,12 @@ def test_section_comparison_offers_saved_perturbation_values(
     assert status == 400 and "没有已保存的扰动值" in body["error"]
 
     status, job = console.client.post(
-        "/api/perturbation", {"model": "second", "reference": {"flux": 2}}
+        "/api/perturbation",
+        {
+            **perturbation_source(console.client, "second"),
+            "model": "second",
+            "reference": {"flux": 2},
+        },
     )
     assert status == 202, job
     assert wait_job(console.client, job["id"])["status"] == "completed"
@@ -966,7 +989,12 @@ def test_section_perturbation_difference_views_use_saved_deltas(
     group = run_and_retain(console, payload)
     for model in ("first", "second"):
         status, job = console.client.post(
-            "/api/perturbation", {"model": model, "reference": {"flux": 3}}
+            "/api/perturbation",
+            {
+                **perturbation_source(console.client, model),
+                "model": model,
+                "reference": {"flux": 3},
+            },
         )
         assert status == 202, job
         assert wait_job(console.client, job["id"])["status"] == "completed"

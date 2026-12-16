@@ -40,6 +40,16 @@ from thermodensity.models.tmd_resnet.screening import check_manual_fill, screeni
 VERSION = "SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50"
 POLE_POLICY = "exact_pole_lon_0_first_sample_v1"
 POLE_WARNING = "正南北极按经度 0° 编码，同一极点复用首组统计量。近极区仍对经度敏感，适用性待验证。"
+MC_SAMPLES = (10, 30, 60)
+MC_SEEDS = (0, 1, 42, 2026)
+NATIVE_SAMPLING = {
+    "weights_sha256": WEIGHT_SHA256,
+    "pole_policy": POLE_POLICY,
+    "seed_schedule": "mc_seed_plus_global_block_start_v1",
+    "std_ddof": 0,
+    "sampling_strategy": "native_dropout_point_batches_v2",
+    "feature_algorithm": "author_noDaily_67_v1",
+}
 REQUIREMENTS = (
     DriverRequirement(
         "f107", "sfu", "UTC 当日 F10.7；Database=OMNI 1 AU adjusted", solar_tags, 1e-10, 1000
@@ -69,11 +79,47 @@ REQUIREMENTS = (
 )
 
 
+def native_replay_options(field: DensityField) -> dict[str, str]:
+    """Recover the executed Dropout schedule, including an automatically chosen limit."""
+    actual = field.calculation_metadata
+    if field.model_version != VERSION or not isinstance(actual, Mapping):
+        raise ValueError("TMD 模型版本或采样记录无法核实，请重新计算源结果")
+    for key, expected in NATIVE_SAMPLING.items():
+        if type(actual.get(key)) is not type(expected) or actual[key] != expected:
+            raise ValueError(f"TMD 采样记录 {key} 缺失或不兼容，请重新计算源结果")
+    runtime = actual.get("runtime")
+    if not isinstance(runtime, str) or not runtime.strip() or runtime == "not loaded":
+        raise ValueError("TMD 缺少运行后端记录，无法配对采样")
+    chunk = actual.get("chunk_size")
+    if type(chunk) is not int or chunk != field.request.chunk_size:
+        raise ValueError("TMD 采样块长缺失或与源请求不一致")
+    options = {}
+    for name, key, choices in (
+        ("batch_rows", "max_batch_rows", ROW_LIMITS),
+        ("mc_samples", "mc_samples", MC_SAMPLES),
+        ("mc_seed", "mc_seed", MC_SEEDS),
+    ):
+        value = actual.get(key)
+        if type(value) is not int or value not in choices:
+            raise ValueError(f"TMD 采样记录 {key} 缺失或无效，请重新计算源结果")
+        if field.request.model_options.get(name, str(value)) != str(value):
+            raise ValueError(f"TMD 采样记录 {key} 与源请求不一致")
+        options[name] = str(value)
+    return options
+
+
 class TmdResNet:
     single_valued_poles = True
 
     def __init__(self, runtime: Runtime | None = None) -> None:
         self.runtime = runtime or Runtime()
+
+    def check_replay_runtime(self, expected: str) -> None:
+        """On a cold reopen, verify the backend and actual device before a new run."""
+        if self.runtime.version == "not loaded":
+            self.runtime.load()
+        if self.runtime.version != expected:
+            raise ValueError("TMD 运行后端或计算设备已变化，无法按源运行配对采样")
 
     def get_metadata(self) -> ModelMetadata:
         reason = self.runtime.availability()
@@ -101,9 +147,9 @@ class TmdResNet:
             ),
             default_database_interpolation=DriverInterpolation.LINEAR,
             model_options={
-                "mc_samples": ("10", "30", "60"),
+                "mc_samples": tuple(map(str, MC_SAMPLES)),
                 "batch_rows": tuple(map(str, ROW_LIMITS)),
-                "mc_seed": ("0", "1", "42", "2026"),
+                "mc_seed": tuple(map(str, MC_SEEDS)),
                 "current_gap": ("linear", "error"),
             },
             orbit_supported=reason is None,
@@ -200,7 +246,7 @@ class TmdResNet:
             raise ModelError("; ".join(report.errors))
         members = int(request.model_options.get("mc_samples", "30"))
         seed = int(request.model_options.get("mc_seed", "0"))
-        if members not in (10, 30, 60) or seed not in (0, 1, 42, 2026):
+        if members not in MC_SAMPLES or seed not in MC_SEEDS:
             raise ModelError("Unsupported TMD MC configuration")
         features = encode(request, drivers)
         rows = choose_rows(
@@ -228,16 +274,11 @@ class TmdResNet:
             mean.reshape(request.shape),
             density_std_kg_m3=std.reshape(request.shape),
             calculation_metadata={
-                "weights_sha256": WEIGHT_SHA256,
-                "pole_policy": POLE_POLICY,
+                **NATIVE_SAMPLING,
                 "runtime": self.runtime.version,
                 "mc_samples": members,
                 "mc_seed": seed,
-                "seed_schedule": "mc_seed_plus_global_block_start_v1",
-                "std_ddof": 0,
-                "sampling_strategy": "native_dropout_point_batches_v2",
                 "max_batch_rows": rows,
-                "feature_algorithm": "author_noDaily_67_v1",
                 "chunk_size": request.chunk_size,
                 "cache_reuse": False,
                 "minute_screening": screening_summaries(drivers),

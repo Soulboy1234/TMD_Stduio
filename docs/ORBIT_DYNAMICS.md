@@ -102,7 +102,8 @@ Manual 按各分量声明的时间序列取样，见[导入契约](DATA_DICTIONA
 快照节点包含窗口左右相邻的原生边界，故覆盖检查可能需要窗口末端之后的一个节点
 及其全部模型依赖；不能缺末端样本后外推。NRLMSIS 的 daily/storm 左保持，
 storm_interp 在这些节点间线性过渡；日值在日内为同一条线性段。JB2008 的太阳指数
-按原滞后日左保持，dTc 以相邻整点线性取样，再按 int(value+0.5) 舍入整数 K。
+按原滞后日左保持，dTc 使用[相邻整点的整数微秒加权和半入规则](MODEL_VALIDATION.md#jb2008-驱动)。
+冻结驱动也须保留连续的整点整数 K 节点。已保存的轨道输出不作改写。
 完整太阳滞后、平均和历史窗口沿用[模型验证](MODEL_VALIDATION.md#模型驱动单位与时间)。
 
 request.json 的 environment.snapshot 保存逐驱动分量序列、原 Provider、原追溯完整性、
