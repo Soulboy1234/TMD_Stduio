@@ -1,6 +1,6 @@
 """TMD histories from Studio's exact OMNI minute and daily products."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -13,7 +13,12 @@ from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DriverError
 from thermodensity.core.operation import checkpoint
 from thermodensity.core.result import encode_json
-from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
+from thermodensity.core.schemas import (
+    DriverInterpolation,
+    ProvenanceStatus,
+    SimulationRequest,
+    SourceRecord,
+)
 from thermodensity.data.coverage import merge_windows
 from thermodensity.data.providers.omni import OmniProvider
 from thermodensity.data.providers.omni_daily import DAILY_PRODUCT
@@ -22,10 +27,12 @@ from thermodensity.data.synchronization import DataSynchronizationService, sync_
 from thermodensity.data.types import TimeWindow
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 from thermodensity.models.drivers.database import DatabaseDriverReader
+from thermodensity.models.drivers.interpolation import DAY, blend, blend_each
 from thermodensity.models.drivers.nrlmsis_database import sources_for
 from thermodensity.models.drivers.timed import resolve_timed
 from thermodensity.models.drivers.tmd_current import window_fill_sources, with_window_neighbors
 from thermodensity.models.tmd_resnet.features import (
+    MINUTE,
     history_means,
     history_windows,
     minute_window_tags,
@@ -44,7 +51,41 @@ PARAMETERS = {
     "sw_t": "proton_temperature",
 }
 
-DAY = timedelta(days=1)
+
+class _LinearSampling:
+    """Map distinct request times to native nodes, without padding exact endpoints."""
+
+    def __init__(self, times: tuple[datetime, ...], cadence: timedelta) -> None:
+        self.brackets = {}
+        nodes: set[datetime] = set()
+        for t in times:
+            left = solar_tags(t)[0] if cadence == DAY else t.replace(second=0, microsecond=0)
+            right = left if t == left else left + cadence
+            nodes.update((left, right))
+            self.brackets[t] = (left, right, (t - left) / cadence)
+        self.nodes = tuple(sorted(nodes))
+        self.evidence = {
+            "method": "linear in physical units after native aggregation",
+            "cadence_seconds": int(cadence.total_seconds()),
+            "brackets": [
+                {"time_utc": t, "left_utc": left, "right_utc": right, "right_weight": weight}
+                for t, (left, right, weight) in self.brackets.items()
+            ],
+        }
+
+    def scalar(self, values: Mapping[datetime, float]) -> dict[datetime, float]:
+        return {
+            t: blend(values[left], values[right], weight)
+            for t, (left, right, weight) in self.brackets.items()
+        }
+
+    def histories(
+        self, values: Mapping[datetime, tuple[float, ...]]
+    ) -> dict[datetime, tuple[float, ...]]:
+        return {
+            t: blend_each(values[left], values[right], weight)
+            for t, (left, right, weight) in self.brackets.items()
+        }
 
 
 @contextmanager
@@ -93,8 +134,15 @@ class TmdResNetDatabaseProvider:
         sources: dict[str, tuple[SourceRecord, ...]] = {}
         methods: dict[str, str] = {}
         if "f107" in requirements:
-            days = {t: solar_tags(t)[0] for t in times}
-            average_days = {t: tuple(days[t] + n * DAY for n in range(-40, 41)) for t in times}
+            solar = (
+                _LinearSampling(times, DAY)
+                if request.driver_interpolation == DriverInterpolation.LINEAR
+                else None
+            )
+            days = {t: solar_tags(t)[0] for t in (solar.nodes if solar else times)}
+            average_days = {
+                day: tuple(day + n * DAY for n in range(-40, 41)) for day in set(days.values())
+            }
             flux_tags = {d for tags in average_days.values() for d in tags}
             flux = reader.read(
                 DAILY_PRODUCT, "F10.7", flux_tags, "sfu", synchronize=request.synchronize
@@ -102,13 +150,14 @@ class TmdResNetDatabaseProvider:
             for stamp, value in flux.values.items():
                 if not np.isfinite(value) or not 0 < value <= 1000 or value == 999.9:
                     raise DriverError(f"TMD OMNI daily F10.7 invalid at {stamp.isoformat()}")
-            data = {
-                "f107": {t: flux.values[d] for t, d in days.items()},
-                "f107a": {
-                    t: float(np.mean([flux.values[d] for d in tags]))
-                    for t, tags in average_days.items()
-                },
+            means = {
+                day: float(np.mean([flux.values[d] for d in tags]))
+                for day, tags in average_days.items()
             }
+            for key, series in (("f107", flux.values), ("f107a", means)):
+                data[key] = (
+                    dict(solar.scalar(series)) if solar else {t: series[d] for t, d in days.items()}
+                )
             sources = {
                 "f107": sources_for(flux.sources, set(days.values())),
                 "f107a": sources_for(flux.sources, flux_tags),
@@ -123,9 +172,22 @@ class TmdResNetDatabaseProvider:
                     "target day ±40 days; no fill or trailing fallback"
                 ),
             }
+            if solar:
+                for key in ("f107", "f107a"):
+                    methods[key] = encode_json(
+                        {"method": methods[key], "time_sampling": solar.evidence}
+                    )
+        # Resolve each history at each distinct *native* minute first. All
+        # seven components share the same weights, including delayed inputs.
+        minute = (
+            _LinearSampling(times, MINUTE)
+            if request.driver_interpolation != DriverInterpolation.STEP
+            else None
+        )
+        nodes = minute.nodes if minute else times
         product = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
         delays = {name not in {"symh", "ae"} for name in PARAMETERS if name in requirements}
-        minute_tags = {delayed: required_minutes(times, delayed=delayed) for delayed in delays}
+        minute_tags = {delayed: required_minutes(nodes, delayed=delayed) for delayed in delays}
         screened_any = False
         for name, parameter in PARAMETERS.items():
             if name not in requirements:
@@ -155,7 +217,7 @@ class TmdResNetDatabaseProvider:
                         product,
                         parameter,
                         requirement.unit,
-                        times,
+                        nodes,
                         name,
                         bounds,
                         synchronize=request.synchronize,
@@ -163,7 +225,7 @@ class TmdResNetDatabaseProvider:
                 try:
                     history = screen_history(
                         indexed.values,
-                        times,
+                        nodes,
                         name,
                         (requirement.minimum, requirement.maximum),
                         indexed.sources,
@@ -171,9 +233,11 @@ class TmdResNetDatabaseProvider:
                     )
                 except ValueError as error:
                     raise DriverError(f"TMD {parameter}: {error}") from error
-                data[name] = dict(history.values)
+                data[name] = dict(minute.histories(history.values) if minute else history.values)
                 sources[name] = window_fill_sources(history, indexed.sources)
                 stats = history.statistics
+                if minute:
+                    stats["time_sampling"] = minute.evidence
                 stats["excluded_source_records"] = [
                     asdict(source) for source in sources_for(indexed.sources, set(history.excluded))
                 ]
@@ -199,18 +263,27 @@ class TmdResNetDatabaseProvider:
                 if not np.isfinite(value) or not low <= value <= requirement.maximum:
                     raise DriverError(f"TMD OMNI {parameter} invalid at {stamp.isoformat()}")
             try:
-                data[name] = dict(history_means(indexed.values, times, delayed=delayed))
+                means_by_time = history_means(indexed.values, nodes, delayed=delayed)
+                data[name] = dict(minute.histories(means_by_time) if minute else means_by_time)
             except ValueError as error:
                 raise DriverError(f"TMD {parameter}: {error}") from error
             sources[name] = indexed.sources
             delay = 8 if delayed else 0
+            missing_policy = "no gap fill" if minute else "no interpolation"
             methods[name] = (
                 f"OMNI_HRO_1MIN {parameter}; delay={delay} min; current=(end-1min,end]; "
                 "history UTC=[end-3h,end),[end-6h,end-3h),[end-9h,end-6h),"
                 "[end-12h,end-9h),[end-33h,end-12h),[end-57h,end-33h); "
-                "sample_counts=[1,180,180,180,180,1260,1440]; missing=0; no interpolation; "
+                f"sample_counts=[1,180,180,180,180,1260,1440]; missing=0; {missing_policy}; "
                 "integer UTC minute selection, no floating-day epsilon"
             )
+            if minute:
+                methods[name] = encode_json(
+                    {
+                        "method": methods[name],
+                        "time_sampling": minute.evidence,
+                    }
+                )
         return resolve_timed(
             request,
             metadata,

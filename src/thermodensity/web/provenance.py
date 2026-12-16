@@ -12,6 +12,7 @@ history and the exported scientific files.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -231,6 +232,22 @@ def source_summary(sources: Any) -> list[dict[str, Any]]:
 def input_summary(item: Mapping[str, Any]) -> dict[str, Any]:
     """One driver: identity, sources and ranges instead of every sample."""
     summary = {key: _plain(item[key]) for key in INPUT_SCALARS if key in item}
+    # A long TMD series can otherwise ship the same UTC bracket array in
+    # every driver. Preserve full records in history and scientific exports.
+    method = summary.get("method")
+    if isinstance(method, str) and '"time_sampling"' in method:
+        try:
+            details = json.loads(method)
+            brackets = details["time_sampling"]["brackets"]
+            if isinstance(brackets, list) and len(brackets) > 2:
+                details["time_sampling"]["brackets"] = {
+                    "count": len(brackets),
+                    "first": brackets[0],
+                    "last": brackets[-1],
+                }
+                summary["method"] = json.dumps(details, ensure_ascii=False)
+        except (KeyError, ValueError, TypeError):
+            pass  # Other providers and legacy methods may use free text.
     values = item.get("actual_driver_values")
     tags = stamp_summary(item.get("driver_time_tags"))
     if tags is not None:

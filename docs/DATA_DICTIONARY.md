@@ -44,13 +44,15 @@ TMD 自动补齐可能通过一次响应修订多个同一分钟的观测量。�
 
 ## TMD当前分钟补缺审计
 
+密度任务的 `request.driver_interpolation` 记录[取样模式](MODEL_VALIDATION.md#tmd-驱动时间取样)。线性取样的各参数在 `method` 中另存 `time_sampling`，包含节点间隔秒数及各唯一请求时刻的 `time_utc`、`left_utc`、`right_utc` 和 `right_weight`。节点为应用各项模型延迟前的模拟时刻，恰逢节点时左右相同，右侧权重为零。浏览器在超过两个时刻时仅显示节点总数和首尾，完整明细保留在运行历史。数据源的插值质量标志保持原值。
+
 驱动 method JSON 的 `current_interpolations`、`history_interpolations`（含窗口序号及起止）和 `interpolation_endpoint_sources` 分别保存
 目标/模型UTC、两端UTC/值/线性权重/结果/跨度/质量，以及两端原来源/哈希/修订。
 原始缺测仍在excluded明细；派生来源使用`studio/tmd-omni-1min-window-linear`、
 `derived,interpolated`与`interpolation_status=filled`，不会写回观测表。
 有效计数表示原始有效分钟，补后的当前位仍为0，剔除计数为1；摘要新增
 `current_interpolated_count`（按目标分钟去重）、`history_interpolated_count`（补缺窗口数）与
-`interpolated_model_times_utc`（各参数受影响模拟时刻）。整窗插值时原始有效数仍为零。窗口、上限和端点质量要求见[TMD 缺测处理](MODEL_VALIDATION.md#tmd-缺测处理)。
+`interpolated_model_times_utc`（各参数实际使用补缺节点的模拟时刻，含位于两个节点之间的请求）。整窗插值时原始有效数仍为零。窗口、上限和端点质量要求见[TMD 缺测处理](MODEL_VALIDATION.md#tmd-缺测处理)。
 
 ## 密度标准差
 
@@ -209,7 +211,7 @@ Automatic 来源能力不足和手工未提供证据时标记 `partial`。Databa
 从 schema v3 起，`model_runs.request.grid` 保存纬度与经度两条轴、角分辨率、坐标定义和维序。已归一为 UTC 的单一时刻和几何高度沿两轴广播。 `model_run_inputs` 中每种驱动只保存当次实际使用的一份标量或向量及其时间标签，标签数可以与数值个数不同。每个来源的文件 SHA-256、数据修订和质量仍可查询。旧广播行使用原来的逐点请求结构。
 
 - `task_id` 连接同一次多模型请求，每个模型有自己的 `run_id`。状态包括 `success`、`cache_hit`、`cancelled`、`failed`。命中行的 `cached_from_run_id` 指向计算并保存缓存的运行。
-- `input_hash` 覆盖完整请求，包括分块大小。网格缓存键包括模型及版本、软件与计算源码版本、UTC、高度、网格、模型选项、实际驱动、来源、修订和质量。普通网格可跨分块大小复用。构建修订也参与[缓存键计算](../src/thermodensity/services/simulation_service.py)，切换提交后即使科学输入相同也可能需要重新计算。驱动时间插值仅在 `linear` 时进入缓存键，`step` 兼容旧键。
+- `input_hash` 覆盖完整请求，包括分块大小。网格缓存键包括模型及版本、软件与计算源码版本、UTC、高度、网格、模型选项、实际驱动、来源、修订和质量。普通网格可跨分块大小复用。构建修订也参与[缓存键计算](../src/thermodensity/services/simulation_service.py)，切换提交后即使科学输入相同也可能需要重新计算。驱动时间插值在 `minute_linear` 和 `linear` 时进入缓存键，`step` 兼容旧键。
 - [TMD 随机网格](../src/thermodensity/services/simulation_service.py)的键还纳入 `stochastic_run_id`、`weights_sha256`、`chunk_size` 和缓存策略。相同种子与输入的新任务仍重新计算，原运行的 NPZ 可校验后重开。[随机采样](MODEL_VALIDATION.md#tmd-输出与随机性)中的推理批量上限 `max_batch_rows` 与网格分块大小 `chunk_size` 分别记录。
 - `model_runs.request` 的 `driver_interpolation` 记录本次取值，缺省视为 `step`，旧记录不含该字段时按 `step` 读取。NRLMSIS Database 启用 `linear` 时，F10.7、81 日均值、日 Ap 及启用的 3 小时 ap 历史均标记 `interpolation_status=time_linear`，并保留原始 `quality_flags`。两端的日均值分别按完整的 81 日居中窗口计算。阶梯取样保留原始的 `none` 或 `filled` 状态。
 - NRLMSIS Automatic 线性取样只对非零权重的后继节点要求有效值。缺少后继节点时拒绝计算，即使上游返回的数值恰好等于前一个样本。使用已发布的中心均值时，来源时间标签仅列出 CSV 中存在的日记录，贡献样本质量仍为部分可追溯。

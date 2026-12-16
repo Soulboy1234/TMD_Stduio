@@ -173,20 +173,26 @@ class ModelService:
         driver_mode: DriverMode | str | None = None,
         manual_drivers: Mapping[str, ManualValue] | None = None,
         quality_policy: QualityPolicy | None = None,
-        driver_interpolation: DriverInterpolation | str = DriverInterpolation.STEP,
+        driver_interpolation: DriverInterpolation | str | None = None,
         synchronize: bool = True,
         chunk_size: int = 16384,
         model_options: Mapping[str, str] | None = None,
     ) -> DensityField:
+        if driver_mode is None:
+            driver_mode = self.registry.get(model).get_metadata().default_driver_mode
+        if driver_interpolation is None:
+            driver_interpolation = (
+                self.registry.get(model).get_metadata().default_database_interpolation
+                if driver_mode == DriverMode.DATABASE
+                else DriverInterpolation.STEP
+            )
         request = SimulationRequest(
             model=model,
             time=time,
             altitude_km=altitude_km,
             latitude=latitude,
             longitude=longitude,
-            driver_mode=driver_mode
-            if driver_mode is not None
-            else self.registry.get(model).get_metadata().default_driver_mode,
+            driver_mode=driver_mode,
             quality_policy=quality_policy,
             driver_interpolation=driver_interpolation,
             synchronize=synchronize,

@@ -6,7 +6,12 @@ from functools import partial
 import numpy as np
 
 from thermodensity.core.exceptions import ModelError
-from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
+from thermodensity.core.schemas import (
+    DensityField,
+    DriverInterpolation,
+    DriverMode,
+    SimulationRequest,
+)
 from thermodensity.models.base import (
     DriverRequirement,
     ModelDrivers,
@@ -89,6 +94,12 @@ class TmdResNet:
             status=ModelStatus.UNAVAILABLE if reason else ModelStatus.EXPERIMENTAL,
             driver_provider="duckdb-omni-tmd-resnet / manual",
             default_driver_mode=DriverMode.DATABASE,
+            driver_interpolations=(
+                DriverInterpolation.STEP,
+                DriverInterpolation.MINUTE_LINEAR,
+                DriverInterpolation.LINEAR,
+            ),
+            default_database_interpolation=DriverInterpolation.MINUTE_LINEAR,
             model_options={
                 "mc_samples": ("10", "30", "60"),
                 "batch_rows": tuple(map(str, ROW_LIMITS)),
@@ -145,6 +156,15 @@ class TmdResNet:
                     errors.append(str(error))
         if request.driver_mode == DriverMode.DATABASE:
             warnings += ("太阳驱动使用 OMNI 1 AU 调整 F10.7；原训练太阳文本来源仍待独立核验",)
+            if request.driver_interpolation != DriverInterpolation.STEP:
+                solar = (
+                    "两项太阳通量在相邻 UTC 零时之间线性插值"
+                    if request.driver_interpolation == DriverInterpolation.LINEAR
+                    else "两项太阳通量按 UTC 自然日取值"
+                )
+                warnings += (
+                    f"分钟驱动与各历史均值在相邻整分钟之间线性插值，{solar}。可能用到后续观测。",
+                )
         for parameter, stats in screening_summaries(drivers).items():
             affected = stats["interpolated_model_times_utc"]
             if affected:

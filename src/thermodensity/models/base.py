@@ -89,6 +89,7 @@ class ModelMetadata:
     orbit_linear_drivers: tuple[str, ...] = ()
     orbit_integer_drivers: tuple[str, ...] = ()
     default_driver_mode: DriverMode = DriverMode.AUTOMATIC
+    default_database_interpolation: DriverInterpolation = DriverInterpolation.STEP
 
 
 @dataclass(frozen=True)

@@ -36,6 +36,7 @@ class DriverInterpolation(StrEnum):
     """
 
     STEP = "step"
+    MINUTE_LINEAR = "minute_linear"  # TMD minute histories only, solar inputs held by day
     LINEAR = "linear"
 
 

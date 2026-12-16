@@ -489,11 +489,14 @@
             <p id="models-help" hidden>可同时勾选多个模型，分别设置驱动模式和模型选项。取消勾选会收起设置，重新勾选时保留原值。</p>
 
             <div id="manual-box" class="manual" hidden>
-              <label>Manual 驱动 JSON
-                <input id="manual-file" type="file" accept=".json,application/json">
-              </label>
+              <div class="field-name">
+                <label for="manual-file">手工驱动文件</label>
+                <button type="button" class="help-trigger" aria-label="手工驱动文件说明" aria-describedby="manual-file-help"></button>
+              </div>
+              <p id="manual-file-help" hidden>选择包含手工驱动的 JSON 文件。请先校验参数、单位和时间标签，再开始计算。手工驱动无需联网。</p>
+              <input id="manual-file" type="file" accept=".json,application/json" aria-describedby="manual-file-help">
               <p id="manual-name" class="muted">未选择驱动文件</p>
-              <button id="manual-preview" class="secondary" type="button">预览并校验 Manual 驱动</button>
+              <button id="manual-preview" class="secondary" type="button">预览并校验手工驱动</button>
               <pre id="manual-preview-text" class="code small" hidden></pre>
             </div>
           </fieldset>
@@ -501,17 +504,17 @@
           <section class="strategy" aria-labelledby="strategy-title">
             <h3 id="strategy-title">驱动参数策略</h3>
             <div class="strategy-sync">
-              <label class="checkbox"><input id="sync" type="checkbox" checked> 允许 Database 自动补齐</label>
-              <button type="button" class="help-trigger" aria-label="Database 自动补齐说明" aria-describedby="sync-help"></button>
+              <label class="checkbox"><input id="sync" type="checkbox" checked> 允许联网补齐本地驱动</label>
+              <button type="button" class="help-trigger" aria-label="联网补齐本地驱动说明" aria-describedby="sync-help"></button>
             </div>
-            <p id="sync-help" hidden>勾选后，还需在「数据源管理」开启「允许 Database 按需下载」，才能按模型规则联网补齐缺口。取消后 Database 只查本地。Automatic 仍可访问模型提供方网络。</p>
+            <p id="sync-help" hidden>使用本地历史库时，还需在「数据源管理」开启按需下载，才能联网补查缺少的观测。取消后只查本地库。此项不改变时间取样和分钟缺测处理。使用模型原生驱动时仍可访问提供方网络。</p>
             <p class="strategy-label">数据质量策略<button type="button" class="help-trigger" aria-label="数据质量策略说明" aria-describedby="quality-help"></button></p>
             <label class="checkbox"><input id="q-provisional" type="checkbox" checked> 接受临时数据</label>
             <label class="checkbox"><input id="q-unknown" type="checkbox" checked> 接受未发布质量或预测状态的来源</label>
             <label class="checkbox"><input id="q-interpolated" type="checkbox" checked> 接受标为插值的驱动</label>
             <label class="checkbox"><input id="q-predicted" type="checkbox" checked> 接受预报驱动</label>
             <p id="quality-help" hidden>所有选中模型共用这些设置。取消某项后，系统会拒绝来源标为该类的驱动。若需排除预报，建议同时取消接受预报和状态未发布的数据。
-接受上游插值不会开启模型的时间插值。TMD 窗口补缺由模型选项单独控制。可在运行记录中核对实际来源和质量。</p>
+「接受标为插值的驱动」只检查上游来源标记。驱动时间取样和分钟缺测处理可在模型选项中分别设置。可在运行记录中核对实际来源和质量。</p>
           </section>
 
           <div class="form-actions">

@@ -340,6 +340,7 @@ def test_cli_omitted_mode_uses_database(tmp_path, monkeypatch, capsys):
 
         def export(self, fields, path, **kwargs):
             assert fields[0].driver_mode.value == "database"
+            assert fields[0].request.driver_interpolation == "minute_linear"
             path.mkdir(parents=True, exist_ok=True)
             (path / "summary.json").write_text(json.dumps({"map_warnings": []}))
             return path
@@ -603,5 +604,89 @@ def test_filling_later_field_refreshes_earlier_field_in_same_snapshot(
             traces.append({k: v["source_records"] for k, v in current.items()})
         assert traces[0] == traces[1]
         assert len(calls) == 2
+    finally:
+        models.close()
+
+
+def test_density_interpolates_like_orbit_and_records_independent_gap_policy(tmp_path, monkeypatch):
+    import json
+
+    from thermodensity.orbit.schemas import EnvironmentConfig
+
+    # Missing delayed By at the right minute. Both valid neighbours are local.
+    seed(
+        tmp_path,
+        symh_now=-186,
+        extra_minutes=2,
+        next_day=True,
+        missing=("by_gsm", STAMP - 7 * MINUTE),
+    )
+    models = service(tmp_path)
+    args = point()
+    args["time"] = STAMP + MINUTE / 2
+    runtime = models.registry.get("tmd_resnet").runtime
+    monkeypatch.setattr(
+        runtime,
+        "member_samples",
+        lambda features, masks: np.full(len(masks[0]), 2e-12),
+        raising=False,
+    )
+    try:
+        for mode, current, history, solar, average in (
+            ("step", -186, -7, 120, 121),
+            (None, -96, -6.5, 120, 121),
+            ("linear", -96, -6.5, 120 + 81 / 2880, 121 + 1 / 2880),
+        ):
+            if mode is None:
+                field = models.calculate(**args)
+            else:
+                field = models.calculate(**args, driver_interpolation=mode)
+            row = models.history.get(field.run_id)
+            assert row["request"]["driver_interpolation"] == (mode or "minute_linear")
+            inputs = {v["parameter"]: v for v in row["inputs"]}
+            assert inputs["symh"]["actual_driver_values"][:2] == [current, history]
+            assert inputs["f107"]["actual_driver_values"] == pytest.approx(solar)
+            assert inputs["f107a"]["actual_driver_values"] == pytest.approx(average)
+            config = EnvironmentConfig(
+                kind="model",
+                model="tmd_resnet",
+                driver_mode="database",
+                scenario="historical",
+                source="synthetic offline",
+                valid_start=STAMP,
+                valid_end=STAMP + MINUTE,
+                **({"tmd_driver_interpolation": mode} if mode else {}),
+            )
+            environment = models.prepare_orbit_evaluator(config, (STAMP, STAMP + MINUTE))
+            orbit = json.loads(environment.sample(args["time"], 0, 0, 400000).drivers)
+            for name, entry in inputs.items():
+                np.testing.assert_allclose(entry["actual_driver_values"], orbit[name]["value"])
+            stats = json.loads(inputs["by"]["method"])
+            if mode != "step":
+                assert stats["current_gap_policy"] == "linear"
+                assert len(stats["current_interpolations"]) == 1
+                assert stats["time_sampling"]["brackets"][0]["right_weight"] == 0.5
+                assert field.calculation_metadata["minute_screening"]["by"][
+                    "interpolated_model_times_utc"
+                ] == [args["time"].isoformat()]
+        with pytest.raises(DriverError, match="by_gsm"):
+            models.calculate(
+                **args, driver_interpolation="linear", model_options={"current_gap": "error"}
+            )
+    finally:
+        models.close()
+
+
+def test_density_only_reads_successors_needed_for_sampling(tmp_path):
+    seed(tmp_path)
+    models = service(tmp_path)
+    args = point()
+    args["time"] = STAMP + timedelta(microseconds=1)
+    try:
+        with pytest.raises(DriverError, match="SYM-H.*00:01:00"):
+            models.calculate(**args)
+        with pytest.raises(DriverError, match="F10.7.*2025-02-11"):
+            models.calculate(**args, driver_interpolation="linear")
+        assert models.calculate(**args, driver_interpolation="step").density_kg_m3 > 0
     finally:
         models.close()

@@ -207,3 +207,53 @@ def test_minute_gap_and_epsilon_do_not_take_future_sample():
     del values[min(values)]
     with pytest.raises(ValueError, match="Incomplete"):
         history_means(values, (t,), delayed=True)
+
+
+@pytest.mark.parametrize("mode", ["minute_linear", "linear"])
+def test_density_samples_resolved_physical_drivers_at_native_nodes(mode):
+    import json
+
+    midnight = datetime(2025, 1, 1, tzinfo=UTC)
+    left = midnight - MINUTE
+    targets = [left + MINUTE * 0.25, left + MINUTE * 0.75, midnight]
+    reader = Reader()
+    _, samples = resolve(reader, [targets, targets], driver_interpolation=mode)
+    _, nodes = resolve(Reader(), [left, midnight], driver_interpolation="step")
+    assert len(reader.calls) == 9
+    assert len(reader.calls[1][2]) == 3422
+    assert max(reader.calls[1][2]) == midnight
+    assert max(reader.calls[3][2]) == midnight - 8 * MINUTE
+    # All eight current values and 48 histories, before nonlinear feature encoding.
+    for name in PARAMETERS:
+        first, last = nodes.values[name]
+        expected = [first + f * (last - first) for f in (0.25, 0.75, 1)]
+        np.testing.assert_allclose(samples.values[name], [expected, expected], atol=1e-11)
+    for name in ("f107", "f107a"):
+        first, last = nodes.values[name]
+        fractions = (1 - 45 / 86400, 1 - 15 / 86400, 1) if mode == "linear" else (0, 0, 1)
+        expected = [first + f * (last - first) for f in fractions]
+        np.testing.assert_allclose(samples.values[name], [expected, expected])
+    traces = {p.parameter: p for p in samples.provenance}
+    for name, trace in traces.items():
+        linear = name in PARAMETERS or mode == "linear"
+        if linear:
+            sampling = json.loads(trace.method)["time_sampling"]
+            assert sampling["cadence_seconds"] == (60 if name in PARAMETERS else 86400)
+            first = sampling["brackets"][0]
+            assert first["time_utc"] == targets[0].isoformat()
+            assert first["right_utc"] == midnight.isoformat()
+            assert first["right_weight"] == (0.25 if name in PARAMETERS else 1 - 45 / 86400)
+        else:
+            assert "time_sampling" not in trace.method
+    assert len(json.loads(traces["bx"].method)["valid_counts"]) == 2
+
+
+def test_density_time_sampling_keeps_original_source_quality_checks():
+    with pytest.raises(DriverError, match="source marks as interpolated"):
+        resolve(
+            Reader(quality="interpolated"), "2025-01-01T00:00:30Z", driver_interpolation="linear"
+        )
+    _, exact = resolve(Reader(), "2025-01-01T00:00:00Z", driver_interpolation="linear")
+    assert len(exact.provenance[0].sources[0].source_time_tags) == 1
+    assert len(exact.provenance[1].sources[0].source_time_tags) == 81
+    assert len(exact.provenance[2].sources[0].source_time_tags) == 3421

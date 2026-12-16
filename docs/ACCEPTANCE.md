@@ -87,6 +87,8 @@
 
 ### 驱动模式测试
 
+TMD 密度模拟用[合成驱动](../tests/unit/test_tmd_resnet_database.py)核对两种线性模式的节点时间、权重、重叠窗口、空间广播和来源质量，另用[隔离数据库](../tests/integration/test_tmd_resnet_database_service.py)比较三种模式下的密度与沿轨输入。四种输出须通过[请求与保存检查](../tests/web/test_model_driver_defaults.py)。[Chrome 交互](../tests/js/studio-interface.cjs)核对全部中文选项、切换前后的悬停说明、两种插值的独立选择和手工模式切换。
+
 TMD 轨道模拟用[合成分钟与太阳日值](../tests/integration/test_tmd_resnet_database_service.py)分别核对阶梯、默认仅分钟线性、全部线性三档。在整分、非整分、UTC 午夜前后核对输入、来源范围与权重，检查缺后继节点、严格缺测策略、旧快照和逐阶段取样。用 [Node 表单测试](../tests/js/orbit-ui.cjs)确认切换取样与缺测处理互不覆盖。
 
 离线 fixture 或 mock 分别验证 Automatic 原生调用、Database 读取和缺口同步、

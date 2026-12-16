@@ -248,19 +248,27 @@ def screening_summaries(drivers: ResolvedDrivers) -> dict[str, Any]:
             continue
         expected = np.asarray(stats["expected_counts"], dtype=float)
         counts = np.asarray(stats["valid_counts"], dtype=float)
+        filled_nodes = {
+            p["model_time_utc"]
+            for key in ("current_interpolations", "history_interpolations")
+            for p in stats.get(key, [])
+        }
+        # Counts describe native windows. The warning must name the actual
+        # requested UTCs whose interpolation used one of those windows.
+        affected = filled_nodes
+        if filled_nodes and "time_sampling" in stats:
+            affected = {
+                p["time_utc"]
+                for p in stats["time_sampling"]["brackets"]
+                if p["left_utc"] in filled_nodes or p["right_utc"] in filled_nodes
+            }
         summaries[trace.parameter] = {
             "algorithm": stats["algorithm"],
             "unique_excluded_count": stats["unique_excluded_count"],
             "excluded_by_reason": stats["excluded_by_reason"],
             "minimum_valid_fraction": float(np.min(counts[:, 1:] / expected[1:])),
             "history_interpolated_count": len(stats.get("history_interpolations", [])),
-            "interpolated_model_times_utc": sorted(
-                {
-                    p["model_time_utc"]
-                    for key in ("current_interpolations", "history_interpolations")
-                    for p in stats.get(key, [])
-                }
-            ),
+            "interpolated_model_times_utc": sorted(affected),
             "current_interpolated_count": len(
                 {p["target_utc"] for p in stats.get("current_interpolations", [])}
             ),

@@ -17,9 +17,11 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
+from types import SimpleNamespace
 from scripts.acceptance.verify_web_console import open_console, SyntheticModel, ModelRegistry
 from thermodensity.core.operation import wait_before_retry
 from thermodensity.models.base import DriverMode, ModelStatus
+from thermodensity.models.tmd_resnet import TmdResNet
 
 class CancellableModel(SyntheticModel):
     def calculate(self, request, drivers):
@@ -41,7 +43,10 @@ with TemporaryDirectory(prefix="studio-ui-") as tmp:
                              supported_driver_modes=frozenset({DriverMode.AUTOMATIC, DriverMode.MANUAL}))
         blocked = SyntheticModel("synthetic-blocked")
         blocked.metadata = replace(blocked.metadata, status=ModelStatus.UNAVAILABLE)
-        console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked])
+        # Use the actual option definitions with a stub availability probe. No inference.
+        tmd = TmdResNet(runtime=SimpleNamespace(availability=lambda: None))
+        console.state.preferences.set_enabled("models", "tmd_resnet", False)
+        console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked, tmd])
         print(console.client.base, flush=True)
         sys.stdin.read()
     finally:
@@ -99,6 +104,70 @@ async function checkModelChoices(page) {
     }
   }
   await page.selectOption("#orbit-density-mode", "constant");
+  await page.click('[data-page="simulation"]');
+}
+
+async function checkTmdDensityOptions(page) {
+  const enable = '#model-list [data-model="tmd_resnet"] input';
+  const choice = '#model-rows [data-model="tmd_resnet"]';
+  await page.click('[data-page="models"]');
+  await page.check(enable);
+  await page.locator(choice).waitFor({state:"attached"});
+  await page.click('[data-page="simulation"]');
+  await page.check(choice);
+  const row = page.locator("#model-rows .model-row").filter({has:page.locator('[data-model="tmd_resnet"]')});
+  const inputs = row.locator(".model-field");
+  const tip = page.locator('#context-help[role="tooltip"]');
+  assert.deepEqual(await inputs.locator("label").allTextContents(),
+    ["驱动模式","驱动时间取样","分钟缺测处理","随机采样次数","随机种子","推理批量上限"]);
+  const labels = await inputs.locator("option").allTextContents();
+  assert.ok(labels.every(text=>!/[a-z]/i.test(text)), "TMD choices must be in Chinese");
+  const sampling = row.locator("[data-driver-interpolation]");
+  const gap = row.locator('[data-option="current_gap"]');
+  const mode = row.locator("[data-mode]");
+  const payload = () => page.evaluate(()=>simulationPayload().models.find(m=>m.model==="tmd_resnet"));
+  assert.equal(await sampling.inputValue(),"minute_linear");
+  assert.deepEqual(await sampling.locator("option").evaluateAll(nodes=>nodes.map(n=>n.value)),
+    ["step","minute_linear","linear"]);
+  assert.equal((await payload()).driver_interpolation, "minute_linear");
+  const hoverHelp = async (field, pattern) => {
+    await page.mouse.move(1, 1); // Re-enter even after a keyboard-only change to this field.
+    const help = field.locator(".help-trigger");
+    await help.hover();
+    await tip.waitFor();
+    const text = await tip.innerText();
+    assert.match(text, pattern);
+    assert.doesNotMatch(text, /Database|Manual|Dropout|mc_seed|mc_samples|batch_rows|current_gap|minute_linear/);
+    await page.keyboard.press("Escape");
+    await tip.waitFor({state:"hidden"});
+  };
+  for(const [index, pattern] of [/历史库/,/整分钟/,/双侧/,/标准差/,/种子/,/内存/].entries()){
+    await hoverHelp(inputs.nth(index),pattern);
+  }
+  await sampling.selectOption("step");
+  await hoverHelp(inputs.nth(1),/复现旧结果/);
+  await gap.selectOption("error");
+  await sampling.selectOption("linear");
+  await hoverHelp(inputs.nth(1),/41 天/);
+  await hoverHelp(inputs.nth(2),/不补缺/);
+  await row.locator('[data-option="batch_rows"]').selectOption("4096");
+  await hoverHelp(inputs.nth(5),/上限/);
+  const selected = await payload();
+  assert.equal(selected.driver_interpolation,"linear");
+  assert.equal(selected.options.current_gap,"error");
+  assert.equal(selected.options.batch_rows,"4096");
+  assert.ok(!("driver_interpolation" in selected.options));
+  await mode.selectOption("manual");
+  assert.ok(await sampling.isHidden() && await gap.isHidden());
+  assert.ok(await page.isVisible("#manual-box"));
+  assert.ok(!("driver_interpolation" in await payload()));
+  assert.ok(!("current_gap" in (await payload()).options));
+  await hoverHelp(inputs.first(),/文件/);
+  await mode.selectOption("database");
+  assert.deepEqual(await payload(),selected);
+  await page.click('[data-page="models"]');
+  await page.uncheck(enable);
+  await page.locator(choice).waitFor({state:"detached"});
   await page.click('[data-page="simulation"]');
 }
 
@@ -1080,6 +1149,7 @@ async function verify(browser, url) {
   await page.locator("#version:not(:empty)").waitFor({ state: "attached" });
   await checkPage(page, "simulation");
   await checkModelChoices(page);
+  await checkTmdDensityOptions(page);
   assert.equal(await page.locator("#nav [data-page]").count(), pages.length);
   const sidebar = page.locator("#toggle-sidebar");
   const width = await page.locator("main").evaluate(el => el.clientWidth);

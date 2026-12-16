@@ -124,8 +124,8 @@ class PreparedModelEnvironment:
         if self.driver_interpolation not in metadata.driver_interpolations:
             raise ValueError("environment: unsupported driver interpolation")
         self.tmd: TmdOrbitSampler | None = None
-        # TMD time interpolation is an orbit-only operation on *resolved*
-        # minute/day nodes. Gap filling remains a separate provider policy.
+        # Orbits freeze native TMD nodes using step mode and interpolate
+        # the resolved values here, never a second time in the provider.
         self.tmd_minute_linear = config.tmd_driver_interpolation in {"minute_linear", "linear"}
         self.tmd_solar_linear = config.tmd_driver_interpolation == "linear"
         if isinstance(self.adapter, TmdResNet):

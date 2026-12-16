@@ -213,12 +213,13 @@ function modelSelect(parent, modelIndex, modelName, title) {
       <label for="${id}">${escapeHtml(title)}</label>
       <button type="button" class="help-trigger" aria-label="${escapeHtml(modelName)} ${escapeHtml(title)}说明" aria-describedby="${id}-help"></button>
     </div>
-    <select id="${id}"></select>
+    <select id="${id}" aria-describedby="${id}-help"></select>
     <p id="${id}-help" hidden></p>`;
   parent.appendChild(field);
   const trigger = field.querySelector("button");
   const help = field.querySelector("p");
   return {
+    field,
     select: field.querySelector("select"),
     setHelp(text) {
       help.textContent = text;
@@ -237,6 +238,8 @@ function renderModelRows() {
   }
   models.forEach((model, index) => {
     const prior = previous.find((item) => item.model === model.id);
+    const tmd = model.id === "tmd_resnet";
+    const status = ({experimental: "实验性", available: "可用"})[model.status] || model.status;
     const checked = prior ? prior.checked : index === 0;
     const altitude = model.altitude
       ? `${model.altitude[0]}–${model.altitude[1]} km`
@@ -247,7 +250,7 @@ function renderModelRows() {
       <label class="model-head">
         <input type="checkbox" data-model="${escapeHtml(model.id)}" ${checked ? "checked" : ""}>
         <span class="model-name">${escapeHtml(model.name)}</span>
-        <span class="meta">${escapeHtml(model.status)} · ${escapeHtml(altitude)}</span>
+        <span class="meta">${escapeHtml(status)} · ${escapeHtml(altitude)}</span>
       </label>
       <div class="model-body"></div>`;
     container.appendChild(row);
@@ -259,36 +262,59 @@ function renderModelRows() {
     for (const mode of model.modes) {
       const option = document.createElement("option");
       option.value = mode;
-      option.textContent = S.bootstrap.modes[mode] || mode;
+      const label = tmd && ({database: "本地历史库", manual: "手工驱动文件"})[mode];
+      option.textContent = label || S.bootstrap.modes[mode] || mode;
       select.appendChild(option);
     }
     if (prior && model.modes.includes(prior.mode)) select.value = prior.mode;
     else if (model.modes.includes(model.default_mode)) select.value = model.default_mode;
+    const databaseFields = [];
     const syncModeHelp = () => {
+      for (const field of databaseFields) field.hidden = select.value !== "database";
       const text = (S.bootstrap.mode_help || {})[select.value] || "";
       const note = (model.mode_notes || {})[select.value] || "";
-      modeField.setHelp([text, note && `本模型：${note}`].filter(Boolean).join("\n"));
+      modeField.setHelp(tmd ? note : [text, note && `本模型：${note}`].filter(Boolean).join("\n"));
     };
-    for (const [name, values] of Object.entries(model.options || {})) {
-      const title = ({
-        latitude_convention: "内核纬度", geomagnetic_activity: "地磁活动",
-        time_sampling: "模型时间取样", batch_rows: "推理批量上限（行）", current_gap: "窗口缺测处理",
+    const choices = { ...model.options };
+    if (tmd && model.driver_interpolations?.includes("minute_linear")) {
+      choices.driver_interpolation = model.driver_interpolations;
+    }
+    const names = Object.keys(choices);
+    if (tmd) {
+      const order = ["driver_interpolation", "current_gap", "mc_samples", "mc_seed", "batch_rows"];
+      const rank = name => order.includes(name) ? order.indexOf(name) : order.length;
+      names.sort((a, b) => rank(a) - rank(b));
+    }
+    for (const name of names) {
+      const values = choices[name];
+      if (!values?.length) continue;
+      const helpData = model.option_help?.[name] || {};
+      const title = helpData.title || ({
+        latitude_convention: "内核纬度", geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样",
       })[name] || name;
       const optionField = modelSelect(body, index, model.name, title);
       const combo = optionField.select;
-      combo.dataset.option = name;
-      combo.innerHTML = '<option value="">模型默认</option>' +
-        values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(name === "latitude_convention" ? ({geodetic: "大地纬度", geocentric: "地心纬度（敏感性分析）"})[value] || value : name === "time_sampling" ? ({strict: "严格整秒", previous_second: "使用当前整秒（时间差小于 1 秒）"})[value] || value : value)}</option>`).join("");
-      if (prior) {
-        const value = prior.options[name];
-        if (value && [...combo.options].some((item) => item.value === value)) combo.value = value;
+      const sampling = name === "driver_interpolation";
+      if (sampling) combo.dataset.driverInterpolation = model.id;
+      else combo.dataset.option = name;
+      if (tmd && (sampling || name === "current_gap")) databaseFields.push(optionField.field);
+      const labels = helpData.labels || ({
+        latitude_convention: {geodetic: "大地纬度", geocentric: "地心纬度（敏感性分析）"},
+        time_sampling: {strict: "严格整秒", previous_second: "使用当前整秒（时间差小于 1 秒）"},
+      })[name] || {};
+      const preferred = sampling ? model.default_database_interpolation : (tmd ? helpData.default : "");
+      if (!preferred) combo.add(new Option(helpData.default_label || "模型默认", ""));
+      for (const value of values) {
+        const label = labels[value] || value + (helpData.suffix || "");
+        combo.add(new Option(label + (value === preferred ? "（默认）" : ""), value));
       }
-      const helpData = (model.option_help || {})[name] || {};
+      const previousValue = sampling ? prior?.driver_interpolation : prior?.options[name];
+      combo.value = values.includes(previousValue) ? previousValue : preferred || "";
       const syncOptionHelp = () => {
         const texts = helpData.values || {};
         let text = "";
         if (combo.value) {
-          text = texts[combo.value] || "";
+          text = texts[combo.value] || helpData.description || "";
         } else if (helpData.default_text) {
           text = helpData.default_text;
         } else if (helpData.default && texts[helpData.default]) {
@@ -331,6 +357,7 @@ function readSimulationModels() {
       model: check.dataset.model,
       checked: check.checked,
       mode: mode.value,
+      driver_interpolation: row.querySelector("[data-driver-interpolation]")?.value,
       options,
     };
   });
@@ -491,7 +518,14 @@ function simulationPayload() {
     altitude_km: Number($("altitude").value),
     resolution_deg: Number($("resolution").value),
     models: readSimulationModels().filter((item) => item.checked)
-      .map((item) => ({ model: item.model, mode: item.mode, options: item.options })),
+      .map(({ model, mode, options, driver_interpolation }) => {
+        const entry = { model, mode, options };
+        if (mode === "database" && driver_interpolation) {
+          entry.driver_interpolation = driver_interpolation;
+        }
+        if (mode === "manual" && model === "tmd_resnet") delete options.current_gap;
+        return entry;
+      }),
     synchronize: $("sync").checked,
     quality: {
       allow_provisional: $("q-provisional").checked,
@@ -862,7 +896,7 @@ function driverFillNote(records) {
   if (!times.size) return "";
   const preview = [...times].sort().slice(0, 3).map(t => t.replace("+00:00", "Z"));
   const suffix = times.size > 3 ? ` 等 ${times.size} 个时刻` : "";
-  return `TMD 插值输入 · ${[...parameters].join("、")} · 模拟 UTC ${preview.join("、")}${suffix}。各参数完整时刻见下方驱动与质量记录。`;
+  return `TMD 分钟缺测补齐 · ${[...parameters].join("、")} · 模拟 UTC ${preview.join("、")}${suffix}。各参数完整时刻见下方驱动与质量记录。`;
 }
 
 function renderSimulation(phase = "loading") {

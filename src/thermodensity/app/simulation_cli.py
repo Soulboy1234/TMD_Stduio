@@ -9,7 +9,7 @@ from thermodensity import __version__
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.core.grid import GlobalGrid, GridRequest
-from thermodensity.core.schemas import DriverMode
+from thermodensity.core.schemas import DriverInterpolation, DriverMode
 from thermodensity.services.export_service import GridExportService
 from thermodensity.services.manual_drivers import load_manual_drivers
 from thermodensity.services.simulation_service import SimulationService
@@ -48,11 +48,11 @@ def main() -> int:
     )
     parser.add_argument(
         "--driver-interpolation",
-        choices=("step", "linear"),
+        choices=tuple(DriverInterpolation),
         default=None,
         help=(
-            "Driver time mapping. Defaults to linear for geomagnetic_activity=storm_interp "
-            "and to step otherwise"
+            "Driver time mapping. Defaults to minute_linear for TMD Database, "
+            "linear for geomagnetic_activity=storm_interp, step otherwise"
         ),
     )
     parser.add_argument("--resolution", type=int, choices=(5, 2, 1), default=2)
@@ -82,18 +82,30 @@ def main() -> int:
         for spec in model_specs:
             model, _, mode = spec.partition(":")
             model_options = options.pop(model, {})
-            interpolation = args.driver_interpolation or (
-                "linear" if model_options.get("geomagnetic_activity") == "storm_interp" else "step"
+            driver_mode = (
+                DriverMode(mode)
+                if mode
+                else service.models.registry.get(model).get_metadata().default_driver_mode
             )
+            interpolation = args.driver_interpolation
+            if interpolation is None:
+                if model_options.get("geomagnetic_activity") == "storm_interp":
+                    interpolation = DriverInterpolation.LINEAR
+                elif driver_mode == DriverMode.DATABASE:
+                    interpolation = (
+                        service.models.registry.get(model)
+                        .get_metadata()
+                        .default_database_interpolation
+                    )
+                else:
+                    interpolation = DriverInterpolation.STEP
             jobs.append(
                 GridRequest(
                     model,
                     args.time,
                     args.altitude,
                     GlobalGrid(args.resolution),
-                    driver_mode=DriverMode(mode)
-                    if mode
-                    else service.models.registry.get(model).get_metadata().default_driver_mode,
+                    driver_mode=driver_mode,
                     driver_interpolation=interpolation,
                     synchronize=not args.local_only,
                     chunk_size=args.chunk_size,

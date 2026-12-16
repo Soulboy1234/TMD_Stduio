@@ -181,3 +181,17 @@ def test_provenance_records_skips_non_mappings() -> None:
     record = big_record()
     assert provenance_records([record, None, "junk"]) == [provenance_record(record)]
     assert provenance_records(None) == []
+
+
+def test_tmd_time_sampling_preview_retains_method_and_limits_bracket_details():
+    rows = [{"time_utc": str(i), "right_weight": 0.5} for i in range(900)]
+    method = json.dumps(
+        {"method": "physical", "time_sampling": {"cadence_seconds": 60, "brackets": rows}}
+    )
+    record = {"inputs": [{"parameter": "symh", "method": method}]}
+    compact = provenance_record(record)
+    result = json.loads(compact["inputs"][0]["method"])
+    assert result["method"] == "physical"
+    assert result["time_sampling"]["cadence_seconds"] == 60
+    assert result["time_sampling"]["brackets"] == {"count": 900, "first": rows[0], "last": rows[-1]}
+    assert record["inputs"][0]["method"] == method

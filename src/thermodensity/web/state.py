@@ -127,13 +127,15 @@ MODE_HELP = {
 MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
     "tmd_resnet": {
         "database": (
-            "需此前 57 小时加 8 分钟的 OMNI 分钟数据。"
-            "太阳量取 OMNI 的 1 AU 调整 F10.7 及居中 81 日均值，须有未来 40 日观测。"
-            "IMF 和太阳风历史只平均有效分钟。当前缺测或历史整窗无有效值时，"
-            "默认用双侧有效观测线性补缺并记录来源和质量。缺少双侧端点时报错。"
-            "联网补查遵循全局自动补齐开关。"
+            "从本地历史库读取驱动。需此前 57 小时加 8 分钟的分钟数据，"
+            "以及当日前后各 40 天的太阳通量。线性取样还需相应的后继节点。"
+            "行星际磁场和太阳风当前缺测或历史整窗无有效值时，默认用双侧观测补缺。"
+            "联网补查受自动补齐开关控制。"
         ),
-        "manual": "显式导入两项太阳量和八组7分量窗口值；标准差为MC Dropout离散度。",
+        "manual": (
+            "使用手工驱动文件中的两个太阳量和八组分钟驱动，每组含当前值和六段历史均值。"
+            "请按模拟时刻准备好单位、时间标签和完整分量。直接使用文件中的值，不再取样或补缺。"
+        ),
     },
     "nrlmsis21": {
         "automatic": (
@@ -173,19 +175,74 @@ MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
         }
     },
     "tmd_resnet": {
-        "batch_rows": {
-            "default_text": (
-                "Apple Silicon 按可用内存与内存压力自动选择。"
-                "每点占用行数等于采样次数。复现时按原记录 max_batch_rows 选择固定值。"
-            ),
+        "driver_interpolation": {
+            "title": "驱动时间取样",
+            "labels": {
+                "step": "左保持阶梯",
+                "minute_linear": "仅分钟驱动线性插值",
+                "linear": "全部驱动线性插值",
+            },
+            "values": {
+                "step": (
+                    "当前值保持到下一整分钟，历史均值按原有时间窗口计算，太阳通量按日取值。"
+                    "可用于复现旧结果。分钟缺测处理仍单独生效。"
+                ),
+                "minute_linear": (
+                    "默认方式。八组分钟驱动的当前值和六段历史均值分别在相邻整分钟之间线性插值。"
+                    "太阳通量及其居中 81 日均值按协调世界时的自然日取值。分钟缺测处理单独设置。"
+                ),
+                "linear": (
+                    "分钟驱动和历史均值在相邻整分钟之间插值。太阳通量及其居中 81 日均值"
+                    "分别按协调世界时在相邻两天的零点之间插值。"
+                    "需要后续观测，最远用到目标日后第 41 天。分钟缺测处理单独设置。"
+                ),
+            },
         },
         "current_gap": {
+            "title": "分钟缺测处理",
             "default": "linear",
-            "default_text": "IMF/太阳风当前分钟缺测或历史整窗无有效值时线性补缺。",
+            "labels": {"linear": "线性补缺", "error": "缺测时报错"},
             "values": {
-                "linear": "本地双侧 OMNI 观测不限跨度，联网每侧补查最多 7 天，不外推。",
-                "error": "当前缺测、历史缺标签或整窗无效时报错，不补缺。",
+                "linear": (
+                    "行星际磁场或太阳风当前分钟缺测或历史整窗无有效值时，用同一参数的双侧有效观测"
+                    "线性补缺。本地查找不限跨度，允许同步时联网每侧补查最多 7 天，不外推。"
+                    "此项不改变驱动时间取样。"
+                ),
+                "error": (
+                    "当前值无效、缺少分钟标签或历史整窗无有效值时停止计算，不补缺。"
+                    "仍可对齐全的驱动做时间插值。"
+                ),
             },
+        },
+        "mc_samples": {
+            "title": "随机采样次数",
+            "default": "30",
+            "suffix": " 次",
+            "description": (
+                "每个位置和时刻重复推理的次数。次数越多，平均密度和标准差通常越稳定，计算也越慢。"
+                "标准差表示随机采样的离散程度，不能代表观测误差。"
+            ),
+        },
+        "mc_seed": {
+            "title": "随机种子",
+            "default": "0",
+            "description": (
+                "控制随机采样序列。复现实验时请保持种子、采样次数和批量设置一致。"
+                "更换种子可检查结果对随机采样的敏感性。"
+            ),
+        },
+        "batch_rows": {
+            "title": "推理批量上限",
+            "default_label": "自动选择",
+            "suffix": " 行",
+            "default_text": (
+                "根据任务规模和可用内存自动选择每批推理的行数上限。"
+                "无法读取内存信息时采用 32,768 行。每个点占用的行数等于随机采样次数。"
+            ),
+            "description": (
+                "限制每批推理的总行数。每个点占用的行数等于随机采样次数。"
+                "降低上限可减少内存占用。复现实验时请选择原运行记录中的批量上限。"
+            ),
         },
     },
     "nrlmsis21": {
@@ -581,11 +638,13 @@ class StudioState:
             "altitude": list(meta.valid_altitude_range) if meta.valid_altitude_range else None,
             "modes": sorted(str(mode) for mode in meta.supported_driver_modes),
             "default_mode": str(meta.default_driver_mode),
+            "driver_interpolations": list(meta.driver_interpolations),
+            "default_database_interpolation": meta.default_database_interpolation,
             "options": {name: list(values) for name, values in meta.model_options.items()},
             "mode_notes": MODEL_MODE_NOTES.get(meta.model_id, {}),
             "option_help": {
                 name: MODEL_OPTION_HELP[meta.model_id][name]
-                for name in meta.model_options
+                for name in (*meta.model_options, "driver_interpolation")
                 if name in MODEL_OPTION_HELP.get(meta.model_id, {})
             },
             "required_drivers": [
@@ -1149,6 +1208,15 @@ class StudioState:
                 else {}
             )
             interpolation = self._interpolation(options)
+            if model_id == "tmd_resnet" and mode == DriverMode.DATABASE:
+                try:
+                    interpolation = DriverInterpolation(
+                        entry.get("driver_interpolation", meta.default_database_interpolation)
+                    )
+                except ValueError as error:
+                    raise ApiError("驱动时间取样选项无效") from error
+            elif "driver_interpolation" in entry:
+                raise ApiError("仅 TMD 本地历史库支持单独设置驱动时间取样")
             if interpolation not in meta.driver_interpolations:
                 raise ApiError(f"{meta.model_name} 不支持驱动时间插值（{interpolation}）")
             if interpolation != DriverInterpolation.STEP and mode == DriverMode.MANUAL:
