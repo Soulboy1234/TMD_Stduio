@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
+from itertools import pairwise
 from threading import Event
 from typing import TYPE_CHECKING, Literal
 
@@ -11,13 +12,22 @@ import numpy as np
 from thermodensity.core.exceptions import ModelError, SimulationCancelled
 from thermodensity.core.schemas import (
     DriverProvenance,
+    ProvenanceStatus,
     QualityPolicy,
     SimulationRequest,
     SourceRecord,
 )
-from thermodensity.models.base import ModelDrivers, ModelStatus, ResolvedDrivers, validate_altitude
+from thermodensity.models.base import (
+    ModelDrivers,
+    ModelMetadata,
+    ModelStatus,
+    ResolvedDrivers,
+    validate_altitude,
+)
+from thermodensity.models.drivers.interpolation import DAY
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.tmd_resnet.adapter import TmdOrbitSampler, TmdResNet
+from thermodensity.models.tmd_resnet.features import HISTORY_NAMES, MINUTE, solar_tags
 from thermodensity.models.tmd_resnet.screening import check_manual_fill
 from thermodensity.orbit.atmosphere import (
     AtmosphereSample,
@@ -30,13 +40,21 @@ from thermodensity.orbit.schemas import (
     EnvironmentConfig,
     Parameter,
 )
-from thermodensity.orbit.spacecraft import ParameterSampler, sample
+from thermodensity.orbit.spacecraft import ParameterSampler
 from thermodensity.orbit.time_system import utc
 from thermodensity.services.model_service import PreparedModel
 from thermodensity.services.orbit_driver_quality import OrbitDriverQuality
 
 if TYPE_CHECKING:
     from thermodensity.services.model_service import ModelService
+
+
+def _bracket(stamp: datetime, left: datetime, cadence: timedelta) -> dict[str, object]:
+    return {
+        "left_utc": left.isoformat(),
+        "right_utc": (left if stamp == left else left + cadence).isoformat(),
+        "right_weight": (stamp - left) / cadence,
+    }
 
 
 def validate_forecast(config: EnvironmentConfig, window: tuple[datetime, datetime]) -> None:
@@ -106,6 +124,10 @@ class PreparedModelEnvironment:
         if self.driver_interpolation not in metadata.driver_interpolations:
             raise ValueError("environment: unsupported driver interpolation")
         self.tmd: TmdOrbitSampler | None = None
+        # TMD time interpolation is an orbit-only operation on *resolved*
+        # minute/day nodes. Gap filling remains a separate provider policy.
+        self.tmd_minute_linear = config.tmd_driver_interpolation in {"minute_linear", "linear"}
+        self.tmd_solar_linear = config.tmd_driver_interpolation == "linear"
         if isinstance(self.adapter, TmdResNet):
             if "batch_rows" in self.model_options:
                 raise ValueError("environment.model_options: batch_rows is a grid option")
@@ -142,12 +164,13 @@ class PreparedModelEnvironment:
         self._last_driver_key: tuple[object, ...] | None = None
         self._last_drivers: ResolvedDrivers | None = None
         self._breakpoints: set[datetime] = set()
-        manual_warnings: list[str] = []
+        sampling_warnings: list[str] = []
         for name, parts in self.fields.items():
             spec = requirements[name]
             if len(parts) != spec.width:
                 raise ValueError(f"environment.drivers.{name}: require {spec.width} component(s)")
-            for part in parts:
+            for sampler in self._samplers[name]:
+                part = sampler.parameter
                 if part.unit != spec.unit:
                     raise ValueError(f"environment.drivers.{name}: unit must be {spec.unit}")
                 values = [part.value] if part.mode == "constant" else [v for _, v in part.samples]
@@ -158,25 +181,33 @@ class PreparedModelEnvironment:
                         name, values, hypothetical=config.scenario == "hypothetical"
                     )
                     if warning:
-                        manual_warnings.append(warning)
-                sample(part, window[0])
-                sample(part, window[1])
+                        sampling_warnings.append(warning)
+                sampler.at(window[0])
+                sampler.at(window[1])
                 self._breakpoints.update(
-                    utc(t)
-                    for t, _ in part.samples
+                    t
+                    for t in sampler.times
                     if not self.tmd
                     or config.driver_mode == "manual"
                     or not (t.second or t.microsecond)
                 )
                 if config.driver_mode != "manual":
-                    expected = (
-                        "linear"
-                        if self.driver_interpolation == "linear"
-                        or name in metadata.orbit_linear_drivers
-                        else "step"
-                    )
-                    if part.interpolation != expected or part.mode != "series":
+                    if part.interpolation != self._interpolation(name) or part.mode != "series":
                         raise ValueError("environment.snapshot: inconsistent driver sampling")
+                    if self.tmd_minute_linear and part.interpolation == "linear":
+                        first = sampler.times[0]
+                        cadence = MINUTE if name in HISTORY_NAMES else DAY
+                        if (
+                            first.second
+                            or first.microsecond
+                            or (cadence == DAY and first != solar_tags(first)[0])
+                            or any(
+                                right - left != cadence for left, right in pairwise(sampler.times)
+                            )
+                        ):
+                            raise ValueError(
+                                "environment.snapshot: require adjacent UTC minutes or midnights"
+                            )
         self._sources = {
             name: SourceRecord(
                 "user",
@@ -203,6 +234,26 @@ class PreparedModelEnvironment:
             "native_validation": "existing point references only; "
             "along-track native V06 remains pending",
         }
+        if self.tmd_minute_linear:
+            solar_sampling = (
+                "linear between adjacent UTC midnights"
+                if self.tmd_solar_linear
+                else "held by UTC day"
+            )
+            self.provenance["driver_sampling"] = (
+                "TMD: linear between adjacent UTC minutes for current and six historical "
+                "components of each OMNI minute driver in physical units; daily F10.7 and "
+                f"81-day mean {solar_sampling}; no repeated lag or averaging"
+            )
+            sampling_warnings.append(
+                "TMD 分钟驱动及历史窗口均值在相邻整分钟之间线性插值，"
+                "使用下一分钟的观测。F10.7 及其 81 日均值"
+                + (
+                    "在相邻 UTC 零时之间分别线性插值。"
+                    if self.tmd_solar_linear
+                    else "按 UTC 日取值。"
+                )
+            )
         probe = min(timedelta(microseconds=123456), (window[1] - window[0]) / 2)
         for stamp in (window[0], window[0] + probe, window[1]):
             request, prepared = self._prepare(stamp, 0, 0, sum(self.altitude_range_m) / 2)
@@ -211,7 +262,9 @@ class PreparedModelEnvironment:
                 # this probe's point evidence, for fresh and replayed snapshots.
                 self.provenance["warnings"] = tuple(
                     dict.fromkeys(
-                        metadata.orbit_warnings + prepared.report.warnings + tuple(manual_warnings)
+                        metadata.orbit_warnings
+                        + prepared.report.warnings
+                        + tuple(sampling_warnings)
                     )
                 )
             if self.tmd and stamp == window[0]:
@@ -223,6 +276,16 @@ class PreparedModelEnvironment:
                     name: trace.model_copy(update={"method": None})
                     for name, trace in self._snapshot.items()
                 }
+
+    def _interpolation(self, name: str) -> Literal["step", "linear"]:
+        if (
+            self.driver_interpolation == "linear"
+            or name in self.metadata.orbit_linear_drivers
+            or self.tmd_solar_linear
+            or (self.tmd_minute_linear and name in HISTORY_NAMES)
+        ):
+            return "linear"
+        return "step"
 
     def _freeze(
         self, config: EnvironmentConfig, window: tuple[datetime, datetime]
@@ -239,7 +302,7 @@ class PreparedModelEnvironment:
         times = [start]
         while times[-1] < window[1]:
             times.append(times[-1] + step)
-        if self.tmd:
+        if self.tmd and not self.tmd_minute_linear:
             # Current uses floor(t), but [t-h,t) starts/stops at ceil(t) on minute
             # labels. Preserve both sides without requiring data past the run.
             times = sorted(
@@ -251,6 +314,46 @@ class PreparedModelEnvironment:
                     if window[0] <= node <= window[1]
                 }
             )
+        if self.tmd_minute_linear:
+            # Keep native support points. Resolving the daily and minute groups
+            # separately avoids requiring tomorrow's entire minute history.
+            days = [solar_tags(start)[0]]
+            while days[-1] < window[1]:
+                days.append(days[-1] + DAY)
+            if not self.tmd_solar_linear:
+                # Held daily inputs need coverage only through the actual end,
+                # even when the right-hand minute lies on tomorrow's midnight.
+                days[-1] = window[1]
+            requirements = self.metadata.required_drivers
+            solar_meta = replace(
+                self.metadata,
+                required_drivers=tuple(r for r in requirements if r.name not in HISTORY_NAMES),
+            )
+            minute_meta = replace(
+                self.metadata,
+                required_drivers=tuple(r for r in requirements if r.name in HISTORY_NAMES),
+            )
+            solar, snapshots = self._freeze_nodes(config, solar_meta, days)
+            resolved, minutes = self._freeze_nodes(config, minute_meta, times)
+            if (
+                solar.provider_id != resolved.provider_id
+                or solar.provenance_status != ProvenanceStatus.COMPLETE
+            ):
+                raise ValueError("environment.snapshot: inconsistent TMD solar sources")
+            snapshots.extend(minutes)
+        else:
+            resolved, snapshots = self._freeze_nodes(config, self.metadata, times)
+        return config.model_copy(
+            update={
+                "snapshot": tuple(snapshots),
+                "snapshot_provider": resolved.provider_id,
+                "snapshot_status": resolved.provenance_status,
+            }
+        )
+
+    def _freeze_nodes(
+        self, config: EnvironmentConfig, metadata: ModelMetadata, times: list[datetime]
+    ) -> tuple[ResolvedDrivers, list[DriverSnapshot]]:
         request = SimulationRequest(
             model=self.metadata.model_id,
             time=times,
@@ -263,19 +366,16 @@ class PreparedModelEnvironment:
             synchronize=False,
             quality_policy=self.quality_policy,
         )
-        resolved = self.models.resolve_drivers(request, self.metadata, None, resolver=self.resolver)
+        resolved = self.models.resolve_drivers(request, metadata, None, resolver=self.resolver)
         if self.cancelled.is_set():
             raise SimulationCancelled("轨道环境驱动冻结已取消")
-        self.models.validate_resolved(self.adapter, request, resolved)
+        # Resolver checked every group's values, source quality, units and tags.
+        # For split grids the adapter validates the combined inputs in _prepare.
+        if metadata is self.metadata:
+            self.models.validate_resolved(self.adapter, request, resolved)
         snapshots = []
         for trace in resolved.provenance:
             values = np.asarray(resolved.values[trace.parameter]).reshape(len(times), -1)
-            interpolation: Literal["step", "linear"] = (
-                "linear"
-                if self.driver_interpolation == "linear"
-                or trace.parameter in self.metadata.orbit_linear_drivers
-                else "step"
-            )
             snapshots.append(
                 DriverSnapshot(
                     name=trace.parameter,
@@ -286,20 +386,14 @@ class PreparedModelEnvironment:
                             mode="series",
                             unit=trace.unit,
                             source=f"frozen {resolved.provider_id}",
-                            interpolation=interpolation,
+                            interpolation=self._interpolation(trace.parameter),
                             samples=tuple(zip(times, values[:, column].tolist(), strict=True)),
                         )
                         for column in range(values.shape[1])
                     ),
                 )
             )
-        return config.model_copy(
-            update={
-                "snapshot": tuple(snapshots),
-                "snapshot_provider": resolved.provider_id,
-                "snapshot_status": resolved.provenance_status,
-            }
-        )
+        return resolved, snapshots
 
     def _request(
         self, stamp: datetime, latitude: float, longitude: float, altitude_m: float
@@ -404,15 +498,27 @@ class PreparedModelEnvironment:
         # TMD's 58 model-facing values have already been lagged and averaged.
         # Reuse only validated numeric inputs, never timestamps, provenance or density.
         key = tuple(tuple(s.at(epoch) for s in group) for group in self._samplers.values())
-        if self._stage_values is None or self._stage_key != key:
+        changed = self._stage_key != key
+        if changed and not self.tmd_minute_linear:
             request, prepared = self._prepare(epoch, latitude_deg, longitude_deg, altitude_m)
             self._stage_values = ModelDrivers(prepared.drivers.values)
-            self._stage_key = key
         else:
             request = self._request(epoch, latitude_deg, longitude_deg, altitude_m)
             geometry = validate_altitude(request, self.metadata)
             if not geometry.allowed:
                 raise ModelError("; ".join(geometry.errors))
+            if changed:
+                # All bracketing database nodes and their sources were validated
+                # before propagation. A blend stays in range. Encode checks each
+                # input again without rebuilding provenance on every trial.
+                self._stage_values = ModelDrivers(
+                    {
+                        name: np.asarray(values[0] if len(values) == 1 else values, dtype=float)
+                        for name, values in zip(self._samplers, key, strict=True)
+                    }
+                )
+        self._stage_key = key
+        assert self._stage_values is not None
         field = self.tmd.calculate(request, self._stage_values)
         return AtmosphereSample(float(np.asarray(field.density_kg_m3)))
 
@@ -436,12 +542,20 @@ class PreparedModelEnvironment:
                 "unit": trace.unit,
                 "time_tags": [str(t) for t in np.asarray(trace.time_tags).ravel()],
                 **self._quality.at(
-                    trace, request.time_utc.item(), linear=self.driver_interpolation == "linear"
+                    trace,
+                    request.time_utc.item(),
+                    linear=self._interpolation(trace.parameter) == "linear",
                 ),
                 "source_ref": f"environment_snapshot.json:{trace.parameter}",
             }
         if "model_time" in field.calculation_metadata:
             traces["_model_evaluation"] = field.calculation_metadata["model_time"]
+        if self.tmd_minute_linear:
+            stamp = request.time_utc.item()
+            left = stamp.replace(second=0, microsecond=0)
+            traces["_tmd_minute_sampling"] = _bracket(stamp, left, MINUTE)
+            if self.tmd_solar_linear:
+                traces["_tmd_solar_sampling"] = _bracket(stamp, solar_tags(stamp)[0], DAY)
         return AtmosphereSample(
             density,
             json.dumps(traces, sort_keys=True),

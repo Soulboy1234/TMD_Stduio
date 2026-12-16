@@ -1022,6 +1022,51 @@ async function checkScience(browser,url) {
   await page.close();
 }
 
+async function checkOrbitAverages(page) {
+  // The isolated console propagates a synthetic constant-density orbit for two UTC days.
+  await page.click('[data-page="orbit"]');
+  await page.click('[data-orbit-view="analysis"]');
+  await page.fill("#orbit-name","逐圈逐日合成测试");
+  await page.fill("#orbit-epoch","2025-01-01T00:00:00Z");
+  await page.fill("#orbit-end","2025-01-03T00:00:00Z");
+  await page.fill("#orbit-step","120");
+  await page.fill("#orbit-density","4e-12");
+  await page.click("#orbit-run");
+  await page.locator("#orbit-run-info").filter({hasText:"逐圈逐日合成测试"}).waitFor({timeout:60000});
+  await page.click('[data-orbit-view="analysis"]');
+  assert.deepEqual(await page.locator("#orbit-quantities details:visible").evaluateAll(nodes=>nodes.map(n=>n.id)),
+    ["point","orbit","day","drivers","context"].map(id=>"orbit-group-"+id));
+  const chart=key=>page.locator(`[data-orbit-chart="${key}"]`);
+  await page.click("#orbit-group-orbit summary");
+  for(const key of ["mean_semimajor_drop_m","mean_drag_semimajor_drop_m","mean_drag_reference_height_drop_m"]){
+    await page.check(`#orbit-quantities input[value="${key}"]`);
+  }
+  await page.locator("#orbit-averages-status").filter({hasText:"完整 UTC 日 2 个"}).waitFor({timeout:30000});
+  assert.ok(await chart("mean_semimajor_drop_m").locator("circle").count()>25);
+  assert.equal(await chart("mean_drag_semimajor_drop_m").locator("path[fill=none]").getAttribute("d"),
+    await chart("mean_drag_reference_height_drop_m").locator("path[fill=none]").getAttribute("d"));
+  await page.click("#orbit-group-day summary");
+  const key="daily_mean_semimajor_drop_m";
+  await page.check(`#orbit-quantities input[value="${key}"]`);
+  assert.equal(await chart(key).locator("circle").count(),1);
+  const section=page.locator("#orbit-charts section").filter({has:chart(key)});
+  await page.fill("#orbit-cursor","720");
+  await section.locator(".orbit-chart-value").filter({hasText:"完整 UTC 日损失"}).waitFor();
+  const [download]=await Promise.all([
+    page.waitForEvent("download"),section.getByText("下载完整数据").click(),
+  ]);
+  const averages=JSON.parse(await readFile(await download.path(),"utf8"));
+  assert.equal(averages.daily.rows.length,2);
+  assert.equal(averages.daily.units.mean_semimajor_drop_m,"m/day");
+  assert.equal(averages.units.mean_drag_reference_height_drop_m,"m/orbit");
+  assert.ok(averages.daily.rows[1].mean_drag_semimajor_drop_m>0);
+  for(const width of [1440,700,390]){
+    await page.setViewportSize({width,height:844});
+    await checkPage(page,"orbit");
+    assert.ok(await page.locator("#orbit-quantities").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }
+}
+
 async function verify(browser, url) {
   const page = await browser.newPage({
     viewport: { width: 1366, height: 840 }, colorScheme: "light", reducedMotion: "no-preference", hasTouch:true,
@@ -1092,6 +1137,7 @@ async function verify(browser, url) {
   await checkOrbitResultDetails(page);
   await checkResultManagement(page);
   await checkScience(browser,url);
+  await checkOrbitAverages(page);
   assert.deepEqual(errors, []);
 }
 

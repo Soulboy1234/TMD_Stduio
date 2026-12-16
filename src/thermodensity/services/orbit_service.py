@@ -44,7 +44,7 @@ from thermodensity.services.orbit_assets import OrbitAssets
 from thermodensity.services.orbit_comparison import ComparisonTrackWindows, evolution_comparison
 from thermodensity.services.orbit_context import observation_context
 from thermodensity.services.orbit_environment_service import validate_forecast
-from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, write_json
+from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, point_losses, write_json
 
 
 def code_fingerprint() -> str:
@@ -139,11 +139,12 @@ class OrbitService:
                     metadata, str(payload["start"]), str(payload["end"])
                 )
             }
+        default = "tmd_minute_linear" if metadata.model_id == "tmd_resnet" else "step"
         return {
             "drivers": import_environment_csv(
                 content,
                 metadata,
-                str(payload.get("interpolation", "step")),
+                str(payload.get("interpolation", default)),
                 str(payload["source"]),
             )
         }
@@ -358,6 +359,8 @@ class OrbitService:
             warnings.append(
                 "Manual 值须已按模型时标准备，不补缺或外推"
                 if request.environment.driver_mode == "manual"
+                else "TMD 对应时段驱动已冻结，分钟缺测按独立的缺测策略处理，缺少必要端点时停止"
+                if request.environment.model == "tmd_resnet"
                 else f"{request.environment.driver_mode} 对应时段驱动已冻结；缺测拒绝，无静默补值"
             )
         warnings.append("风场未接入 HWM；共转开启时为地球自转大气、地固系风速为零")
@@ -449,11 +452,13 @@ class OrbitService:
             lambda _: None,
             lambda batch: points.extend(batch),
         )
+        columns = {key: [p[key] for p in points] for key in points[0]}
+        columns.update(point_losses(columns, points[0]["altitude_m"]))
         return {
             "preview": True,
             "assumptions": "一圈理想二体预览，关闭 J2 和阻力；不写入历史",
             "status": result.status,
-            "columns": {key: [p[key] for p in points] for key in points[0]},
+            "columns": columns,
         }
 
     def run(

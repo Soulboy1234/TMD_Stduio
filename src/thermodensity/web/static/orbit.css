@@ -173,7 +173,7 @@
 /* Both analysis workspaces can be narrow even on a large display. */
 .orbit-analysis-layout, .orbit-comparison-analysis {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-columns: 232px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
@@ -192,7 +192,15 @@
   border-radius: var(--control-radius);
 }
 .orbit-quantity-options legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
-#orbit-quantities, .orbit-comparison-groups { display: grid; gap: 10px; }
+#orbit-quantities details { margin: 0; }
+#orbit-quantities details + details { border-top: 1px solid var(--line); }
+#orbit-quantities summary { font-size: 13px; font-weight: 600; padding: 9px 0; }
+#orbit-quantities summary span { float: right; font-size: 11px; color: var(--muted); }
+#orbit-quantities details > div { display: grid; padding-bottom: 6px; }
+#orbit-quantities label { min-width: 0; padding: 4px 1px; line-height: 1.45; text-wrap: balance; }
+#orbit-quantities label:has(input:checked) { color: var(--accent); font-weight: 600; }
+#orbit-quantities small { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 11px; }
+.orbit-comparison-groups { display: grid; gap: 10px; }
 #orbit-quantities label, .orbit-comparison-groups label {
   display: flex;
   align-items: center;
@@ -300,7 +308,8 @@ ul.orbit-comparison-warning { padding-left: 28px; }
   #orbit-globe, .orbit-comparison-globe { height: 340px; }
   .orbit-analysis-layout, .orbit-comparison-analysis { grid-template-columns: minmax(0, 1fr); }
   .orbit-quantity-options, .orbit-comparison-options { position: static; max-height: min(40vh, 280px); }
-  #orbit-quantities, .orbit-comparison-groups {
+  #orbit-quantities details > div { grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr)); column-gap: 14px; }
+  .orbit-comparison-groups {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
   }
 }

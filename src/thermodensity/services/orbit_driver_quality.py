@@ -18,6 +18,12 @@ def _windows(
     """Half-open ranges of native labels with nonzero weight, in model column order."""
     name = trace.parameter
     if model == "tmd_resnet" and name in HISTORY_NAMES:
+        if linear and (stamp.second or stamp.microsecond):
+            # Union the two overlapping minute windows for each component.
+            # Only the left endpoint contributes at an exact minute boundary.
+            left = stamp.replace(second=0, microsecond=0)
+            windows = history_windows(left, delayed=name not in {"symh", "ae"})
+            return tuple((start, stop + MINUTE) for start, stop in windows)
         return history_windows(stamp, delayed=name not in {"symh", "ae"})
     if model == "jb2008" and name == "dTc":
         hours = dtc_hours(stamp)
@@ -38,7 +44,7 @@ def _windows(
         start, end = days[0], days[-1]
     else:
         start = end = trace.time_tags.item()
-    if model == "nrlmsis21" and linear and day_fraction(stamp):
+    if model in {"nrlmsis21", "tmd_resnet"} and linear and day_fraction(stamp):
         end += DAY
     return ((start, end + DAY),)
 
@@ -76,6 +82,10 @@ class OrbitDriverQuality:
 
     def at(self, trace: DriverProvenance, stamp: datetime, *, linear: bool) -> dict[str, object]:
         flags = [s.quality_conditions() for s in trace.sources]
+        if self.model == "tmd_resnet" and linear:
+            # Preserve the original source's filled/interpolated status for
+            # independent gap-policy validation. This flag is model sampling.
+            flags = [source_flags | {"time_linear"} for source_flags in flags]
 
         def summary(indices: set[int]) -> list[str]:
             return sorted({flag for index in indices for flag in flags[index]})

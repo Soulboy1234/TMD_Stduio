@@ -40,7 +40,7 @@
       curves:[...simulationCurves(q.key),
         ...(result.reference && ["altitude_m","longitude_deg","latitude_deg"].includes(q.key) ? [[`reference_${q.key}`,referenceKinds[result.reference.kind],"参考"]] : [])],
     }));
-    const averages=window.OrbitPlots.quantities.filter(q=>q.average).map(q=>({
+    const averages=window.OrbitPlots.quantities.filter(q=>["mean_altitude_m","mean_altitude_drop_m","mean_density_kg_m3"].includes(q.key)).map(q=>({
       ...q,group:"逐圈统计 · 各自完整圈叠加",
       curves:simulationCurves(q.key),
     }));

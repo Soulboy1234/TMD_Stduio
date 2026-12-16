@@ -43,6 +43,22 @@ def track_page(columns: dict[str, Any], count: int, offset: int) -> dict[str, An
     }
 
 
+POINT_LOSSES = {
+    "cumulative_semimajor_drop_m": "total_semimajor_change_m",
+    "cumulative_altitude_drop_m": "altitude_m",
+    "cumulative_drag_semimajor_drop_m": "drag_semimajor_change_m",
+}
+
+
+def point_losses(columns: dict[str, Any], initial_height: float) -> dict[str, Any]:
+    """Derive signed losses relative to the run epoch, never the start of a display page."""
+    return {
+        target: (initial_height if source == "altitude_m" else 0.0) - np.asarray(columns[source])
+        for target, source in POINT_LOSSES.items()
+        if source in columns
+    }
+
+
 def unit(key: str) -> str:
     if key == "time_utc":
         return "UTC"
@@ -365,6 +381,7 @@ class OrbitStore:
                     if key in TEXT_KEYS
                     else values
                 )
+            columns.update(point_losses(columns, float(data.variables["altitude_m"][0])))
         return {
             "manifest": manifest,
             "total": count,

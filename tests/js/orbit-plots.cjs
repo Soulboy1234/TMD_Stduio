@@ -27,13 +27,21 @@ const density = plots.quantities.find(q=>q.key==="density_kg_m3");
 const curve = plots.chartMarkup(data,altitude);
 assert.ok(curve.includes("81.020"), "actual UTC spacing, not equally spaced sample indices");
 assert.ok(curve.includes("椭球高 (m)") && curve.includes("00:01:40"));
+const axisChart=plots.chartMarkup({...data,semimajor_axis_m:[6778137,6778136,6778135,6778133]},plots.quantities[0]);
+assert.match(axisChart,/6778137/);
+assert.match(axisChart,/6778133/);
 const rho = plots.chartMarkup(data,density);
 assert.ok(rho.includes("log10") && rho.includes("M74.000,182.000 M776.000,36.000"));
 assert.ok(!rho.includes("NaN") && !rho.includes("Infinity"));
 assert.ok(plots.chartMarkup(data,plots.quantities.find(q=>q.key==="drag_work_j_kg")).includes("未计算"));
 const constant = plots.chartMarkup({...data,altitude_m:[4,4,4,4]},altitude);
 assert.ok(constant.includes("74.000,105.000") && !constant.includes("NaN"));
-assert.equal(plots.quantities.length,30);
+assert.deepEqual(Array.from(plots.groups,g=>g[0]),["point","orbit","day","drivers","context"]);
+assert.equal(plots.quantities.length,68);
+assert.equal(new Set(plots.quantities.map(q=>q.key)).size,68);
+assert.deepEqual(Array.from(plots.groups[1][2],q=>q.field),Array.from(plots.groups[2][2],q=>q.field));
+assert.deepEqual(Array.from(plots.quantities.filter(q=>q.checked),q=>q.key),["altitude_m","density_kg_m3","drag_acceleration_m_s2"]);
+assert.ok(plots.quantities.filter(q=>q.average&&q.loss).every(q=>q.unit===(q.daily?"m/day":"m/orbit")));
 const sigma=plots.quantities.find(q=>q.key==="density_std_kg_m3");
 assert.equal(sigma.unit,"kg/m³");
 assert.ok(plots.chartMarkup(data,sigma).includes("未计算"));
@@ -77,9 +85,11 @@ view.update(1);
 assert.ok(container.markup.includes("orbit-chart-heading"));
 assert.ok(container.charts.every(chart=>chart.readout.textContent===chart.value.textContent),"visible and downloadable readouts agree");
 assert.ok(container.charts.every(chart=>chart.lastCursor==="M81.02,30V185"));
-container.charts[1].fire("click",{clientX:74+702*.9});
+const analysis=container.charts.find(c=>c.dataset.orbitChart==="altitude_m");
+const untouched=container.charts.find(c=>c.dataset.orbitChart==="density_kg_m3");
+analysis.fire("click",{clientX:74+702*.9});
 assert.equal(picked,2);
-const [untouched,analysis]=container.charts;
+
 assert.equal(analysis.viewBox,"0 0 800 230");
 analysis.fire("wheel",{clientX:700,clientY:100,deltaY:-Math.log(2)/.002});
 assert.equal(analysis.viewBox,"350 50 400 115");
@@ -93,7 +103,7 @@ assert.equal(analysis.viewBox,"330 40 400 115");
 analysis.fire("click",{clientX:90,clientY:120});
 assert.equal(picked,2,"drag does not select UTC");
 view.update(1);
-assert.ok(analysis.readout.textContent.includes("4.0000e+5"),"the current physical value stays available after zoom and pan");
+assert.equal(Number(analysis.readout.textContent),400001,"the current physical value stays available after zoom and pan");
 const saved=view.snapshot();
 assert.equal(saved.altitude_m.x,330,"cursor updates preserve manual pan");
 view.dispose();
@@ -195,11 +205,41 @@ means.update(2);assert.ok(container.charts[0].value.textContent.includes("399900
 console.log("2 checks passed: polar projection split; complete-revolution means, isolated markers and interval cursor");
 
 const drops=plots.createCharts(container,data,["mean_altitude_drop_m"],()=>{},null,{rows:meanData.rows.map((r,i)=>({...r,mean_altitude_drop_m:i===2?100:null}))});
-assert.ok(container.markup.includes("逐圈平均高度下降值"));
+assert.ok(container.markup.includes("逐圈平均高度损失"));
 assert.equal((container.markup.match(/<circle/g)||[]).length,1,"first full orbit has no fabricated zero drop");
 drops.update(2);assert.ok(container.charts[0].value.textContent.includes("100.000"));
 assert.ok(!plots.quantities.some(q=>q.key==="mean_altitude_change_m"));
 console.log("1 check passed: individual altitude drop, new label/key, missing first comparison");
+
+const periods={
+  rows:meanData.rows.map((r,i)=>({...r,mean_semimajor_drop_m:i===2?11:null,
+    mean_drag_semimajor_drop_m:i===2?3:null,mean_drag_reference_height_drop_m:i===2?3:null})),
+  daily:{rows:[{day:1,complete:true,start_s:0,end_s:99,elapsed_s:49.5,mean_semimajor_axis_m:6700001},
+               {day:2,complete:true,start_s:99,end_s:100,elapsed_s:99.5,mean_semimajor_axis_m:6699997,mean_semimajor_drop_m:4}]}
+};
+const both=plots.createCharts(container,data,["daily_mean_semimajor_drop_m","mean_drag_semimajor_drop_m",
+  "mean_semimajor_drop_m","mean_drag_reference_height_drop_m","daily_mean_semimajor_axis_m"],()=>{},null,periods);
+assert.equal(container.charts.length,5);
+assert.match(container.markup,/逐圈仅阻力平均半长轴损失 \(m\/orbit\)/);
+assert.match(container.markup,/逐圈仅阻力平均高度损失（参考高度）/);
+assert.match(container.markup,/逐日平均半长轴损失 \(m\/day\)/);
+assert.equal((container.markup.match(/<circle/g)||[]).length,6);
+both.update(2); // A boundary belongs to the new day.
+assert.deepEqual(container.charts.map(c=>Number.parseFloat(c.value.textContent)),[11,3,3,6699997,4]);
+both.update(3);
+assert.match(container.charts.at(-1).value.textContent,/完整 UTC 日损失/);
+both.dispose();
+const noDays=plots.createCharts(container,data,["daily_mean_altitude_drop_m"],()=>{},null,meanData);
+assert.match(container.markup,/两个相邻的完整 UTC 日/);
+noDays.dispose();
+const tmd=plots.createCharts(container,{...data,drivers_json:data.elapsed_s.map((_,i)=>JSON.stringify({
+  symh:{value:[i,2,3,4,5,6,7],quality_scope:"point",quality:["time_linear"]}}))},["driver_symh"],()=>{});
+assert.match(container.markup,/TMD SYM-H · 实际驱动/);
+assert.match(container.markup,/symh\[6\] · 33–57 h/);
+tmd.update(1);
+assert.match(container.charts[0].value.textContent,/time_linear/);
+tmd.dispose();
+console.log("Orbit and day losses, UTC boundaries, signed readings, and TMD driver histories passed");
 
 const longitude=plots.quantities.find(q=>q.key==="longitude_deg");
 const latitude=plots.quantities.find(q=>q.key==="latitude_deg");

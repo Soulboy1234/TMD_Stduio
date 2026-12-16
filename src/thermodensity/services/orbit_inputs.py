@@ -6,6 +6,7 @@ from hashlib import sha256
 from typing import Any
 
 from thermodensity.models.base import ModelMetadata
+from thermodensity.models.tmd_resnet.features import HISTORY_NAMES
 from thermodensity.models.tmd_resnet.screening import check_manual_fill
 from thermodensity.orbit.schemas import Parameter
 from thermodensity.orbit.spacecraft import UNITS
@@ -79,6 +80,8 @@ def environment_template(metadata: ModelMetadata, start: str, end: str) -> str:
 def import_environment_csv(
     content: bytes, metadata: ModelMetadata, interpolation: str, source: str
 ) -> list[tuple[str, list[dict[str, Any]]]]:
+    if interpolation == "tmd_minute_linear" and metadata.model_id != "tmd_resnet":
+        raise ValueError("environment CSV: tmd_minute_linear requires TMD")
     if len(content) > 2 * 1024 * 1024:
         raise ValueError("environment CSV: maximum 2 MiB")
     try:
@@ -133,7 +136,11 @@ def import_environment_csv(
                         "unit": requirement.unit,
                         "source": source,
                         "file_sha256": digest,
-                        "interpolation": interpolation,
+                        "interpolation": (
+                            ("linear" if name in HISTORY_NAMES else "step")
+                            if interpolation == "tmd_minute_linear"
+                            else interpolation
+                        ),
                         "samples": samples[heading],
                     }
                 ).model_dump(mode="json")

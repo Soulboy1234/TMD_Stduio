@@ -127,7 +127,7 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
     elif path == "averages":
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:
-            report("按完整保存样本计算逐圈时间平均高度与密度")
+            report("按完整保存样本计算逐圈和逐日时间均值及损失")
             return {
                 **service.averages(
                     str(frozen["run_id"]), cancelled, recompute=frozen.get("recompute") is True

@@ -238,6 +238,16 @@ DuckDB schema v4 扩展项目下载状态。用户取消保存 `cancelled`，进
 - `point` 表示当前 UTC 的参数汇总。可精确追溯的快照附 `source_indices`，指向 `environment_snapshot.json` 中 `environment_snapshot.snapshot` 同名参数的 `sources` 零基下标。向量的 `component_quality` 按 `value` 顺序给出各分量的标记。Manual 输入保留用户声明来源。
 - `window` 表示只能确认整窗标记。例如来源只给出整文件质量、缺少时间标签或补缺涉及窗口外邻点。旧轨迹缺少范围字段时按未记录处理，保留原值。详见[驱动冻结与取样](ORBIT_DYNAMICS.md#卫星和环境)。
 
+TMD Database 的 `environment.tmd_driver_interpolation` 记录沿轨取样选择。
+两种线性模式均在 `drivers_json._tmd_minute_sampling` 记录相邻整分钟，全部驱动线性插值还在
+`_tmd_solar_sampling` 记录相邻 UTC 零时。各自含 `left_utc`、`right_utc` 和右端权重 `right_weight`。恰逢节点时两端相同，右端权重为零。驱动取样的 `time_linear` 标记与
+[缺测补齐](#tmd当前分钟补缺审计)的来源、质量标记分别保留。
+
+单轨轨迹响应和导出 CSV 在原始标量外附三列，单位 m。`cumulative_semimajor_drop_m` 和
+`cumulative_drag_semimajor_drop_m` 分别为 `total_semimajor_change_m` 和
+`drag_semimajor_change_m` 取负。`cumulative_altitude_drop_m` 为运行首样本的 WGS84 椭球高减当前值。
+分页或限定时间窗不重置基准。原始 NetCDF 保留原有带符号的变化量。
+
 轨道文件、坐标、单位、缺失值、来源、哈希、状态和恢复规则集中定义在 [轨道动力学](ORBIT_DYNAMICS.md#文件比较与服务)。每个 UUID 运行对应独立目录，展示改名可调整目录名而不改变科学文件；trajectory.nc 按 sample/component 保存完整精度数据及 UTC、连续 TAI 秒。可选物理量与退化角缺失为 NaN，JSON 接口转 null，CSV 留空，禁止替零。DuckDB schema v6 的 orbit_runs 只承担检索，旧观测/模型表保留。轨道不复用全球网格同形校验。
 
 `name` 是可编辑的完整模拟名；`model_name` 是用于存储标签的模型名称，未计算密度
@@ -291,36 +301,40 @@ JSON 保存形状、单位、原运行记录和计算元数据；非有限 JSON 
 [TMD 合成示例](examples/tmd_resnet_orbit_synthetic.csv)含 59 列，分别为 UTC、两个太阳标量和八组七分量向量。向量顺序与延迟见 [TMD 驱动](MODEL_VALIDATION.md#tmd_resnetmodel)。
 每个字段通过模型单位、范围和有限性校验；JB2008 Manual dTc 只接受整数 K 的阶梯
 序列。模板含 REPLACE_WITH_VALUE 占位符，未填写时不能用于模拟，也不代表观测。
-用户选择阶梯或线性后，原字节 SHA-256 与来源标签保存在每个分量的 Parameter 中，
+TMD 新导入默认采用 `tmd_minute_linear`，对八组分钟量的各分量在上传的相邻 UTC 节点间线性取样，
+两个太阳量左保持。显式 `linear`、`step` 分别对所有分量线性或左保持，已有 JSON 依各分量的声明取样。
+原字节 SHA-256 与来源标签保存在每个分量的 Parameter 中，
 完整配置随运行冻结；这是用户提供的输入，软件不替用户核实其观测真实性。
 
 
 ## 轨道逐圈统计
 
-页面下载与 ZIP 中的 orbit_averages.json 使用同一分析结果；方法定义见
-[逐圈时间平均](ORBIT_DYNAMICS.md#逐圈时间平均)。主要字段如下。
+页面下载与 ZIP 中的 `orbit_averages.json` 共用 [时间平均方法](ORBIT_DYNAMICS.md#逐圈时间平均)。
+`schema_version=3` 保留顶层逐圈 `rows`，新增 `daily.rows`。两组各自带
+`units`、`complete_count` 与 `warnings`，损失分别以 m/orbit 和 m/day 表示。
 
-| 字段 | 含义 / 单位 |
+| 字段 | 含义或单位 |
 | --- | --- |
-| orbit、complete | 原圈序号及是否完整；首尾部分圈仍保留 |
-| start_s、end_s、elapsed_s、duration_s | 相对历元 SI 秒；elapsed_s 为圈中点 |
+| orbit 或 day、complete | 从 1 开始的圈或 UTC 自然日序号，是否完整。首尾部分区间仍保留 |
+| start_s、end_s、elapsed_s、duration_s | 相对历元 SI 秒，elapsed_s 为区间中点 |
 | start_utc、end_utc、time_utc | 起止和中点 UTC |
-| mean_altitude_m | 时间平均 WGS84 椭球高，m |
-| mean_altitude_drop_m | 上一相邻完整圈均高减去当前圈均高，m；下降为正、上升为负；首圈/缺测/断档为 null |
-| previous_orbit | 该下降值所用的上一相邻完整圈号；无有效对照为 null |
-| mean_density_kg_m3 | 时间平均质量密度，kg/m³；未计算或缺测为 null |
-| max_sample_gap_s、undersampled | 涉及的最大原始样本间隔及稀疏标识 |
+| mean_semimajor_axis_m、mean_altitude_m | 平均密切半长轴、平均 WGS84 椭球高，m |
+| mean_drag_semimajor_change_m | 累计阻力半长轴变化的时间平均值，m |
+| mean_semimajor_drop_m、mean_altitude_drop_m | 相邻半长轴均值、椭球高均值的损失 |
+| mean_drag_semimajor_drop_m、mean_drag_reference_height_drop_m | 相邻累计阻力半长轴变化均值的损失、对应参考高度损失，二者相等 |
+| previous_orbit 或 previous_day | 平均椭球高损失使用的上一区间序号，无有效对照为 null |
+| mean_longitude_deg、mean_latitude_deg | 平均经度（圆均值）、平均纬度，度 |
+| mean_density_kg_m3、mean_density_std_kg_m3 | 密度和成员标准差各自的时间平均，kg/m³ |
+| mean_drag_acceleration_m_s2、mean_cumulative_drag_delta_v_m_s、mean_drag_work_j_kg | 阻力加速度、累计 Δv、累计比功的时间平均，m/s²、m/s、J/kg |
+| mean_relative_speed_m_s、mean_period_s | 相对大气速度和瞬时周期的时间平均，m/s、s |
+| max_sample_gap_s、undersampled | 涉及的最大原始样本间隔和稀疏标识 |
 | source_count、source_sha256 | 完整有效样本数、原轨迹文件哈希 |
 
-完整标志和圈界来自原运行 diagnostics，不用显示抽稀点重新检测圈界。JSON 中的
-units、method、height_definition、warnings 明确单位、数值方法及精度限制。
-
-逐圈统计 schema_version=2 使用 mean_altitude_drop_m；原版本相对首圈的
-mean_altitude_change_m 与 reference_orbit 不再输出。旧下载文件保留原口径，刷新分析
-可由同一原始轨迹重新生成新口径，不改写轨迹制品。height_drop_definition 保存符号及缺测规则。
-
+损失按上一相邻完整区间的均值减当前均值计算，下降为正。每个字段独立判断缺测。
+原 v2 的相邻圈高度差定义保留，v1 相对首圈的 `mean_altitude_change_m` 和 `reference_orbit`
+不再输出。已有下载仍按当时的版本解释。完整标志和圈界来自原运行 diagnostics，日界按 UTC 零时确定。
 
 派生缓存 `orbit_averages.cache.json` 首次读取时原子写入运行目录，包含 cache_version、
-sources（原 manifest 科学文件 SHA-256 集）、result_sha256 和 result（上述 schema v2）。
+sources（原 manifest 科学文件 SHA-256 集）、result_sha256 和 result（上述 schema v3）。
 缓存为可重建数据，不修改原科学文件及其哈希；来源/版本/内容失配时由完整轨迹重建。
 缓存随运行改名、回收和恢复，彻底删除时一起移除；ZIP 只导出统计结果，不导出缓存封装。

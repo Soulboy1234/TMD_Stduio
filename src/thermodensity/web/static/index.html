@@ -123,17 +123,33 @@
             <p id="orbit-driver-help" hidden>记录情景、参考系和主要假设。运行前冻结完整驱动序列、来源、质量与文件哈希，逐输出点保存实际驱动，可导出核对。使用对应时段数据时，Database 只读本地，缺测请到数据源管理同步。Automatic 可按模型规则联网获取数据。AE、SYM-H 等对照观测不会自动替代模型驱动。</p>
             <div id="orbit-period-controls">
               <label>环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
+              <div id="orbit-tmd-driver-controls" hidden>
+                <div class="orbit-field-title">
+                  <label for="orbit-tmd-driver-interpolation">驱动时间取样</label>
+                  <button type="button" class="help-trigger" aria-label="驱动时间取样说明" aria-describedby="orbit-tmd-driver-help"></button>
+                </div>
+                <select id="orbit-tmd-driver-interpolation" aria-describedby="orbit-tmd-driver-help">
+                  <option value="step">左保持阶梯</option>
+                  <option value="minute_linear" selected>仅分钟驱动线性插值</option>
+                  <option value="linear">全部驱动线性插值</option>
+                </select>
+                <p id="orbit-tmd-driver-help" hidden>默认在相邻整分钟之间对 SYM-H、AE、磁场和太阳风的当前值及历史均值插值，太阳通量按日取值。选择「全部驱动线性插值」还会在相邻 UTC 零时之间对 F10.7 及其 81 日均值插值，需要下一日的通量及相应的居中平均资料。取样不外推，分钟缺测处理单独设置。切换取样方式后，预检和运行会重新读取本地驱动。要查看逐秒结果，可把输出间隔设为 1 秒。</p>
+              </div>
             </div>
             <div id="orbit-model-options" class="field-grid"></div>
             <div id="orbit-manual-controls">
-              <label>序列取样 <select id="orbit-driver-interpolation"><option value="step">左保持阶梯</option><option value="linear">线性（合成输入建模选择）</option></select></label>
+              <label>下次导入的序列取样 <select id="orbit-driver-interpolation">
+                <option value="step">左保持阶梯</option>
+                <option id="orbit-tmd-csv-sampling" value="tmd_minute_linear" hidden disabled>仅分钟驱动线性插值</option>
+                <option value="linear">全部驱动线性插值</option>
+              </select></label>
               <button id="orbit-environment-template" type="button">下载当前模型 CSV 模板</button>
               <div class="orbit-field-title">
                 <label for="orbit-environment-csv">上传空间环境序列 · UTF-8，最大 2 MiB</label>
                 <button type="button" class="help-trigger" aria-label="空间环境序列格式说明" aria-describedby="orbit-environment-help"></button>
               </div>
               <input id="orbit-environment-csv" type="file" accept=".csv,text/csv" aria-describedby="orbit-environment-help">
-              <p id="orbit-environment-help" hidden>模板表头含单位，向量分量逐列给出。请替换全部占位值，按模型时标准备滞后值、平均值和完整 ap 历史。JB2008 Manual dTc 只接受整数 K 的阶梯序列。UTC 须严格递增并覆盖模拟时段，软件不补缺或外推。</p>
+              <p id="orbit-environment-help" hidden>模板表头含单位，向量分量逐列给出。请替换全部占位值，按模型时标准备滞后值、平均值和完整 ap 历史。插值使用上传序列的相邻 UTC 节点。TMD 仅插值分钟驱动时，太阳通量和 81 日均值按左侧节点取值。JB2008 Manual dTc 只接受整数 K 的阶梯序列。UTC 须严格递增并覆盖模拟时段，软件不补缺或外推。</p>
             </div></div>
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
@@ -180,7 +196,7 @@
               <button id="orbit-gravity-load" type="button">校验并使用系数</button>
               <p id="orbit-gravity-info" role="status" class="hint"></p>
             </div>
-            <p id="orbit-j2-help" hidden>J2 是描述地球扁率的二阶带谐项，影响轨道平面进动和圈内振荡。总半长轴变化包含这些振荡。分析阻力衰减可选择「仅阻力累计半长轴变化」。</p>
+            <p id="orbit-j2-help" hidden>J2 是描述地球扁率的二阶带谐项，影响轨道平面进动和圈内振荡。半长轴损失包含这些振荡。分析阻力衰减可选择「仅阻力累计半长轴损失」。</p>
             <div class="orbit-field-title">
               <label><input id="orbit-drag" type="checkbox" checked aria-describedby="orbit-drag-help"> 大气阻力</label>
               <button type="button" class="help-trigger" aria-label="大气阻力说明" aria-describedby="orbit-drag-help"></button>
@@ -286,9 +302,9 @@
             <button type="button" class="help-trigger" aria-label="本地环境观测说明" aria-describedby="orbit-context-help"></button>
             <p id="orbit-context-help" hidden>AE、SYM-H、F10.7 显示已保存结果对应时段内的本地环境观测，保留各产品的原始 UTC、分辨率及缺口。这些观测仅供对照，不反馈给本次轨道。F10.7 观测与模型滞后或平均后的实际输入有别。</p>
             <p id="orbit-context-status" class="hint" aria-live="polite"></p>
-            <button id="orbit-averages-load" type="button">读取 / 重算逐圈平均</button>
-            <button type="button" class="help-trigger" aria-label="逐圈平均说明" aria-describedby="orbit-averages-help"></button>
-            <p id="orbit-averages-help" hidden>逐圈均值按完整保存样本做时间加权积分，横轴为圈中点，首尾不完整圈不进入趋势。平均高度为 WGS84 椭球高。每圈下降值为上一相邻完整圈均高减去当前圈均高，下降为正、上升为负，首圈不显示。旧结果也可直接分析，输出间隔较大时均值精度受限。</p>
+            <button id="orbit-averages-load" type="button">读取 / 重算逐圈和逐日平均</button>
+            <button type="button" class="help-trigger" aria-label="逐圈和逐日平均说明" aria-describedby="orbit-averages-help"></button>
+            <p id="orbit-averages-help" hidden>逐点累计损失以模拟起点为基准。逐圈和逐日平均按完整保存样本做时间加权，仅显示完整圈或完整 UTC 自然日，横轴取中点。损失为上一相邻区间均值减当前均值，下降为正，上升为负，首个区间无损失值。高度采用 WGS84 椭球高。仅阻力项取累计阻力半长轴贡献，参考高度为 a−R，两者的损失相等。经度向东为正，按圆均值统计，纬度向北为正。旧结果可直接分析，输出间隔越大，均值越可能失真。</p>
             <p id="orbit-averages-status" class="hint" aria-live="polite"></p>
             <div id="orbit-charts" class="orbit-charts"></div>
             </div></div>

@@ -33,6 +33,8 @@
     return request;
   }
   const missingModelHint = "请重新选择可用的沿轨密度模型，或切换密度模式。";
+  const tmdDatabase=env=>env.model==="tmd_resnet"&&env.driver_mode==="database";
+  const tmdSampling=env=>env.tmd_driver_interpolation??(env.snapshot?.length?"step":"minute_linear");
   let science;
   let modelRevision = 0;
   function dirty() { O.checked=null; el("preflight").textContent="配置已修改，需要重新检查覆盖；正在查看的结果仍属于其冻结快照。"; }
@@ -153,13 +155,7 @@
     } else d.environment.issued_at=null;
     if(d.environment.kind==="constant") d.environment.density_kg_m3=requiredNumber(el("density").value,"恒密度");
     if(d.environment.kind!=="series"&&d.environment.scenario==="hypothetical") { d.environment.valid_start=i.epoch; d.environment.valid_end=d.end; }
-    if(d.environment.kind==="model") {
-      const options=new Map(d.environment.model_options||[]);
-      document.querySelectorAll("[data-orbit-model-option]").forEach(input=>options.set(input.dataset.orbitModelOption,input.value));
-      const updated=[...options];
-      if(JSON.stringify(updated)!==JSON.stringify(d.environment.model_options||[])) {delete d.environment.snapshot;delete d.environment.snapshot_provider;}
-      d.environment.model_options=updated;
-    }
+    if(d.environment.kind==="model") readModelOptions(d.environment);
     ["drag","corotation"].forEach(key=>d.forces[key]=el(key).checked);
     d.forces.j2=el("gravity").value==="j2";
     science?.read(d);
@@ -168,8 +164,35 @@
     O.draft=d; return d;
   }
   function syncJSON() { el("config").value=JSON.stringify(O.draft,null,2); O.configDirty=false; }
+  function readModelOptions(env) {
+    const options=new Map(env.model_options||[]);
+    const defaults=O.options?.models.find(m=>m.id===env.model)?.orbit_model_options;
+    document.querySelectorAll("[data-orbit-model-option]").forEach(input=>{
+      const key=input.dataset.orbitModelOption;
+      // Showing a newer default on an old frozen request must not invalidate its snapshot.
+      if(env.snapshot?.length&&!options.has(key)&&defaults?.[key]===input.value)return;
+      options.set(key,input.value);
+    });
+    const updated=[...options];
+    let changed=JSON.stringify(updated)!==JSON.stringify(env.model_options||[]);
+    if(tmdDatabase(env)){
+      const sampling=el("tmd-driver-interpolation").value;
+      changed ||= sampling!==tmdSampling(env);
+      if(changed||!env.snapshot?.length)env.tmd_driver_interpolation=sampling;
+    }
+    if(changed){delete env.snapshot;delete env.snapshot_provider;delete env.snapshot_status;}
+    env.model_options=updated;
+  }
   function modelInfo() {
-    const id=O.draft.environment.model, m=(O.options?.models||[]).find(x=>x.id===id);
+    const env=O.draft.environment, id=env.model, m=(O.options?.models||[]).find(x=>x.id===id);
+    el("tmd-driver-controls").hidden=!tmdDatabase(env);
+    if(tmdDatabase(env))el("tmd-driver-interpolation").value=tmdSampling(env);
+    const csv=el("driver-interpolation"), tmdCSV=el("tmd-csv-sampling");
+    const tmdManual=id==="tmd_resnet"&&env.driver_mode==="manual";
+    // Keep a deliberate CSV choice while editing the same model.
+    const wasTmdManual=!tmdCSV.disabled;
+    tmdCSV.hidden=tmdCSV.disabled=!tmdManual;
+    if(tmdManual!==wasTmdManual)csv.value=tmdManual?"tmd_minute_linear":"step";
     el("model").value=m?.id||"";
     el("density-input").hidden=O.draft.environment.kind!=="series";
     el("model-info").hidden=O.draft.environment.kind==="series";
@@ -423,7 +446,8 @@
     clearTrajectoryDisplay("");
     O.run = runId;
     O.data = data;
-    for(const q of window.OrbitPlots.residuals||[]){
+    el("group-reference").hidden=!window.OrbitPlots.residuals.some(q=>data.columns[q.key]);
+    for(const q of window.OrbitPlots.residuals){
       for(const input of document.querySelectorAll('#orbit-quantities input[value="'+q.key+'"]')){
         input.closest("label").hidden=!data.columns[q.key];
       }
@@ -530,6 +554,7 @@
     O.data = null;
     O.context = null;
     O.contextPending = false;
+    el("group-reference").hidden=true;
     O.averages = null;
     O.averagesPending = null;
     O.averagesQueued = null;
@@ -589,19 +614,19 @@
     O.analysisView.controller.update(Number(el("cursor").value));
   }
   async function loadAverages(force=false, save=false) {
-    if(!O.run){el("averages-status").textContent="逐圈平均需要已保存的轨道结果。";return;}
+    if(!O.run){el("averages-status").textContent="逐圈和逐日平均需要已保存的轨道结果。";return;}
     if(O.averagesPending||(!force&&O.averages))return;
     if(S.job?.status==="running"){
       O.averagesQueued={run:O.run,generation:O.generation,force,save};
-      el("averages-status").textContent="当前任务结束后将自动读取逐圈平均。";return;
+      el("averages-status").textContent="当前任务结束后将自动读取逐圈和逐日平均。";return;
     }
     const pending={run:O.run,generation:O.generation,id:null};
     O.averagesPending=pending;O.averagesQueued=null;
-    el("averages-status").textContent=force?"正在从完整保存样本重新计算逐圈平均…":"正在读取逐圈平均；无有效缓存时从完整保存样本重算…";
+    el("averages-status").textContent=force?"正在从完整保存样本重新计算逐圈和逐日平均…":"正在读取逐圈和逐日平均；无有效缓存时从完整保存样本重算…";
     try{
       const job=await submit("averages",{run_id:pending.run,download:save,recompute:force});pending.id=job.id;
     }catch(error){
-      if(O.averagesPending===pending){O.averagesPending=null;el("averages-status").textContent="逐圈平均读取失败，可点击重试。";}
+      if(O.averagesPending===pending){O.averagesPending=null;el("averages-status").textContent="逐圈和逐日平均读取失败，可点击重试。";}
       throw error;
     }
   }
@@ -609,16 +634,20 @@
     const pending=O.averagesPending;
     if(!pending||pending.generation!==O.generation||pending.run!==O.run||pending.id!==job.id)return;
     O.averagesPending=null;
-    if(job.status!=="completed"){el("averages-status").textContent=job.error||"逐圈平均计算已取消，可重试。";return;}
+    if(job.status!=="completed"){el("averages-status").textContent=job.error||"逐圈和逐日平均计算已取消，可重试。";return;}
     if(job.result.run_id!==O.run)return;
     O.averages=job.result;
-    el("averages-status").textContent=[`完整圈 ${job.result.complete_count} 个；首尾不完整圈不进入趋势。`,job.result.method,job.result.height_definition,job.result.height_drop_definition,...job.result.warnings].join("\n");
+    const {complete_count,daily,warnings}=job.result;
+    el("averages-status").textContent=[
+      `完整圈 ${complete_count} 个 · 完整 UTC 日 ${daily?.complete_count??0} 个。损失按相邻均值计算，下降为正。`,
+      ...warnings,...(daily?.warnings||[]),
+    ].join("\n");
     if(job.result.download)download("orbit-averages.json",JSON.stringify(job.result,null,2));
     if(O.view==="analysis")chart();
   }
   async function loadContext(force=false) {
     if(O.contextPending||(!force&&O.context))return;
-    if(O.averagesPending){el("context-status").textContent="请等待逐圈平均任务结束后点击读取环境观测。";return;}
+    if(O.averagesPending){el("context-status").textContent="请等待逐圈和逐日平均任务结束后点击读取环境观测。";return;}
     if(!O.run){el("context-status").textContent="环境对照需要已保存的模拟结果；二体预览不读取观测。";return;}
     O.contextPending=true;el("context-status").textContent="正在读取结果时段内的本地观测，不联网下载…";
     try{await submit("context",{run_id:O.run});}catch(error){O.contextPending=false;el("context-status").textContent="读取失败，可点击刷新重试。";throw error;}
@@ -712,7 +741,15 @@
   async function bind() {
     science=window.OrbitScience?.({el,O,read,fill,history,submit,download,attempt,open,duration,syncJSON,dirty,syncComparison});
     el("form").addEventListener("submit",attempt(async e=>{e.preventDefault();if(science?.auto())return science.startFit();await duration();await history();const d=read();syncJSON();await submit("run",d);}));
-    el("form").addEventListener("change",()=>{dirty();if(!O.configDirty){try{read();syncJSON();}catch(_){}}});
+    el("form").addEventListener("change",event=>{
+      dirty();
+      if(!O.configDirty){
+        try{
+          read();syncJSON();
+          if(event.target===el("tmd-driver-interpolation")||event.target.dataset.orbitModelOption)scenarioInfo();
+        }catch(_){}
+      }
+    });
     el("name").addEventListener("input",dirty);
     el("config").addEventListener("input",()=>{O.configDirty=true;dirty();});
     el("scenario").addEventListener("change",scenarioInfo);
@@ -753,6 +790,7 @@
         const lower=model.altitude_range_km?.[0];
         if(id==="tmd_resnet" && O.draft.stop_altitude_km<lower) O.draft.stop_altitude_km=lower;
         O.draft.environment={kind:"model",model:id,driver_mode:mode,scenario:mode==="manual"?"hypothetical":"historical",source:mode==="manual"?"用户上传的模型时标输入":"对应时段的模型驱动与来源",valid_start:O.draft.initial_state.epoch,valid_end:O.draft.end,drivers:[],model_options:id==="nrlmsis21"?[["geomagnetic_activity","storm"]]:Object.entries(model?.orbit_model_options||{})};
+        if(tmdDatabase(O.draft.environment))O.draft.environment.tmd_driver_interpolation=tmdSampling(O.draft.environment);
       }
       fill();
     }
@@ -763,9 +801,10 @@
     });
     el("environment-csv").onchange=attempt(async e=>{
       const file=e.target.files[0];if(!file)return;if(file.size>2*1024*1024)throw new Error("CSV 最大 2 MiB");
-      const d=read(),bytes=new Uint8Array(await file.arrayBuffer());let raw="";
+      const d=read(),interpolation=el("driver-interpolation").value;
+      const bytes=new Uint8Array(await file.arrayBuffer());let raw="";
       for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
-      const result=await api("/api/orbit/environment-import",{model:d.environment.model,model_options:d.environment.model_options,content_base64:btoa(raw),source:`用户上传 ${file.name}；${d.environment.source}`,interpolation:el("driver-interpolation").value});
+      const result=await api("/api/orbit/environment-import",{model:d.environment.model,model_options:d.environment.model_options,content_base64:btoa(raw),source:`用户上传 ${file.name}；${d.environment.source}`,interpolation});
       if(O.draft.environment.model!==d.environment.model||O.draft.environment.driver_mode!=="manual")throw new Error("上传期间模型或输入方式已改变，请重新上传");
       O.draft.environment.drivers=result.drivers;scenarioInfo();syncJSON();dirty();
     });
@@ -832,8 +871,24 @@
     ["frame","range"].forEach(id=>el(id).onchange=()=>{frameNote();if(O.globe)updateGlobe();});frameNote();
     el("ground-range").onchange=()=>{if(O.data)ground();};
     el("focus").onclick=()=>O.globe?.gestures.focus(O.globe.marker.position.toArray());
-    el("quantities").innerHTML=[...window.OrbitPlots.quantities,...(window.OrbitPlots.residuals||[])].map(q=>`<label><input type="checkbox" value="${q.key}" ${q.checked?"checked":""}>${escapeHtml(q.label)} (${escapeHtml(q.unit)})</label>`).join("");
-    el("quantities").onchange=attempt(async event=>{if(O.data){chart();const q=window.OrbitPlots.quantities.find(q=>q.key===event.target.value);if(event.target.checked&&q?.average)await loadAverages();else if(event.target.checked&&q?.context)await loadContext();}});
+    const groups=[...window.OrbitPlots.groups,["reference","参考轨道残差",window.OrbitPlots.residuals]];
+    el("quantities").innerHTML=groups.map(([id,title,items])=>{
+      const fields=items.map(q=>`<label title="${escapeHtml(q.label)}">
+        <input type="checkbox" value="${q.key}" aria-label="${escapeHtml(q.label)} (${escapeHtml(q.unit)})" ${q.checked?"checked":""}>
+        <span>${escapeHtml(q.short||q.label)}</span><small>${escapeHtml(q.unit)}</small></label>`).join("");
+      const count=items.filter(q=>q.checked).length;
+      return `<details id="orbit-group-${id}" ${id==="point"?"open":id==="reference"?"open hidden":""}>
+        <summary>${title}<span>${count?"已选 "+count:""}</span></summary><div>${fields}</div></details>`;
+    }).join("");
+    el("quantities").onchange=attempt(async event=>{
+      const group=event.target.closest("details"), count=group.querySelectorAll("input:checked").length;
+      group.querySelector("summary span").textContent=count?"已选 "+count:"";
+      if(!O.data)return;
+      chart();
+      const q=window.OrbitPlots.quantities.find(q=>q.key===event.target.value);
+      if(event.target.checked&&q?.average)await loadAverages();
+      else if(event.target.checked&&q?.context)await loadContext();
+    });
     el("cursor").oninput=()=>O.playback?.seek(el("cursor").value);
     el("play").onclick=()=>O.playback?.toggle();
     el("speed").onchange=()=>O.playback?.changeSpeed();

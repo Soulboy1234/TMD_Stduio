@@ -52,6 +52,7 @@ for (const i of [2,3]) {
     epoch:`2025-01-01T0${i}:00:00Z`, actual_end:"2025-01-01T04:00:00Z"});
 }
 let downloads=[],comparisonError=null;
+const environmentImports=[],modelInputs=[];
 let calls=[],pending=new Map(),displayed=[],jobNumber=0,submissions=[],comparisons=[],auxiliaries=[],cancelled=[];
 function trajectory(id){return {columns:{elapsed_s:[0,60],time_utc:["2025-01-01T00:00:00Z","2025-01-01T00:01:00Z"],altitude_m:[400000,399999]},manifest:{name:id,diagnostics:{},warnings:[]}};}
 const api=async(url,payload)=>{
@@ -79,7 +80,11 @@ const api=async(url,payload)=>{
     }
     return trajectory(id);
   }
-  if(url==="/api/orbit/options")return {models:[{id:"tmd_resnet",name:"ResNet",enabled:true,altitude_range_km:[300,460],supported_driver_modes:["manual","database"],orbit_model_options:{mc_samples:"30",mc_seed:"0"},model_options:{mc_samples:["10","30","60"]}}],next_name:"Run502"};
+  if(url==="/api/orbit/options")return {models:[
+    {id:"tmd_resnet",name:"ResNet",enabled:true,altitude_range_km:[300,460],supported_driver_modes:["manual","database"],orbit_model_options:{mc_samples:"30",mc_seed:"0",current_gap:"linear"},model_options:{mc_samples:["10","30","60"],current_gap:["linear","error"]}},
+    {id:"jb2008",name:"JB2008",enabled:true,supported_driver_modes:["manual","database","automatic"]},
+  ],next_name:"Run502"};
+  if(url==="/api/orbit/environment-import"){environmentImports.push(payload);return {drivers:[]};}
   if(url==="/api/orbit/averages"){
     const job={id:`averages-${++jobNumber}`,kind:"orbit_averages",status:"running"};
     submissions.push({job,payload});return job;
@@ -116,7 +121,7 @@ function advance(ms){
 }
 const context={
   window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){},snapshot(){return {};},dispose(){chartsDisposed++;}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
-  document:{createElement:()=>new Element(),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
+  document:{createElement:()=>new Element(),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-model-option]"?modelInputs:selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
   Blob:class{constructor(parts){this.parts=parts;}},URL:{createObjectURL(blob){downloads.push(JSON.parse(blob.parts[0]));return "blob:fixture";},revokeObjectURL(){}},setTimeout:fn=>fn(),
   performance:{now:()=>now},
   setInterval(callback,interval){const timer={callback,interval,next:now+interval};timers.add(timer);return timer;},
@@ -185,13 +190,39 @@ loadScript("orbit.js");
   assert.match(el("orbit-model-options").markup,/value="30" selected/);
   const draft=()=>JSON.parse(el("orbit-config").value);
   assert.equal(draft().environment.scenario,"historical");
+  const sampling=el("orbit-tmd-driver-interpolation"),csvSampling=el("orbit-driver-interpolation");
+  assert.equal(el("orbit-tmd-driver-controls").hidden,false);
+  assert.equal(sampling.value,"minute_linear");
+  assert.equal(draft().environment.tmd_driver_interpolation,"minute_linear");
+  assert.equal(draft().output_step_s,60);
+  const frozen=draft();
+  Object.assign(frozen.environment,{snapshot:[{name:"synthetic"}],snapshot_provider:"fixture"});
+  el("orbit-config").value=JSON.stringify(frozen);
+  await el("orbit-apply-json").onclick();
+  el("orbit-step").value="1";
+  await el("orbit-form").fire("change");
+  assert.equal(draft().output_step_s,1);
+  assert.equal(sampling.value,"minute_linear");
+  assert.deepEqual(draft().environment.snapshot,frozen.environment.snapshot);
+  sampling.value="step";
+  await el("orbit-form").fire("change",{target:sampling});
+  assert.equal(draft().environment.tmd_driver_interpolation,"step");
+  assert.equal(new Map(draft().environment.model_options).get("current_gap"),"linear");
+  assert.ok(!draft().environment.snapshot&&!draft().environment.snapshot_provider);
+  assert.doesNotMatch(el("orbit-scenario-status").textContent,/已有冻结/);
+  el("orbit-step").value="60";
+  await el("orbit-form").fire("change");
   // A legacy input must keep its declared issue time until explicitly converted.
   const legacy=draft(),issued="2028-02-28T18:00:00Z";
+  delete legacy.environment.tmd_driver_interpolation;
+  legacy.environment.model_options=legacy.environment.model_options.filter(([key])=>key!=="current_gap");
+  modelInputs.push({dataset:{orbitModelOption:"current_gap"},value:"linear"});
   Object.assign(legacy.environment,{scenario:"forecast",issued_at:issued,valid_start:issued,
     snapshot:[{name:"synthetic"}],snapshot_provider:"fixture"});
   el("orbit-config").value=JSON.stringify(legacy);
   await el("orbit-apply-json").onclick();
   await el("orbit-form").fire("change");
+  assert.equal(sampling.value,"step","a legacy frozen run keeps the previous sampling rule");
   assert.equal(draft().environment.scenario,"forecast");
   assert.equal(draft().environment.issued_at,issued);
   assert.equal(draft().environment.valid_start,issued);
@@ -203,8 +234,37 @@ loadScript("orbit.js");
   assert.equal(draft().environment.issued_at,null);
   assert.equal(draft().environment.valid_start,defaults.time);
   assert.deepEqual(draft().environment.snapshot,legacy.environment.snapshot);
+  sampling.value="linear";
+  await el("orbit-form").fire("change",{target:sampling});
+  assert.equal(draft().environment.tmd_driver_interpolation,"linear");
+  assert.ok(!draft().environment.snapshot&&!draft().environment.snapshot_provider);
+  const allLinear=draft();
+  Object.assign(allLinear.environment,{snapshot:[{name:"synthetic"}],snapshot_provider:"fixture"});
+  el("orbit-config").value=JSON.stringify(allLinear);
+  await el("orbit-apply-json").onclick();
+  assert.equal(sampling.value,"linear");
+  modelInputs[0].value="error";
+  await el("orbit-form").fire("change",{target:modelInputs[0]});
+  assert.equal(draft().environment.tmd_driver_interpolation,"linear","strict gaps allow time interpolation");
+  assert.ok(!draft().environment.snapshot&&!draft().environment.snapshot_provider);
+  for(const mode of ["step","minute_linear","linear"]){
+    sampling.value=mode;
+    await el("orbit-form").fire("change",{target:sampling});
+    assert.equal(draft().environment.tmd_driver_interpolation,mode);
+    assert.equal(new Map(draft().environment.model_options).get("current_gap"),"error");
+  }
+  modelInputs.length=0;
   el("orbit-driver-input").value="manual";
   await el("orbit-driver-input").fire("change");
+  assert.equal(el("orbit-tmd-driver-controls").hidden,true);
+  assert.equal(draft().environment.tmd_driver_interpolation,undefined);
+  assert.equal(csvSampling.value,"tmd_minute_linear");
+  const upload={target:{files:[{name:"synthetic-test.csv",size:1,arrayBuffer:async()=>new Uint8Array([1])}]}};
+  for(const method of ["tmd_minute_linear","linear","step"]){
+    csvSampling.value=method;
+    await el("orbit-environment-csv").onchange(upload);
+    assert.equal(environmentImports.at(-1).interpolation,method);
+  }
   el("orbit-scenario").value="forecast";
   await el("orbit-scenario").fire("change");
   el("orbit-issued").value=issued;
@@ -213,6 +273,13 @@ loadScript("orbit.js");
   assert.equal(draft().environment.issued_at,issued);
   assert.equal(el("orbit-use-historical").hidden,true);
   assert.match(el("orbit-scenario-status").textContent,/用户声明/);
+  csvSampling.value="tmd_minute_linear";
+  el("orbit-model").value="jb2008";
+  await el("orbit-model").fire("change");
+  assert.equal(el("orbit-tmd-driver-controls").hidden,true);
+  assert.equal(el("orbit-tmd-csv-sampling").disabled,true);
+  assert.equal(csvSampling.value,"step");
+  assert.equal(draft().environment.tmd_driver_interpolation,undefined);
   el("orbit-density-mode").value="constant";
   await el("orbit-density-mode").fire("change");
   assert.ok(calls.includes("/api/orbit/history?limit=500&offset=500"));

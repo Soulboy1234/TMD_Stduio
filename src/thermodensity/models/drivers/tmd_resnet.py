@@ -86,42 +86,50 @@ class TmdResNetDatabaseProvider:
         self, request: SimulationRequest, metadata: ModelMetadata, reader: DatabaseDriverReader
     ) -> ResolvedDrivers:
         times = tuple(sorted(set(cast(list[datetime], request.time_utc.ravel().tolist()))))
-        days = {t: solar_tags(t)[0] for t in times}
-        average_days = {t: tuple(days[t] + n * DAY for n in range(-40, 41)) for t in times}
-        flux_tags = {d for tags in average_days.values() for d in tags}
-        flux = reader.read(
-            DAILY_PRODUCT, "F10.7", flux_tags, "sfu", synchronize=request.synchronize
-        )
-        for stamp, value in flux.values.items():
-            if not np.isfinite(value) or not 0 < value <= 1000 or value == 999.9:
-                raise DriverError(f"TMD OMNI daily F10.7 invalid at {stamp.isoformat()}")
-        data: dict[str, dict[datetime, float | tuple[float, ...]]] = {
-            "f107": {t: flux.values[d] for t, d in days.items()},
-            "f107a": {
-                t: float(np.mean([flux.values[d] for d in tags]))
-                for t, tags in average_days.items()
-            },
-        }
-        sources: dict[str, tuple[SourceRecord, ...]] = {
-            "f107": sources_for(flux.sources, set(days.values())),
-            "f107a": sources_for(flux.sources, flux_tags),
-        }
-        methods = {
-            "f107": (
-                "OMNI omni2_daily F10.7 adjusted to 1 AU; target UTC calendar day; no substitution"
-            ),
-            "f107a": (
-                "arithmetic mean of 81 complete daily OMNI 1 AU adjusted F10.7 samples; "
-                "target day ±40 days; no fill or trailing fallback"
-            ),
-        }
-        product = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
-        minute_tags = {
-            delayed: required_minutes(times, delayed=delayed) for delayed in (False, True)
-        }
+        # An orbit can freeze the two daily inputs and the minute histories
+        # on separate UTC grids. Read only the requested group, once per source.
         requirements = {r.name: r for r in metadata.required_drivers}
+        data: dict[str, dict[datetime, float | tuple[float, ...]]] = {}
+        sources: dict[str, tuple[SourceRecord, ...]] = {}
+        methods: dict[str, str] = {}
+        if "f107" in requirements:
+            days = {t: solar_tags(t)[0] for t in times}
+            average_days = {t: tuple(days[t] + n * DAY for n in range(-40, 41)) for t in times}
+            flux_tags = {d for tags in average_days.values() for d in tags}
+            flux = reader.read(
+                DAILY_PRODUCT, "F10.7", flux_tags, "sfu", synchronize=request.synchronize
+            )
+            for stamp, value in flux.values.items():
+                if not np.isfinite(value) or not 0 < value <= 1000 or value == 999.9:
+                    raise DriverError(f"TMD OMNI daily F10.7 invalid at {stamp.isoformat()}")
+            data = {
+                "f107": {t: flux.values[d] for t, d in days.items()},
+                "f107a": {
+                    t: float(np.mean([flux.values[d] for d in tags]))
+                    for t, tags in average_days.items()
+                },
+            }
+            sources = {
+                "f107": sources_for(flux.sources, set(days.values())),
+                "f107a": sources_for(flux.sources, flux_tags),
+            }
+            methods = {
+                "f107": (
+                    "OMNI omni2_daily F10.7 adjusted to 1 AU; "
+                    "target UTC calendar day; no substitution"
+                ),
+                "f107a": (
+                    "arithmetic mean of 81 complete daily OMNI 1 AU adjusted F10.7 samples; "
+                    "target day ±40 days; no fill or trailing fallback"
+                ),
+            }
+        product = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
+        delays = {name not in {"symh", "ae"} for name in PARAMETERS if name in requirements}
+        minute_tags = {delayed: required_minutes(times, delayed=delayed) for delayed in delays}
         screened_any = False
         for name, parameter in PARAMETERS.items():
+            if name not in requirements:
+                continue
             checkpoint()
             delayed = name not in {"symh", "ae"}
             requirement = requirements[name]

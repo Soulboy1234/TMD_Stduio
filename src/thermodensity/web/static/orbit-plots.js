@@ -9,30 +9,61 @@
     {key:"reference_height_difference_m", label:"参考椭球高差", unit:"m", color:"#896cad"},
     {key:"reference_semimajor_difference_m", label:"参考半长轴差", unit:"m", color:"#317886"},
   ];
-  const quantities = [
-    {key:"mean_altitude_m",label:"逐圈平均高度",unit:"m",color:"#24866d",average:true},
-    {key:"mean_altitude_drop_m",label:"逐圈平均高度下降值",unit:"m",color:"#7162ae",average:true},
-    {key:"mean_density_kg_m3",label:"逐圈平均密度",unit:"kg/m³",color:"#237fae",log:true,average:true},
+  // One order for the three time scales. A point loss is relative to the run
+  // epoch, while an interval loss compares two adjacent complete means.
+  const physical = [
+    {key:"semimajor_axis_m", label:"半长轴", unit:"m", color:"#7162ae"},
+    {key:"altitude_m", label:"高度", unit:"m", color:"#24866d", checked:true},
+    {key:"semimajor_drop_m", label:"半长轴损失", unit:"m", color:"#496eb7", loss:true},
+    {key:"altitude_drop_m", label:"高度损失", unit:"m", color:"#24866d", loss:true},
+    {key:"drag_semimajor_drop_m", label:"半长轴损失", unit:"m", color:"#b04f72", loss:true, drag:true},
+    {key:"drag_reference_height_drop_m", label:"高度损失（参考高度）", referenceHeight:true, unit:"m", color:"#9c6248", loss:true, drag:true},
+    {key:"longitude_deg", label:"卫星经度", unit:"°", color:"#b66c28", wrap:true},
+    {key:"latitude_deg", label:"卫星纬度", unit:"°", color:"#7162ae"},
     {key:"density_kg_m3", label:"沿轨密度", unit:"kg/m³", log:true, color:"#237fae", checked:true},
     {key:"density_std_kg_m3", label:"ResNet 密度标准差", unit:"kg/m³", color:"#7162ae"},
-    {key:"altitude_m", label:"椭球高", unit:"m", color:"#24866d", checked:true},
-    {key:"longitude_deg", label:"卫星经度 · 东经为正", unit:"°", color:"#b66c28", wrap:true},
-    {key:"latitude_deg", label:"卫星纬度 · 北纬为正", unit:"°", color:"#7162ae"},
-    {key:"semimajor_axis_m", label:"半长轴", unit:"m", color:"#7162ae"},
     {key:"drag_acceleration_m_s2", label:"阻力加速度", unit:"m/s²", color:"#b66c28", checked:true},
-    {key:"drag_semimajor_change_m", label:"仅阻力累计半长轴变化", unit:"m", color:"#b04f72"},
-    {key:"total_semimajor_change_m", label:"总半长轴变化", unit:"m", color:"#496eb7"},
     {key:"cumulative_drag_delta_v_m_s", label:"累计阻力 Δv", unit:"m/s", color:"#268886"},
     {key:"drag_work_j_kg", label:"累计阻力比功", unit:"J/kg", color:"#9c6248"},
-    {key:"relative_speed_m_s", label:"相对速度", unit:"m/s", color:"#866397"},
+    {key:"relative_speed_m_s", label:"相对大气速度", unit:"m/s", color:"#866397"},
     {key:"period_s", label:"瞬时周期", unit:"s", color:"#586d85"},
+  ];
+  const pointQuantities = physical.filter(q=>q.key!=="drag_reference_height_drop_m").map(q=>({
+    ...q, key:q.loss?"cumulative_"+q.key:q.key,
+    label:q.loss?(q.drag?"仅阻力":"")+"累计"+q.label:q.key==="altitude_m"?"WGS84 椭球高":q.label,
+    short:q.key==="altitude_m"?"高度（WGS84 椭球高）":undefined,
+  }));
+  function meanQuantities(daily) {
+    const prefix=daily?"逐日":"逐圈";
+    return physical.map(q=>{
+      const field="mean_"+q.key;
+      const name=(q.drag?"仅阻力":"")+"平均"+(q.key==="density_std_kg_m3"?" ":"")+q.label;
+      return {...q,field,key:daily?"daily_"+field:field,short:name,label:prefix+name,
+        unit:q.loss?(daily?"m/day":"m/orbit"):q.unit,average:true,daily,checked:false};
+    });
+  }
+  const drivers = [
+    ["F10.7","sfu"], ["F10.7_81d","sfu","F10.7 · 81 日均值"], ["Ap","index"], ["ap_history","index","ap 历史"],
+    ["S10.7","sfu"], ["S10.7_81d","sfu","S10.7 · 81 日均值"], ["M10.7","sfu"], ["M10.7_81d","sfu","M10.7 · 81 日均值"],
+    ["Y10.7","sfu"], ["Y10.7_81d","sfu","Y10.7 · 81 日均值"], ["dTc","K"],
+    ["f107","sfu","TMD F10.7"], ["f107a","sfu","TMD F10.7 · 81 日均值"],
+    ["symh","nT","TMD SYM-H"], ["ae","nT","TMD AE"],
+    ["bx","nT","TMD IMF Bx"], ["by","nT","TMD IMF By"], ["bz","nT","TMD IMF Bz"],
+    ["sw_n","cm⁻³","TMD 太阳风质子密度"], ["sw_v","km/s","TMD 太阳风速度"], ["sw_t","K","TMD 太阳风质子温度"],
+  ].map(([driver,unit,short=driver])=>({key:"driver_"+driver,short,label:short+" · 实际驱动",unit,driver,color:"#237fae"}));
+  const observations = [
     {key:"environment_ae", label:"AE · 环境观测", unit:"nT", color:"#ba6836", context:"AE"},
     {key:"environment_sym_h", label:"SYM-H · 环境观测", unit:"nT", color:"#785ab0", context:"SYM-H"},
     {key:"environment_f107", label:"F10.7 · 环境观测", unit:"sfu", color:"#2b8a71", context:"F10.7"},
   ];
-  [ ["F10.7","sfu"], ["F10.7_81d","sfu"], ["Ap","index"], ["ap_history","index"],
-    ["S10.7","sfu"], ["S10.7_81d","sfu"], ["M10.7","sfu"], ["M10.7_81d","sfu"],
-    ["Y10.7","sfu"], ["Y10.7_81d","sfu"], ["dTc","K"] ].forEach(([driver,unit])=>quantities.push({key:`driver_${driver}`,label:`${driver} · 实际驱动`,unit,driver,color:"#237fae"}));
+  const groups = [
+    ["point","逐点模拟结果",pointQuantities],
+    ["orbit","逐圈平均结果",meanQuantities(false)],
+    ["day","逐日平均结果",meanQuantities(true)],
+    ["drivers","实际模型驱动",drivers],
+    ["context","环境观测对照",observations],
+  ];
+  const quantities = groups.flatMap(([, ,items])=>items);
   const escape = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
   const finite = value => typeof value === "number" && Number.isFinite(value);
   const mapPoint = (lon, lat) => [50 + (lon + 180) * 2, 24 + (90 - lat) * 2];
@@ -341,18 +372,19 @@
     const scope = row.quality_scope === "window" ? "整窗" : "范围未记录";
     return `${scope} · ${flags}`;
   }
+  const tmdWindows=["当前","0–3 h","3–6 h","6–9 h","9–12 h","12–33 h","33–57 h"];
   function driverLines(columns, q) {
     const rows=(columns.drivers_json||[]).map(raw=>{try{return JSON.parse(raw)[q.driver];}catch(_){return null;}});
     const width=rows.reduce((n,r)=>Math.max(n,r?Array.isArray(r.value)?r.value.length:1:0),0);
     return Array.from({length:width},(_,component)=>({
-      source:"运行冻结输入",product_id:q.driver+(width>1?`[${component}]`:""),
+      source:"运行冻结输入",product_id:q.driver+(width>1?`[${component}]`:"")+(width===7?" · "+tmdWindows[component]:""),
       points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,time_utc:columns.time_utc[index],value:rows[index]?(Array.isArray(rows[index].value)?rows[index].value[component]:rows[index].value):null,quality:driverQuality(rows[index],component)})),
     }));
   }
   function displayLines(columns,q,series) {
+    if(series)return Array.isArray(series)?series:[series];
     if(q.driver)return driverLines(columns,q);
-    if(q.average||q.comparison)return series||[];
-    if(q.context)return (Array.isArray(series)?series:series?[series]:[]).filter(Boolean);
+    if(q.average||q.comparison||q.context)return [];
     return [{points:columns.elapsed_s.map((time,index)=>({elapsed_s:time,value:columns[q.key]?.[index],time_utc:columns.time_utc[index]}))}];
   }
   function lineLabel(line,index) {return line.source?`${line.source}/${line.product_id}${line.cadence_seconds?` · ${line.cadence_seconds} s`:""}`:`曲线 ${index+1}`;}
@@ -362,10 +394,19 @@
     const transform=v=>!finite(v)||(quantity.log&&v<=0)?null:quantity.log?Math.log10(v):v;
     const values=lines.flatMap(line=>line.points.map(p=>transform(p.value))).filter(v=>v!==null);
     let body=`<text data-chart-heading x="74" y="20" font-size="13" fill="#273c54">${chartHeading(quantity)}</text>`;
-    if(!values.length)return body+`<text x="74" y="110" fill="#67788c">${quantity.average?"请读取逐圈平均；仅显示完整圈，缺测值不可用":quantity.context?"此时段暂无有效本地观测；请读取/刷新或在数据源管理中同步":"该运行未计算此物理量"}</text>`;
+    if(!values.length){
+      const period=quantity.daily?"完整 UTC 日":"完整圈";
+      const missing=quantity.average?(quantity.loss?`损失需要两个相邻的${period}及有效均值`:`需要至少一个${period}及有效样本`):
+        quantity.context?"此时段暂无有效本地观测，请读取或同步数据":"该运行未计算此物理量";
+      return body+`<text x="74" y="110" fill="#67788c">${missing}</text>`;
+    }
     const low=values.reduce((a,b)=>Math.min(a,b),Infinity),high=values.reduce((a,b)=>Math.max(a,b),-Infinity);
     const y=v=>high===low?105:182-(v-low)/(high-low)*146;
-    for(const value of high===low?[low]:[low,(low+high)/2,high])body+=`<path d="M74,${y(value)}H776" stroke="#dce4ec" vector-effect="non-scaling-stroke"/><text x="67" y="${y(value)+4}" text-anchor="end" font-size="10">${value.toPrecision(4)}</text>`;
+    const ticks=high===low?[low]:[low,(low+high)/2,high];
+    // Preserve metre-level differences even on a multi-million-metre semimajor axis.
+    let precision=4;
+    while(precision<10&&new Set(ticks.map(v=>v.toPrecision(precision))).size<ticks.length)precision++;
+    for(const value of ticks)body+=`<path d="M74,${y(value)}H776" stroke="#dce4ec" vector-effect="non-scaling-stroke"/><text x="67" y="${y(value)+4}" text-anchor="end" font-size="10">${value.toPrecision(precision)}</text>`;
     lines.forEach((line,lineIndex)=>{
       const color=(quantity.comparison&&line.color)||(lines.length>1?colors[lineIndex%colors.length]:quantity.color);
       let path="",connected=false,previous=null;
@@ -422,23 +463,36 @@
     };
   }
 
+  function meanSeries(q, averages) {
+    const rows=(q.daily?averages?.daily:averages)?.rows||[];
+    return [{points:rows.filter(r=>r.complete).map((r,index,full)=>({
+      elapsed_s:r.elapsed_s,time_utc:r.time_utc,start_s:r.start_s,end_s:r.end_s,value:r[q.field],
+      break_before:index>0&&Math.abs(r.start_s-full[index-1].end_s)>1e-6,
+      interval:`${q.daily?"UTC 自然日":"第 "+r.orbit+" 圈"} · ${r.start_utc} → ${r.end_utc}`,
+    }))}];
+  }
   function createCharts(container, columns, selected, onSelect, context=null, averages=null, saved={}) {
     const shown=[...quantities,...residuals.filter(q=>columns[q.key])].filter(q=>selected.includes(q.key));
-    const panels=shown.map(q=>({q,series:q.average?[{points:(averages?.rows||[]).filter(r=>r.complete).map((r,index,rows)=>({elapsed_s:r.elapsed_s,time_utc:r.time_utc,start_s:r.start_s,end_s:r.end_s,value:r[q.key],break_before:index>0&&Math.abs(r.start_s-rows[index-1].end_s)>1e-6,interval:`第 ${r.orbit} 圈 · ${r.start_utc} → ${r.end_utc}`}))}]:q.context?(context?.series||[]).filter(s=>s.parameter===q.context):null}));
-    container.innerHTML=shown.length?panels.map(({q,series})=>{
-      const lines=displayLines(columns,q,series);
+    const panels=shown.map(q=>{
+      const series=q.average?meanSeries(q,averages):q.context?(context?.series||[]).filter(s=>s.parameter===q.context):null;
+      return {q,lines:displayLines(columns,q,series)};
+    });
+    container.innerHTML=shown.length?panels.map(({q,lines})=>{
       const legend=(q.context||q.driver)&&lines.length?`<div class="orbit-chart-legend">${lines.map((line,index)=>`<span style="border-color:${lines.length>1?colors[index%colors.length]:q.color}">${escape(lineLabel(line,index))}${line.original_count?` · 有效 ${line.valid_count}/${line.original_count}`:""}</span>`).join("")}</div>`:"";
-      return chartPanel(legend,columns,q,series);
+      const note=q.referenceHeight?'<p class="hint">仅阻力参考高度按 a−R 计算，损失与仅阻力半长轴损失相同。</p>':"";
+      return chartPanel(legend+note,columns,q,lines);
     }).join(""):'<p class="hint">请勾选要展示的分析量，可同时选择多个。</p>';
     const charts=Array.from(container.querySelectorAll("[data-orbit-chart]"));
     const views=bindChartViews(charts,columns.elapsed_s,onSelect,saved);
-    const prepared=panels.map(({q,series})=>displayLines(columns,q,series).map(line=>({...line,times:line.points.map(p=>p.elapsed_s)})));
+    const prepared=panels.map(({lines})=>lines.map(line=>({...line,times:line.points.map(p=>p.elapsed_s)})));
     return {...views,update(index){
       views.update(index,panelIndex=>{
         const q=panels[panelIndex].q;
         if(q.average){
-          const time=columns.elapsed_s[index],point=prepared[panelIndex][0]?.points.find(p=>p.start_s<=time&&time<=p.end_s);
-          return point&&finite(point.value)?`${point.value.toPrecision(6)} · 所在完整圈均值`:"此时刻无可用完整圈均值";
+          const time=columns.elapsed_s[index],points=prepared[panelIndex][0].points;
+          const point=points.find(p=>p.start_s<=time&&(time<p.end_s||time===p.end_s&&time===columns.elapsed_s.at(-1)));
+          const period=q.daily?"完整 UTC 日":"完整圈";
+          return point&&finite(point.value)?`${point.value.toPrecision(9)} · 所在${period}${q.loss?"损失":"均值"}`:`此时刻无可用${period}数据`;
         }else if(q.context||q.driver){
           const time=columns.elapsed_s[index];
           const labels=prepared[panelIndex].map((line,lineIndex)=>{
@@ -448,10 +502,10 @@
           return labels.join("；")||(q.context?"此 UTC 无原始观测":"不可用");
         }else{
           const raw=columns[q.key]?.[index];
-          return finite(raw)?raw.toPrecision(5):"不可用";
+          return finite(raw)?raw.toPrecision(["semimajor_axis_m","altitude_m"].includes(q.key)?9:5):"不可用";
         }
       });
     }};
   }
-  window.OrbitPlots = {quantities,residuals, displayWindow, trailWindow, createRecentWindowLoader, createTrackWindows, createPlayback, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, comparisonMarker, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
+  window.OrbitPlots = {groups,quantities,residuals, displayWindow, trailWindow, createRecentWindowLoader, createTrackWindows, createPlayback, mapPoint, groundPath, groundDots, groundBackground, groundMarkup, comparisonMarker, groundViewport, createGround, chartMarkup, chartPanel, createCharts, bindChartViews, nearestIndex, chartX};
 })();

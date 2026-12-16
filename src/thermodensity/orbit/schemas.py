@@ -167,6 +167,16 @@ class EnvironmentConfig(FrozenInput):
     snapshot: tuple[DriverSnapshot, ...] = ()
     snapshot_provider: str | None = None
     snapshot_status: ProvenanceStatus = ProvenanceStatus.PARTIAL
+    # Old TMD snapshots froze both sides of each minute for left-hold sampling.
+    # A new database request instead freezes just the bracketing minute nodes.
+    tmd_driver_interpolation: Literal["step", "minute_linear", "linear"] | None = Field(
+        default_factory=lambda data: (
+            ("step" if data["snapshot"] else "minute_linear")
+            if data["model"] == "tmd_resnet" and data["driver_mode"] == "database"
+            else None
+        ),
+        exclude_if=lambda value: value is None,
+    )
     issued_at: OrbitTimestamp | None = None
     valid_start: OrbitTimestamp
     valid_end: OrbitTimestamp
@@ -209,6 +219,10 @@ class EnvironmentConfig(FrozenInput):
             raise ValueError("environment: model requires model ID and no constant density")
         if self.driver_mode != "manual" and self.drivers:
             raise ValueError("environment: period drivers cannot be mixed with manual inputs")
+        if (self.tmd_driver_interpolation is not None) != (
+            self.model == "tmd_resnet" and self.driver_mode == "database"
+        ):
+            raise ValueError("environment.tmd_driver_interpolation: only for TMD Database")
         if self.snapshot and (
             self.driver_mode == "manual"
             or not self.snapshot_provider

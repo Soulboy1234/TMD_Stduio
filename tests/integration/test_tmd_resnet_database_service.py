@@ -53,15 +53,23 @@ def seed(
     missing=None,
     missing_parameter=None,
     symh_now=None,
+    extra_minutes=0,
+    previous_values=None,
+    next_day=False,
     level=ProcessingLevel.DEFINITIVE,
     provisional=(),
 ):
     repo = ObservationRepository(root / "db/thermodensity.duckdb")
     minute = next(p for p in OmniProvider().products if p.product_id == "OMNI_HRO_1MIN")
     for product, start, count, step, parameters in (
-        (minute, STAMP - timedelta(hours=57, minutes=8), 3429, MINUTE, VALUES),
+        (minute, STAMP - timedelta(hours=57, minutes=8), 3429 + extra_minutes, MINUTE, VALUES),
         (DAILY_PRODUCT, STAMP - 40 * DAY, 81, DAY, {"F10.7": 120}),
     ):
+        if previous_values:
+            start -= step
+            count += 1
+        if next_day and step == DAY:
+            count += 1
         window = TimeWindow(start, start + count * step)
         rows = []
         for i in range(count):
@@ -71,6 +79,10 @@ def seed(
                     continue
                 if name == "SYM-H" and tag == STAMP and symh_now is not None:
                     value = symh_now
+                if previous_values and tag < STAMP:
+                    value = previous_values.get(name, value)
+                if next_day and step == DAY and tag in (STAMP + DAY, STAMP + 41 * DAY):
+                    value = 201
                 rows.append(
                     Observation(
                         tag,
@@ -149,6 +161,126 @@ def test_default_service_builds_database_inputs_and_persists_provenance(tmp_path
                 assert "sample_counts=[1,180,180,180,180,1260,1440]" in inputs[name]["method"]
         assert inputs["symh"]["driver_time_tags"][0].startswith("2025-01-01T00:00:00")
         assert inputs["bx"]["driver_time_tags"][0].startswith("2024-12-31T23:52:00")
+    finally:
+        models.close()
+
+
+def test_orbit_minute_brackets_required_and_continuous(tmp_path, monkeypatch):
+    import json
+
+    from thermodensity.orbit.schemas import EnvironmentConfig
+
+    seed(
+        tmp_path,
+        symh_now=-186,
+        extra_minutes=2,
+        previous_values={"F10.7": 201, "AE": 27},
+        provisional=(("AE", STAMP + 2 * MINUTE),),
+    )
+    models = service(tmp_path)
+    start = STAMP - MINUTE / 2
+    end = STAMP + MINUTE + timedelta(seconds=7)
+    config = EnvironmentConfig(
+        kind="model",
+        model="tmd_resnet",
+        driver_mode="database",
+        scenario="historical",
+        source="synthetic offline",
+        valid_start=start,
+        valid_end=end + MINUTE,
+    )
+    runtime = models.registry.get("tmd_resnet").runtime
+    # A nonlinear response detects accidental blending of encoded or output values.
+    monkeypatch.setattr(
+        runtime,
+        "member_samples",
+        lambda features, masks: np.full(
+            len(masks[0]), 1e-12 * (1 + features.item(11) + features.item(18))
+        ),
+        raising=False,
+    )
+    try:
+        env = models.prepare_orbit_evaluator(config, (start, end))
+        assert env.breakpoints(start, end) == (STAMP, STAMP + MINUTE)
+        for second, current in (
+            (-30, -96),
+            (0, -186),
+            (7, -165),
+            (59, -9),
+            (60, -6),
+            (61, -6),
+            (67, -6),
+        ):
+            stamp = STAMP + timedelta(seconds=second)
+            sample = env.sample(stamp, 0, 0, 400000)
+            traces = json.loads(sample.drivers)
+            assert traces["symh"]["value"][0] == current
+            ae = 51 if second < 0 else 75
+            assert traces["ae"]["value"][0] == ae
+            assert traces["f107"]["value"] == (201 if second < 0 else 120)
+            assert traces["f107a"]["value"] == (161 if second < 0 else 160)
+            assert traces["_tmd_minute_sampling"] == {
+                "left_utc": (STAMP + (second // 60) * MINUTE).isoformat(),
+                "right_utc": (STAMP + ((second + 59) // 60) * MINUTE).isoformat(),
+                "right_weight": second % 60 / 60,
+            }
+            assert sample.density_kg_m3 * 1e12 == pytest.approx(
+                1 + current / 500 + np.log10(ae) / 5
+            )
+            assert env.sample_stage(stamp, 0, 0, 400000).density_kg_m3 == sample.density_kg_m3
+            # Even equal AE values have distinct source quality. The next minute
+            # contributes to the current component only if it has positive weight.
+            assert ("provisional" in traces["ae"]["component_quality"][0]) == (second > 60)
+        with pytest.raises(DriverError, match="SYM-H.*00:03:00"):
+            models.prepare_orbit_evaluator(config, (start, end + MINUTE))
+        # Through midnight the final daily anchor is STAMP itself. Beyond it,
+        # the following day's 81-day centered mean needs one additional source day.
+        strict = config.model_copy(
+            update={
+                "tmd_driver_interpolation": "linear",
+                "model_options": (("current_gap", "error"),),
+            }
+        )
+        linear = models.prepare_orbit_evaluator(strict, (start, STAMP))
+        traces = json.loads(linear.sample(start, 0, 0, 400000).drivers)
+        assert traces["f107"]["value"] == pytest.approx(120 + 81 / 2880)
+        assert traces["f107a"]["value"] == pytest.approx(160 + 1 / 2880)
+        with pytest.raises(DriverError, match="F10.7.*2025-02-11"):
+            models.prepare_orbit_evaluator(strict, (start, end))
+        damaged = env.config.model_dump(mode="json")
+        driver = next(d for d in damaged["snapshot"] if d["name"] == "symh")
+        driver["components"][0]["samples"].pop(1)
+        with pytest.raises(ValueError, match="minute"):
+            models.prepare_orbit_evaluator(EnvironmentConfig.model_validate(damaged), (start, end))
+    finally:
+        models.close()
+
+
+def test_orbit_csv_tmd_minute_default_and_explicit_overrides(tmp_path):
+    from pathlib import Path
+
+    from thermodensity.services.orbit_service import OrbitService
+
+    data = (Path(__file__).parents[2] / "docs/examples/tmd_resnet_orbit_synthetic.csv").read_bytes()
+    models = service(tmp_path)
+    try:
+        orbit = OrbitService(models, tmp_path)
+        for mode in (None, "tmd_minute_linear", "step", "linear"):
+            payload = {"model": "tmd_resnet", "source": "synthetic fixture"}
+            if mode:
+                payload["interpolation"] = mode
+            imported = orbit.environment_input(payload, data)
+            for name, components in imported["drivers"]:
+                expected = (
+                    mode
+                    if mode in {"step", "linear"}
+                    else ("linear" if name in PARAMETERS else "step")
+                )
+                assert all(field["interpolation"] == expected for field in components)
+        with pytest.raises(ValueError, match="tmd_minute_linear"):
+            orbit.environment_input(
+                dict(payload, model="nrlmsis21", interpolation="tmd_minute_linear"), data
+            )
     finally:
         models.close()
 
@@ -237,7 +369,8 @@ def test_cli_omitted_mode_uses_database(tmp_path, monkeypatch, capsys):
         models.close()
 
 
-def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
+@pytest.mark.parametrize("sampling", ["step", "minute_linear", "linear"])
+def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch, sampling):
     import json
 
     from thermodensity.services.orbit_service import OrbitService
@@ -245,11 +378,15 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
     seed(
         tmp_path,
         symh_now=-186,
+        extra_minutes=int(sampling != "step"),
+        next_day=sampling == "linear",
         missing=("by_gsm", STAMP - timedelta(minutes=8)),
         provisional=(
             ("SYM-H", STAMP - timedelta(hours=57)),
             ("bx_gsm", STAMP - timedelta(hours=57, minutes=8)),
             ("F10.7", STAMP - 40 * DAY),
+            ("F10.7", STAMP + DAY),
+            ("F10.7", STAMP + 41 * DAY),
         ),
     )
     models = service(tmp_path)
@@ -280,15 +417,37 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
             valid_start=STAMP.isoformat(),
             valid_end=payload["end"],
         )
+        if sampling != "minute_linear":
+            payload["environment"]["tmd_driver_interpolation"] = sampling
+        if sampling == "linear":
+            # Sampling complete inputs linearly cannot override a strict gap policy.
+            payload["environment"]["model_options"] = [["current_gap", "error"]]
+            with pytest.raises(DriverError, match="by_gsm"):
+                service_orbit.preflight(payload)
+            del payload["environment"]["model_options"]
         run = service_orbit.run(payload, Event(), lambda _: None)
         assert run["manifest"]["status"] == "completed"
         assert len(masks_seen) > 3 and all(x is masks_seen[0] for x in masks_seen)
-        # SYM-H window 0–3 h advances immediately after the exact minute.
-        # Check the actual features fed to internal stages as well as saved points.
+        # SYM-H changes from -186 to -6, its 0–3 h mean from -6 to -7.
+        # Check the actual features passed to every trial stage as well as saved points.
         assert len(features_seen) == run["manifest"]["diagnostics"]["model_calls"] + 1
         for row in features_seen:
-            mean = -6 if row[0, 0] == 0 else -7
-            assert row[0, 12] == np.float32(mean / 500)
+            if sampling == "step":
+                mean = -6 if row[0, 0] == 0 else -7
+                assert row[0, 12] == np.float32(mean / 500)
+            else:
+                # Recover elapsed minutes from sin(2π UT/24h) on this short arc.
+                f = np.arcsin(float(row[0, 0])) * 1440 / (2 * np.pi)
+                np.testing.assert_allclose(
+                    row[0, 11:13] * 500, [-186 + 180 * f, -6 - f], rtol=2e-7, atol=1e-6
+                )
+                if sampling == "linear":
+                    np.testing.assert_allclose(
+                        row[0, 9:11],
+                        np.log10([120 + 81 * f / 1440, 121 + f / 1440]) / 3,
+                        rtol=1e-7,
+                        atol=0,
+                    )
         columns = service_orbit.store.read(run["run_id"])["columns"]
         np.testing.assert_allclose(columns["density_kg_m3"], 2e-12)
         np.testing.assert_allclose(
@@ -296,14 +455,36 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
         )
         assert min(columns["drag_acceleration_m_s2"]) > 0
         histories = [json.loads(row)["symh"]["value"] for row in columns["drivers_json"]]
-        assert [v[:2] for v in histories] == [[-186, -6], [-186, -7], [-186, -7]]
+        assert [v[:2] for v in histories] == (
+            [[-186, -6], [-186, -7], [-186, -7]]
+            if sampling == "step"
+            else [[-186, -6], [-141, -6.25], [-96, -6.5]]
+        )
         points = [json.loads(row) for row in columns["drivers_json"]]
         for driver in ("symh", "bx"):
             flags = points[0][driver]["component_quality"]
             assert ["provisional" in q for q in flags] == [False] * 6 + [True]
-            assert ["provisional" in p[driver]["quality"] for p in points] == [True, False, False]
+            assert ["provisional" in p[driver]["quality"] for p in points] == [
+                True,
+                sampling != "step",
+                sampling != "step",
+            ]
             assert all(p[driver]["quality_scope"] == "point" for p in points)
             assert f"{driver} 驱动：临时" in run["manifest"]["warnings"]
+        for name in PARAMETERS:
+            assert ("time_linear" in points[1][name]["quality"]) == (sampling != "step")
+        for name in ("f107", "f107a"):
+            assert ("time_linear" in points[1][name]["quality"]) == (sampling == "linear")
+        if sampling == "linear":
+            assert "provisional" in points[1]["f107"]["quality"]
+            assert points[1]["f107a"]["quality_scope"] == "point"
+            assert points[2]["f107"]["value"] == pytest.approx(120 + 81 / 2880)
+            assert points[2]["f107a"]["value"] == pytest.approx(121 + 1 / 2880)
+            assert points[2]["_tmd_solar_sampling"] == {
+                "left_utc": STAMP.isoformat(),
+                "right_utc": (STAMP + DAY).isoformat(),
+                "right_weight": 1 / 2880,
+            }
         assert "provisional" in points[0]["f107a"]["quality"]
         assert "provisional" not in points[0]["f107"]["quality"]
         # A derived current may use a bracket outside its one-minute window.
@@ -318,10 +499,33 @@ def test_orbit_frozen_database_replay(tmp_path, orbit_request, monkeypatch):
         )
         assert snapshot["sampling"]["mc_seed"] == 0
         assert snapshot["sampling"]["runtime"] == SyntheticRuntime.version
+        frozen = snapshot["environment_snapshot"]
+        assert frozen["tmd_driver_interpolation"] == sampling
+        for driver in frozen["snapshot"]:
+            for component in driver["components"]:
+                minute = driver["name"] in PARAMETERS
+                linear = sampling == "linear" or (sampling == "minute_linear" and minute)
+                assert component["interpolation"] == ("linear" if linear else "step")
+                if sampling != "step":
+                    assert len(component["samples"]) == 2
+                if linear and not minute:
+                    assert component["samples"][-1][0] == "2025-01-02T00:00:00Z"
         replay = service_orbit.rerun_payload(run["run_id"])
         monkeypatch.setattr(
             models, "resolve_drivers", lambda *a, **kw: pytest.fail("reread database")
         )
+        if sampling == "step":
+            # Snapshots saved before the new field existed must keep the exact old boundaries.
+            from thermodensity.orbit.schemas import EnvironmentConfig
+
+            del frozen["tmd_driver_interpolation"]
+            legacy = models.prepare_orbit_evaluator(
+                EnvironmentConfig.model_validate(frozen), (STAMP, STAMP + MINUTE / 2)
+            )
+            assert (
+                legacy.sample(STAMP + MINUTE / 2, 0, 0, 400000).drivers
+                == columns["drivers_json"][-1]
+            )
         second = service_orbit.run(replay, Event(), lambda _: None, frozen_run_id=run["run_id"])
         assert service_orbit.results(second["run_id"])["columns"]["drivers_json"] == list(
             columns["drivers_json"]

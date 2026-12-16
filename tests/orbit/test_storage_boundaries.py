@@ -148,7 +148,7 @@ def test_orbit_averages_never_replace_invalid_or_cancelled_input(stored):
     assert not cache.exists()
 
 
-@pytest.mark.parametrize("stage", ["inputs", "csv", "publish"])
+@pytest.mark.parametrize("stage", ["inputs", "csv", "plot", "publish"])
 def test_orbit_export_cancellation_removes_staging(stored, tmp_path, monkeypatch, stage):
     import h5netcdf
 
@@ -161,18 +161,21 @@ def test_orbit_export_cancellation_removes_staging(stored, tmp_path, monkeypatch
     with h5netcdf.File(trajectory, "w") as data:
         data.dimensions["sample"] = 1
         data.attrs["valid_count"] = 1
-        data.create_variable("elapsed_s", ("sample",), float)[:] = [0.0]
+        for name in ("elapsed_s", "altitude_m", "longitude_deg", "latitude_deg"):
+            data.create_variable(name, ("sample",), float)[:] = [0.0]
     metadata = directory / "manifest.json"
     manifest = json.loads(metadata.read_text())
     manifest["sha256"] = {"trajectory.nc": file_sha256(trajectory)}
     metadata.write_text(json.dumps(manifest))
-    monkeypatch.setattr(store, "read", Mock(return_value={"columns": {}, "ground_track": {}}))
+    monkeypatch.setattr(store, "read", Mock(side_effect=AssertionError("display page in export")))
     monkeypatch.setattr(orbit_export, "orbit_averages", Mock(return_value={}))
     monkeypatch.setattr(
         orbit_export, "draw_orbit", lambda _, path, track: path.write_bytes(b"fixture")
     )
     cancelled = Mock()
-    cancelled.is_set.side_effect = [False] * ["inputs", "csv", "publish"].index(stage) + [True]
+    cancelled.is_set.side_effect = [False] * ["inputs", "csv", "plot", "publish"].index(stage) + [
+        True
+    ]
     output = tmp_path / "exports"
     with pytest.raises(SimulationCancelled):
         orbit_export.export_orbit(store, output, run_id, cancelled)
@@ -189,3 +192,54 @@ def test_reference_csv_requires_metadata_and_bounded_input():
         import_reference([], Event())
     with pytest.raises(ValueError, match="2 MiB"):
         import_reference(dict(kind="synthetic", source="test", content_base64=None), Event())
+
+
+def test_daily_export_keeps_every_minute_beyond_the_display_budget(stored, tmp_path, monkeypatch):
+    """Four synthetic UTC days with every minute flagged as a forcing boundary."""
+    from threading import Event
+    from zipfile import ZipFile
+
+    import numpy as np
+
+    from thermodensity.core.files import file_sha256
+    from thermodensity.export import orbit_export
+
+    store, directory, run_id = stored
+    nc = directory / "trajectory.nc"
+    start = "2025-01-01T00:00:00Z"
+    writer = OrbitWriter(nc, start)
+    try:
+        writer.append(
+            [
+                dict(
+                    elapsed_s=i * 60,
+                    input_boundary=1,
+                    latitude_deg=0,
+                    longitude_deg=0,
+                    altitude_m=400000 - i,
+                    semimajor_axis_m=6778137 - i,
+                    drag_semimajor_change_m=-i,
+                )
+                for i in range(5761)
+            ]
+        )
+    finally:
+        writer.close()
+    metadata = directory / "manifest.json"
+    manifest = json.loads(metadata.read_text())
+    manifest.update(actual_end="2025-01-05T00:00:00Z", sha256={"trajectory.nc": file_sha256(nc)})
+    metadata.write_text(json.dumps(manifest))
+
+    def verify_plot(columns, path, track):
+        np.testing.assert_array_equal(columns["elapsed_s"], np.arange(5761) * 60)
+        assert track["source_count"] == 5761
+        path.write_bytes(b"synthetic PNG fixture")
+
+    monkeypatch.setattr(orbit_export, "draw_orbit", verify_plot)
+    output = tmp_path / "exports"
+    result = orbit_export.export_orbit(store, output, run_id, Event())
+    with ZipFile(output / run_id / result["download_name"]) as archive:
+        daily = json.loads(archive.read("orbit_averages.json"))["daily"]
+        assert daily["complete_count"] == 4
+        assert daily["rows"][-1]["mean_drag_semimajor_drop_m"] == 1440
+        assert len(archive.read("trajectory.csv").splitlines()) == 5762

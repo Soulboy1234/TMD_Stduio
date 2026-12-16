@@ -102,7 +102,7 @@
     const body = [];
     if (reason) body.push(text("p", `结束原因　${explanation}${reason === explanation ? "" : `（${reason}）`}`));
     body.push(text("p", [sampling, display_sampling].filter(Boolean).join(" · ")));
-    if (count > shown) body.push(text("p", "显示抽稀不影响逐圈统计和完整数据导出。", "hint"));
+    if (count > shown) body.push(text("p", "显示抽稀不影响逐圈和逐日统计及完整数据导出。", "hint"));
     if (quality.size) {
       body.push(text("h4", "驱动数据处理"));
       if (quality.size > 1) body.push(text("p", "按参数展开查看原始记录。各参数受影响的时刻可能重叠，不能直接相加。", "hint"));
@@ -150,7 +150,7 @@
   fields.set("area_m2", {label:"迎风面积", unit:"m²"});
   fields.set("cd_area_over_mass_m2_kg", {label:"阻力系数 × 面质比", unit:"m²/kg"});
   const sampleKeys = ["longitude_deg", "latitude_deg", "altitude_m", "density_kg_m3", "density_std_kg_m3",
-    "drag_acceleration_m_s2", "semimajor_axis_m", "drag_semimajor_change_m", "relative_speed_m_s",
+    "drag_acceleration_m_s2", "semimajor_axis_m", "cumulative_drag_semimajor_drop_m", "relative_speed_m_s",
     "area_m2", "cd_area_over_mass_m2_kg"];
 
   function showSample(columns, index) {

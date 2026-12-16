@@ -352,7 +352,7 @@ def evolution_comparison(
         # from different revolution boundaries or interpolate onto common samples.
         offset = float(a["elapsed_s"][0] - candidate["elapsed_s"][0])
         averages[label] = {
-            **analysis,
+            **{key: value for key, value in analysis.items() if key != "daily"},
             "axis_epoch_utc": manifests[0]["epoch"],
             "elapsed_offset_s": offset,
             "rows": [

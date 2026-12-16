@@ -12,8 +12,16 @@ import h5netcdf
 import numpy as np
 
 from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.orbit.ground_track import ground_track
 from thermodensity.services.orbit_analysis import orbit_averages
-from thermodensity.services.orbit_store import TEXT_KEYS, VECTOR_KEYS, OrbitStore, unit
+from thermodensity.services.orbit_store import (
+    POINT_LOSSES,
+    TEXT_KEYS,
+    VECTOR_KEYS,
+    OrbitStore,
+    point_losses,
+    unit,
+)
 from thermodensity.visualization.orbit import draw_orbit
 
 
@@ -56,6 +64,10 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
                     for key in keys
                     for axis in ("xyz" if key in VECTOR_KEYS else [""])
                 ]
+                initial_height = float(data.variables["altitude_m"][0])
+                derived = [target for target, source in POINT_LOSSES.items() if source in keys]
+                headings.extend(derived)
+                units.update({key: unit(key) for key in derived})
                 # Stream CSV through a temporary file; never load the full run into memory.
                 csv_path = destination / f".{export_id}.csv"
                 try:
@@ -69,9 +81,10 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
                                 key: variable[start : min(start + 1024, count)]
                                 for key, variable in data.variables.items()
                             }
+                            block.update(point_losses(block, initial_height))
                             for i in range(len(block["elapsed_s"])):
                                 row: list[Any] = []
-                                for key in keys:
+                                for key in block:
                                     value = block[key][i]
                                     if key in VECTOR_KEYS:
                                         row.extend(repr(float(x)) for x in value)
@@ -100,14 +113,27 @@ def export_orbit(store: OrbitStore, root: Path, run_id: str, cancelled: Event) -
                         ensure_ascii=False,
                     ),
                 )
-            preview = store.read(run_id, budget=5000)
+                if cancelled.is_set():
+                    raise SimulationCancelled("orbit export cancelled")
+                # Dense input boundaries can exceed the interactive display budget.
+                preview = {
+                    name: np.asarray(data.variables[name][:count])
+                    for name in ("elapsed_s", "altitude_m", "longitude_deg", "latitude_deg")
+                }
+            period = manifest.get("diagnostics", {}).get("initial_period_s")
+            track = ground_track(
+                preview["longitude_deg"],
+                preview["latitude_deg"],
+                preview["elapsed_s"],
+                max_gap_s=float(period) / 30 if period else None,
+            )
             averages = orbit_averages(store, run_id, cancelled)
             archive.writestr(
                 "orbit_averages.json", json.dumps(averages, ensure_ascii=False, allow_nan=False)
             )
             image = destination / f".{export_id}.png"
             try:
-                draw_orbit(preview["columns"], image, preview["ground_track"])
+                draw_orbit(preview, image, track)
                 archive.write(image, "orbit.png")
             finally:
                 image.unlink(missing_ok=True)
