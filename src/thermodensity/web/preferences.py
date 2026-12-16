@@ -60,14 +60,31 @@ class Preferences:
         return {str(item) for item in value}
 
     def set_enabled(self, kind: str, name: str, enabled: bool) -> None:
-        if kind not in KINDS:
-            raise ValueError(f"Unknown preference kind: {kind}")
-        disabled = self.disabled(kind)
-        if enabled:
-            disabled.discard(name)
-        else:
-            disabled.add(name)
-        self._update({f"disabled_{kind}": sorted(disabled)})
+        self.apply_settings({kind: name}, enabled)
+
+    def apply_settings(
+        self,
+        toggles: dict[str, str],
+        enabled: bool,
+        auto_sync: bool | None = None,
+        order: Sequence[str] | None = None,
+    ) -> None:
+        """Publish the validated settings in a single file replacement."""
+        with self._lock:
+            changes: dict[str, Any] = {}
+            for kind, name in toggles.items():
+                disabled = self.disabled(kind)
+                if enabled:
+                    disabled.discard(name)
+                else:
+                    disabled.add(name)
+                changes[f"disabled_{kind}"] = sorted(disabled)
+            if auto_sync is not None:
+                changes["database_auto_sync"] = auto_sync
+            if order is not None:
+                changes["parameter_order"] = list(order)
+            if changes:
+                self._update(changes)
 
     @property
     def auto_sync(self) -> bool:
@@ -102,8 +119,9 @@ class Preferences:
 
     def _update(self, changes: dict[str, Any]) -> None:
         with self._lock:
-            self._values.update(changes)
-            self._write()
+            pending = {**self._values, **changes}
+            self._write(pending)
+            self._values = pending
 
     def _read(self) -> dict[str, Any]:
         try:
@@ -115,7 +133,7 @@ class Preferences:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _write(self) -> None:
-        payload = json.dumps(self._values, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    def _write(self, pending: dict[str, Any]) -> None:
+        payload = json.dumps(pending, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         with atomic_output(self.path, prefix="preferences-") as temporary:
             temporary.write_text(payload, encoding="utf-8")

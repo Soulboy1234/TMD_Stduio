@@ -11,7 +11,11 @@
   function selectedPair(kind){const c=S.compare;return kind==="grid"?[c.a,c.b]:kind==="series"?[c.seriesA,c.seriesB]:[c.sectionA,c.sectionB];}
   async function dataDownload(target){
     if(target.closest("#page-orbit")){await window.OrbitUI.downloadData(target.dataset.orbitChart);return;}
-    if(target.id==="browse-image"){trackJob(await api("/api/results/export",{source:"browse"}));return;}
+    if(target.id==="browse-image"){
+      const result=S.browseResult;
+      return submitPanelJob("/api/results/export",{source:"browse",...browseSelection(result)},
+        ()=>S.browseResult===result&&result.workspace_id===S.bootstrap.workspace_id);
+    }
     const comparison=Boolean(target.closest("#page-comparison")),kind=comparison?S.compare.kind:S.results?.kind;
     if(!kind)throw new Error("尚无模拟结果");
     const payload={kind};
@@ -19,12 +23,35 @@
       if(!(comparison?S.compare:S.map).meta)throw new Error("请先加载当前结果的地图");
       if(!comparison)payload.result_ids=[S.densityId];
     }
+    if(!comparison&&(kind==="series"||kind==="section")){
+      const result=S.results;
+      if(!matchesTimeSelection(result))throw new Error("请重新选择时序或剖面结果组");
+      payload.workspace_id=result.workspace_id;
+      payload.result_ids=[result.result_id];
+      payload.run_ids=result.fields.map(field=>field.run_id);
+      return submitPanelJob("/api/results/export",payload,
+        ()=>S.results===result&&matchesTimeSelection(result));
+    }
     if(comparison){
       const c=S.compare, pair=selectedPair(kind).filter(Boolean);
       payload.result_ids=kind==="grid"?[...new Set(pair.map(ref=>ref.split(":")[0]))]:[...c[kind]];
       if(pair.length===2)payload.pair=pair;
       payload.view={kind,view:kind==="grid"?c.view:c[`${kind}View`],quantity:kind==="grid"?"density":c[`${kind}Quantity`],a:pair[0],b:pair[1]};
       if(!payload.result_ids.length)throw new Error("请先选择比较结果组");
+      if(kind==="series"||kind==="section"){
+        const entries=c[`${kind}Entries`];
+        payload.workspace_id=S.bootstrap.workspace_id;
+        payload.run_ids=payload.result_ids.flatMap(id=>{
+          const group=entries.find(entry=>entry.id===id);
+          if(!group)throw new Error("所选结果组已失效，请重新选择");
+          return group.models.map(model=>model.run_id);
+        });
+        return submitPanelJob("/api/results/export",payload,()=>
+          S.bootstrap.workspace_id===payload.workspace_id&&c.kind===kind&&
+          c[kind].join(",")===payload.result_ids.join(",")&&
+          c[`${kind}View`]===payload.view.view&&c[`${kind}Quantity`]===payload.view.quantity&&
+          selectedPair(kind).filter(Boolean).join(",")===pair.join(","));
+      }
     }
     trackJob(await api("/api/results/export",payload));
   }

@@ -221,9 +221,9 @@ def _transient(root: Path, name: str) -> bool:
     if parts[:2] == ("cache", "model_results"):
         return parts[-1].startswith(".thermodensity-grid-") and parts[-1].endswith(".tmp")
     if parts[0] == "exports" and len(parts) > 2:
-        return parts[1].startswith(".thermodensity-export-") or (
-            parts[1].startswith("grid-")
-            and (root / "exports" / parts[1] / "summary.json.pending").is_file()
+        return any(part.startswith(".thermodensity-export-") for part in parts[1:-1]) or (
+            parts[-2].startswith("grid-")
+            and ((root / name).parent / "summary.json.pending").is_file()
         )
     return False
 
@@ -246,7 +246,7 @@ def create_backup(
                 raise StorageError("DuckDB still has a WAL after checkpoint. Close other writers.")
             version = schema_version(connection)
             if version >= 3:
-                ModelRunRepository(database).recover_exports(paths.root / "exports")
+                ModelRunRepository(database).recover_exports(paths.root / "exports", paths=paths)
             included, external, aliases = _snapshot_inputs(
                 paths, _all_references(connection, version, paths.root)
             )

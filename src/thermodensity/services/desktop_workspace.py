@@ -33,18 +33,23 @@ class DesktopWorkspace:
         prepare_directories(settings)
         initialize_database(settings.database_path)
         results = ResultLifecycleService(settings.database_path)
-        simulation = SimulationService(ModelService.from_settings(settings), settings.data_root)
-        return cls(
-            settings,
-            simulation,
-            TimeSeriesService(simulation.models),
-            SectionService(simulation.models),
-            HistoryService(simulation.history, simulation.cache),
-            GridExportService(simulation.history),
-            DesktopDataService(settings),
-            OrbitService(simulation.models, settings.data_root),
-            results,
-        )
+        models = ModelService.from_settings(settings)
+        try:
+            simulation = SimulationService(models, settings.data_root)
+            return cls(
+                settings,
+                simulation,
+                TimeSeriesService(models),
+                SectionService(models),
+                HistoryService(simulation.history, simulation.cache),
+                GridExportService(simulation.history),
+                DesktopDataService(settings),
+                OrbitService(models, settings.data_root),
+                results,
+            )
+        except BaseException:
+            models.close()
+            raise
 
     def close(self) -> None:
         self.simulation.models.close()

@@ -16,6 +16,7 @@ from thermodensity.core.schemas import (
     FloatArray,
     ProvenanceStatus,
     SimulationRequest,
+    SpatialDriverSummary,
     TimeArray,
 )
 from thermodensity.core.schemas import (
@@ -90,6 +91,8 @@ class ModelMetadata:
     orbit_integer_drivers: tuple[str, ...] = ()
     default_driver_mode: DriverMode = DriverMode.AUTOMATIC
     default_database_interpolation: DriverInterpolation = DriverInterpolation.STEP
+    # Only Database providers with a project-managed gap-filling route opt in.
+    database_sync_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -160,9 +163,10 @@ def driver_traces(
     """Reduce resolved drivers to one curve per parameter along the UTC axis.
 
     Broadcast requests keep time on axis 0 for both ``(time,)`` series and
-    ``(time, axis)`` sections. Space-environment drivers depend on time only, so
-    the first position of the remaining axes is the value every slice received;
-    vector drivers keep their trailing component axis.
+    ``(time, axis)`` sections. Collapse repeated spatial values exactly. Manual
+    arrays may instead vary with position, including in historical records.
+    Summarize each component separately and keep the full-window median for
+    the constant reference, which cannot be recovered from per-time medians.
     """
     samples = request.shape[0]
     times = np.asarray(request.time_utc).reshape(samples, -1)[:, 0]
@@ -170,8 +174,19 @@ def driver_traces(
     for provenance in drivers.provenance:
         values = np.asarray(drivers.values[provenance.parameter], dtype=np.float64)
         trailing = values.shape[len(request.shape) :]
-        curve = values.reshape((samples, -1, *trailing))[:, 0]
+        rows = values.reshape((samples, -1, *trailing))
+        spatial = None
+        if rows.shape[1] > 1 and np.any(rows != rows[:, :1]):
+            curve = np.median(rows, axis=1)
+            spatial = SpatialDriverSummary(
+                positions=rows.shape[1],
+                minimum=rows.min(axis=1),
+                maximum=rows.max(axis=1),
+                window_median=float(np.median(rows)),
+            )
+        else:
+            curve = rows[:, 0].copy()
         traces.append(
-            DriverTrace(model, provenance.parameter, provenance.unit, times.copy(), curve.copy())
+            DriverTrace(model, provenance.parameter, provenance.unit, times.copy(), curve, spatial)
         )
     return tuple(traces)

@@ -112,7 +112,7 @@ class ComparisonTrackWindows:
             raise ValueError("轨迹数据已失效，请重新执行比较")
         _, runs, columns, selected = saved
         for run in set(runs):
-            self.store.manifest(run, verify=False)  # Reject removed source records.
+            self.store.manifest(run)  # Reject removed or invalid source records.
         return columns, selected
 
     def track_points(self, token: str, offset: int) -> dict[str, Any]:

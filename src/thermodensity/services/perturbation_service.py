@@ -108,7 +108,10 @@ def reference_inputs(
     for name in names:
         requirement = declared[name]
         trace = observed.get(name)
-        default = float(np.median(np.asarray(trace.values, dtype=float))) if trace else 0.0
+        if trace and trace.spatial:
+            default = trace.spatial.window_median
+        else:
+            default = float(np.median(np.asarray(trace.values, dtype=float))) if trace else 0.0
         if name in QUIET_ZERO_DRIVERS:
             default = 0.0
         default = min(max(default, requirement.minimum), requirement.maximum)

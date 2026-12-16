@@ -125,6 +125,7 @@ class TmdResNet:
         reason = self.runtime.availability()
         return ModelMetadata(
             model_id="tmd_resnet",
+            database_sync_source="omni",
             model_name="TMD_ResNetModel",
             model_version=VERSION,
             package_name="tf-keras",

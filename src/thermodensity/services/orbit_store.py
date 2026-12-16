@@ -1,6 +1,7 @@
 """Chunked scientific output, file integrity and manifest-first index recovery."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -15,6 +16,84 @@ from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
 from thermodensity.orbit.ground_track import ground_track
 from thermodensity.orbit.naming import simulation_name, storage_name
 from thermodensity.orbit.propagation import Point
+
+# Every released v1 writer stores these six files, including partial runs.
+ORBIT_INPUTS = frozenset(
+    {"request.json", "spacecraft_snapshot.json", "environment_snapshot.json", "eop_snapshot.json"}
+)
+ORBIT_FILES_V1 = ORBIT_INPUTS | {"trajectory.nc", "diagnostics.json"}
+
+
+def _scientific_digest(directory: Path, name: str) -> str:
+    path = directory / name
+    if (
+        Path(name).name != name
+        or "\\" in name
+        or ":" in name
+        or path.is_symlink()
+        or not path.is_file()
+    ):
+        raise ValueError(f"orbit: SHA-256 missing or unsafe file: {name}")
+    return file_sha256(path)
+
+
+def orbit_digests(directory: Path, *, calibrated: bool) -> dict[str, str]:
+    """Refuse publication if a required scientific file was not produced."""
+    required = ORBIT_FILES_V1 | {"calibration.json"} if calibrated else ORBIT_FILES_V1
+    return {name: _scientific_digest(directory, name) for name in sorted(required)}
+
+
+def _verify_scientific_files(directory: Path, manifest: dict[str, Any]) -> None:
+    hashes = manifest["sha256"]
+    # Accept unversioned copies only when the full v1 evidence is present.
+    version = manifest.get("schema_version", 1)
+    if type(version) is not int or version != 1:
+        raise ValueError("orbit: unsupported manifest schema version")
+    missing = ORBIT_FILES_V1 - hashes.keys()
+    if missing:
+        raise ValueError(f"orbit: SHA-256 缺少必要摘要：{', '.join(sorted(missing))}")
+    for name, digest in hashes.items():
+        if (
+            not isinstance(digest, str)
+            or not re.fullmatch("[0-9a-f]{64}", digest)
+            or _scientific_digest(directory, name) != digest
+        ):
+            raise ValueError(f"orbit: SHA-256 verification failed for {name}")
+    spacecraft = json.loads((directory / "spacecraft_snapshot.json").read_text("utf-8"))
+    if not isinstance(spacecraft, dict):
+        raise ValueError("orbit: invalid spacecraft snapshot")
+    if "calibration.json" not in hashes and (
+        spacecraft.get("calibration") is not None or (directory / "calibration.json").exists()
+    ):
+        raise ValueError("orbit: SHA-256 缺少必要摘要：calibration.json")
+
+
+def read_orbit_manifest(directory: Path, run_id: str, *, verify: bool = True) -> dict[str, Any]:
+    """Check the same on-disk evidence before publication and on every scientific read."""
+    source = directory / "manifest.json"
+    if source.is_symlink():
+        raise ValueError("orbit: invalid manifest path")
+    manifest = json.loads(source.read_text("utf-8"))
+    required = {
+        "run_id",
+        "name",
+        "status",
+        "epoch",
+        "actual_end",
+        "created_at",
+        "model",
+        "partial",
+    }
+    if not isinstance(manifest, dict) or not required <= manifest.keys():
+        raise ValueError("orbit: invalid manifest structure")
+    if manifest.get("run_id") != run_id:
+        raise ValueError("orbit: manifest run ID mismatch")
+    if not isinstance(manifest.get("sha256"), dict):
+        raise ValueError("orbit: SHA-256 缺少有效的摘要表")
+    if verify:
+        _verify_scientific_files(directory, manifest)
+    return dict(manifest)
+
 
 TEXT_KEYS = {"time_utc", "drivers_json", "undefined_reason"}
 VECTOR_KEYS = {
@@ -215,37 +294,7 @@ class OrbitStore:
 
     def manifest(self, run_id: str, *, verify: bool = True) -> dict[str, Any]:
         directory = self.directory(run_id)
-        manifest = json.loads((directory / "manifest.json").read_text("utf-8"))
-        required = {
-            "run_id",
-            "name",
-            "status",
-            "epoch",
-            "actual_end",
-            "created_at",
-            "model",
-            "partial",
-            "sha256",
-        }
-        if (
-            not isinstance(manifest, dict)
-            or not required <= manifest.keys()
-            or not isinstance(manifest["sha256"], dict)
-        ):
-            raise ValueError("orbit: invalid manifest structure")
-        if manifest.get("run_id") != run_id:
-            raise ValueError("orbit: manifest run ID mismatch")
-        if verify:
-            for name, digest in manifest["sha256"].items():
-                if (
-                    not isinstance(name, str)
-                    or not isinstance(digest, str)
-                    or len(digest) != 64
-                    or Path(name).name != name
-                    or (directory / name).is_symlink()
-                    or file_sha256(directory / name) != digest
-                ):
-                    raise ValueError(f"orbit: SHA-256 verification failed for {name}")
+        manifest = read_orbit_manifest(directory, run_id, verify=verify)
         presentation = directory / "display.json"
         if presentation.is_symlink():
             raise ValueError("orbit: invalid presentation path")
@@ -258,7 +307,7 @@ class OrbitStore:
     def rename(self, run_id: str, name: str) -> dict[str, Any]:
         name = simulation_name(name)
         with workspace_lock(database_root(self.repository.database_path)):
-            manifest = self.manifest(run_id, verify=False)
+            manifest = self.manifest(run_id)
             old = self.directory(run_id)
             display = old / "display.json"
             previous = display.read_bytes() if display.exists() else None
@@ -296,7 +345,7 @@ class OrbitStore:
                     manifest = self.manifest(run_id)
                     self.repository.record(manifest)
                     self.repository.update_display(manifest)
-                except (OSError, ValueError) as error:
+                except (OSError, ValueError, KeyError, TypeError) as error:
                     warnings.append(f"orbit {path.name}: {error}")
         return warnings
 

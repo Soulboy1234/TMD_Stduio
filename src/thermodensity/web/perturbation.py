@@ -73,10 +73,15 @@ def curve_payload(trace: DriverTrace, *, limit: int = MAX_CURVE_POINTS) -> dict[
     if values.ndim == 1:
         values = values.reshape(-1, 1)
     times = list(trace.times)
-    keep = _compress_indices(times, values.tolist())
-    times = [times[index] for index in keep]
-    values = values[keep]
-    indices, truncated = _decimate_indices(len(times), limit)
+    # Preserve changes in the spatial range even on a constant median plateau.
+    channels = values
+    if trace.spatial:
+        low = trace.spatial.minimum.reshape(values.shape)
+        high = trace.spatial.maximum.reshape(values.shape)
+        channels = np.column_stack((values, low, high))
+    keep = _compress_indices(times, channels.tolist())
+    selected, truncated = _decimate_indices(len(keep), limit)
+    indices = [keep[index] for index in selected]
     times = [times[index] for index in indices]
     values = values[indices]
     payload: dict[str, object] = {
@@ -89,4 +94,13 @@ def curve_payload(trace: DriverTrace, *, limit: int = MAX_CURVE_POINTS) -> dict[
     }
     if values.shape[1] > 1:
         payload["component_values"] = values.T.tolist()
+    if trace.spatial:
+        payload["spatial"] = {
+            "positions": trace.spatial.positions,
+            "statistic": "median",
+            "minimum": low[indices].T.tolist(),
+            "maximum": high[indices].T.tolist(),
+            "window_minimum": float(low.min()),
+            "window_maximum": float(high.max()),
+        }
     return payload

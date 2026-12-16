@@ -235,6 +235,8 @@ DuckDB schema v4 扩展项目下载状态。用户取消保存 `cancelled`，进
 
 ## 轨道科学文件
 
+轨道 `manifest.json` 的 v1 `sha256` 表须覆盖 `trajectory.nc`、`request.json`、`spacecraft_snapshot.json`、`environment_snapshot.json`、`eop_snapshot.json` 和 `diagnostics.json`。快照声明标定或目录存在标定文件时还须覆盖 `calibration.json`。每项为同目录普通文件的 64 位小写十六进制 SHA-256。发布和科学读取均逐项核验，拒绝缺项、错值、链接或未知版本。无版本旧清单只有具备完整 v1 证据才可读取。校验能发现不一致，不能证明文件来源。
+
 新轨迹的 `drivers_json` 继续保留各参数的 `value`、`unit`、模型 `time_tags`、`source_ref` 与 `quality`。新增 `quality_scope` 指明质量标记适用范围。
 
 - `point` 表示当前 UTC 的参数汇总。可精确追溯的快照附 `source_indices`，指向 `environment_snapshot.json` 中 `environment_snapshot.snapshot` 同名参数的 `sources` 零基下标。向量的 `component_quality` 按 `value` 顺序给出各分量的标记。Manual 输入保留用户声明来源。

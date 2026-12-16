@@ -16,7 +16,6 @@ import erfa
 import h5netcdf
 import numpy as np
 
-from thermodensity.core.files import file_sha256
 from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
@@ -44,7 +43,15 @@ from thermodensity.services.orbit_assets import OrbitAssets
 from thermodensity.services.orbit_comparison import ComparisonTrackWindows, evolution_comparison
 from thermodensity.services.orbit_context import observation_context
 from thermodensity.services.orbit_environment_service import validate_forecast
-from thermodensity.services.orbit_store import OrbitStore, OrbitWriter, point_losses, write_json
+from thermodensity.services.orbit_store import (
+    ORBIT_INPUTS,
+    OrbitStore,
+    OrbitWriter,
+    orbit_digests,
+    point_losses,
+    read_orbit_manifest,
+    write_json,
+)
 
 
 def code_fingerprint() -> str:
@@ -592,12 +599,12 @@ class OrbitService:
                 "time-variable mass changes drag only; no thrust",
                 "WGS84 ellipsoid",
             ],
-            "sha256": {
-                path.name: file_sha256(path) for path in staging.iterdir() if path.is_file()
-            },
+            "sha256": orbit_digests(staging, calibrated=request.spacecraft.calibration is not None),
         }
         manifest["storage_name"] = storage_name(manifest)
         write_json(staging / "manifest.json", manifest)
+        if read_orbit_manifest(staging, run_id)["sha256"] != manifest["sha256"]:
+            raise ValueError("orbit: SHA-256 摘要表写入不完整，未发布")
         # Publish the directory and its index together with respect to workspace backups.
         with workspace_lock(self.data_root):
             staging.rename(root / f"{manifest['storage_name']}__{run_id}")
@@ -609,14 +616,7 @@ class OrbitService:
         manifest = self.store.manifest(run_id)
         time_data = manifest.get("time_data")
         if (
-            not {
-                "request.json",
-                "environment_snapshot.json",
-                "spacecraft_snapshot.json",
-                "eop_snapshot.json",
-                "trajectory.nc",
-            }
-            <= manifest["sha256"].keys()
+            not (ORBIT_INPUTS | {"trajectory.nc"}) <= manifest["sha256"].keys()
             or not manifest.get("code_revision")
             or manifest["code_revision"] != _git_commit()
             or manifest.get("code_sha256") != code_fingerprint()

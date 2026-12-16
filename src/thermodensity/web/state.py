@@ -102,6 +102,7 @@ from thermodensity.web.view_options import (
 
 logger = logging.getLogger(__name__)
 RUNNABLE = {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}
+BROWSE_RESULT_LIMIT = 4
 #: 时序与剖面共用的两种可选比较量；扰动值的差值视图与密度同构，但只作用于 Δρ。
 DENSITY_QUANTITY = "density"
 PERTURBATION_QUANTITY = "perturbation"
@@ -345,17 +346,49 @@ class ApiError(Exception):
         self.status = status
 
 
-def _coordinate(value: object, label: str, limit: int) -> float:
+def _boolean(value: object, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise ApiError(f"{label} 必须是布尔值")
+    return value
+
+
+def _simulation_output(payload: dict[str, Any]) -> str:
+    output = payload.get("output", "global_grid")
+    if not isinstance(output, str) or output not in (
+        "global_grid",
+        "time_series",
+        "latitude_time",
+        "longitude_time",
+    ):
+        raise ApiError("模拟输出类型 output 无效")
+    return output
+
+
+def _resolution(payload: dict[str, Any]) -> int:
+    resolution = payload.get("resolution_deg", 2)
+    if type(resolution) is not int or resolution not in (1, 2, 5):
+        raise ApiError("分辨率 resolution_deg 须为整数 5、2 或 1")
+    return resolution
+
+
+def _finite_number(value: object, message: str) -> float:
     """Accept JSON numbers and decimal text, never boolean or null coercion."""
-    message = f"请输入有效的{label}（−{limit}° 至 {limit}°）"
     if isinstance(value, bool) or not isinstance(value, int | float | str):
         raise ApiError(message)
     if isinstance(value, str) and "_" in value:
         raise ApiError(message)
     try:
-        degrees = float(value)
+        number = float(value)
     except (ValueError, OverflowError) as error:
         raise ApiError(message) from error
+    if not np.isfinite(number):
+        raise ApiError(message)
+    return number
+
+
+def _coordinate(value: object, label: str, limit: int) -> float:
+    message = f"请输入有效的{label}（−{limit}° 至 {limit}°）"
+    degrees = _finite_number(value, message)
     if not -limit <= degrees <= limit:
         raise ApiError(message)
     return degrees
@@ -585,6 +618,8 @@ class StudioState:
             reference_lookup=workspace.history.reference_metadata,
         )
         self.library = ResultLibrary()
+        # Complete records, not the display table truncated at 1,000 rows.
+        self._browse_results: dict[str, BrowseResult] = {}
         self.browse_result: BrowseResult | None = None
         self._job: Job | None = None
         self._lock = RLock()
@@ -609,10 +644,13 @@ class StudioState:
 
     def bootstrap(self) -> dict[str, Any]:
         with self._lock:
-            workspace = self.workspace
-            workspace_id = self.workspace_id
-            settings = self.settings
-            metadata = self._ordered_models()
+            return self._bootstrap()
+
+    def _bootstrap(self) -> dict[str, Any]:
+        workspace = self.workspace
+        workspace_id = self.workspace_id
+        settings = self.settings
+        metadata = self._ordered_models()
         disabled_models = self.preferences.disabled("models")
         disabled_sources = self.preferences.disabled("sources")
         return {
@@ -947,18 +985,24 @@ class StudioState:
             raise ApiError("结果组选择无效，最多 24 组")
 
     def start_result_download(self, payload: dict[str, Any]) -> dict[str, Any]:
+        # Resolve the whole selection and register the job before another tab
+        # can switch workspaces or remove an entry from the result library.
+        with self._lock:
+            self.ensure_idle()
+            return self._start_result_download(payload)
+
+    def _start_result_download(self, payload: dict[str, Any]) -> dict[str, Any]:
         from thermodensity.services.result_archive import ResultArchiveService
 
-        self.ensure_idle()
         if payload.get("source") == "browse":
-            if self.browse_result is None or self.browse_result.records.empty:
+            result = self._selected_browse(payload)
+            if result is None or result.records.empty:
                 raise ApiError("请先查询环境记录")
-            observations = self.browse_result.records
             archive_service = ResultArchiveService(self.settings.data_root)
             return self._start(
                 "result_download",
                 lambda _report, cancelled: archive_service.export_observations(
-                    observations, cancelled
+                    result.records, cancelled
                 ),
             ).view()
         selected = payload.get("result_ids", [])
@@ -966,10 +1010,27 @@ class StudioState:
         entries = [self.library.get(str(key)) for key in selected]
         if any(entry is None for entry in entries):
             raise ApiError("结果组不存在，请刷新")
+        if "workspace_id" in payload or "run_ids" in payload:
+            if payload.get("workspace_id") != self.workspace_id:
+                raise ApiError("工作区已变更，请刷新页面并重新选择结果组", 409)
+            expected = [run for entry in entries if entry for run in entry.run_ids]
+            if not expected or payload.get("run_ids") != expected:
+                raise ApiError("下载结果组与源运行不匹配，请重新选择", 409)
+            if any(entry and entry.kind != payload.get("kind") for entry in entries):
+                raise ApiError("下载类型与结果组不一致，请重新选择", 409)
         if entries:
             outcomes = [entry.outcome for entry in entries if entry]
         else:
             kind = str(payload.get("kind", self.last_output))
+            if kind in ("series", "section"):
+                # Legacy clients supplied just the kind, never an empty list.
+                retained = self.library.entries(cast(ResultKind, kind))
+                if (
+                    "result_ids" in payload
+                    or len(retained) != 1
+                    or retained[0].outcome is not getattr(self, kind)
+                ):
+                    raise ApiError("请指定下载的时序或剖面结果组")
             outcomes = [getattr(self, kind, None)] if kind in RESULT_KINDS else []
         run_ids = {f.run_id for outcome in outcomes if outcome for f in outcome.listing_fields}
         if not run_ids:
@@ -1195,14 +1256,16 @@ class StudioState:
 
     def _quality(self, payload: dict[str, Any]) -> QualityPolicy:
         quality = payload.get("quality")
-        if not isinstance(quality, dict):
-            quality = {}
-        return QualityPolicy(
-            allow_provisional=bool(quality.get("allow_provisional", True)),
-            allow_unknown=bool(quality.get("allow_unknown", True)),
-            allow_interpolated=bool(quality.get("allow_interpolated", False)),
-            allow_predicted=bool(quality.get("allow_predicted", False)),
-        )
+        if quality is None:
+            return QualityPolicy()
+        allowed = {"allow_provisional", "allow_unknown", "allow_interpolated", "allow_predicted"}
+        if not isinstance(quality, dict) or quality.keys() - allowed:
+            raise ApiError("驱动质量策略 quality 必须是仅包含已知开关的对象")
+        return QualityPolicy(**{k: _boolean(v, f"quality.{k}") for k, v in quality.items()})
+
+    def _allow_sync(self, payload: dict[str, Any]) -> bool:
+        requested = _boolean(payload.get("synchronize", True), "synchronize")
+        return requested and self.preferences.auto_sync
 
     @staticmethod
     def _interpolation(options: Mapping[str, str]) -> DriverInterpolation:
@@ -1219,7 +1282,7 @@ class StudioState:
             raise ApiError("请选择至少一个模型")
         metadata = self._metadata()
         disabled = self.preferences.disabled("models")
-        altitude = float(payload.get("altitude_km", 400.0))
+        altitude = _finite_number(payload.get("altitude_km", 400.0), "高度 altitude_km 无效")
         selected = []
         for entry in entries:
             if not isinstance(entry, dict):
@@ -1238,11 +1301,12 @@ class StudioState:
                 raise ApiError(f"{meta.model_name} 不支持 {mode} 模式")
             if manual_only and mode != DriverMode.MANUAL:
                 continue
-            options = (
-                {str(k): str(v) for k, v in entry["options"].items()}
-                if isinstance(entry.get("options"), dict)
-                else {}
-            )
+            raw_options = entry.get("options", {})
+            if not isinstance(raw_options, dict) or any(
+                type(v) not in (str, int) for v in raw_options.values()
+            ):
+                raise ApiError(f"{meta.model_name} 的模型选项 options 无效")
+            options = {k: str(v) for k, v in raw_options.items()}
             interpolation = self._interpolation(options)
             if model_id == "tmd_resnet" and mode == DriverMode.DATABASE:
                 try:
@@ -1259,6 +1323,9 @@ class StudioState:
                 raise ApiError(
                     f"{meta.model_name} 的 Manual 模式不使用 storm_interp，请直接提供插值后的驱动值"
                 )
+            for key, value in options.items():
+                if value not in meta.model_options.get(key, ()):
+                    raise ApiError(f"{meta.model_name} 的模型选项 {key} 无效")
             bounds = meta.valid_altitude_range
             if bounds and not bounds[0] <= altitude <= bounds[1]:
                 raise ApiError(
@@ -1298,9 +1365,9 @@ class StudioState:
 
     def _grid_requests(self, payload: dict[str, Any]) -> list[GridRequest]:
         time = parse_utc(str(payload.get("time", "")))
-        resolution = int(payload.get("resolution_deg", 2))
+        resolution = _resolution(payload)
         policy = self._quality(payload)
-        allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
+        allow_sync = self._allow_sync(payload)
         return [
             GridRequest(
                 model,
@@ -1310,7 +1377,8 @@ class StudioState:
                 driver_mode=mode,
                 quality_policy=policy,
                 driver_interpolation=interpolation,
-                synchronize=mode == DriverMode.DATABASE and allow_sync,
+                synchronize=mode == DriverMode.DATABASE
+                and self._database_sync_allowed(model, allow_sync),
                 model_options=options,
             )
             for model, mode, options, altitude, interpolation in self._selected_models(payload)
@@ -1322,14 +1390,14 @@ class StudioState:
             raise ApiError("缺少时间序列参数")
         try:
             end = parse_utc(str(series.get("end", "")))
-            step = timedelta(hours=float(series.get("step_hours", 1)))
-        except ValueError as error:
+            step = timedelta(hours=_finite_number(series.get("step_hours", 1), "时间步长无效"))
+        except (ValueError, OverflowError) as error:
             raise ApiError(str(error)) from error
         start = parse_utc(str(payload.get("time", "")))
         latitude = _coordinate(series.get("latitude", 0.0), "纬度", 90)
         longitude = _coordinate(series.get("longitude", 0.0), "经度", 180)
         policy = self._quality(payload)
-        allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
+        allow_sync = self._allow_sync(payload)
         requests = []
         for model, mode, options, altitude, interpolation in self._selected_models(payload):
             try:
@@ -1345,7 +1413,8 @@ class StudioState:
                         driver_mode=mode,
                         quality_policy=policy,
                         driver_interpolation=interpolation,
-                        synchronize=mode == DriverMode.DATABASE and allow_sync,
+                        synchronize=mode == DriverMode.DATABASE
+                        and self._database_sync_allowed(model, allow_sync),
                         model_options=options,
                     )
                 )
@@ -1361,9 +1430,11 @@ class StudioState:
             raise ApiError("缺少时变剖面参数")
         try:
             end = parse_utc(str(section.get("end", "")))
-            step = timedelta(hours=float(section.get("step_hours", 1)))
-            resolution = int(section.get("resolution_deg", 2))
-        except (TypeError, ValueError) as error:
+            step = timedelta(
+                hours=_finite_number(section.get("step_hours", 1), "时变剖面参数无效，请检查步长")
+            )
+            resolution = _resolution(section)
+        except (ValueError, OverflowError) as error:
             raise ApiError(f"时变剖面参数无效：{error}") from error
         start = parse_utc(str(payload.get("time", "")))
         axis: SectionAxis = "latitude" if output == "latitude_time" else "longitude"
@@ -1373,7 +1444,7 @@ class StudioState:
             else _coordinate(section.get("fixed"), "固定纬度", 90)
         )
         policy = self._quality(payload)
-        allow_sync = bool(payload.get("synchronize", True)) and self.preferences.auto_sync
+        allow_sync = self._allow_sync(payload)
         requests = []
         for model, mode, options, altitude, interpolation in self._selected_models(payload):
             try:
@@ -1390,7 +1461,8 @@ class StudioState:
                         driver_mode=mode,
                         quality_policy=policy,
                         driver_interpolation=interpolation,
-                        synchronize=mode == DriverMode.DATABASE and allow_sync,
+                        synchronize=mode == DriverMode.DATABASE
+                        and self._database_sync_allowed(model, allow_sync),
                         model_options=options,
                     )
                 )
@@ -1401,7 +1473,7 @@ class StudioState:
     # ------------------------------------------------------------- simulation
 
     def start_simulation(self, payload: dict[str, Any]) -> dict[str, Any]:
-        output = str(payload.get("output", "global_grid"))
+        output = _simulation_output(payload)
         if output == "time_series":
             series = self._series_requests(payload)
             path = self._manual_path(payload, series)
@@ -1419,7 +1491,7 @@ class StudioState:
     def preview_manual(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload.get("manual"), dict):
             raise ApiError("请先选择驱动 JSON")
-        output = str(payload.get("output", "global_grid"))
+        output = _simulation_output(payload)
         if output == "time_series":
             requests: list[Any] = self._series_requests(payload)
         elif output in {"latitude_time", "longitude_time"}:
@@ -3182,7 +3254,7 @@ class StudioState:
         ids = self.select_runs(run_ids)
         workspace = self.workspace
         disabled = self.preferences.disabled("models")
-        allow_sync = self._database_sync_allowed()
+        allow_sync = self.preferences.auto_sync
 
         def operation(report: Any, cancelled: Event) -> dict[str, Any]:
             from dataclasses import replace
@@ -3192,7 +3264,14 @@ class StudioState:
                 raise ValueError("重跑的两个运行须属于不同模型")
             if any(job.model in disabled for job in requests):
                 raise ValueError("请先在模型管理中启用所选模型")
-            jobs = [replace(job, synchronize=job.synchronize and allow_sync) for job in requests]
+            jobs = [
+                replace(
+                    job,
+                    synchronize=job.driver_mode == DriverMode.DATABASE
+                    and self._database_sync_allowed(job.model, job.synchronize and allow_sync),
+                )
+                for job in requests
+            ]
             return self._execute_grid(jobs, manual, parents, report, cancelled)
 
         return self._start("rerun", operation).view()
@@ -3224,8 +3303,12 @@ class StudioState:
         self.last_output = "grid"
         return self._grid_payload()
 
-    def _database_sync_allowed(self) -> bool:
-        return "gfz" not in self.preferences.disabled("sources") and self.preferences.auto_sync
+    def _database_sync_allowed(self, model: str, allow_sync: bool) -> bool:
+        if not allow_sync:
+            return False
+        registry = self.workspace.simulation.models.registry
+        source = registry.get(model).get_metadata().database_sync_source
+        return source is not None and source not in self.preferences.disabled("sources")
 
     # --------------------------------------------------------------------- data
 
@@ -3337,14 +3420,45 @@ class StudioState:
         parameters = payload.get("parameters")
         if isinstance(parameters, list) and parameters:
             filters["parameters"] = [str(item) for item in parameters]
-        workspace = self.workspace
+        scoped = "workspace_id" in payload
 
         def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
             result = workspace.data.browse(window, filters)  # type: ignore[arg-type]
-            self.browse_result = result
-            return self._browse_payload(result, window)
+            panel = self._browse_payload(result, window)
+            query_id = uuid4().hex
+            with self._lock:
+                # Old single-panel clients have no query ID. Only allow that
+                # fallback while every possible table has identical records.
+                legacy = not scoped and (
+                    not self._browse_results
+                    or (
+                        self.browse_result is not None
+                        and self.browse_result.records.equals(result.records)
+                    )
+                )
+                self.browse_result = result if legacy else None
+                self._browse_results[query_id] = result
+                if len(self._browse_results) > BROWSE_RESULT_LIMIT:
+                    self._browse_results.pop(next(iter(self._browse_results)))
+            return {**panel, "workspace_id": workspace_id, "query_id": query_id}
 
-        return self._start("browse", operation).view()
+        with self._lock:
+            workspace, workspace_id = self.workspace, self.workspace_id
+            if scoped and payload["workspace_id"] != workspace_id:
+                raise ApiError("工作区已变更，请刷新页面后重新查询", 409)
+            return self._start("browse", operation).view()
+
+    def _selected_browse(self, selection: Mapping[str, Any]) -> BrowseResult | None:
+        """Never substitute a different query when a panel expires."""
+        with self._lock:
+            if "query_id" not in selection and "workspace_id" not in selection:
+                if self.browse_result is not None or not self._browse_results:
+                    return self.browse_result
+            elif selection.get("workspace_id") == self.workspace_id:
+                key = selection.get("query_id")
+                if isinstance(key, str) and key in self._browse_results:
+                    return self._browse_results[key]
+            raise ApiError("环境查询已失效或未指定，请重新查询本地记录", 409)
 
     def _browse_payload(self, result: BrowseResult, window: TimeWindow) -> dict[str, Any]:
         from thermodensity.web.render import browse_view
@@ -3397,7 +3511,7 @@ class StudioState:
 
     def browse_probe(self, query: dict[str, str]) -> dict[str, Any]:
         """Nearest real samples at a hovered instant, read from the plotted result."""
-        result = self.browse_result
+        result = self._selected_browse(query)
         if result is None or not result.series:
             raise ApiError("请先查询本地记录")
         parameter = str(query.get("parameter", "")).strip()
@@ -3429,7 +3543,11 @@ class StudioState:
         }
 
     def start_browse_export(self, payload: dict[str, Any]) -> dict[str, Any]:
-        result = self.browse_result
+        with self._lock:
+            return self._start_browse_export(payload)
+
+    def _start_browse_export(self, payload: dict[str, Any]) -> dict[str, Any]:
+        result = self._selected_browse(payload)
         if result is None or result.records.empty:
             raise ApiError("请先查询本地记录")
         value = payload.get("path")
@@ -3666,24 +3784,21 @@ class StudioState:
     # ----------------------------------------------------------------- settings
 
     def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if "model" in payload:
-            self.preferences.set_enabled(
-                "models", str(payload["model"]), bool(payload.get("enabled", True))
-            )
-        if "source" in payload:
-            self.preferences.set_enabled(
-                "sources", str(payload["source"]), bool(payload.get("enabled", True))
-            )
-        if "auto_sync" in payload:
-            self.preferences.set_auto_sync(bool(payload["auto_sync"]))
+        toggles = {key + "s": str(payload[key]) for key in ("source", "model") if key in payload}
+        enabled = _boolean(payload.get("enabled", True), "enabled")
+        auto_sync = _boolean(payload["auto_sync"], "auto_sync") if "auto_sync" in payload else None
+        order = None
         if "parameter_order" in payload:
             order = payload["parameter_order"]
             if not isinstance(order, list) or not all(isinstance(item, str) for item in order):
                 raise ApiError("参数顺序必须是字符串数组")
             if len(set(order)) != len(order) or not set(order) <= set(FIELDS):
                 raise ApiError("参数顺序包含未知或重复的参数")
-            self.preferences.set_parameter_order(order)
-        return self.bootstrap()
+        with self._lock:
+            if "sources" in toggles or auto_sync is not None:
+                self.ensure_idle()
+            self.preferences.apply_settings(toggles, enabled, auto_sync, order)
+            return self.bootstrap()
 
     def set_root(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.preferences.root_pinned:
@@ -3700,30 +3815,39 @@ class StudioState:
                 workspace = DesktopWorkspace.open(settings)
             except Exception as error:
                 raise ApiError(f"无法打开数据根：{error}", 500) from error
+            # Restore and prepare the new session before committing the root.
+            # No fallible I/O belongs between the preference write and publication.
+            try:
+                pending = StudioState(workspace.settings, self.preferences, workspace)
+                response = pending.bootstrap()
+                response["preferences"]["data_root"] = response["data_root"]
+                self.preferences.set_data_root(workspace.settings.data_root)
+            except Exception as error:
+                try:
+                    workspace.close()
+                except Exception:
+                    logger.exception("Failed to close the rejected workspace")
+                raise ApiError(f"切换工作区失败，仍使用原数据根：{error}") from error
+
             previous = self.workspace
+            self.workspace_id = pending.workspace_id
             self.workspace = workspace
-            self.workspace_id = uuid4().hex
-            self.settings = workspace.settings
-            self.grid = None
-            self.series = None
-            self.section = None
+            self.settings = pending.settings
+            self.grid, self.series, self.section = pending.grid, pending.series, pending.section
+            self.library = pending.library
+            self.last_output = pending.last_output
             self.perturbations.clear()
-            self.perturbation_store = PerturbationStore(
-                self.settings.data_root / "perturbations",
-                reference_lookup=workspace.history.reference_metadata,
-            )
-            self.library.clear()
-            self.last_output = "grid"
-            self._restore_groups()
+            self.perturbation_store = pending.perturbation_store
+            self._job = None
             self.browse_result = None
+            self._browse_results.clear()
             self._legacy_sample_ids.clear()
             self._globe_cache.clear()
         try:
             previous.close()
         except Exception:
             logger.exception("Failed to close the previous workspace")
-        self.preferences.set_data_root(self.settings.data_root)
-        return self.bootstrap()
+        return response
 
     def close(self) -> None:
         with self._lock:

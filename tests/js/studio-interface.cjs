@@ -2,7 +2,7 @@
 // Optional browser regression: node tests/js/studio-interface.cjs with Playwright and Chrome.
 // Isolate the synthetic console, preferences and data. Closing stdin shuts down the server.
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { readFile } = require("node:fs/promises");
 const path = require("node:path");
@@ -22,6 +22,27 @@ from scripts.acceptance.verify_web_console import open_console, SyntheticModel, 
 from thermodensity.core.operation import wait_before_retry
 from thermodensity.models.base import DriverMode, ModelStatus
 from thermodensity.models.tmd_resnet import TmdResNet
+
+def seed_browse_fixture(workspace):
+    # Offline test observations only. No agency product or network calls.
+    from datetime import datetime, timedelta, timezone
+    from thermodensity.data.ingestion.archive import store_raw
+    from thermodensity.data.types import Observation, ProcessingLevel, Product, Quality, TimeWindow
+    start = datetime(2025, 2, 1, tzinfo=timezone.utc)
+    window = TimeWindow(start, start + timedelta(hours=12))
+    product = Product("offline-fixture", "browser", 10800, ("Kp", "ap"), timedelta(days=1))
+    repository = workspace.data.repository
+    job = repository.start_job(product, window, start)
+    artifact = store_raw(workspace.settings.data_root, product, "data",
+                         "https://example.test/synthetic-browser",
+                         b"synthetic browser fixture only", {}, start)
+    rows = tuple(
+        Observation(start + timedelta(hours=i*3), key, value, str(value), "index",
+                    "identity", Quality.VALID, ProcessingLevel.DEFINITIVE, "fixture-v1")
+        for key, values in (("Kp", (1, 2, 3, 4)), ("ap", (7, 8, 9, 10)))
+        for i, value in enumerate(values)
+    )
+    repository.complete_job(job, product, window, rows, (artifact,), window.end, 1)
 
 class CancellableModel(SyntheticModel):
     def calculate(self, request, drivers):
@@ -47,6 +68,7 @@ with TemporaryDirectory(prefix="studio-ui-") as tmp:
         tmd = TmdResNet(runtime=SimpleNamespace(availability=lambda: None))
         console.state.preferences.set_enabled("models", "tmd_resnet", False)
         console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked, tmd])
+        seed_browse_fixture(console.state.workspace)
         print(console.client.base, flush=True)
         sys.stdin.read()
     finally:
@@ -1253,12 +1275,199 @@ async function checkTimeTabs(browser, url) {
         a.click('[data-page="simulation"]'),
       ]);
       const referenceA = await perturb(a, 2);
+      await checkTimeArchive(a, first);
       const diagnostics = (await chart.json()).diagnostics[0];
       await reopen(b, second, referenceB, 5);
       await reopen(a, first, referenceA, 3);
       assert.match(diagnostics, /3 个 UTC 采样点 · 2025-01-01/);
+      await checkLateTimeChart(a, kind, first, second);
       console.log(output, "two tabs preserved both synthetic references and UTC windows");
     }
+  } finally {
+    await context.close();
+  }
+}
+
+// Inspect the actual saved CSVs and archives through the same local Python
+// interpreter as the fixture. A requested group ID alone cannot prove identity.
+function readPanelData(file, zipped = true) {
+  const root = path.resolve(__dirname, "../..");
+  const venv = path.resolve(root, process.env.UV_PROJECT_ENVIRONMENT || ".venv");
+  const python = path.join(venv, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const inspect = `
+import csv, io, json, sys
+from pathlib import Path
+from zipfile import ZipFile
+def rows(contents):
+    return list(csv.DictReader(io.StringIO(contents.decode("utf-8"))))
+def observations(contents):
+    return [[r["time_utc"][:13].replace(" ", "T"), r["parameter"], float(r["value"])]
+            for r in rows(contents)]
+if sys.argv[2] == "csv":
+    result = observations(Path(sys.argv[1]).read_bytes())
+else:
+    with ZipFile(sys.argv[1]) as package:
+        if "observations.csv" in package.namelist():
+            result = observations(package.read("observations.csv"))
+        else:
+            field = json.loads(package.read("result-1.json"))
+            result = {"run": field["run_id"], "count": field["shape"][0],
+                      "utc": sorted({r["time_utc"][:13] for r in rows(package.read("result-1.csv"))})}
+print(json.dumps(result))
+`;
+  return JSON.parse(execFileSync(python, ["-B", "-c", inspect, file, zipped ? "zip" : "csv"]));
+}
+
+async function panelArchive(tab, panel) {
+  const [download] = await Promise.all([
+    tab.waitForEvent("download"),
+    tab.locator(panel + " .result-downloads:visible").first().getByText("下载完整数据").click(),
+  ]);
+  return readPanelData(await download.path());
+}
+
+async function checkTimeArchive(tab, selected) {
+  assert.match(await tab.innerText("#map-diagnostics"), /3 个 UTC 采样点 · 2025-01-01/);
+  assert.deepEqual(await panelArchive(tab, "#simulation-results"), {
+    run: selected.run, count: 3, utc: ["2025-01-01T00", "2025-01-01T01", "2025-01-01T02"],
+  });
+}
+
+async function checkLateTimeChart(tab, kind, first, second) {
+  // Deliver the real server image for A only after B is visible in this tab.
+  const image = tab.locator(`#${kind}-image`);
+  await image.waitFor();
+  let release, held;
+  const delay = new Promise(resolve => { release = resolve; });
+  const pending = new Promise(resolve => { held = resolve; });
+  const matchesOld = url => url.pathname === `/api/${kind}` &&
+    url.searchParams.get("result_id") === first.group && url.searchParams.get("scale") === "linear";
+  await tab.route(matchesOld, async route => {
+    const response = await route.fetch();
+    held();
+    await delay;
+    await route.fulfill({response});
+  }, {times: 1});
+  try {
+    await Promise.all([
+      tab.waitForRequest(request => matchesOld(new URL(request.url()))),
+      tab.selectOption(`#${kind}-scale`, "linear"),
+    ]);
+    await pending;
+    await tab.selectOption("#density-group", second.group);
+    await tab.click("#density-switch");
+    await tab.locator("#map-diagnostics").filter({hasText:/5 个 UTC 采样点 · 2025-01-02/}).waitFor();
+    const src = await image.getAttribute("src");
+    const old = tab.waitForResponse(response => matchesOld(new URL(response.url())));
+    release();
+    await (await old).finished();
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await image.getAttribute("src") === src, true, "late scale response changed B's image");
+    assert.match(await tab.innerText("#map-diagnostics"), /5 个 UTC 采样点 · 2025-01-02/);
+    assert.deepEqual(await panelArchive(tab, "#simulation-results"), {
+      run: second.run, count: 5,
+      utc: ["2025-01-02T00", "2025-01-02T01", "2025-01-02T02", "2025-01-02T03", "2025-01-02T04"],
+    });
+    await tab.click('[data-page="comparison"]');
+    await tab.selectOption("#comparison-kind", kind);
+    await tab.check(`#comparison-${kind}-picker input[value="${first.group}"]`);
+    await tab.locator(`#comparison-${kind}-image`).waitFor();
+    const saved = await panelArchive(tab, `#comparison-${kind}-pane`);
+    assert.equal(saved.run, first.run);
+    assert.equal(saved.count, 3);
+  } finally {
+    release();
+  }
+}
+
+async function checkBrowseTabs(browser, url) {
+  const context = await browser.newContext({viewport: {width:1366, height:840}});
+  await context.route("**/*", route => new URL(route.request().url()).origin === url
+    ? route.continue() : route.abort());
+  try {
+    const [a, b] = await Promise.all([context.newPage(), context.newPage()]);
+    for (const tab of [a, b]) {
+      await tab.goto(url);
+      await tab.locator("#version:not(:empty)").waitFor({state:"attached"});
+      await tab.click('[data-page="browse"]');
+    }
+    const stamp = hour => "2025-02-01T" + String(hour).padStart(2, "0");
+    const query = async (tab, name, hour) => {
+      await tab.bringToFront();
+      await tab.fill("#browse-start", stamp(hour) + ":00:00Z");
+      await tab.fill("#browse-end", stamp(hour+6) + ":00:00Z");
+      await tab.click("#browse-param-none");
+      await tab.check(`#browse-parameters input[value="${name}"]`);
+      const [response] = await Promise.all([tab.waitForResponse("**/api/browse"), tab.click("#browse-query")]);
+      assert.equal(response.status(), 202);
+      await tab.waitForFunction(id => S.job?.id === id && S.job.status !== "running",
+        (await response.json()).id, {timeout:60000});
+      await tab.locator("#browse-image").waitFor();
+      await tab.locator("#browse-image").evaluate(el => el.decode());
+      assert.deepEqual(await tab.locator("#browse-table tbody tr td:nth-child(2)").allTextContents(), [name, name]);
+    };
+    const checkFirst = async () => {
+      await a.bringToFront();
+      const image = a.locator("#browse-image");
+      await image.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
+      await a.mouse.move(2, 1);
+      const box = await image.boundingBox();
+      const [probe] = await Promise.all([
+        a.waitForResponse("**/api/browse/probe**"),
+        a.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.5),
+      ]);
+      assert.equal(probe.status(), 200);
+      const point = await probe.json();
+      assert.equal(point.parameter, "Kp");
+      assert.equal(point.time, "2025-02-01T03:00:00Z");
+      assert.equal(point.samples[0].value, 2);
+      await a.locator("#browse-tooltip:visible .tt-value").first().waitFor();
+      assert.equal(await a.locator("#browse-tooltip .tt-value").first().innerText(), "2");
+      await a.click("#browse-export");
+      const status = a.locator("#browse-export-status");
+      await status.filter({hasText:"已导出"}).waitFor();
+      const file = (await status.innerText()).replace(/^已导出：/, "");
+      assert.equal(path.dirname(file), path.join(await a.innerText("#data-root"), "exports"));
+      const expected = [[stamp(0), "Kp", 1], [stamp(3), "Kp", 2]];
+      assert.deepEqual(readPanelData(file, false), expected);
+      assert.deepEqual(await panelArchive(a, "#page-browse"), expected);
+    };
+    await query(a, "Kp", 0);
+    await query(b, "Kp", 6);
+    await checkFirst();
+    await query(b, "ap", 0);
+    await checkFirst();
+    // Hold a real probe while changing the chart. The old answer must not
+    // reopen its tooltip or change the new table.
+    let release, held;
+    const delay = new Promise(resolve => { release = resolve; });
+    const pending = new Promise(resolve => { held = resolve; });
+    await a.route("**/api/browse/probe**", async route => {
+      const response = await route.fetch();
+      held();
+      await delay;
+      await route.fulfill({response});
+    }, {times:1});
+    try {
+      await a.mouse.move(2, 1);
+      const image = a.locator("#browse-image");
+      await image.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
+      const box = await image.boundingBox();
+      await Promise.all([
+        a.waitForRequest("**/api/browse/probe**"),
+        a.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5),
+      ]);
+      await pending;
+      await query(a, "ap", 6);
+      const old = a.waitForResponse("**/api/browse/probe**");
+      release();
+      await (await old).finished();
+      assert.ok(await a.locator("#browse-tooltip").isHidden());
+      assert.deepEqual(await panelArchive(a, "#page-browse"), [[stamp(6), "ap", 9], [stamp(9), "ap", 10]]);
+    } finally {
+      release();
+    }
+    console.log("Two synthetic browser windows kept probe, CSV and ZIP on their own UTC samples");
   } finally {
     await context.close();
   }
@@ -1337,6 +1546,8 @@ async function verify(browser, url) {
   await checkScience(browser,url);
   await checkOrbitAverages(page);
   await checkTimeTabs(browser, url);
+  await checkBrowseTabs(browser, url);
+  await require("./workspace-integrity.cjs")(browser, url);
   assert.deepEqual(errors, []);
 }
 

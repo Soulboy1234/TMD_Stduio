@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from thermodensity.core.files import file_sha256
 from thermodensity.services.orbit_inputs import import_spacecraft_csv
 from thermodensity.services.orbit_store import OrbitStore, OrbitWriter
 
@@ -19,7 +20,18 @@ def stored(tmp_path):
     directory = store.directory(run_id)
     directory.mkdir(parents=True)
     stamp = "2025-01-01T00:00:00Z"
+    # Keep unrelated rollback, cancellation and pagination tests on a verified v1 record.
+    for filename in (
+        "request",
+        "spacecraft_snapshot",
+        "environment_snapshot",
+        "eop_snapshot",
+        "diagnostics",
+    ):
+        (directory / f"{filename}.json").write_text("{}", encoding="utf-8")
+    OrbitWriter(directory / "trajectory.nc", stamp).close()
     manifest = dict(
+        schema_version=1,
         run_id=run_id,
         name="original",
         epoch=stamp,
@@ -28,7 +40,7 @@ def stored(tmp_path):
         model="fixture",
         status="partial",
         partial=True,
-        sha256={},
+        sha256={file.name: file_sha256(file) for file in directory.iterdir()},
     )
     (directory / "manifest.json").write_text(json.dumps(manifest))
     return store, directory, run_id
@@ -88,6 +100,10 @@ def test_empty_writer_has_no_accepted_trajectory(stored):
         assert writer.count == 0
     finally:
         writer.close()
+    path = directory / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    manifest["sha256"]["trajectory.nc"] = file_sha256(directory / "trajectory.nc")
+    path.write_text(json.dumps(manifest), "utf-8")
     with pytest.raises(ValueError, match="no accepted"):
         store.read(run_id)
 
@@ -153,7 +169,6 @@ def test_orbit_export_cancellation_removes_staging(stored, tmp_path, monkeypatch
     import h5netcdf
 
     from thermodensity.core.exceptions import SimulationCancelled
-    from thermodensity.core.files import file_sha256
     from thermodensity.export import orbit_export
 
     store, directory, run_id = stored
@@ -165,7 +180,7 @@ def test_orbit_export_cancellation_removes_staging(stored, tmp_path, monkeypatch
             data.create_variable(name, ("sample",), float)[:] = [0.0]
     metadata = directory / "manifest.json"
     manifest = json.loads(metadata.read_text())
-    manifest["sha256"] = {"trajectory.nc": file_sha256(trajectory)}
+    manifest["sha256"]["trajectory.nc"] = file_sha256(trajectory)
     metadata.write_text(json.dumps(manifest))
     monkeypatch.setattr(store, "read", Mock(side_effect=AssertionError("display page in export")))
     monkeypatch.setattr(orbit_export, "orbit_averages", Mock(return_value={}))
@@ -173,9 +188,8 @@ def test_orbit_export_cancellation_removes_staging(stored, tmp_path, monkeypatch
         orbit_export, "draw_orbit", lambda _, path, track: path.write_bytes(b"fixture")
     )
     cancelled = Mock()
-    cancelled.is_set.side_effect = [False] * ["inputs", "csv", "plot", "publish"].index(stage) + [
-        True
-    ]
+    stages = ["inputs"] * len(manifest["sha256"]) + ["csv", "plot", "publish"]
+    cancelled.is_set.side_effect = [False] * stages.index(stage) + [True]
     output = tmp_path / "exports"
     with pytest.raises(SimulationCancelled):
         orbit_export.export_orbit(store, output, run_id, cancelled)
@@ -201,7 +215,6 @@ def test_daily_export_keeps_every_minute_beyond_the_display_budget(stored, tmp_p
 
     import numpy as np
 
-    from thermodensity.core.files import file_sha256
     from thermodensity.export import orbit_export
 
     store, directory, run_id = stored
@@ -227,7 +240,8 @@ def test_daily_export_keeps_every_minute_beyond_the_display_budget(stored, tmp_p
         writer.close()
     metadata = directory / "manifest.json"
     manifest = json.loads(metadata.read_text())
-    manifest.update(actual_end="2025-01-05T00:00:00Z", sha256={"trajectory.nc": file_sha256(nc)})
+    manifest["actual_end"] = "2025-01-05T00:00:00Z"
+    manifest["sha256"]["trajectory.nc"] = file_sha256(nc)
     metadata.write_text(json.dumps(manifest))
 
     def verify_plot(columns, path, track):

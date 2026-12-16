@@ -109,13 +109,24 @@ class DriverProvenance:
 
 
 @dataclass(frozen=True)
+class SpatialDriverSummary:
+    """Per-time component limits and the median over all original inputs."""
+
+    positions: int
+    minimum: FloatArray
+    maximum: FloatArray
+    window_median: float
+
+
+@dataclass(frozen=True)
 class DriverTrace:
-    """One resolved driver as the model actually consumed it.
+    """Display trace derived from the resolved model inputs.
 
     ``times`` carries one UTC entry per request sample; ``values`` keeps the
     model-facing width, so a vector driver such as the NRLMSIS 3 h ap history
-    has shape ``(samples, width)``. The trace exists for display and audit: it
-    is the same array the kernel received, not a re-read of the source.
+    has shape ``(samples, width)``. When a section varies with position,
+    ``values`` contains per-time spatial medians, ``spatial`` describes their
+    ranges, and the original arrays remain in the run's input records.
     """
 
     model: str
@@ -123,6 +134,7 @@ class DriverTrace:
     unit: str
     times: TimeArray
     values: FloatArray
+    spatial: SpatialDriverSummary | None = None
 
 
 def utc_array(value: Any) -> TimeArray:

@@ -1,7 +1,7 @@
 """Persist complete or failed invocations in the existing model history tables."""
 
 import json
-import os
+import logging
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from thermodensity.core.exceptions import StorageError
 from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid
 from thermodensity.core.result import encode_json, result_hash
@@ -37,6 +38,29 @@ class RunArtifact:
     path: Path
     format: str
     sha256: str
+
+
+def _recover_bundle(bundle: Path, files: list[tuple[Path, str]], root: Path) -> None:
+    """Only publish a registered, intact export. Never replace a conflicting target."""
+    target = bundle / "summary.json"
+    pending = bundle / "summary.json.pending"
+    if not any(path == target for path, _ in files):
+        return
+    if any(part.is_symlink() for part in pending.parents if part.is_relative_to(root)):
+        return
+    if pending.is_symlink() or not pending.is_file() or target.is_symlink() or target.exists():
+        return
+    for path, digest in files:
+        original = pending if path == target else path
+        if original.is_symlink() or not original.is_file() or file_sha256(original) != digest:
+            raise ValueError(f"export file missing, unsafe or damaged: {path.name}")
+    # A partially registered summary must not publish a bundle with unchecked files.
+    summary = json.loads(pending.read_text("utf-8"))
+    expected = {(path.name, digest) for path, digest in files if path != target}
+    declared = {(item["path"], item["sha256"]) for item in summary["files"]}
+    if not expected or expected != declared:
+        raise ValueError("export summary and registered files disagree")
+    pending.rename(target)
 
 
 class ModelRunRepository:
@@ -227,33 +251,33 @@ class ModelRunRepository:
                 is not None
             )
 
-    def recover_exports(self, directory: Path) -> None:
-        """Complete publish operations whose artifacts already committed."""
+    def recover_exports(self, directory: Path, *, paths: WorkspacePaths | None = None) -> None:
+        """Follow registered workspace paths, including nested and relocated exports."""
+        if directory.is_symlink() or not directory.is_dir():
+            return
+        paths = paths or WorkspacePaths.open(database_root(self.database_path))
+        if directory.resolve() != paths.root / "exports":
+            return
+        logger = logging.getLogger(__name__)
+        bundles: dict[Path, list[tuple[Path, str]]] = {}
         with connect(self.database_path) as connection:
-            for pending in directory.glob("grid-*/summary.json.pending"):
-                if pending.is_symlink() or pending.parent.is_symlink():
+            rows = connection.execute("SELECT DISTINCT path, sha256 FROM model_run_artifacts")
+            for name, digest in rows.fetchall():
+                try:
+                    relative = paths.relative(name)
+                except StorageError as error:
+                    logger.warning("Invalid export path retained: %s", error)
                     continue
-                target = pending.with_suffix("")
-                if target.exists():
+                if relative is None or relative.parts[0] != "exports":
                     continue
-                bundle = pending.parent
-                artifacts = connection.execute(
-                    "SELECT DISTINCT path, sha256 FROM model_run_artifacts "
-                    "WHERE starts_with(path, ?)",
-                    [str(bundle) + os.sep],
-                ).fetchall()
-                if not any(path == str(target) for path, _ in artifacts):
-                    continue
-                for path, digest in artifacts:
-                    checked = pending if path == str(target) else Path(path)
-                    if (
-                        not checked.is_file()
-                        or checked.is_symlink()
-                        or file_sha256(checked) != digest
-                    ):
-                        break
-                else:
-                    pending.rename(target)
+                path = paths.root / relative
+                if path.parent.name.startswith("grid-"):
+                    bundles.setdefault(path.parent, []).append((path, digest))
+            for bundle, files in bundles.items():
+                try:
+                    _recover_bundle(bundle, files, paths.root)
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    logger.warning("Unpublished grid export retained at %s: %s", bundle, error)
 
     def cache_origin(self, run_id: str) -> tuple[str, str, str] | None:
         with connect(self.database_path) as connection:

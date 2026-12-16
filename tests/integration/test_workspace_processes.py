@@ -77,6 +77,10 @@ from thermodensity.services.model_service import ModelService
 from thermodensity.services.simulation_service import SimulationService
 
 root, mode = Path(sys.argv[1]), sys.argv[2]
+destination = root / "exports"
+if mode.endswith("-nested"):
+    mode = mode.removesuffix("-nested")
+    destination /= "grid-20261217-010203"
 stamp = "2025-01-01T12:00:00Z"
 native_calls = []
 def forbidden_native(*args, **kwargs):
@@ -144,7 +148,7 @@ def progress(update):
 
 field, = service.run([request], manual, progress=progress)
 if mode.startswith("export-"):
-    GridExportService(service.history).export([field], root / "exports")
+    GridExportService(service.history).export([field], destination)
 print(json.dumps({"run": field.run_id, "status": service.history.get(field.run_id)["status"],
                   "native_calls": native_calls}))
 """
@@ -202,23 +206,54 @@ def test_recover_unregistered_cache(tmp_path: Path, phase: str, exitcode: int) -
 
 
 @pytest.mark.parametrize("phase,exitcode", [("export-published", 44), ("export-registered", 45)])
-def test_recover_export_registration(tmp_path: Path, phase: str, exitcode: int) -> None:
+@pytest.mark.parametrize("nested", [False, True])
+def test_recover_export_registration(
+    tmp_path: Path, phase: str, exitcode: int, nested: bool
+) -> None:
+    import json
+
+    import h5netcdf
+
     from thermodensity.core.files import file_sha256
+    from thermodensity.services.backup_service import create_backup, restore_backup, verify_backup
     from thermodensity.services.simulation_service import SimulationService
 
-    stopped = _grid_child(tmp_path, phase)
+    root = tmp_path / "synthetic"
+    stopped = _grid_child(root, phase + ("-nested" if nested else ""))
     assert stopped.returncode == exitcode, stopped.stderr
-    (pending,) = (tmp_path / "exports").glob("grid-*/summary.json.pending")
+    (pending,) = (root / "exports").rglob("summary.json.pending")
+    assert len(pending.relative_to(root).parts) == (4 if nested else 3)
     assert not pending.with_suffix("").exists()
-    service = SimulationService.from_config(data_root=tmp_path)
-    run = service.history.list_runs()[0]
-    artifacts = service.history.get(str(run["run_id"]))["artifacts"]
+    expected = pending.read_bytes()
+    service = SimulationService.from_config(data_root=root)
+    try:
+        run = service.history.list_runs()[0]
+        artifacts = service.history.get(str(run["run_id"]))["artifacts"]
+        if phase == "export-published":
+            assert artifacts == [] and pending.read_bytes() == expected
+            assert not pending.with_suffix("").exists()
+        else:
+            assert len(artifacts) == 5 and not pending.exists()
+            assert pending.with_suffix("").read_bytes() == expected
+            for item in artifacts:
+                assert file_sha256(Path(item["path"])) == item["sha256"]
+    finally:
+        service.models.close()
+
+    backup = tmp_path / "backup"
+    assert create_backup(root, backup) == verify_backup(backup)
+    root.rename(tmp_path / "offline")
+    restored = tmp_path / "restored"
+    restore_backup(backup, restored)
+    bundle = restored / pending.parent.relative_to(root)
     if phase == "export-published":
-        assert artifacts == [] and pending.is_file()
+        assert not bundle.exists()
     else:
-        assert len(artifacts) == 5 and not pending.exists()
-        for item in artifacts:
-            assert file_sha256(Path(item["path"])) == item["sha256"]
+        assert json.loads((bundle / "summary.json").read_bytes()) == json.loads(expected)
+        with h5netcdf.File(bundle / "process-fixture.nc", "r") as file:
+            assert file.variables["density"].shape == (1, 1, 37, 72)
+        again = tmp_path / "second"
+        assert create_backup(restored, again) == verify_backup(again)
 
 
 _SYNC_ACTOR = """

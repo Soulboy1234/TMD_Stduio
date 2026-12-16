@@ -7,7 +7,13 @@ from enum import StrEnum
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _PRODUCT_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
-_FRACTIONAL_SECONDS = re.compile(r"T\d{2}:\d{2}:\d{2}[.,](?P<fraction>\d+)(?:Z|[+-]\d{2}:?\d{2})$")
+# Calendar dates, extended or compact clocks, and UTC or an explicit offset.
+# datetime.fromisoformat alone accepts arbitrary separators and truncates fractions.
+_TIMESTAMP = re.compile(
+    r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})[Tt ][0-9]{2}"
+    r"(?:(:?)[0-9]{2}(?:\1[0-9]{2}(?:[.,](?P<fraction>[0-9]+))?)?)?"
+    r"(?:Z|[+-][0-9]{2}(?::?[0-5][0-9])?)?"
+)
 
 
 def as_utc(value: datetime) -> datetime:
@@ -17,11 +23,16 @@ def as_utc(value: datetime) -> datetime:
 
 
 def parse_utc(value: str) -> datetime:
-    if match := _FRACTIONAL_SECONDS.search(value):
-        fraction = match.group("fraction")
-        if len(fraction) > 6 and any(digit != "0" for digit in fraction[6:]):
-            raise ValueError("UTC timestamps require microsecond precision or coarser")
-    return as_utc(datetime.fromisoformat(value))
+    match = _TIMESTAMP.fullmatch(value)
+    if not match:
+        raise ValueError("Invalid UTC timestamp. Use a timezone-aware ISO 8601 date and time")
+    fraction = match.group("fraction") or ""
+    if fraction[6:].strip("0"):
+        raise ValueError("UTC timestamps require microsecond precision or coarser")
+    try:
+        return as_utc(datetime.fromisoformat(value))
+    except OverflowError as error:
+        raise ValueError("UTC timestamp is outside the supported date range") from error
 
 
 @dataclass(frozen=True, order=True)

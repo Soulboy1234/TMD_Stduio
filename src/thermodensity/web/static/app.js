@@ -2,6 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const obsoleteWorkspace = "已忽略原工作区的响应";
 const S = {
   bootstrap: null,
   results: null,
@@ -40,6 +41,7 @@ const S = {
   syncOverview: null,
   coverageSeq: 0,
   browseResult: null,
+  browseRevision: 0,
   browseView: null,
   browseProbeSeq: 0,
   perturb: null,
@@ -63,10 +65,15 @@ async function api(path, body, signal) {
   const options = body === undefined
     ? { cache: "no-store" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const workspace = S.bootstrap?.workspace_id;
+  if (workspace) options.headers = {...options.headers, "X-Workspace-Id": workspace};
   if (signal) options.signal = signal;
   const response = await fetch(path, options);
   let data = null;
   try { data = await response.json(); } catch (_) { data = null; }
+  if (workspace && workspace !== S.bootstrap?.workspace_id) {
+    throw new DOMException(obsoleteWorkspace, "AbortError");
+  }
   if (!response.ok) {
     const error = new Error((data && data.error) || `HTTP ${response.status}`);
     error.status = response.status;
@@ -76,6 +83,7 @@ async function api(path, body, signal) {
 }
 
 function toast(message, isError = false) {
+  if (message === obsoleteWorkspace) return;
   const box = $("toast");
   box.textContent = message;
   box.classList.toggle("error", isError);
@@ -579,10 +587,13 @@ function updateBusy() {
     if (!node) continue;
     if (id === "change-root") {
       node.disabled = running || Boolean(S.bootstrap && S.bootstrap.pinned);
+    } else if (id === "sync-retry") {
+      node.disabled = running || !["failed","cancelled","interrupted"].includes(S.syncSelection?.["状态"]);
     } else if (id === "browse-export") {
-      node.disabled = running || !S.browseResult;
+      node.disabled = running || !S.browseResult?.count;
     } else if (id === "export") {
-      node.disabled = running || !S.results || S.results.kind !== "grid";
+      node.disabled = running || !S.results || S.results.kind !== "grid" ||
+        !S.map.rendered || S.map.rendered.result_id !== S.densityId;
     } else {
       node.disabled = running;
     }
@@ -647,8 +658,20 @@ async function cancelCurrentJob() {
 
 const pollRetryMs = [500, 1000, 2000, 4000, 8000];
 
-function trackJob(job) {
+// A second page may have changed the selection before either the 202 response
+// or the terminal job arrives. Only the requesting panel may publish the result.
+async function submitPanelJob(path, payload, current) {
+  try {
+    const job = await api(path, payload);
+    if (current()) trackJob(job, current);
+  } catch (error) {
+    if (current()) throw error;
+  }
+}
+
+function trackJob(job, current = null) {
   clearTimeout(S.pollTimer);
+  S.jobPanelCurrent = current;
   S.pollFailures = 0;
   S.pollingId = null;
   S.cancelRequestedId = null;
@@ -742,6 +765,7 @@ async function finishJob(job) {
 
 async function afterJob(job) {
   if (S.cancelRequestedId === job.id) S.cancelRequestedId = null;
+  if (S.jobPanelCurrent && !S.jobPanelCurrent()) return;
   if (job.kind === "export" && job.status !== "completed") {
     $("export-status").textContent = job.status === "cancelled" ? "导出已取消" : "导出失败";
   }
@@ -804,7 +828,12 @@ async function resumeJob() {
   try {
     const data = await api("/api/job");
     if (!data.job || S.job) return;
-    if (data.job.status === "running") trackJob(data.job);
+    if (data.job.status === "running") {
+      // A newly opened page can monitor another tab's job without receiving
+      // its table or starting an unsolicited local download.
+      const external = ["browse", "browse_export", "result_download"].includes(data.job.kind);
+      trackJob(data.job, external ? () => false : null);
+    }
     else {
       S.job = data.job;
       renderJob(data.job);
@@ -1008,13 +1037,21 @@ function fillViewSelect(select, views, preferred) {
   if (preferred && list.some((view) => view.key === preferred)) select.value = preferred;
 }
 
-async function loadMap(page) {
+async function loadMap(page, draft = null) {
   const isComparison = page === "comparison";
   const config = isComparison ? S.compare : S.map;
   const select = isComparison ? $("comparison-view") : $("view-select");
   if (select.value) config.view = select.value;
   const token = ++mapToken;
-  clearGridView(isComparison);
+  // Only an explicit restyle of this very map may retain its previous frame.
+  const keepFrame = draft && !isComparison && config.rendered?.result_id === S.densityId &&
+    config.projection !== "globe" && !$("map-image").hidden;
+  if (!keepFrame) clearGridView(isComparison);
+  const style = {
+    scale: draft ? draft.scale : config.scale, limits: draft ? draft.limits : config.limits,
+    projection: config.projection,
+  };
+  const requested = {...config, ...style};
   const empty = isComparison ? $("comparison-empty") : $("empty-figure");
   empty.hidden = true;
   const diagnostics = isComparison ? $("comparison-diagnostics") : $("map-diagnostics");
@@ -1029,21 +1066,34 @@ async function loadMap(page) {
       "拖动可旋转球面，经纬网标注为地方平太阳时。请通过经纬度输入采样，导出前请切回平面投影。";
     const panel = globePanel(page);
     panel.root.hidden = false;
-    await loadGlobe(panel, token);
+    await loadGlobe(panel, token, requested);
     return;
   }
   hideGlobe(page);
-  const params = gridViewParams(page, config);
-  params.set("projection", config.projection);
+  const params = gridViewParams(page, requested);
+  params.set("projection", style.projection);
+  const resultId = S.densityId;
   try {
     const data = await api(`/api/map?${params.toString()}`);
     if (token !== mapToken) return;
     const image = isComparison ? $("comparison-image") : $("map-image");
-    image.src = data.image;
-    await image.decode?.();
-    if (token !== mapToken) return;
+    // Decode away from the live image. A late or unreadable response must
+    // never replace the pixels without also replacing their export parameters.
+    const frame = keepFrame ? new Image() : image;
+    frame.src = data.image;
+    await frame.decode?.();
+    if (token !== mapToken || (!isComparison && resultId !== S.densityId)) return;
+    if (keepFrame) {
+      clearGridView(false);
+      image.src = frame.src;
+    }
     image.hidden = false;
     diagnostics.textContent = data.diagnostics.join("\n");
+    if (!isComparison) {
+      Object.assign(config, style);
+      config.rendered = {result_id: resultId, ...style};
+      $("export").disabled = S.job?.status === "running" || !resultId;
+    }
     setGridMeta(isComparison, data);
     // Repainting a map must not replace a partially typed coordinate with its centre.
     if (!isComparison && data.axes?.length && !S.map.sampleInitialized) {
@@ -1057,8 +1107,8 @@ async function loadMap(page) {
     }
   } catch (error) {
     if (token !== mapToken) return;
-    empty.hidden = false;
-    diagnostics.textContent = error.message;
+    empty.hidden = Boolean(keepFrame);
+    diagnostics.textContent = keepFrame ? "应用失败，仍显示并导出上次成功的地图。" + error.message : error.message;
   }
 }
 
@@ -1066,6 +1116,10 @@ async function loadMap(page) {
 function setGridMeta(isComparison, data) {
   const config = isComparison ? S.compare : S.map;
   config.meta = data;
+  if (!isComparison && !data) {
+    config.rendered = null;
+    $("export").disabled = true;
+  }
   $(isComparison ? "comparison-sample" : "sample-query").disabled = !data?.sample_run_ids?.length;
 }
 
@@ -1268,14 +1322,14 @@ function renderGlobeMeta(panel, data) {
 }
 
 /** Sphere textures come from the same grid result; each sphere gets its own canvas. */
-async function loadGlobe(panel, token) {
+async function loadGlobe(panel, token, requested) {
   if (!panel) return;
   const isComparison = panel.name === "comparison";
   panel.loading.hidden = false;
   panel.loading.textContent = "正在生成球面纹理…";
   panel.note.textContent = "";
   try {
-    const params = gridViewParams(panel.name, isComparison ? S.compare : S.map);
+    const params = gridViewParams(panel.name, requested);
     const data = await api(`/api/globe?${params.toString()}`);
     if (token !== mapToken) return;
     const textures = (data.textures && data.textures.length)
@@ -1307,6 +1361,10 @@ async function loadGlobe(panel, token) {
           ready += 1;
           if (token === mapToken && ready === textures.length) {
             panel.loading.hidden = true;
+            if (!isComparison) {
+              S.map.scale = requested.scale;
+              S.map.limits = requested.limits;
+            }
             setGridMeta(isComparison, data);
           }
         },
@@ -1407,14 +1465,13 @@ async function exportResults() {
     toast("球面视图不支持导出，请切换到 Plate Carrée 或 Robinson 后再导出", true);
     return;
   }
+  const rendered = S.map.rendered;
+  if (!rendered || rendered.result_id !== S.densityId || $("map-image").hidden) {
+    toast("请等待当前结果的地图成功绘制后再导出", true);
+    return;
+  }
   try {
-    const limits = S.map.limits;
-    const job = await api("/api/export", {
-      result_id: S.densityId,
-      scale: S.map.scale,
-      projection: S.map.projection,
-      limits,
-    });
+    const job = await api("/api/export", rendered);
     trackJob(job);
   } catch (error) {
     toast(error.message, true);
@@ -1482,9 +1539,9 @@ async function loadHistory() {
     const params = new URLSearchParams();
     if ($("history-model").value) params.set("model", $("history-model").value);
     if ($("history-task").value.trim()) params.set("task", $("history-task").value.trim());
-    const root = S.bootstrap.data_root;
+    const root = S.bootstrap.workspace_id;
     const data = await api(`/api/history?${params.toString()}`);
-    if (root !== S.bootstrap.data_root) return;
+    if (root !== S.bootstrap.workspace_id) return;
 
     const body = $("history-table").querySelector("tbody");
     body.innerHTML = data.runs.map((run, index) => `
@@ -1823,8 +1880,10 @@ function applyBrowseRange(hours) {
 }
 
 async function startBrowse() {
+  const revision = ++S.browseRevision;
   try {
     const payload = {
+      workspace_id: S.bootstrap.workspace_id,
       start: $("browse-start").value.trim(),
       end: $("browse-end").value.trim(),
       source: $("browse-source").value || null,
@@ -1832,19 +1891,22 @@ async function startBrowse() {
       cadence_seconds: $("browse-cadence").value || null,
       parameters: readBrowseParameters(),
     };
-    const job = await api("/api/browse", payload);
-    trackJob(job);
+    await submitPanelJob("/api/browse", payload, () =>
+      revision === S.browseRevision && payload.workspace_id === S.bootstrap.workspace_id);
   } catch (error) {
     toast(error.message, true);
   }
 }
 
 function renderBrowse(result) {
+  if (!result?.query_id || result.workspace_id !== S.bootstrap.workspace_id) return;
   S.browseResult = result;
+  $("browse-export-status").textContent = "";
   const rows = Array.isArray(result.rows) ? result.rows : [];
   const hasImage = Boolean(result.image);
   $("browse-message").textContent = result.message;
   if (hasImage) $("browse-image").src = result.image;
+  else $("browse-image").removeAttribute("src");
   $("browse-chart-layer").hidden = !hasImage;
   $("browse-chart-empty").hidden = hasImage;
   S.browseView = hasImage && result.window && Array.isArray(result.axes)
@@ -1863,11 +1925,20 @@ function renderBrowse(result) {
   updateBusy();
 }
 
+function browseSelection(result) {
+  if (!result?.query_id || result.workspace_id !== S.bootstrap.workspace_id) {
+    throw new Error("环境查询已失效，请重新查询本地记录");
+  }
+  return {workspace_id: result.workspace_id, query_id: result.query_id};
+}
+
 async function exportBrowse() {
   if (!S.browseResult) { toast("请先查询本地记录", true); return; }
   $("browse-export-status").textContent = "正在导出 CSV…";
   try {
-    trackJob(await api("/api/browse/export", {}));
+    const result = S.browseResult;
+    await submitPanelJob("/api/browse/export", browseSelection(result), () =>
+      S.browseResult === result && result.workspace_id === S.bootstrap.workspace_id);
   } catch (error) {
     $("browse-export-status").textContent = "";
     toast(error.message, true);
@@ -1875,6 +1946,7 @@ async function exportBrowse() {
 }
 
 function resetBrowse() {
+  S.browseRevision += 1;
   S.browseResult = null;
   S.browseView = null;
   $("browse-chart-layer").hidden = true;
@@ -1937,17 +2009,20 @@ function browseHover(event) {
   $("browse-tooltip").hidden = true;
   clearTimeout(browseProbeTimer);
   const token = ++S.browseProbeSeq;
+  const result = S.browseResult;
   browseProbeTimer = setTimeout(async () => {
     try {
-      const data = await api(
-        `/api/browse/probe?parameter=${encodeURIComponent(row.parameter)}` +
-        `&time=${encodeURIComponent(new Date(moment).toISOString())}`,
-      );
-      if (token !== S.browseProbeSeq) return;
+      const params = new URLSearchParams({
+        ...browseSelection(result), parameter: row.parameter, time: new Date(moment).toISOString(),
+      });
+      const data = await api(`/api/browse/probe?${params}`);
+      if (token !== S.browseProbeSeq || result !== S.browseResult) return;
       showBrowseProbe(data);
     } catch (error) {
-      if (token !== S.browseProbeSeq) return;
-      showBrowseProbe({ parameter: row.parameter, unit: row.unit, time: null, samples: [] });
+      if (token !== S.browseProbeSeq || result !== S.browseResult) return;
+      hideBrowseHover();
+      if (error.status === 409) resetBrowse();
+      toast(error.message, true);
     }
   }, 40);
 }
@@ -2094,6 +2169,9 @@ function renderPerturbation(data) {
   $("perturb-window").textContent = `${span}${samples} 个 UTC 采样点`;
   const notes = [];
   if (data.truncated) notes.push("曲线点数超出上限，已等步长抽稀");
+  if (data.models.some(model => model.curves.some(curve => curve.spatial))) {
+    notes.push("同一时刻有空间差异的驱动按分量绘制空间中位数，悬停可查看该时刻的范围。计算保留各位置原值");
+  }
   const vectors = data.models.flatMap((model) =>
     model.curves.filter((curve) => curve.components > 1));
   if (vectors.length) {
@@ -2137,6 +2215,8 @@ function renderPerturbation(data) {
           dash: perturbDash(part + 1),
           times: curve.times,
           values,
+          minimum: curve.spatial?.minimum[part],
+          maximum: curve.spatial?.maximum[part],
         });
       });
     }
@@ -2166,7 +2246,17 @@ function renderPerturbForms(data) {
         <input type="number" step="any" min="${item.minimum}" max="${item.maximum}"
           value="${Number(item.value)}" data-driver="${escapeHtml(item.name)}">
       </label>`).join("");
+    const spatialNotes = model.curves.filter(curve => curve.spatial).map(curve => {
+      const { positions, window_minimum, window_maximum } = curve.spatial;
+      const range = `${formatPerturbValue(window_minimum)} 至 ${formatPerturbValue(window_maximum)}`;
+      return `${escapeHtml(curve.name)} 在 ${positions} 个位置有空间差异，窗口范围 ${range} ${escapeHtml(curve.unit)}`;
+    });
+    if (spatialNotes.length) {
+      spatialNotes.push("窗口中位数按全部时刻、位置和分量的原值计算");
+      if (editable.some(item => item.name === "dTc")) spatialNotes.push("dTc 默认取 0");
+    }
     const notes = [
+      ...spatialNotes,
       ...editable.filter((item) => Number(item.width) > 1).map((item) =>
         `${escapeHtml(item.name)} 含 ${item.width} 个分量，该常数填入全部分量`),
       ...derived.map((item) => {
@@ -2360,7 +2450,8 @@ function drawPerturbChart() {
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     const width = row.components > 1 ? ` · ${row.components} 个分量` : "";
-    ctx.fillText(`${row.name} · ${row.unit}${width}`, layout.left, rowTop + 9);
+    const spatial = row.series.some(series => series.minimum) ? " · 空间中位数" : "";
+    ctx.fillText(`${row.name} · ${row.unit}${width}${spatial}`, layout.left, rowTop + 9);
     ctx.font = "10px " + getComputedStyle(document.body).fontFamily;
     ctx.fillStyle = PERTURB_MUTED;
     ctx.textAlign = "right";
@@ -2532,13 +2623,17 @@ function showPerturbTooltip(row, time) {
       group = { model: series.model, label: series.label, color: series.color, time: series.times[point], parts: [] };
       groups.push(group);
     }
-    group.parts.push({ component: series.component, value: series.values[point] });
+    const value = formatPerturbValue(series.values[point]);
+    const text = series.minimum
+      ? `空间中位数 ${value}（${formatPerturbValue(series.minimum[point])} 至 ${formatPerturbValue(series.maximum[point])}）`
+      : value;
+    group.parts.push({ component: series.component, text });
   }
   const lines = groups.map((group) => {
     const parts = [...group.parts].sort((left, right) => left.component - right.component);
     const text = row.components > 1
-      ? parts.map((part) => `#${part.component} ${formatPerturbValue(part.value)}`).join(" · ")
-      : formatPerturbValue(parts[0].value);
+      ? parts.map((part) => `#${part.component} ${part.text}`).join(" · ")
+      : parts[0].text;
     const wide = row.components > 1 ? " vector" : "";
     const clock = group.time === time ? "" : ` <span class="tt-at">${formatSampleClock(group.time, time)}</span>`;
     return `<div class="tt-row"><span class="tt-label">` +
@@ -2704,6 +2799,7 @@ async function loadSyncOverview() {
   try {
     renderSyncOverview(await api("/api/sync/overview"));
   } catch (error) {
+    if (error.name === "AbortError") return;
     $("sync-overview-message").textContent = `读取本地覆盖失败：${error.message}`;
     toast(error.message, true);
   }
@@ -2951,6 +3047,9 @@ function buildSyncStatusFilter(table) {
 
 function fillSyncJobs() {
   const table = S.syncTable;
+  S.syncSelection = null;
+  $("sync-retry").disabled = true;
+  $("sync-job-details").textContent = "";
   if (!table) return;
   const status = $("sync-status").value;
   const statusIndex = table.columns.indexOf("状态");
@@ -2968,6 +3067,7 @@ function fillSyncJobs() {
   for (const tr of $("sync-jobs").querySelectorAll("tbody tr")) {
     tr.addEventListener("click", () => {
       S.syncSelection = rows[Number(tr.dataset.index)].record;
+      updateBusy();
       $("sync-job-details").textContent = JSON.stringify(S.syncSelection, null, 2);
       for (const other of $("sync-jobs").querySelectorAll("tbody tr")) {
         other.classList.toggle("selected", other === tr);
@@ -3035,6 +3135,36 @@ function bindSelectionTrack(group) {
   sizes.observe(group);
   for (const button of buttons) sizes.observe(button);
   position();
+}
+
+function resetWorkspace(next) {
+  clearTimeout(S.pollTimer);
+  Object.assign(S, {
+    job: null, pollingId: null, pollFailures: 0, cancelRequestedId: null, jobPanelCurrent: null,
+    syncSelection: null, syncTable: null, syncOverview: null, results: null, densityId: "",
+  });
+  ++S.coverageSeq;
+  for (const id of ["sync-job-details", "sync-jobs", "sync-run-note", "sync-result", "sync-targets",
+    "sync-coverage-weeks", "sync-coverage-months", "sync-coverage-summary", "sync-coverage-message",
+    "sync-overview-message", "sync-source-cards", "sync-periods", "history-details-text", "overview-message",
+    "overview-coverage", "overview-stored", "overview-recent", "overview-models", "log"]) {
+    $(id).replaceChildren();
+  }
+  $("sync-status").replaceChildren(new Option("全部", ""));
+  $("sync-coverage-refresh").disabled = false;
+  $("sync-targets-box").hidden = $("sync-coverage-body").hidden = $("job-recheck").hidden = true;
+  $("progress-bar").classList.remove("indeterminate");
+  $("progress-bar").style.width = "0";
+  $("history-table").querySelector("tbody").replaceChildren();
+  $("history-task").value = $("history-model").value = "";
+  historyBar.update();
+  densitySelections.clear();
+  resetBrowse();
+  resetComparison();
+  applyBootstrap(next);
+  if (S.page === "settings") showSettingsTab(S.settingsTab);
+  if (S.page === "sync") { loadSyncJobs(); loadSyncCoverage(); }
+  status("工作区已就绪", "ready");
 }
 
 function bindWorkspace() {
@@ -3700,7 +3830,6 @@ function bindEvents() {
       toast(error.message, true);
     }
   });
-  $("map-scale").addEventListener("change", () => { S.map.scale = $("map-scale").value; });
   $("map-projection").addEventListener("change", () => {
     S.map.projection = $("map-projection").value;
     // 投影决定主显示区的内容，选中即切换；色标与手动上下限仍由「应用地图设置」提交。
@@ -3713,19 +3842,13 @@ function bindEvents() {
     $("limit-max").disabled = !$("manual-limits").checked;
   });
   $("apply-style").addEventListener("click", () => {
-    S.map.scale = $("map-scale").value;
-    S.map.projection = $("map-projection").value;
-    if ($("manual-limits").checked) {
-      S.map.limits = [numberOrNull($("limit-min").value), numberOrNull($("limit-max").value)];
-      if (S.map.limits[0] === null || S.map.limits[1] === null) {
-        toast("手动色标需填写上下限", true);
-        S.map.limits = null;
-        return;
-      }
-    } else {
-      S.map.limits = null;
+    const limits = $("manual-limits").checked
+      ? [numberOrNull($("limit-min").value), numberOrNull($("limit-max").value)] : null;
+    if (limits && (limits.includes(null) || limits[0] >= limits[1])) {
+      toast("手动色标需填写有限上下限，且下限小于上限", true);
+      return;
     }
-    loadMap("simulation");
+    loadMap("simulation", {scale: $("map-scale").value, limits});
   });
   $("view-select").addEventListener("change", () => {
     S.map.view = $("view-select").value;
@@ -3926,13 +4049,8 @@ function bindEvents() {
     const value = window.prompt("输入相对当前项目或绝对数据根路径", current);
     if (!value || value.trim() === current) return;
     try {
-      applyBootstrap(await api("/api/workspace", { data_root: value.trim() }));
-      $("history-table").querySelector("tbody").replaceChildren();
-      historyBar.update();
-      S.syncOverview = null;
-      resetBrowse();
-      densitySelections.clear();
-      resetComparison();
+      const next = await api("/api/workspace", { data_root: value.trim() });
+      resetWorkspace(next);
       await refreshResults();
       toast("已切换数据根");
     } catch (error) {

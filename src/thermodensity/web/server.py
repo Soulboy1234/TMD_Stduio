@@ -53,6 +53,9 @@ class StudioServer(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], state: StudioState) -> None:
         self.state = state
+        # Serialize mutation admission with root changes. Workers and polling
+        # remain independent of this lock.
+        self.submission_lock = threading.RLock()
         super().__init__((runtime.console_host(address[0]), address[1]), StudioHandler)
 
 
@@ -78,12 +81,24 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         # Empty selection keys must not silently become a legacy unscoped read.
-        scoped = parsed.path in {"/api/series", "/api/section", "/api/perturbation/inputs"}
+        scoped = parsed.path in {
+            "/api/series",
+            "/api/section",
+            "/api/perturbation/inputs",
+            "/api/browse/probe",
+        }
         params = parse_qs(parsed.query, keep_blank_values=scoped)
         query = {key: values[0] for key, values in params.items()}
         try:
             payload = self._read_json() if method == "POST" else {}
-            self._route(method, parsed.path, query, payload)
+            expected = self.headers.get("X-Workspace-Id")
+            if method == "POST":
+                with self.server.submission_lock:
+                    self._check_workspace(expected)
+                    self._route(method, parsed.path, query, payload)
+            else:
+                self._check_workspace(expected)
+                self._route(method, parsed.path, query, payload)
         except ApiError as error:
             self._send_json({"error": str(error)}, error.status)
         except (ThermoDensityError, ValueError, KeyError, TypeError, OSError) as error:
@@ -95,6 +110,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 {"error": f"{type(error).__name__}: {error}"},
                 HTTPStatus.INTERNAL_SERVER_ERROR,
             )
+
+    def _check_workspace(self, expected: str | None) -> None:
+        if expected is not None and expected != self.server.state.workspace_id:
+            raise ApiError("工作区已切换，请刷新页面后重新选择", HTTPStatus.CONFLICT)
 
     def _host_allowed(self) -> bool:
         host = (self.headers.get("Host") or "").lower()
@@ -138,6 +157,10 @@ class StudioHandler(BaseHTTPRequestHandler):
         return data
 
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+        # A GET admitted before a switch may finish against the new workspace.
+        # Recheck only successful reads so the conflict itself can be returned.
+        if self.command == "GET" and status == HTTPStatus.OK:
+            self._check_workspace(self.headers.get("X-Workspace-Id"))
         body = json.dumps(json_ready(payload), ensure_ascii=False, allow_nan=False).encode()
         self.send_response(status)
         if self.close_connection:
@@ -176,6 +199,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             endpoint = path.removeprefix("/api/orbit/")
             if method == "GET" and endpoint == "download":
                 file = state.workspace.orbit.download(query["run_id"], query["export_id"])
+                self._check_workspace(self.headers.get("X-Workspace-Id"))
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header(
@@ -231,6 +255,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             from thermodensity.services.result_archive import ResultArchiveService
 
             file = ResultArchiveService(state.settings.data_root).download(query["id"])
+            self._check_workspace(self.headers.get("X-Workspace-Id"))
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/zip")
             self.send_header("Content-Disposition", 'attachment; filename="simulation-results.zip"')

@@ -118,6 +118,7 @@ class Nrlmsis21:
             validation_status="NRL Fortran daily-Ap and storm-time references verified",
             package_version=version("pymsis"),
             native_automatic_supported=True,
+            database_sync_source="gfz",
             driver_provider="pymsis / DuckDB GFZ Fobs, Ap, ap / manual",
             driver_interpolations=(DriverInterpolation.STEP, DriverInterpolation.LINEAR),
             model_options={
