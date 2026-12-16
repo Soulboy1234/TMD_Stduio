@@ -9,6 +9,15 @@
 | 3.x | [轨道增量](#2026-12-08--v3-轨道开发增量) · [时变驱动](#2026-12-09--轨道时变环境驱动序列输入与分析分组) · [物理计算审查](#2026-12-10--310-物理计算审查与缺陷修复) |
 | 初始阶段与 1.x、2.x | [初始化](#2026-11-20--phase-0-项目初始化) · [1.0.0 基线](#2026-11-22--v100-本地开发基线) · [浏览器控制台](#2026-11-24--windows-迁移与浏览器控制台) · [2.1.0 基线](#2026-12-08--v210-本地开发基线与-github-同步) |
 
+## 2026-12-16 强磁暴事件覆盖核查
+
+在 `docs/storm-census-2002-present` 分支基于 `f7b3552` 开展[下一轮选例](PROMO_STORM.md#2002-年以来的强磁暴选例调查)。仅读本机档案，另在隔离目录查指定事件的产品。没有运行模型、更新成片、改动数据库或改变自动驱动策略。报告和明细仅供本地科研，不提交输入文件、卫星统计或 PDF。
+
+- 2026-12-16 核查项目 OMNI2 小时档和 [Kyoto WDC](https://wdc.kugi.kyoto-u.ac.jp/dstdir/index.html) 的 30 个月表。2002-01-01 00 时至 2026-12-16 00 时 UTC 共 218,761 个连续小时。Dst ≤ −170 nT 共 172 小时，按连续性列 21 段。相邻达标标签间隔不超过 24 小时归到同组，共 19 组。2021 年起含暂定、速报值。并列最低者先用首小时，再复核次小时。遵循 [WDC 数据使用与署名要求](https://wdc.kugi.kyoto-u.ac.jp/wdc/Sec3.html)。
+- 核查 [NASA OMNI](https://omniweb.gsfc.nasa.gov/html/omni_min_data.html) HRO v01 月档或项目同名留档。2024 年 8 月、10 月用 [HRO2](https://omniweb.gsfc.nasa.gov/form/omni_min_def.html) v01 单列复核，未与旧档拼接。以 T 为最低小时起点，六项行星际参数按原标签统计 [T−6 h, T+6 h) 与 [T−24 h, T+96 h) 缺口。另查 TMD 延迟、历史空窗与日通量，沿用 12 月 15 日留存的 CelesTrak SW-All 和 SET 8_1_0、DTCFILE 快照检查自动输入。仅作[模型驱动](MODEL_VALIDATION.md)覆盖筛查。
+- 卫星资料采用本机 [Mehta CHAMP](https://doi.org/10.1002/2016SW001562) 和 [VirES HAPI](https://vires.services/hapi/) 的 GRACE、GRACE-FO 与 Swarm DNS 产品，另查 [GFZ RSO](https://dataservices.gfz.de/10.5880/gfz_orbit/rso/gfz-rapid-science-orbits) 定轨。高度与密度分开核验。Data provided by the European Space Agency. 按[使用条件](RELEASE_RIGHTS.md)限定内部科研。选择事件后仍须复核发布许可、质量标志及定轨来源。
+- 复核 21 行总表、低谷窗口 15,120 个分钟标记与 708 条交叠缺口，检查全部 17 页 PDF 的文字、链接和渲染。执行 `git diff --check`、`scripts/quality/check_project.py --fast` 与文档链接、轨道验证标识、服务 SQL 三个离线测试模块。快速检查通过，10 项离线测试通过、0 项失败。逐条比对 PDF 回读时间与明细，708 条均一致。
+
 ## 2026-12-15 十月磁暴三模型审片
 
 在 `docs/promo-champ-three-models` 分支基于 `c4f0d6b` 完成[三模型版](PROMO_STORM.md#十月磁暴三模型版)和密度报告。本机隔离科研目录保留输入摘要、冻结记录和成片。仅提交文档，未变更应用、默认质量策略、用户数据库或设置，未对外发布。
