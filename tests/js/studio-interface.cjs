@@ -1547,7 +1547,7 @@ async function verify(browser, url) {
   await checkOrbitAverages(page);
   await checkTimeTabs(browser, url);
   await checkBrowseTabs(browser, url);
-  await require("./workspace-integrity.cjs")(browser, url);
+  await require("./helpers/workspace-integrity.cjs")(browser, url);
   assert.deepEqual(errors, []);
 }
 

@@ -522,9 +522,19 @@ def test_resnet_display_preserves_dense_minute_boundaries_across_pages(console_f
         )
     finally:
         writer.close()
+    # Supply a complete v1 bundle so the test reaches the display budget and pagination.
+    for stem in (
+        "request",
+        "spacecraft_snapshot",
+        "environment_snapshot",
+        "eop_snapshot",
+        "diagnostics",
+    ):
+        write_json(directory / f"{stem}.json", {"fixture": "synthetic minute boundaries"})
     write_json(
         directory / "manifest.json",
         {
+            "schema_version": 1,
             "run_id": run_id,
             "name": "synthetic minute boundaries",
             "model": "tmd_resnet",
@@ -533,7 +543,7 @@ def test_resnet_display_preserves_dense_minute_boundaries_across_pages(console_f
             "epoch": start.isoformat(),
             "actual_end": (start + timedelta(seconds=duration)).isoformat(),
             "created_at": start.isoformat(),
-            "sha256": {path.name: sha256(path.read_bytes()).hexdigest()},
+            "sha256": {f.name: sha256(f.read_bytes()).hexdigest() for f in directory.iterdir()},
         },
     )
     get = console.client.get
