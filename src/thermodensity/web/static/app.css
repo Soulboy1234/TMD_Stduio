@@ -1006,6 +1006,8 @@ button.help-trigger[aria-pressed=true]::before {
   margin-top: 12px;
 }
 .sync-config .sync-group { margin: 0; }
+/* Keep a full YYYY-MM-DDTHH:mm:ssZ value and its input padding on each line. */
+.sync-config .field-row > label { min-width: min(100%, calc(20ch + 3em)); }
 
 /* ------------------------------------------------------- coverage calendar */
 
@@ -1377,6 +1379,13 @@ body.param-dragging * { cursor: grabbing !important; }
   min-width: 0;
 }
 .chart-viewport:has(> :is(img, canvas)[hidden]) { display: none; }
+/* Keep the lock and zoom label above the image. The viewport clips only the
+   transformed plot, so its bounds still describe the downloaded PNG crop. */
+.figure-frame:has(> .chart-viewport > img:not([hidden])) {
+  position: relative;
+  padding-top: 44px;
+}
+.figure-frame > .chart-viewport { position: static; }
 .chart-viewport > :is(img, canvas) {
   width: 100%;
   transform-origin: 0 0;

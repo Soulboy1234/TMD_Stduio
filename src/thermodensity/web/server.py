@@ -340,6 +340,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             if path.suffix == ".geojson"
             else mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         )
+        if path.suffix == ".mjs":
+            # The module loader requires JavaScript even without an OS MIME mapping.
+            content_type = "text/javascript"
         if content_type.startswith("text/") or content_type == "application/javascript":
             content_type += "; charset=utf-8"
         self._send_bytes(path.read_bytes(), content_type)

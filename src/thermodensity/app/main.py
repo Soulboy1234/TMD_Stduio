@@ -168,7 +168,7 @@ def _write(text: str) -> None:
 
 def _fatal_dialog(message: str) -> None:
     """A shortcut starts pythonw without a console, so surface fatal errors visibly."""
-    if sys.platform != "win32":
+    if sys.platform != "win32" or os.environ.get(lifecycle.LAUNCHER_CHILD_ENV) == "1":
         return
     try:
         import ctypes

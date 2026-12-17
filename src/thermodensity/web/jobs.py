@@ -102,7 +102,9 @@ class Job:
             # Publication and cancellation race under exactly one lock.
             with self._lock:
                 if self._cancelling:
-                    raise SimulationCancelled("导出已取消")
+                    raise SimulationCancelled(
+                        "打开历史结果已取消" if self.kind == "open" else "导出已取消"
+                    )
                 self.stage = "committing"
             return
         if isinstance(event, SimulationTask):

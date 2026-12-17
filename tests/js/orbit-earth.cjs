@@ -5,7 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const root = path.resolve(__dirname, "../..");
-const T = require(path.join(root, "src/thermodensity/web/static/vendor/three.min.js"));
+import("../../src/thermodensity/web/static/vendor/three.module.min.mjs").then(async T => {
+assert.equal(T.REVISION, "155");
 const source = fs.readFileSync(path.join(root, "src/thermodensity/web/static/orbit-earth.js"), "utf8");
 const asset = JSON.parse(fs.readFileSync(path.join(root, "src/thermodensity/web/static/orbit-coastlines.geojson"), "utf8"));
 class Element {
@@ -140,7 +141,6 @@ pendingTextures[2].onError(new Error("after disposal"));
 assert.equal(late.mesh.material.map, null);
 assert.equal(textureErrors, 1);
 
-(async () => {
   await Promise.all([geography.loadCoastlines(), geography.loadCoastlines()]);
   assert.equal(fetchCount, 1);
   let attempts = 0;
@@ -153,4 +153,4 @@ assert.equal(textureErrors, 1);
   await retryContext.window.OrbitEarth.loadCoastlines();
   assert.equal(attempts, 2);
   console.log("10 checks passed: ITRS/WGS84 axes; offline asset; surface chords; front/back labels; inertial rotation; responsive/dispose/fallback; cached load/retry; texture UV/winding; sRGB/filtering; texture failure/disposal/late callback");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+}).catch(error => { console.error(error); process.exitCode = 1; });

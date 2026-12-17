@@ -4,7 +4,8 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from importlib.metadata import version
+from importlib import util
+from importlib.metadata import PackageNotFoundError, version
 from threading import Lock
 from typing import cast
 
@@ -16,6 +17,7 @@ from thermodensity.core.schemas import DensityField, DriverMode, FloatArray, Sim
 from thermodensity.models.base import (
     DriverRequirement,
     ModelMetadata,
+    ModelStatus,
     ResolvedDrivers,
     ValidationReport,
     validate_altitude,
@@ -27,6 +29,7 @@ MJD_EPOCH = datetime(1858, 11, 17, tzinfo=UTC)
 _EPOCH_MIN = datetime(1950, 1, 1, tzinfo=UTC)
 _EPOCH_MAX = datetime(2051, 1, 1, tzinfo=UTC)
 _IMPORT_LOCK = Lock()
+_REPAIR = "请按项目锁文件恢复依赖并重启应用。"
 LATITUDE_CONVENTIONS = ("geodetic", "geocentric")
 LATITUDE_WARNING = (
     "JB2008 内核纬度标定口径待核实。默认直传 WGS84 大地纬度，地心纬度仅供敏感性分析。"
@@ -70,6 +73,21 @@ JB_REQUIREMENTS = (
 )
 
 
+def _backend_status() -> tuple[str | None, str | None]:
+    """Discover top-level modules without initializing pyatmos, IERS or Numba."""
+    try:
+        installed = version("pyatmos")
+    except PackageNotFoundError:
+        return None, f"未找到 pyatmos 安装元数据。{_REPAIR}"
+    if util.find_spec("pyatmos") is None:
+        return installed, f"未找到 pyatmos 模块。{_REPAIR}"
+    # 1.2.7 eagerly imports coesa76 and MSISE, even for the JB2008 submodule.
+    # Probe the required module itself, not an inferred setuptools version cutoff.
+    if installed == "1.2.7" and util.find_spec("pkg_resources") is None:
+        return installed, f"pyatmos {installed} 缺少 pkg_resources（setuptools）。{_REPAIR}"
+    return installed, None
+
+
 @lru_cache(maxsize=1)
 def _load_kernel() -> Callable[..., tuple[FloatArray, float]]:
     # Upstream offers this switch to suppress unrelated IERS downloads at package import.
@@ -78,6 +96,9 @@ def _load_kernel() -> Callable[..., tuple[FloatArray, float]]:
         os.environ["ENABLE_IERS_LOAD"] = "false"
         try:
             from pyatmos.jb2008.JB2008_subfunc import JB2008
+        except ImportError as error:
+            dependency = error.name or "pyatmos"
+            raise ModelError(f"JB2008 无法导入 {dependency}。{_REPAIR}") from error
         finally:
             if previous is None:
                 os.environ.pop("ENABLE_IERS_LOAD", None)
@@ -106,6 +127,7 @@ def _geometry(stamp: datetime) -> tuple[float, float, tuple[float, float], float
 
 class Jb2008:
     def get_metadata(self) -> ModelMetadata:
+        installed, reason = _backend_status()
         return ModelMetadata(
             "jb2008",
             "JB2008",
@@ -118,15 +140,16 @@ class Jb2008:
             frozenset(DriverMode),
             available_outputs=("density", "temperature", "exospheric_temperature"),
             license_status="本机非商业学术研究：Bowman 源码移植及其使用 SET 历史驱动的依据待核查",
-            validation_status="Orekit point and SET grid references checked",
-            package_version=version("pyatmos"),
-            native_automatic_supported=True,
+            validation_status=reason or "Orekit point and SET grid references checked",
+            status=ModelStatus.UNAVAILABLE if reason else ModelStatus.EXPERIMENTAL,
+            package_version=installed,
+            native_automatic_supported=reason is None,
             driver_provider="SET snapshots / DuckDB SET observations / manual",
             model_options={"latitude_convention": LATITUDE_CONVENTIONS},
             orbit_model_options={"latitude_convention": LATITUDE_CONVENTIONS[0]},
             orbit_warnings=(LATITUDE_WARNING,),
-            orbit_supported=True,
-            orbit_disabled_reason="",
+            orbit_supported=reason is None,
+            orbit_disabled_reason=reason or "",
             orbit_driver_cadence_s=3600,
             orbit_linear_drivers=("dTc",),
             orbit_integer_drivers=("dTc",),

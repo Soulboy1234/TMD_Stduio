@@ -118,6 +118,8 @@ class SourceCoverage:
     last_utc: str | None
     parameters: tuple[str, ...]
     products: tuple[ProductCoverage, ...]
+    # Exclusive boundary for a download window. last_utc is a sample timestamp.
+    end_utc: str | None
 
 
 @dataclass(frozen=True)
@@ -256,6 +258,16 @@ class DesktopDataService:
             items = grouped[source]
             firsts = [item.first_utc for item in items if item.first_utc]
             lasts = [item.last_utc for item in items if item.last_utc]
+            # A late three-hour sample and an earlier daily sample have
+            # different right edges. Unpopulated products contribute neither.
+            end = max(
+                (
+                    pd.Timestamp(item.last_utc) + pd.Timedelta(seconds=item.cadence_seconds)
+                    for item in items
+                    if item.rows and item.last_utc
+                ),
+                default=None,
+            )
             sources.append(
                 SourceCoverage(
                     source,
@@ -265,6 +277,7 @@ class DesktopDataService:
                     max(lasts) if lasts else None,
                     tuple(sorted({name for item in items for name in item.parameters})),
                     tuple(items),
+                    _iso(end),
                 )
             )
         return SyncOverview(_iso(datetime.now(UTC)) or "", tuple(sources))

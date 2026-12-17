@@ -170,6 +170,8 @@ class SimulationService:
         try:
             report("resolving_drivers")
             task.check_cancelled()
+            # An unavailable backend may lack distribution metadata used by the cache key.
+            self.models.check_availability(metadata)
             engine = _engine_metadata(metadata, revision)
             if metadata.model_id == "tmd_resnet":
                 # Persist results, but do not reuse stochastic grids until the complete

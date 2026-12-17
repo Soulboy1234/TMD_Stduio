@@ -219,3 +219,45 @@ def test_no_terminal_and_dialog_fallback(monkeypatch):
         lifecycle._say("test")
         main._fatal_dialog("test")
     assert box.call_count == 2
+
+
+@pytest.mark.parametrize("outcome", ["exit", "ready", "timeout"])
+def test_child_exit_is_reaped_while_waiting_without_shortening_slow_start(
+    monkeypatch, instance, outcome
+):
+    # A zombie still appears alive to a PID-only check on Unix.
+    now = 0.0
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    child = Mock(pid=PID, poll=lambda: 1 if outcome == "exit" and now >= 0.3 else None)
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    monkeypatch.setattr(runtime, "process_alive", lambda _: True)
+    monkeypatch.setattr(
+        runtime, "read", lambda: instance if now >= 42 and outcome == "ready" else None
+    )
+    monkeypatch.setattr(runtime.RuntimeState, "healthy", lambda self: True)
+    result = runtime.wait_until_ready(PID, lifecycle.READY_TIMEOUT, child.poll)
+    if outcome == "exit":
+        assert result is None and now < 1
+    elif outcome == "ready":
+        assert result is instance and 42 <= now < lifecycle.READY_TIMEOUT
+    else:
+        assert result is None and now >= lifecycle.READY_TIMEOUT
+
+
+def test_detached_child_reports_to_parent_without_modal_dialog(tmp_path, monkeypatch):
+    spawn = Mock()
+    monkeypatch.setattr(lifecycle.subprocess, "Popen", spawn)
+    lifecycle._spawn(["synthetic-child"], tmp_path / "log")
+    child = spawn.call_args.kwargs["env"]
+    monkeypatch.setenv(lifecycle.LAUNCHER_CHILD_ENV, child[lifecycle.LAUNCHER_CHILD_ENV])
+    monkeypatch.setattr(main, "sys", SimpleNamespace(platform="win32"))
+    box = Mock()
+    monkeypatch.setattr(
+        ctypes, "windll", SimpleNamespace(user32=SimpleNamespace(MessageBoxW=box)), raising=False
+    )
+    main._fatal_dialog("synthetic failure")
+    box.assert_not_called()

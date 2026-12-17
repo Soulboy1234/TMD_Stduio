@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -251,14 +252,19 @@ def terminate(pid: int, grace: float = 5.0) -> bool:
     return _wait_gone(pid, 2.0)
 
 
-def wait_until_ready(pid: int | None, timeout: float = 30.0) -> RuntimeState | None:
+def wait_until_ready(
+    pid: int | None, timeout: float = 30.0, poll: Callable[[], int | None] | None = None
+) -> RuntimeState | None:
     """Poll the runtime record written by the child console process."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        # A PID probe alone still sees an exited, unreaped child as alive.
+        if poll is not None and poll() is not None:
+            return None
         state = read()
         if state is not None and (pid is None or state.pid == pid) and state.healthy():
             return state
-        if pid is not None and not process_alive(pid):
+        if poll is None and pid is not None and not process_alive(pid):
             # The child died before publishing a usable record.
             return None
         time.sleep(0.1)

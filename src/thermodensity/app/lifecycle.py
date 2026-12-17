@@ -26,6 +26,7 @@ from thermodensity import APP_NAME
 from thermodensity.core.config import AppSettings
 from thermodensity.web import runtime
 
+LAUNCHER_CHILD_ENV = "THERMODENSITY_LAUNCHER_CHILD"
 READY_TIMEOUT = 45.0
 STOP_TIMEOUT = 20.0
 # A console busy with a grid run can take a moment to answer, so the reuse
@@ -52,7 +53,7 @@ def start(
     log_path = _log_path(settings)
     command = _child_command(args)
     child = _spawn(command, log_path)
-    state = runtime.wait_until_ready(child.pid, READY_TIMEOUT)
+    state = runtime.wait_until_ready(child.pid, READY_TIMEOUT, child.poll)
     if state is None:
         if child.poll() is None:
             runtime.terminate(child.pid)
@@ -197,6 +198,9 @@ def _spawn(command: list[str], log_path: Path) -> "subprocess.Popen[bytes]":
     log_path.parent.mkdir(parents=True, exist_ok=True)
     environment = dict(os.environ)
     environment.setdefault("PYTHONIOENCODING", "utf-8")
+    # The parent surfaces startup errors from this log. A modal child dialog on
+    # Windows would prevent it from observing an early exit until the timeout.
+    environment[LAUNCHER_CHILD_ENV] = "1"
     with log_path.open("ab") as log:
         log.write(f"\n--- {APP_NAME} start ---\n".encode())
         log.flush()

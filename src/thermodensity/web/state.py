@@ -401,7 +401,10 @@ class GridOutcome:
 
     @classmethod
     def restore(cls, history: HistoryService, ids: Sequence[str]) -> "GridOutcome":
-        results = [history.open_grid(key) for key in ids]
+        results = []
+        for key in ids:
+            checkpoint()
+            results.append(history.open_grid(key))
         return cls(tuple(field for field, _ in results), tuple(run for _, run in results))
 
     @property
@@ -788,7 +791,10 @@ class StudioState:
         self.workspace.history.save_group(kind, group_id, created, outcome.fields, section)
         self.library.add(kind, outcome, result_id=group_id, created_at=created)
 
-    def _load_group(self, group: dict[str, Any], *, restoring: bool = False) -> ResultEntry:
+    def _read_group(
+        self, group: dict[str, Any], *, restoring: bool = False
+    ) -> GridOutcome | SeriesOutcome:
+        """Read the candidate without changing the retained or active selection."""
         history = self.workspace.history
         ids = group["ids"]
         kind = group["kind"]
@@ -805,9 +811,12 @@ class StudioState:
             # publishing them. A damaged driver must not displace a good result.
             if not restoring or not self.library:
                 _ = outcome.samples
+        return outcome
+
+    def _load_group(self, group: dict[str, Any], *, restoring: bool = False) -> ResultEntry:
         return self.library.add(
-            kind,
-            outcome,
+            group["kind"],
+            self._read_group(group, restoring=restoring),
             result_id=group["group_id"],
             created_at=group["created_at"],
             oldest=restoring,
@@ -1585,8 +1594,9 @@ class StudioState:
 
     # ----------------------------------------------------------------- results
 
-    def _grid_payload(self) -> dict[str, Any]:
-        outcome = self.grid
+    def _grid_payload(self, outcome: GridOutcome | None = None) -> dict[str, Any]:
+        if outcome is None:
+            outcome = self.grid
         if outcome is None:
             return {"kind": None, "fields": [], "records": [], "views": []}
         return {
@@ -1605,8 +1615,9 @@ class StudioState:
     def _time_result_id(self, kind: ResultKind, outcome: SeriesOutcome) -> str | None:
         return next((e.result_id for e in self.library.entries(kind) if e.outcome is outcome), None)
 
-    def _series_payload(self) -> dict[str, Any]:
-        outcome = self.series
+    def _series_payload(self, outcome: SeriesOutcome | None = None) -> dict[str, Any]:
+        if outcome is None:
+            outcome = self.series
         if outcome is None:
             return {"kind": None, "fields": [], "records": []}
         return {
@@ -1620,8 +1631,9 @@ class StudioState:
             "records": outcome.summaries,
         }
 
-    def _section_payload(self) -> dict[str, Any]:
-        outcome = self.section
+    def _section_payload(self, outcome: SectionOutcome | None = None) -> dict[str, Any]:
+        if outcome is None:
+            outcome = self.section
         if outcome is None:
             return {
                 "kind": None,
@@ -3234,19 +3246,43 @@ class StudioState:
         ids = self.select_runs(run_ids)
         workspace = self.workspace
 
-        def operation(_report: Any, _cancelled: Event) -> dict[str, Any]:
-            self._legacy_sample_ids.clear()
-            groups = workspace.history.groups(1, ids[0])
-            if groups and (groups[0]["kind"] != "grid" or groups[0]["ids"] == list(ids)):
-                entry = self._load_group(groups[0])
-                setattr(self, entry.kind, entry.outcome)
-                self.last_output = entry.kind
-            else:
-                self.grid = GridOutcome.restore(workspace.history, ids)
-                self.library.add("grid", self.grid)
-                self.last_output = "grid"
-            self.perturbations.clear()
-            return self.results(self.last_output)
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            with operation_context(report, cancelled):
+                checkpoint()
+                groups = workspace.history.groups(1, ids[0])
+                checkpoint()
+                group = groups[0] if groups else None
+                if group and group["kind"] == "grid" and group["ids"] != list(ids):
+                    group = None  # Opening one member of a grid group creates a separate view.
+                outcome = (
+                    self._read_group(group)
+                    if group
+                    else GridOutcome.restore(workspace.history, ids)
+                )
+                checkpoint()
+                # Prepare the response too. A broken preview must not displace a good result.
+                kind: ResultKind
+                if isinstance(outcome, GridOutcome):
+                    kind, payload = "grid", self._grid_payload(outcome)
+                elif isinstance(outcome, SectionOutcome):
+                    kind, payload = "section", self._section_payload(outcome)
+                else:
+                    kind, payload = "series", self._series_payload(outcome)
+
+            with self._lock:
+                report(BEGIN_PUBLICATION)
+                entry = self.library.add(
+                    kind,
+                    outcome,
+                    result_id=group["group_id"] if group else None,
+                    created_at=group["created_at"] if group else None,
+                )
+                setattr(self, kind, outcome)
+                self.last_output = kind
+                self._legacy_sample_ids.clear()
+                self.perturbations.clear()
+                payload["result_id"] = entry.result_id
+            return payload
 
         return self._start("open", operation).view()
 

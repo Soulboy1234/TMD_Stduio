@@ -1547,6 +1547,9 @@ async function verify(browser, url) {
   await checkOrbitAverages(page);
   await checkTimeTabs(browser, url);
   await checkBrowseTabs(browser, url);
+  await require("./helpers/coverage-and-views.cjs")(browser, url);
+  await require("./helpers/three-runtime.cjs")(browser, url);
+  await require("./helpers/shutdown-feedback.cjs")(browser, url);
   await require("./helpers/workspace-integrity.cjs")(browser, url);
   assert.deepEqual(errors, []);
 }

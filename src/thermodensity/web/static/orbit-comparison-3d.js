@@ -37,7 +37,7 @@
     function refresh() {
       if(!g)return;
       g.dirty=true;
-      const T=window.THREE,key=`${range}:${raw?.start_index}:${raw?.stop_index}`;
+      const T=window.Globe3D.three,key=`${range}:${raw?.start_index}:${raw?.stop_index}`;
       for(const line of lines){
         const objects=g.tracks[line.key];
         if(g.pathKey!==key){
@@ -83,7 +83,7 @@
       try{
         const [,coastlines]=await Promise.all([options.ensureRuntime(),window.OrbitEarth.loadCoastlines().catch(()=>null)]);
         if(closed||!active||generation!==token)return;
-        const T=window.THREE,renderer=new T.WebGLRenderer({antialias:true});
+        const T=window.Globe3D.three,renderer=new T.WebGLRenderer({antialias:true});
         const scene=new T.Scene(),camera=new T.PerspectiveCamera(40,1,.01,100);camera.up.set(0,0,1);
         g={renderer,scene,camera,frame:0,dirty:true,tracks:{},pathKey:null};
         stage.replaceChildren(renderer.domElement);renderer.setPixelRatio(Math.min(devicePixelRatio,2));

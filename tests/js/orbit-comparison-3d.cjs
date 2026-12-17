@@ -1,7 +1,9 @@
 /* Bundled Three.js with fake GPU/image I/O. Synthetic, offline positions only. */
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
-const root=path.resolve(__dirname,"../.."),T=require(path.join(root,"src/thermodensity/web/static/vendor/three.min.js"));
+const root=path.resolve(__dirname,"../..");
+import("../../src/thermodensity/web/static/vendor/three.module.min.mjs").then(async T => {
+assert.equal(T.REVISION, "155");
 const {ViewElement}=require("./view-fixtures.cjs");
 const renderers=[],frames=new Map();let frame=0,surfacesDisposed=0,geographiesDisposed=0,disconnected=0;
 class Renderer {
@@ -10,7 +12,7 @@ class Renderer {
   render(scene,camera){this.renders=(this.renders||0)+1;this.scene=scene;this.camera=camera;scene.updateMatrixWorld();camera.updateMatrixWorld();}
   dispose(){this.disposed=true;}forceContextLoss(){this.lost=true;}
 }
-const context={window:{THREE:{...T,WebGLRenderer:Renderer},OrbitEarth:{
+const context={window:{OrbitEarth:{
   loadCoastlines:async()=>[],
   createSurface:()=>({mesh:new T.Mesh(new T.SphereGeometry(1),new T.MeshBasicMaterial()),dispose(){surfacesDisposed++;}}),
   create:()=>({updateLabels(){},dispose(){geographiesDisposed++;}}),
@@ -18,7 +20,8 @@ const context={window:{THREE:{...T,WebGLRenderer:Renderer},OrbitEarth:{
 requestAnimationFrame:fn=>{frames.set(++frame,fn);return frame;},cancelAnimationFrame:id=>frames.delete(id)};
 Object.assign(context.window,{requestAnimationFrame:context.requestAnimationFrame,cancelAnimationFrame:context.cancelAnimationFrame});
 for(const file of ["view-gestures.js","globe3d.js","orbit-plots.js","orbit-comparison-3d.js"])vm.runInNewContext(fs.readFileSync(path.join(root,"src/thermodensity/web/static",file),"utf8"),context);
-Object.assign(context,{THREE:context.window.THREE,ViewGestures:context.window.ViewGestures});
+context.window.Globe3D=context.window.createGlobe3D({...T,WebGLRenderer:Renderer});
+context.ViewGestures=context.window.ViewGestures;
 const api=context.window.OrbitComparison3D,R=6378137;
 const vertices=[[R,0,0],[R+1000,0,0],null,[R+2000,0,0],[R+3000,0,0]];
 assert.equal(api.segments(vertices,[0,1,2,3,100],10).vertices.length,6,"missing/sparse samples never get spurious chords");
@@ -119,7 +122,6 @@ function checkInertia(canvas,globe) {
   for(let i=0;i<30;i++)canvas.fire("keydown",{key:"ArrowUp"});
   assert.ok(Math.abs(globe.rotation.pitch-78*Math.PI/180)<1e-8,"pole limit");
 }
-(async()=>{
   const view=api.create(stage,result,{lines,ensureRuntime:async()=>{},onStatus:s=>statuses.push(s)});
   const all={start_index:0,stop_index:250,columns:c};
   view.update(0,"all",[],all);view.setActive(true);await flush();
@@ -213,4 +215,4 @@ function checkInertia(canvas,globe) {
   checkInertia(densityCanvas,density);
   density.dispose();assert.equal(frames.size,0);
   console.log("11 check groups passed: physical ITRS scale; missing/sparse edges; all-buffer reuse; exact 100 samples/start/middle/end; marker/visibility; camera state; hide/resume/dispose resources; late load and runtime failure; orbit and density off-center zoom, pinch, pan, rotation and reset; inertia, cancellation and motion preferences");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+}).catch(error=>{console.error(error);process.exitCode=1;});

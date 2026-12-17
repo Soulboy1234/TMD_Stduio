@@ -1,11 +1,12 @@
 /* Interactive globe: drag to rotate, view-space lighting stays put while it spins.
    A graticule is drawn on the surface and its labels are projected into the DOM,
    so longitude marks carry the local mean solar time of the current grid moment.
-   Expects three.js r155 (global THREE) to be loaded first. */
+   The console supplies its shared, offline Three.js module. */
 
 "use strict";
 
-(function (global) {
+window.createGlobe3D = function (THREE) {
+  const global = window;
   const VERTEX = [
     "varying vec3 vGeo;",
     "varying vec3 vView;",
@@ -540,5 +541,5 @@
     };
   }
 
-  global.Globe3D = { create, navigation };
-})(window);
+  return { create, navigation, three: THREE };
+};

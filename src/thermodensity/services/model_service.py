@@ -201,6 +201,15 @@ class ModelService:
         )
         return self.run(request, manual_drivers)
 
+    @staticmethod
+    def check_availability(metadata: ModelMetadata) -> None:
+        if metadata.status == ModelStatus.UNAVAILABLE:
+            raise ModelError(
+                f"{metadata.model_id} status is {metadata.status}. {metadata.validation_status}"
+            )
+        if metadata.status == ModelStatus.LICENSE_PENDING:
+            raise ModelError(f"{metadata.model_id} status is {metadata.status}")
+
     def resolve_drivers(
         self,
         request: SimulationRequest,
@@ -209,8 +218,7 @@ class ModelService:
         *,
         resolver: DriverResolver | None = None,
     ) -> ResolvedDrivers:
-        if metadata.status in (ModelStatus.UNAVAILABLE, ModelStatus.LICENSE_PENDING):
-            raise ModelError(f"{metadata.model_id} status is {metadata.status}")
+        self.check_availability(metadata)
         for option, selected in request.model_options.items():
             choices = metadata.model_options.get(option, ())
             if selected not in choices:

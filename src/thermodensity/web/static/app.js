@@ -1240,11 +1240,18 @@ function loadScriptOnce(src) {
   });
 }
 
+let threeLoadFailures = 0;
 function ensureGlobeRuntime() {
   if (!S.globe.runtime) {
-    S.globe.runtime = loadScriptOnce("/static/vendor/three.min.js")
-      .then(() => loadScriptOnce("/static/globe3d.js"))
-      .then(() => window.Globe3D)
+    // Retry a failed module fetch under a fresh URL. Successful imports stay shared.
+    const retry = threeLoadFailures ? "?retry=" + threeLoadFailures : "";
+    S.globe.runtime = import("/static/vendor/three.module.min.mjs" + retry)
+      .catch(error => { ++threeLoadFailures; throw error; })
+      .then(async three => {
+        if (!window.createGlobe3D) await loadScriptOnce("/static/globe3d.js");
+        window.Globe3D = window.createGlobe3D(three);
+        return window.Globe3D;
+      })
       .catch((error) => {
         S.globe.runtime = null;
         throw error;
@@ -2709,7 +2716,7 @@ function syncSourceChanged() {
   const products = syncSourceProducts(source);
   $("sync-source-enabled").checked = Boolean(source) && !syncSourceDisabled(source);
   const card = S.syncOverview && S.syncOverview.sources.find((item) => item.source === source);
-  $("sync-use-coverage").disabled = !(card && card.rows > 0 && card.first_utc);
+  $("sync-use-coverage").disabled = !(card && card.rows > 0 && card.first_utc && card.end_utc);
   if (!products.length) {
     $("sync-source-detail").textContent = "没有可用的数据产品";
     updateSyncScopes();
@@ -2937,18 +2944,14 @@ function renderCoverageFailure(source, error) {
 function fillSyncWindowsFromCoverage() {
   const source = $("sync-source").value;
   const card = S.syncOverview && S.syncOverview.sources.find((item) => item.source === source);
-  if (!card || !card.first_utc || !card.rows) {
+  if (!card || !card.first_utc || !card.end_utc || !card.rows) {
     toast("所选数据源没有本地记录，无法填充覆盖区间", true);
     return;
   }
-  const cadences = syncSourceProducts(source).map((product) => product.cadence_seconds);
-  const step = Math.max(0, ...cadences) * 1000;
-  const end = new Date(new Date(card.last_utc).getTime() + step)
-    .toISOString().replace(".000Z", "Z");
   $("sync-window-start").value = card.first_utc;
-  $("sync-window-end").value = end;
+  $("sync-window-end").value = card.end_utc;
   updateSyncScopes();
-  toast(`已用 ${source} 的本地覆盖 ${shortUtc(card.first_utc)} → ${shortUtc(end)} 填充下载时间段`);
+  toast(`已用 ${source} 的本地覆盖 ${shortUtc(card.first_utc)} → ${shortUtc(card.end_utc)} 填充下载时间段`);
 }
 
 async function toggleSource(enabled) {
@@ -4059,10 +4062,46 @@ function bindEvents() {
   });
   $("quit").addEventListener("click", async () => {
     if (!window.confirm("退出后本地服务会停止，页面需重新启动应用才能使用。确认退出？")) return;
-    try { await api("/api/shutdown", {}); } catch (_) { /* server may close first */ }
-    document.body.innerHTML =
-      '<main style="padding:48px;font-family:system-ui"><h1>本地服务已停止</h1>' +
-      '<p>可以关闭此页面。重新双击启动快捷方式即可再次打开控制台。</p></main>';
+    $("quit").disabled = true;
+    status("正在确认本地服务是否已停止…", "running");
+    let accepted = false;
+    try {
+      const reply = await api("/api/shutdown", {}, globalThis.AbortSignal?.timeout?.(4000));
+      accepted = reply?.ok === true;
+    } catch (_) { /* The request or its acknowledgement may have been lost. */ }
+
+    // The server acknowledges first and shuts down asynchronously. A lost POST
+    // alone cannot distinguish an offline browser from a stopped server.
+    let misses = 0;
+    for (const delay of [300, 350, 500]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      try {
+        await api("/api/bootstrap", undefined, globalThis.AbortSignal?.timeout?.(1500));
+        misses = 0;
+      } catch (error) {
+        if (error.name === "TimeoutError" || error.name === "AbortError") {
+          // A busy server or a superseded request is not evidence of shutdown.
+          misses = 1;
+          break;
+        }
+        misses = error.status ? 0 : misses + 1;
+      }
+      if (misses >= 2) break;
+    }
+    if (accepted && misses >= 2) {
+      clearTimeout(S.pollTimer);
+      S.job = null;
+      document.body.innerHTML =
+        '<main style="padding:48px;font-family:system-ui"><h1>本地服务已停止</h1>' +
+        '<p>可以关闭此页面。重新双击启动快捷方式即可再次打开控制台。</p></main>';
+      return;
+    }
+    $("quit").disabled = false;
+    const message = misses
+      ? "无法确认本地服务是否已停止，请检查连接后重试或使用停止脚本。"
+      : "本地服务仍在运行，请重试退出或使用停止脚本。";
+    status(message, misses ? "offline" : "failed");
+    toast(message, true);
   });
 }
 

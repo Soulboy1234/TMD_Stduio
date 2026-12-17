@@ -769,7 +769,7 @@
     const generation=O.generation;
     const [,coastlines]=await Promise.all([ensureGlobeRuntime(),window.OrbitEarth.loadCoastlines().catch(()=>{showError(new Error("海岸线未能加载，暂时仅显示经纬网；请刷新重试。"));return null;})]);
     if(generation!==O.generation||!O.data||!O.active||O.view!=="3d") return;if(O.globe){updateGlobe();return;}
-    const T=window.THREE, stage=el("globe"), renderer=new T.WebGLRenderer({antialias:true});
+    const T=window.Globe3D.three, stage=el("globe"), renderer=new T.WebGLRenderer({antialias:true});
     renderer.domElement.addEventListener("thermodensity-capture",()=>renderer.render(scene,camera));
     stage.replaceChildren(renderer.domElement); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
     const scene=new T.Scene(), camera=new T.PerspectiveCamera(40,1,.01,100); camera.up.set(0,0,1);
@@ -797,7 +797,7 @@
     updateGlobe();g.gestures.focus(g.marker.position.toArray());tick();
   }
   function updateGlobe() {
-    const g=O.globe,c=O.data.columns,T=window.THREE,index=Number(el("cursor").value),inertial=el("frame").value==="GCRS";
+    const g=O.globe,c=O.data.columns,T=window.Globe3D.three,index=Number(el("cursor").value),inertial=el("frame").value==="GCRS";
     g.dirty=true;
     const positionKey=inertial?"position_gcrs_m":"position_itrs_m", range=el("range").value;
     const raw=trackWindow(range,index), track=raw?.columns, source=track?.[positionKey]||[];

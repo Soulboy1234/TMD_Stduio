@@ -17,6 +17,11 @@ from thermodensity.core.schemas import DensityField, SimulationRequest
 from thermodensity.core.workspace_lock import database_root
 from thermodensity.core.workspace_paths import WorkspacePaths
 from thermodensity.data.database.schema import connect, transaction
+from thermodensity.data.repositories.section_storage import (
+    driver_json,
+    expand_section,
+    section_request,
+)
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
 
 
@@ -63,6 +68,18 @@ def _recover_bundle(bundle: Path, files: list[tuple[Path, str]], root: Path) -> 
     pending.rename(target)
 
 
+def _input_hash(
+    parameters: dict[str, Any],
+    model_version: str,
+    package_version: str | None,
+    git_commit: str | None,
+    inputs: list[list[Any]],
+    cache_key: str | None,
+) -> str:
+    signature = [parameters, model_version, package_version, git_commit, inputs, cache_key]
+    return sha256(encode_json(signature).encode()).hexdigest()
+
+
 class ModelRunRepository:
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path
@@ -100,6 +117,7 @@ class ModelRunRepository:
             parameters["grid"] = grid_run.grid.description()
             if grid_run.manual_source:
                 parameters["manual_source"] = dict(grid_run.manual_source)
+        stored = parameters if grid_run else section_request(request, parameters)
         input_rows: list[list[Any]] = []
         input_signature = []
         if drivers is not None:
@@ -123,8 +141,12 @@ class ModelRunRepository:
                         source.source_version,
                         ",".join(sorted(flags)),
                         ",".join(sorted(levels)) or "unknown",
-                        encode_json(actual),
-                        encode_json(time_tags),
+                        driver_json(
+                            stored, trace.parameter, "actual_driver_values", values, actual
+                        ),
+                        driver_json(
+                            stored, trace.parameter, "driver_time_tags", trace.time_tags, time_tags
+                        ),
                         encode_json(sources),
                         trace.method,
                     ]
@@ -163,18 +185,14 @@ class ModelRunRepository:
                 parameters["driver_revision_changed"] = (
                     current != previous if previous and drivers else None
                 )
-        input_hash = sha256(
-            encode_json(
-                [
-                    parameters,
-                    model.model_version,
-                    model.package_version,
-                    git_commit,
-                    input_signature,
-                    grid_run.cache_key if grid_run else None,
-                ]
-            ).encode()
-        ).hexdigest()
+        input_hash = _input_hash(
+            parameters,
+            model.model_version,
+            model.package_version,
+            git_commit,
+            input_signature,
+            grid_run.cache_key if grid_run else None,
+        )
 
         with transaction(self.database_path) as connection:
             connection.execute(
@@ -200,7 +218,7 @@ class ModelRunRepository:
                     drivers.provider_id if drivers else None,
                     drivers.provenance_status if drivers else "unknown",
                     started,
-                    encode_json(parameters),
+                    encode_json(stored),
                     input_hash,
                     result_hash(result) if result else None,
                     encode_json(dict(result.calculation_metadata))
@@ -407,6 +425,26 @@ class ModelRunRepository:
             for key in ("actual_driver_values", "driver_time_tags", "source_records"):
                 if item[key] is not None:
                     item[key] = json.loads(item[key])
+        if record["request"] and "section_broadcast" in record["request"]:
+            expand_section(record["request"], inputs)
+            signature = [
+                [
+                    item["parameter"],
+                    item["unit"],
+                    item["actual_driver_values"],
+                    item["driver_time_tags"],
+                ]
+                for item in inputs
+            ]
+            if record["input_hash"] != _input_hash(
+                record["request"],
+                record["model_version"],
+                record["package_version"],
+                record["git_commit"],
+                signature,
+                None,
+            ):
+                raise ValueError(f"运行 {run_id} 剖面历史输入校验失败")
         record["inputs"] = inputs
         return record
 
@@ -455,4 +493,5 @@ class ModelRunRepository:
             record = dict(zip((c[0] for c in query.description), row, strict=True))
         for key in ("request", "calculation_metadata"):
             record[key] = json.loads(record[key])
+        expand_section(record["request"])
         return record

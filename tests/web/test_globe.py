@@ -3,6 +3,7 @@
 import base64
 from collections.abc import Callable
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 
 from conftest import Console, grid_payload, wait_job
@@ -148,9 +149,15 @@ def test_globe_assets_are_served_and_wired_into_the_page(
     status, _, gestures = console.client.get_raw("/static/view-gestures.js")
     assert status == 200 and "pointerdown" in gestures and "gesturechange" in gestures
 
-    status, _, vendor = console.client.get_raw("/static/vendor/three.min.js")
+    status, mime, vendor = console.client.get_raw("/static/vendor/three.module.min.mjs")
     assert status == 200
+    assert "javascript" in mime
     assert len(vendor) > 500_000 and "WebGLRenderer" in vendor
+    assert sha256(vendor.encode()).hexdigest() == (
+        "da09bac718fc60c80f72ee712c43bf7d7c497fdf84f505c46328f1b0c11d800d"
+    )
+    status, _, license_text = console.client.get_raw("/static/vendor/three.LICENSE")
+    assert status == 200 and "2010-2023 three.js authors" in license_text
 
     status, _, page = console.client.get_raw("/")
     assert page.index("/static/view-gestures.js") < page.index("/static/app.js")
