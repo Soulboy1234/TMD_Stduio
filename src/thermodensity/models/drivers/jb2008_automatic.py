@@ -18,7 +18,7 @@ from thermodensity.core.operation import checkpoint, report_operation, wait_befo
 from thermodensity.core.schemas import ProvenanceStatus, SimulationRequest, SourceRecord
 from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.ingestion.archive import store_raw
-from thermodensity.data.providers.base import Payload, download_http
+from thermodensity.data.providers.base import Payload, download_http, sync_timeout
 from thermodensity.data.providers.jb2008_drivers import JB2008DriverProvider
 from thermodensity.data.types import Product, Quality, TimeWindow
 from thermodensity.models.base import ModelMetadata, ResolvedDrivers
@@ -43,7 +43,7 @@ class Jb2008AutomaticProvider:
         self.settings = settings
         self.source = source or JB2008DriverProvider()
         self._client = client_factory or (
-            lambda: httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True)
+            lambda: httpx.Client(timeout=sync_timeout(settings), follow_redirects=True)
         )
         self.manifest = settings.data_root / "cache" / "jb2008" / "snapshots.json"
 

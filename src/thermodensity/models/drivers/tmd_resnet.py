@@ -20,6 +20,7 @@ from thermodensity.core.schemas import (
     SourceRecord,
 )
 from thermodensity.data.coverage import merge_windows
+from thermodensity.data.providers.base import sync_timeout
 from thermodensity.data.providers.omni import OmniProvider
 from thermodensity.data.providers.omni_daily import DAILY_PRODUCT
 from thermodensity.data.repositories.observations import ObservationRepository
@@ -92,7 +93,7 @@ class _LinearSampling:
 def omni_sync(
     settings: AppSettings, repository: ObservationRepository
 ) -> Iterator[DataSynchronizationService]:
-    with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) as client:
+    with httpx.Client(timeout=sync_timeout(settings), follow_redirects=True) as client:
         yield DataSynchronizationService(
             repository, settings.data_root, client, (OmniProvider(),), policy=sync_policy(settings)
         )

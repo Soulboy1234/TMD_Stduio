@@ -16,6 +16,7 @@ from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.core.schemas import SourceRecord
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.coverage import CoverageState, merge_windows
+from thermodensity.data.providers.base import sync_timeout
 from thermodensity.data.providers.gfz import GfzProvider
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, sync_policy
@@ -33,7 +34,7 @@ class IndexedValues:
 def gfz_sync(
     settings: AppSettings, repository: ObservationRepository
 ) -> Iterator[DataSynchronizationService]:
-    with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) as client:
+    with httpx.Client(timeout=sync_timeout(settings), follow_redirects=True) as client:
         yield DataSynchronizationService(
             repository, settings.data_root, client, (GfzProvider(),), policy=sync_policy(settings)
         )

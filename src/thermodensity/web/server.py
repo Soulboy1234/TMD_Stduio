@@ -279,6 +279,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif method == "GET" and path == "/api/perturbation/inputs":
             self._send_json(state.perturbation_inputs(query))
         elif method == "GET" and path == "/api/overview":
+            state.ensure_idle(kind="sync")
             self._send_json(state.overview())
         elif method == "GET" and path == "/api/history":
             state.ensure_idle()
@@ -287,8 +288,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             state.ensure_idle()
             self._send_json(state.sync_jobs())
         elif method == "GET" and path == "/api/sync/overview":
+            state.ensure_idle(kind="sync")
             self._send_json(state.sync_overview())
         elif method == "GET" and path == "/api/sync/coverage":
+            state.ensure_idle(kind="sync")
             self._send_json(state.sync_coverage(query.get("source")))
         elif method == "GET" and path == "/api/browse/probe":
             self._send_json(state.browse_probe(query))

@@ -31,18 +31,24 @@ class CoverageRepository:
         with transaction(self.database_path) as connection:
             observed = connection.execute(
                 """
-                WITH states AS (
-                    SELECT parameter, time_utc, last_seen_at_utc,
-                        CASE
-                            WHEN value IS NULL OR quality_flag NOT IN ('valid', 'derived')
-                                THEN 'missing'
-                            WHEN time_utc >= ? AND last_seen_at_utc <= ?
-                                 AND processing_level <> 'definitive' THEN 'stale'
-                            ELSE 'available' END AS state
+                WITH samples AS (
+                    SELECT source, parameter, time_utc, last_seen_at_utc, value, quality_flag,
+                           time_utc >= ? AND last_seen_at_utc <= ?
+                               AND processing_level <> 'definitive' AS refresh_due
                     FROM current_observations
                     WHERE source = ? AND product_id = ? AND cadence_seconds = ?
                         AND time_utc >= ? AND time_utc < ?
                         AND parameter IN (SELECT unnest(?::VARCHAR[]))
+                ), states AS (
+                    SELECT parameter, time_utc, last_seen_at_utc,
+                        CASE
+                            WHEN source = 'omni' AND quality_flag = 'fill_value' AND NOT refresh_due
+                                THEN 'archived_fill'
+                            WHEN value IS NULL OR quality_flag NOT IN ('valid', 'derived')
+                                THEN 'missing'
+                            WHEN refresh_due THEN 'stale'
+                            ELSE 'available' END AS state
+                    FROM samples
                 ), islands AS (
                     SELECT *, time_utc - (? * INTERVAL '1 second') * row_number() OVER (
                         PARTITION BY parameter, state ORDER BY time_utc
@@ -71,7 +77,11 @@ class CoverageRepository:
             for name, start, last, state, seen in observed:
                 grouped[name].append(
                     CoverageSpan(
-                        name, TimeWindow(start, last + product.step), CoverageState(state), seen
+                        name,
+                        TimeWindow(start, last + product.step),
+                        CoverageState.MISSING if state == "archived_fill" else CoverageState(state),
+                        seen,
+                        archived_fill=state == "archived_fill",
                     )
                 )
 

@@ -13,6 +13,7 @@ from thermodensity import __version__
 from thermodensity.app.bootstrap import initialize_application
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import ThermoDensityError
+from thermodensity.data.providers.base import sync_timeout
 from thermodensity.data.providers.catalog import supported_providers
 from thermodensity.data.repositories.observations import DownloadStatus, ObservationRepository
 from thermodensity.data.synchronization import DataSynchronizationService, SyncMode, sync_policy
@@ -91,7 +92,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             source, product = args.source, args.product
             window = TimeWindow(args.start, args.end)
             parameters, mode = args.parameter, SyncMode(args.mode)
-        with httpx.Client(timeout=settings.sync_timeout_seconds, follow_redirects=True) as client:
+        with httpx.Client(timeout=sync_timeout(settings), follow_redirects=True) as client:
             service = DataSynchronizationService(
                 repository, settings.data_root, client, providers, policy=sync_policy(settings)
             )

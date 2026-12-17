@@ -4,6 +4,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -109,6 +110,7 @@ class DataSynchronizationService:
         providers: Sequence[Provider],
         *,
         policy: SyncPolicy = SyncPolicy(),
+        batch: bool = False,
         now: Callable[[], datetime] = _utc_now,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -121,6 +123,11 @@ class DataSynchronizationService:
         self._sleep = sleep
         self._next_request = 0.0
         self._rate_lock = Lock()
+        # Only a desktop batch shares failures across products. Independent calls
+        # (even on a reused service) must be able to reconnect immediately.
+        self._connection_failures: Counter[tuple[str, str, int | None]] | None = (
+            Counter() if batch else None
+        )
         self._products: dict[tuple[str, str], tuple[Product, Provider]] = {}
         for provider in providers:
             for product in provider.products:
@@ -183,7 +190,9 @@ class DataSynchronizationService:
                 windows = () if aligned is None else (aligned,)
             else:
                 windows = merge_windows(
-                    span.window for span in before.spans if span.state != CoverageState.AVAILABLE
+                    span.window
+                    for span in before.spans
+                    if span.state != CoverageState.AVAILABLE and not span.archived_fill
                 )
             planned = tuple(
                 chunk for span in windows for chunk in _split(span, product.max_request)
@@ -214,29 +223,65 @@ class DataSynchronizationService:
                 wait_before_retry(delay, self._sleep)
             self._next_request = time.monotonic() + self.policy.min_request_interval
 
+    @contextmanager
+    def _connection_attempt(self, url: str) -> Iterator[str]:
+        """Account for actual connection failures, including a provider's fallback."""
+        checkpoint()
+        endpoint = httpx.URL(url)
+        origin = (endpoint.scheme, endpoint.host, endpoint.port)
+        failures = self._connection_failures
+        # A single transient failure must not suppress a sibling product.
+        if failures is not None and failures[origin] >= max(2, self.policy.max_attempts):
+            raise DownloadError(
+                f"{endpoint.host} 本轮连续 {failures[origin]} 次连接失败，暂停请求该站点。"
+                "请检查网络或代理，恢复后补全缺失。",
+                endpoint_unavailable=True,
+            )
+        self._rate_limit()
+        checkpoint()
+        try:
+            yield endpoint.host
+        except DownloadError as error:
+            if failures is not None:
+                if error.endpoint_unavailable:
+                    failures[origin] += 1
+                else:
+                    failures.pop(origin, None)
+            raise
+        if failures is not None:
+            failures.pop(origin, None)
+
     def _run_job(self, provider: Provider, product: Product, window: TimeWindow) -> JobResult:
         job_id = self.repository.start_job(product, window, self._timestamp())
         log = logging.LoggerAdapter(logger, {"task_id": str(job_id)})
         log.info(
-            "Requesting %s/%s from %s to %s",
+            "Synchronizing %s/%s from %s to %s",
             product.source,
             product.product_id,
             window.start,
             window.end,
         )
         previous_files: list[RawFile] = []
+        attempts_sent = 0
         for attempt in range(1, self.policy.max_attempts + 1):
             files: list[RawFile] = []
 
             def fetch(
-                url: str, params: Mapping[str, str], role: str, archive: list[RawFile] = files
+                url: str,
+                params: Mapping[str, str],
+                role: str,
+                archive: list[RawFile] = files,
+                number: int = attempt,
             ) -> Payload:
-                checkpoint()
-                self._rate_limit()
-                checkpoint()
-                payload = download_http(
-                    self.client, url, params, role, self.policy.max_response_bytes
-                )
+                nonlocal attempts_sent
+                with self._connection_attempt(url) as host:
+                    attempts_sent = number
+                    report_operation(
+                        f"请求 {product.product_id} · 第 {number} 次 · {host} · {job_id}"
+                    )
+                    payload = download_http(
+                        self.client, url, params, role, self.policy.max_response_bytes
+                    )
                 archive.append(
                     store_raw(
                         self.root,
@@ -252,7 +297,6 @@ class DataSynchronizationService:
 
             try:
                 checkpoint()
-                report_operation(f"请求 {product.product_id} · 第 {attempt} 次 · {job_id}")
                 payloads = provider.download(product, window, fetch)
                 checkpoint()
                 rows = provider.parse(product, window, payloads)
@@ -316,13 +360,14 @@ class DataSynchronizationService:
                         raise
                     continue
                 self.repository.fail_job(
-                    job_id, self._timestamp(), attempt, str(error), (*previous_files, *files)
+                    job_id, self._timestamp(), attempts_sent, str(error), (*previous_files, *files)
                 )
-                log.error("Download failed on attempt %d: %s", attempt, error)
+                log.error("Download failed after %d attempt(s): %s", attempts_sent, error)
+                report_operation(f"{product.product_id} 下载失败 · {error}")
                 return JobResult(
                     job_id,
                     window,
-                    attempt,
+                    attempts_sent,
                     error=str(error),
                     endpoint_unavailable=isinstance(error, DownloadError)
                     and error.endpoint_unavailable,

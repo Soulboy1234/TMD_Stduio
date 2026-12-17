@@ -786,6 +786,7 @@ async function afterJob(job) {
     else if (job.status === "cancelled") toast("同步任务已取消");
     await renderSync(job.result || {});
     await loadSyncJobs();
+    if (S.page === "settings" && S.settingsTab === "overview") await loadOverview();
     return;
   }
   if (job.status === "failed") {
@@ -1599,7 +1600,15 @@ async function historyAction(kind) {
 
 /* ----------------------------------------------------------------- overview */
 
+function syncing() {
+  return S.job?.kind === "sync" && S.job.status === "running";
+}
+
 async function loadOverview() {
+  if (syncing()) {
+    $("overview-message").textContent = "正在同步数据，完成后自动刷新总览";
+    return;
+  }
   try {
     const data = await api("/api/overview");
     $("overview-message").textContent = data.message;
@@ -2806,6 +2815,10 @@ function renderSyncOverview(data) {
 
 async function loadSyncOverview() {
   if (!S.bootstrap) return;
+  if (syncing()) {
+    $("sync-overview-message").textContent = "正在同步数据，完成后自动刷新覆盖时段";
+    return;
+  }
   try {
     renderSyncOverview(await api("/api/sync/overview"));
   } catch (error) {
@@ -2832,6 +2845,11 @@ function coverageStamp(date) {
 async function loadSyncCoverage() {
   if (!S.bootstrap) return;
   const token = ++S.coverageSeq;
+  if (syncing()) {
+    $("sync-coverage-body").hidden = $("sync-coverage-empty").hidden = true;
+    $("sync-coverage-message").textContent = "正在同步数据，完成后自动刷新覆盖图";
+    return;
+  }
   const source = $("sync-source").value;
   $("sync-coverage-refresh").disabled = true;
   $("sync-coverage-message").textContent = "正在读取本地覆盖…";
@@ -3028,10 +3046,13 @@ async function renderSync(result) {
     $("sync-run-note").textContent =
       `${result.mode_label || "同步"}完成 · ${summary.products} 个产品 · ` +
       `写入 ${Number(summary.rows).toLocaleString("zh-CN")} 条 · 下载 ${summary.downloaded} 个 · ` +
+      (summary.empty ? `未返回观测 ${summary.empty} 个 · ` : "") +
       `失败 ${summary.failed} 个 · 跳过 ${summary.skipped} 个`;
   }
   if (result.failed && result.failed.length) {
     toast(`${result.failed.length} 个产品失败 · ${result.failed[0]}`, true);
+  } else if (result.summary?.empty) {
+    toast(`${result.summary.empty} 个产品未返回观测，请核对可用时段`, true);
   } else if (result.summary) {
     toast(`${result.mode_label || "同步"}完成 · 写入 ` +
       `${Number(result.summary.rows).toLocaleString("zh-CN")} 条`);
@@ -3084,6 +3105,7 @@ function fillSyncJobs() {
 }
 
 async function loadSyncJobs() {
+  if (syncing()) return;
   try {
     const table = await api("/api/sync/jobs");
     S.syncTable = table;

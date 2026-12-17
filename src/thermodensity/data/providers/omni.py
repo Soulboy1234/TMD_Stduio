@@ -15,6 +15,7 @@ from thermodensity.data.providers.omni_daily import (
     parse_daily,
 )
 from thermodensity.data.providers.omni_high_res import download_high_res, parse_high_res
+from thermodensity.data.providers.omni_web import WebColumn, WebListing
 from thermodensity.data.types import Observation, Product, TimeWindow
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,30 @@ _HOURLY = {
     "ap": Column("AP_INDEX1800", ("nT",), conversion="published ap amplitude, unchanged"),
     "F10.7": _field("F10_INDEX1800", ""),
 }
+
+# NASA OMNI2 hourly data, spase://NASA/NumericalData/OMNI/PT1H.
+# Variable IDs follow form/dx1.html, units and missing values follow html/ow_data.html.
+_WEB_HOURLY = WebListing(
+    "omni2",
+    "hour",
+    {
+        "bx_gse": WebColumn(12, "BX, nT (GSE, GSM)", "nT", "999.9"),
+        "bx_gsm": WebColumn(12, "BX, nT (GSE, GSM)", "nT", "999.9"),
+        "by_gse": WebColumn(13, "BY, nT (GSE)", "nT", "999.9"),
+        "bz_gse": WebColumn(14, "BZ, nT (GSE)", "nT", "999.9"),
+        "by_gsm": WebColumn(15, "BY, nT (GSM)", "nT", "999.9"),
+        "bz_gsm": WebColumn(16, "BZ, nT (GSM)", "nT", "999.9"),
+        "proton_temperature": WebColumn(22, "SW Plasma Temperature, K", "K", "9999999"),
+        "proton_density": WebColumn(23, "SW Proton Density, N/cm^3", "N/cm^3", "999.9"),
+        "sw_speed": WebColumn(24, "SW Plasma Speed, km/s", "km/s", "9999"),
+        "flow_pressure": WebColumn(28, "Flow pressure", "nPa", "99.99"),
+        "Kp": WebColumn(38, "Kp index", "Kp*10", "99", decode_omni_kp),
+        "Dst": WebColumn(40, "Dst-index, nT", "nT", "99999"),
+        "AE": WebColumn(41, "AE-index, nT", "nT", "9999"),
+        "ap": WebColumn(49, "ap_index, nT", "nT", "999"),
+        "F10.7": WebColumn(50, "f10.7_index", "sfu", "999.9"),
+    },
+)
 
 _HIGH_RES = {
     **_magnetic(""),
@@ -103,29 +128,35 @@ class OmniProvider(HapiProvider):
     def download(self, product: Product, window: TimeWindow, fetch: Fetch) -> tuple[Payload, ...]:
         if product == DAILY_PRODUCT:
             return download_daily(window, fetch, self.daily_endpoint)
-        high_res = product.product_id in {"OMNI_HRO_1MIN", "OMNI_HRO_5MIN"}
-        if high_res and self._prefer_web:
-            return download_high_res(product, window, fetch, self.daily_endpoint)
+        if not self._prefer_web:
+            try:
+                return super().download(product, window, fetch)
+            except DownloadError as error:
+                if self.endpoint != ENDPOINT or not error.endpoint_unavailable:
+                    raise
+                message = "CDAWeb 连接失败，改用 NASA OMNIWeb 同一产品，保持原分辨率与缺测标记"
+                logger.warning("%s: %s", message, error)
+                report_operation(message)
         try:
-            return super().download(product, window, fetch)
+            if product.product_id == "OMNI2_H0_MRG1HR":
+                payloads = _WEB_HOURLY.download(product, window, fetch, self.daily_endpoint)
+            else:
+                payloads = download_high_res(product, window, fetch, self.daily_endpoint)
         except DownloadError as error:
-            if not high_res or self.endpoint != ENDPOINT or not error.endpoint_unavailable:
-                raise
-            self._prefer_web = True
-            message = "CDAWeb连接失败，改用NASA OMNIWeb同一高分辨率产品；保持原分钟分辨率与缺测标记"
-            logger.warning("%s: %s", message, error)
-            report_operation(message)
-            return download_high_res(product, window, fetch, self.daily_endpoint)
+            if error.endpoint_unavailable:
+                # Both routes may be intermittent. Retry the primary on the next attempt.
+                self._prefer_web = False
+            raise
+        self._prefer_web = True
+        return payloads
 
     def parse(
         self, product: Product, window: TimeWindow, payloads: tuple[Payload, ...]
     ) -> tuple[Observation, ...]:
         if product == DAILY_PRODUCT:
             return parse_daily(payloads[0], window)
-        if (
-            product.product_id in {"OMNI_HRO_1MIN", "OMNI_HRO_5MIN"}
-            and len(payloads) == 1
-            and payloads[0].role == "data"
-        ):
+        if len(payloads) == 1 and payloads[0].role == "data":
+            if product.product_id == "OMNI2_H0_MRG1HR":
+                return _WEB_HOURLY.parse(payloads[0], product, window)
             return parse_high_res(payloads[0], product, window)
         return super().parse(product, window, payloads)

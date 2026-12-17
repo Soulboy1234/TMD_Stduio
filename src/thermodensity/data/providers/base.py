@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import DataFormatError, DownloadError
 from thermodensity.data.types import Observation, Product, TimeWindow
 
@@ -49,6 +50,14 @@ def _retry_after(value: str) -> float | None:
     except (ValueError, TypeError, OverflowError):
         pass
     return None
+
+
+def sync_timeout(settings: AppSettings) -> httpx.Timeout:
+    """Bound connection setup separately from reading potentially large responses."""
+    return httpx.Timeout(
+        settings.sync_timeout_seconds,
+        connect=min(settings.sync_connect_timeout_seconds, settings.sync_timeout_seconds),
+    )
 
 
 def download_http(

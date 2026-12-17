@@ -759,10 +759,10 @@ class StudioState:
             return None
         return job.view()
 
-    def ensure_idle(self) -> None:
+    def ensure_idle(self, *, kind: str | None = None) -> None:
         with self._lock:
             job = self._job
-        if job is not None and job.active:
+        if job is not None and job.active and (kind is None or job.kind == kind):
             raise ApiError("后台任务运行中，请稍后再试", 409)
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
@@ -3679,7 +3679,7 @@ class StudioState:
         ]
         target_rows: list[list[Any]] = []
         failed: list[str] = []
-        downloaded = failures = skipped = written = 0
+        downloaded = empty = failures = skipped = written = 0
         for outcome in outcomes:
             product = outcome.product
             label = f"{product.source}/{product.product_id}"
@@ -3709,6 +3709,12 @@ class StudioState:
                     failed.append(f"{label} · {errors[0]}")
                     state = "失败" if not rows else "部分失败"
                     detail = f"{len(errors)} 个下载任务失败：{errors[0]}"
+                elif result.jobs and not rows:
+                    empty += 1
+                    state = "未返回观测"
+                    detail = "请核对产品的可用时段"
+                    if missing:
+                        detail += "，仍有缺口：" + "、".join(missing)
                 elif result.jobs:
                     downloaded += 1
                     state = "已下载" if report.complete else "已下载 · 含缺口"
@@ -3719,11 +3725,13 @@ class StudioState:
                 else:
                     state = "无需下载" if report.complete else "无需下载 · 含缺口"
                     detail = "覆盖完整" if report.complete else "仍有缺口：" + "、".join(missing)
+                if any(span.archived_fill for span in report.spans):
+                    detail += "。含 OMNI 官方填充值，仍按缺测处理"
             target_rows.append([product.source, product.product_id, state, rows, detail])
             lines.append(f"{label} · {state} · 写入 {rows:,} 条 · {detail}")
         lines.append(
             f"合计 {len(outcomes)} 个产品 · 写入 {written:,} 条 · "
-            f"下载 {downloaded} 个 · 失败 {failures} 个 · 跳过 {skipped} 个"
+            f"下载 {downloaded} 个 · 未返回观测 {empty} 个 · 失败 {failures} 个 · 跳过 {skipped} 个"
         )
         payload: dict[str, Any] = {
             "scope": scope,
@@ -3746,6 +3754,7 @@ class StudioState:
             "summary": {
                 "products": len(outcomes),
                 "downloaded": downloaded,
+                **({"empty": empty} if empty else {}),
                 "failed": failures,
                 "skipped": skipped,
                 "rows": written,
@@ -3769,6 +3778,8 @@ class StudioState:
         lines.extend(
             f"{job.job_id} · {job.error or f'写入 {job.rows:,} 条'}" for job in result.jobs
         )
+        if result.jobs and not any(job.rows or job.error for job in result.jobs):
+            lines.append("未返回观测，请核对产品的可用时段")
         lines.extend(
             f"{span.parameter} · {span.state} · [{span.window.start}, {span.window.end})"
             for span in report.spans

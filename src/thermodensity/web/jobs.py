@@ -104,6 +104,14 @@ class Job:
             else:
                 self.stage = "completed"
                 self.message = "完成"
+                if self.kind == "sync" and result:
+                    summary = result.get("summary", {})
+                    if failed := len(result.get("failed", [])):
+                        self.message += f" · {failed} 项下载失败"
+                    if empty := summary.get("empty"):
+                        self.message += f" · {empty} 个产品未返回观测"
+                    if not failed and not result.get("complete", True):
+                        self.message += " · 仍有缺口"
         self._append(self.message)
 
     def report(self, event: object) -> None:
@@ -135,6 +143,8 @@ class Job:
             return
         message = str(event)
         with self._lock:
+            if self.kind == "sync":
+                self.stage = "synchronizing"
             self.message = message
         self._append(message)
 

@@ -20,6 +20,7 @@ class CoverageSpan:
     window: TimeWindow
     state: CoverageState
     last_success_at_utc: datetime | None = None
+    archived_fill: bool = False
 
 
 @dataclass(frozen=True)

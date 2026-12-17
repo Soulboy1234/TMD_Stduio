@@ -16,7 +16,7 @@ from thermodensity.core.exceptions import SimulationCancelled, ThermoDensityErro
 from thermodensity.core.files import atomic_output
 from thermodensity.core.operation import checkpoint, report_operation
 from thermodensity.core.schemas import SimulationRequest
-from thermodensity.data.providers.base import Provider
+from thermodensity.data.providers.base import sync_timeout
 from thermodensity.data.providers.catalog import supported_providers
 from thermodensity.data.repositories.coverage import CoverageRepository
 from thermodensity.data.repositories.observations import ObservationRepository
@@ -187,11 +187,10 @@ class DesktopDataService:
         self.settings = settings
         self.repository = ObservationRepository(settings.database_path)
         self.data = DataService(self.repository)
-        self.providers: tuple[Provider, ...] = supported_providers()
-
-    @property
-    def products(self) -> tuple[Product, ...]:
-        return tuple(product for provider in self.providers for product in provider.products)
+        # Keep only immutable product definitions. Provider routes belong to one client.
+        self.products = tuple(
+            product for provider in supported_providers() for product in provider.products
+        )
 
     def overview(self, history: HistoryService) -> Overview:
         return Overview(
@@ -360,14 +359,12 @@ class DesktopDataService:
     ) -> SyncResult:
         if mode != SyncMode.OFFLINE and product.source in disabled_sources:
             raise ValueError(f"数据源 {product.source} 已停用，请启用后再发送请求")
-        with httpx.Client(
-            timeout=self.settings.sync_timeout_seconds, follow_redirects=True
-        ) as client:
+        with httpx.Client(timeout=sync_timeout(self.settings), follow_redirects=True) as client:
             service = DataSynchronizationService(
                 self.repository,
                 self.settings.data_root,
                 client,
-                self.providers,
+                supported_providers(),
                 policy=sync_policy(self.settings),
             )
             return service.synchronize(product, window, mode=mode)
@@ -387,15 +384,14 @@ class DesktopDataService:
         if mode != SyncMode.OFFLINE and not runnable:
             raise ValueError("所选数据源均已停用，请先启用后再发送请求")
         outcomes: list[SyncOutcome] = []
-        with httpx.Client(
-            timeout=self.settings.sync_timeout_seconds, follow_redirects=True
-        ) as client:
+        with httpx.Client(timeout=sync_timeout(self.settings), follow_redirects=True) as client:
             service = DataSynchronizationService(
                 self.repository,
                 self.settings.data_root,
                 client,
-                self.providers,
+                supported_providers(),
                 policy=sync_policy(self.settings),
+                batch=True,
             )
             for index, product in enumerate(targets, start=1):
                 if mode != SyncMode.OFFLINE and product.source in disabled_sources:

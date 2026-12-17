@@ -53,3 +53,50 @@ def test_fallback_is_archived_under_same_minute_product_with_actual_source_url(t
     assert resolved.values[t] == -6
     assert resolved.sources[0].source_url.startswith("https://omniweb.gsfc.nasa.gov/")
     assert resolved.sources[0].observation_revision_ids
+
+
+def test_omni_fill_is_missing_but_only_new_gaps_and_expired_recent_values_are_requested(tmp_path):
+    """Synthetic OMNI daily, including adjacent absent and explicitly filled samples."""
+    from thermodensity.data.providers.omni_daily import DAILY_PRODUCT
+
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    now = start + timedelta(days=3)
+    calls = []
+
+    def handler(request):
+        day = int(request.url.params["start_date"][-2:])
+        calls.append(day)
+        body = (
+            "Listing for omni2_daily data from fixture<pre>Selected parameters:\n"
+            "1 f10.7_index\nYEAR DOY HR 1\n"
+            f"2024 {day:03} 0 999.9\n</pre>"
+        )
+        return httpx.Response(200, text=body)
+
+    repo = ObservationRepository(tmp_path / "test.duckdb")
+    first = TimeWindow(start, start + timedelta(days=1))
+    both = TimeWindow(start, start + timedelta(days=2))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        service = DataSynchronizationService(
+            repo,
+            tmp_path,
+            client,
+            (OmniProvider(),),
+            policy=SyncPolicy(min_request_interval=0),
+            now=lambda: now,
+        )
+
+        def fill(window):
+            return service.synchronize(DAILY_PRODUCT, window, mode=SyncMode.ONLINE)
+
+        assert not fill(first).after.complete
+        patched = fill(both)
+        assert calls == [1, 2] and patched.after.missing["F10.7"] == (both,)
+        assert not fill(both).jobs
+        now += timedelta(days=1)
+        assert len(fill(first).jobs) == 1
+        now += timedelta(days=60)
+        assert not fill(both).jobs
+        assert not service.manual_update("omni", DAILY_PRODUCT.product_id, first).after.complete
+        assert calls == [1, 2, 1, 1]
+        assert repo.query(both).value.isna().all()

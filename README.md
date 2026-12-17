@@ -150,7 +150,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./re
 
 ## 常见故障
 
-- OMNI分钟驱动在CDAWeb握手超时时，会明确切换至NASA OMNIWeb同产品下载；备用入口也连接失败则在重试耗尽后停止本轮后续缺口。已入库数据保留，网络恢复后重跑只补缺口。官方填充值仍会报告为缺测，不能把“下载成功”等同于模型窗口完整。
+- OMNI 小时、1 分钟和 5 分钟数据在 CDAWeb 握手失败后会切到 NASA OMNIWeb 的同一产品。若两个入口都失败，本批会暂停重复连接，其他来源继续。网络恢复后选择 OMNI 和原时间段，点击“补全缺失 · 所选数据源”。官方填充值仍显示为缺测。详见[本地数据中心](docs/USER_GUIDE.md#本地数据中心)。
 
 - 找不到 `uv` 或 Python 版本不匹配时，检查 PATH，运行 `uv python install 3.11` 后重新同步锁定环境。
 - 启动后浏览器没有自动打开时，直接访问终端打印的地址（默认 `http://127.0.0.1:8765/`）。端口被占用会自动换端口，所以以打印结果为准；只想自己开浏览器就加 `--no-browser`。页面提示“本地服务已停止”说明进程已退出，重新启动即可。`thermodensity --status` 会给出真实端口与 pid。

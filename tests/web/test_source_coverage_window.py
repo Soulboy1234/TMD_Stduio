@@ -59,3 +59,69 @@ def test_last_sample_and_exclusive_source_end(
     assert source["first_utc"] == stamp(first)
     assert source["last_utc"] == stamp(last)
     assert source["end_utc"] == stamp(exclusive)
+
+
+def test_sync_empty_response_is_not_counted_as_download(console_factory, monkeypatch, tmp_path):
+    from thermodensity.core.config import AppSettings
+
+    def synthetic(request):
+        key = request.url.params["index"]
+        times = [] if key == "Kp" else ["2025-01-01T00:00:00Z"]
+        return httpx.Response(
+            200, json={"datetime": times, key: [3] * len(times), "status": ["def"] * len(times)}
+        )
+
+    mock_http(monkeypatch, synthetic)
+    client = console_factory(
+        AppSettings(data_root=tmp_path, sync_min_request_interval_seconds=0)
+    ).client
+    code, job = client.post(
+        "/api/sync/batch",
+        {"source": "gfz", "mode": "full", "start": "2025-01-01T00:00Z", "end": "2025-01-01T03:00Z"},
+    )
+    assert code == 202
+    terminal = wait_job(client, job["id"])
+    result = terminal["result"]
+    assert result["summary"]["downloaded"] == 4
+    assert result["summary"]["empty"] == 1 and result["summary"]["failed"] == 0
+    assert not result["complete"]
+    assert result["targets"]["rows"][0][2:4] == ["未返回观测", 0]
+    assert "Kp" in result["targets"]["rows"][0][4]
+    assert "未返回观测" in terminal["message"]
+
+
+def test_slow_download_does_not_block_overview_or_cancellation(console_factory, monkeypatch):
+    from threading import Event
+
+    entered, release = Event(), Event()
+
+    def slow(request):
+        entered.set()
+        assert release.wait(5)
+        return httpx.Response(200, json={"datetime": [], "Kp": []})
+
+    mock_http(monkeypatch, slow)
+    client = console_factory().client
+    code, job = client.post(
+        "/api/sync",
+        {
+            "source": "gfz",
+            "product_id": "Kp",
+            "mode": "manual",
+            "start": "2025-01-01T00:00Z",
+            "end": "2025-01-01T03:00Z",
+        },
+    )
+    assert code == 202
+    try:
+        assert entered.wait(3)
+        for route in ("/api/overview", "/api/sync/overview", "/api/sync/coverage"):
+            status, body = client.get(route)
+            assert status == 409 and "后台任务" in body["error"]
+        active = client.get("/api/job")[1]["job"]
+        assert active["stage"] == "synchronizing" and "kp.gfz.de" in active["message"]
+        assert client.post("/api/job/cancel", {"id": job["id"]})[0] == 200
+    finally:
+        release.set()
+    assert wait_job(client, job["id"])["status"] == "cancelled"
+    assert client.get("/api/sync/overview")[0] == 200
