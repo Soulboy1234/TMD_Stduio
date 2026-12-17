@@ -6,8 +6,9 @@ from math import nan
 
 from thermodensity.core.exceptions import DownloadError
 from thermodensity.core.operation import report_operation
-from thermodensity.data.providers.base import Fetch, Payload
+from thermodensity.data.providers.base import ArchiveRequest, Fetch, Payload
 from thermodensity.data.providers.hapi import Column, HapiProduct, HapiProvider
+from thermodensity.data.providers.omni_cloud import month_url, parse_month
 from thermodensity.data.providers.omni_daily import (
     DAILY_ENDPOINT,
     DAILY_PRODUCT,
@@ -16,6 +17,7 @@ from thermodensity.data.providers.omni_daily import (
 )
 from thermodensity.data.providers.omni_high_res import download_high_res, parse_high_res
 from thermodensity.data.providers.omni_web import WebColumn, WebListing
+from thermodensity.data.providers.spdf import DAILY_ARCHIVE, download_daily_archive
 from thermodensity.data.types import Observation, Product, TimeWindow
 
 logger = logging.getLogger(__name__)
@@ -111,11 +113,25 @@ class OmniProvider(HapiProvider):
                     request_at_bin_start=True,
                 ),
                 HapiProduct(
-                    Product("omni", "OMNI_HRO_1MIN", 60, tuple(_HIGH_RES), timedelta(days=3)),
+                    Product(
+                        "omni",
+                        "OMNI_HRO_1MIN",
+                        60,
+                        tuple(_HIGH_RES),
+                        timedelta(days=3),
+                        monthly_archive=True,
+                    ),
                     _HIGH_RES,
                 ),
                 HapiProduct(
-                    Product("omni", "OMNI_HRO_5MIN", 300, tuple(_HIGH_RES), timedelta(days=14)),
+                    Product(
+                        "omni",
+                        "OMNI_HRO_5MIN",
+                        300,
+                        tuple(_HIGH_RES),
+                        timedelta(days=14),
+                        monthly_archive=True,
+                    ),
                     _HIGH_RES,
                 ),
             ),
@@ -124,6 +140,15 @@ class OmniProvider(HapiProvider):
     @property
     def products(self) -> tuple[Product, ...]:
         return (*super().products, DAILY_PRODUCT)
+
+    def archive_request(self, product: Product, window: TimeWindow) -> ArchiveRequest | None:
+        if self.endpoint != ENDPOINT or self.daily_endpoint != DAILY_ENDPOINT:
+            return None
+        if product == DAILY_PRODUCT:
+            return ArchiveRequest(DAILY_ARCHIVE, download_daily_archive)
+        if product.monthly_archive:
+            return ArchiveRequest(month_url(product, window))
+        return None
 
     def download(self, product: Product, window: TimeWindow, fetch: Fetch) -> tuple[Payload, ...]:
         if product == DAILY_PRODUCT:
@@ -158,5 +183,7 @@ class OmniProvider(HapiProvider):
         if len(payloads) == 1 and payloads[0].role == "data":
             if product.product_id == "OMNI2_H0_MRG1HR":
                 return _WEB_HOURLY.parse(payloads[0], product, window)
+            if payloads[0].url == month_url(product, window):
+                return parse_month(payloads[0], product, window, _HIGH_RES)
             return parse_high_res(payloads[0], product, window)
         return super().parse(product, window, payloads)

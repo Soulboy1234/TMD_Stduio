@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from thermodensity.core.config import AppSettings
+from thermodensity.core.exceptions import DownloadError
 from thermodensity.data.synchronization import SyncMode
 from thermodensity.data.types import TimeWindow
 from thermodensity.services.desktop_data import DesktopDataService
@@ -15,6 +16,8 @@ START = datetime(2024, 2, 29, 12, tzinfo=UTC)
 CDA = "cdaweb.gsfc.nasa.gov"
 WEB = "omniweb.gsfc.nasa.gov"
 GFZ = "kp.gfz.de"
+CLOUD = "gov-nasa-hdrl-data1.s3.amazonaws.com"
+SPDF = "spdf.gsfc.nasa.gov"
 
 
 def desktop(tmp_path, monkeypatch, handler, **options):
@@ -33,7 +36,8 @@ def desktop(tmp_path, monkeypatch, handler, **options):
     )
 
 
-def test_unreachable_origins_share_retries_only_within_batch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("archives", [False, True])
+def test_unreachable_origins_share_retries_only_within_batch(tmp_path, monkeypatch, archives):
     calls = []
     online = False
 
@@ -62,17 +66,28 @@ def test_unreachable_origins_share_retries_only_within_batch(tmp_path, monkeypat
             )
         return httpx.Response(200, text="2024-02-29T12:00:00Z,-6\n")
 
-    service = desktop(tmp_path, monkeypatch, handler)
+    def ftps(timeout, limit):
+        calls.append(SPDF)
+        raise DownloadError(f"{SPDF} fixture", retryable=True, endpoint_unavailable=True)
+
+    monkeypatch.setattr("thermodensity.data.providers.omni.download_daily_archive", ftps)
+    service = desktop(tmp_path, monkeypatch, handler, sync_archive_fallback=archives)
     start = START.replace(hour=0)
     outcomes = service.sync_products(
         service.products[:5], TimeWindow(start, start + timedelta(days=1)), SyncMode.ONLINE, set()
     )
-    assert calls == [CDA, WEB] * 3 + [GFZ]
+    extra = [CLOUD] * 3 + [SPDF] * 3 if archives else []
+    assert calls == [CDA, WEB] * 3 + extra + [GFZ]
     failed = [item.result.jobs[0] for item in outcomes[:4]]
     assert all(job.error and job.endpoint_unavailable for job in failed)
-    assert [job.attempts for job in failed] == [3, 0, 0, 0]
-    assert all(WEB in job.error and "本轮" in job.error for job in failed[1:])
-    assert sorted(service.jobs().attempts.tolist()) == [0, 0, 0, 1, 3]
+    expected = [3, 3, 0, 3] if archives else [3, 0, 0, 0]
+    assert [job.attempts for job in failed] == expected
+    if archives:
+        assert CLOUD in failed[1].error and SPDF in failed[3].error
+        assert CLOUD in failed[2].error and "本轮" in failed[2].error
+    else:
+        assert all(WEB in job.error and "本轮" in job.error for job in failed[1:])
+    assert sorted(service.jobs().attempts.tolist()) == sorted([*expected, 1])
     assert outcomes[4].result.jobs[0].rows == 1
     assert not any(item.result.after.complete for item in outcomes[:4])
 

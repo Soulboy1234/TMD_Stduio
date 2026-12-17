@@ -20,7 +20,13 @@ from thermodensity.core.operation import checkpoint, report_operation, wait_befo
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.coverage import CoverageReport, CoverageState, merge_windows
 from thermodensity.data.ingestion.archive import RawFile, store_raw
-from thermodensity.data.providers.base import Payload, Provider, download_http
+from thermodensity.data.providers.base import (
+    ArchiveProvider,
+    Fetch,
+    Payload,
+    Provider,
+    download_http,
+)
 from thermodensity.data.repositories.coverage import CoverageRepository
 from thermodensity.data.repositories.observations import DownloadStatus, ObservationRepository
 from thermodensity.data.types import Product, TimeWindow, as_utc
@@ -42,6 +48,7 @@ class SyncPolicy:
     max_response_bytes: int = 16 * 1024 * 1024
     refresh_recent: timedelta = timedelta(days=30)
     refresh_after: timedelta = timedelta(hours=24)
+    archive_fallback: bool = True
 
     def __post_init__(self) -> None:
         if (
@@ -63,6 +70,7 @@ def sync_policy(settings: AppSettings) -> SyncPolicy:
         max_response_bytes=settings.sync_max_response_bytes,
         refresh_recent=timedelta(days=settings.sync_refresh_recent_days),
         refresh_after=timedelta(hours=settings.sync_refresh_after_hours),
+        archive_fallback=settings.sync_archive_fallback,
     )
 
 
@@ -91,10 +99,13 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _split(window: TimeWindow, limit: timedelta) -> Iterator[TimeWindow]:
+def _split(window: TimeWindow, product: Product) -> Iterator[TimeWindow]:
     start = window.start
     while start < window.end:
-        end = min(start + limit, window.end)
+        end = min(start + product.max_request, window.end)
+        if product.monthly_archive and (end.year, end.month) != (start.year, start.month):
+            # One job references exactly one raw data snapshot.
+            end = end.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         yield TimeWindow(start, end)
         start = end
 
@@ -194,14 +205,14 @@ class DataSynchronizationService:
                     for span in before.spans
                     if span.state != CoverageState.AVAILABLE and not span.archived_fill
                 )
-            planned = tuple(
-                chunk for span in windows for chunk in _split(span, product.max_request)
-            )
+            planned = tuple(chunk for span in windows for chunk in _split(span, product))
             jobs_list = []
+            # Bound reuse to one file and one synchronize() call, including disjoint gaps.
+            snapshots: dict[str, tuple[Payload, RawFile]] = {}
             for index, chunk in enumerate(planned, start=1):
                 checkpoint()
                 report_operation(f"同步 {index}/{len(planned)} · {chunk.start} → {chunk.end}")
-                job = self._run_job(provider, product, chunk)
+                job = self._run_job(provider, product, chunk, snapshots)
                 jobs_list.append(job)
                 if job.endpoint_unavailable:
                     report_operation("数据源连接重试耗尽，停止本轮剩余缺口请求；已入库数据保留")
@@ -251,7 +262,18 @@ class DataSynchronizationService:
         if failures is not None:
             failures.pop(origin, None)
 
-    def _run_job(self, provider: Provider, product: Product, window: TimeWindow) -> JobResult:
+    def _run_job(
+        self,
+        provider: Provider,
+        product: Product,
+        window: TimeWindow,
+        snapshots: dict[str, tuple[Payload, RawFile]],
+    ) -> JobResult:
+        fallback = (
+            provider.archive_request(product, window)
+            if self.policy.archive_fallback and isinstance(provider, ArchiveProvider)
+            else None
+        )
         job_id = self.repository.start_job(product, window, self._timestamp())
         log = logging.LoggerAdapter(logger, {"task_id": str(job_id)})
         log.info(
@@ -263,6 +285,32 @@ class DataSynchronizationService:
         )
         previous_files: list[RawFile] = []
         attempts_sent = 0
+        archive_failure: str | None = None
+
+        def download(fetch: Fetch) -> tuple[Payload, ...]:
+            nonlocal archive_failure
+            try:
+                return provider.download(product, window, fetch)
+            except DownloadError as error:
+                if not fallback or not error.endpoint_unavailable:
+                    raise
+                if archive_failure is None:
+                    message = f"连接失败，尝试同一产品的原档 · {fallback.url}"
+                    log.warning("%s · %s", message, error)
+                    report_operation(message)
+                    try:
+                        return (fetch(fallback.url, {}, "data"),)
+                    except DownloadError as alternate:
+                        if alternate.retryable:
+                            raise
+                        # A missing monthly file must not cancel retries of the live services.
+                        archive_failure = str(alternate)
+                raise DownloadError(
+                    f"{error} · 备用原档不可用 · {archive_failure}",
+                    retryable=error.retryable,
+                    endpoint_unavailable=True,
+                ) from error
+
         for attempt in range(1, self.policy.max_attempts + 1):
             files: list[RawFile] = []
 
@@ -279,27 +327,47 @@ class DataSynchronizationService:
                     report_operation(
                         f"请求 {product.product_id} · 第 {number} 次 · {host} · {job_id}"
                     )
-                    payload = download_http(
-                        self.client, url, params, role, self.policy.max_response_bytes
-                    )
-                archive.append(
-                    store_raw(
-                        self.root,
-                        product,
-                        role,
-                        payload.url,
-                        payload.body,
-                        payload.headers,
-                        self._timestamp(),
-                    )
+                    limit = self.policy.max_response_bytes
+                    if fallback and fallback.url == url and fallback.transfer:
+                        payload = fallback.transfer(self.client.timeout, limit)
+                    else:
+                        payload = download_http(
+                            self.client,
+                            url,
+                            params,
+                            role,
+                            limit,
+                            fixed_url=fallback is not None and url == fallback.url,
+                        )
+                    if fallback and url == fallback.url and payload.url != url:
+                        raise DownloadError(f"Unexpected archive redirect from {url}")
+                raw = store_raw(
+                    self.root,
+                    product,
+                    role,
+                    payload.url,
+                    payload.body,
+                    payload.headers,
+                    self._timestamp(),
                 )
+                archive.append(raw)
                 return payload
 
             try:
                 checkpoint()
-                payloads = provider.download(product, window, fetch)
+                payloads: tuple[Payload, ...]
+                if fallback and fallback.url in snapshots:
+                    cached, raw = snapshots[fallback.url]
+                    files.append(raw)
+                    payloads = (cached,)
+                    report_operation(f"复用本轮已校验原档 · {product.product_id}")
+                else:
+                    payloads = download(fetch)
                 checkpoint()
                 rows = provider.parse(product, window, payloads)
+                if fallback and len(payloads) == 1 and payloads[0].url == fallback.url:
+                    snapshots.clear()
+                    snapshots[fallback.url] = payloads[0], files[-1]
                 checkpoint()
                 report_operation(f"写入已校验观测 · {len(rows):,} 条")
                 checkpoint()
@@ -310,7 +378,7 @@ class DataSynchronizationService:
                     rows,
                     (*previous_files, *files),
                     self._timestamp(),
-                    attempt,
+                    attempts_sent,
                 )
             except (SimulationCancelled, KeyboardInterrupt) as error:
                 self.repository.cancel_job(
@@ -373,9 +441,9 @@ class DataSynchronizationService:
                     and error.endpoint_unavailable,
                 )
             log.info(
-                "Download succeeded on attempt %d. Observations by quality: %s",
-                attempt,
+                "Sync succeeded after %d attempt(s). Observations by quality: %s",
+                attempts_sent,
                 dict(Counter(row.quality_flag.value for row in rows)),
             )
-            return JobResult(job_id, window, attempt, len(rows))
+            return JobResult(job_id, window, attempts_sent, len(rows))
         raise AssertionError("Synchronization policy must allow at least one attempt")

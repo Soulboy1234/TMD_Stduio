@@ -7,6 +7,7 @@ from html import unescape
 
 from thermodensity.core.exceptions import DataFormatError
 from thermodensity.data.providers.base import Fetch, Payload
+from thermodensity.data.providers.spdf import DAILY_ARCHIVE
 from thermodensity.data.quality import normalize
 from thermodensity.data.types import Observation, Product, TimeWindow
 
@@ -37,8 +38,44 @@ def download_daily(window: TimeWindow, fetch: Fetch, endpoint: str) -> tuple[Pay
     )
 
 
+def _parse_archive(payload: Payload, window: TimeWindow) -> tuple[Observation, ...]:
+    # OMNI2 daily file, not the extended, hourly or 27-day file. Word 51
+    # (F5.1, one-based columns 300–304) corresponds to OMNIWeb variable 50.
+    previous: datetime | None = None
+    result = []
+    for line in payload.body.decode("ascii").splitlines():
+        words = line.split()
+        if len(line) != 327 or len(words) != 55 or words[2] != "0":
+            raise ValueError("expected a 55-word OMNI2 daily record at 00 UTC")
+        year, doy = map(int, words[:2])
+        date = datetime(year, 1, 1, tzinfo=UTC) + timedelta(days=doy - 1)
+        if date.year != year or (previous and date != previous + DAILY_PRODUCT.step):
+            raise ValueError("invalid or nonconsecutive OMNI2 daily dates")
+        previous = date
+        value = words[50]
+        if line[299:304].strip() != value or not re.fullmatch(r"[0-9]{1,3}\.[0-9]", value):
+            raise ValueError("invalid daily F10.7 field")
+        if window.contains(date):
+            result.append(
+                normalize(
+                    date,
+                    "F10.7",
+                    value,
+                    "sfu",
+                    fill=(Decimal("999.9"),),
+                    raw_time=" ".join(words[:3]),
+                    conversion="NASA SPDF omni_01_av.dat word 51, 1 AU adjusted F10.7 (sfu)",
+                )
+            )
+    if previous is None:
+        raise ValueError("empty OMNI2 daily file")
+    return tuple(result)
+
+
 def parse_daily(payload: Payload, window: TimeWindow) -> tuple[Observation, ...]:
     try:
+        if payload.url == DAILY_ARCHIVE:
+            return _parse_archive(payload, window)
         page = payload.body.decode("utf-8-sig")
         if _DATASET.findall(page) != [DAILY_PRODUCT.product_id]:
             raise ValueError("expected one OMNIWeb omni2_daily dataset")

@@ -1,12 +1,12 @@
 """Download and parsing interfaces shared by data providers."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
@@ -25,6 +25,19 @@ class Payload:
 
 class Fetch(Protocol):
     def __call__(self, url: str, params: Mapping[str, str], role: str) -> Payload: ...
+
+
+@dataclass(frozen=True)
+class ArchiveRequest:
+    """One immutable snapshot for the current sync. HTTPS GET unless specified."""
+
+    url: str
+    transfer: Callable[[httpx.Timeout, int], Payload] | None = None
+
+
+@runtime_checkable
+class ArchiveProvider(Protocol):
+    def archive_request(self, product: Product, window: TimeWindow) -> ArchiveRequest | None: ...
 
 
 class Provider(Protocol):
@@ -61,10 +74,18 @@ def sync_timeout(settings: AppSettings) -> httpx.Timeout:
 
 
 def download_http(
-    client: httpx.Client, url: str, params: Mapping[str, str], role: str, max_bytes: int
+    client: httpx.Client,
+    url: str,
+    params: Mapping[str, str],
+    role: str,
+    max_bytes: int,
+    *,
+    fixed_url: bool = False,
 ) -> Payload:
     try:
-        with client.stream("GET", url, params=params) as response:
+        with client.stream(
+            "GET", url, params=params, follow_redirects=client.follow_redirects and not fixed_url
+        ) as response:
             response.raise_for_status()
             if response.status_code == 206:
                 raise DownloadError(

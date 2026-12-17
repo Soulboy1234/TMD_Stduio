@@ -141,6 +141,7 @@ class Product:
     cadence_seconds: int
     parameters: tuple[str, ...]
     max_request: timedelta
+    monthly_archive: bool = False
 
     def __post_init__(self) -> None:
         if (

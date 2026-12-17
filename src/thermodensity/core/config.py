@@ -18,6 +18,7 @@ class AppSettings(BaseSettings):
     log_level: LogLevel = "INFO"
     sync_timeout_seconds: float = Field(default=25, gt=0)
     sync_connect_timeout_seconds: float = Field(default=6, gt=0, allow_inf_nan=False)
+    sync_archive_fallback: bool = True
     sync_max_attempts: int = Field(default=3, ge=1, le=10)
     sync_retry_backoff_seconds: float = Field(default=1, ge=0, le=60)
     sync_min_request_interval_seconds: float = Field(default=0.3, ge=0, le=60)

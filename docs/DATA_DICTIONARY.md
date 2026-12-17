@@ -59,6 +59,35 @@ TMD 自动补齐可能通过一次响应修订多个同一分钟的观测量。�
 包括线性补缺的端点，程序会在同一数据根的锁内停止下载，按最终覆盖重读全部字段，
 重新计算各窗口及来源。首轮计算和库未变化时重跑应使用相同的值、修订 ID 及文件哈希。
 
+## OMNI 官方原档
+
+2026-12-17 核查。默认 NASA 在线入口建连或 TLS 握手失败时，允许从相同产品的原档取数。
+HTTP 状态错误、读取超时、响应格式错误和官方填充值均不触发这条备用路径。
+离线、停用原档或指定自定义入口时不访问原档。小时产品仍按[小时传输](#omni-小时备用传输)处理。
+
+- [1 分钟 HRO v1](https://spase-metadata.org/NASA/NumericalData/OMNI/HighResolutionObservations/Version1/PT1M)
+  与 [5 分钟 HRO v1](https://spase-metadata.org/NASA/NumericalData/OMNI/HighResolutionObservations/Version1/PT5M)
+  使用 [HelioCloud 目录](https://api.heliocloud.org/cloudcatalog?id=OMNI_HRO_1MIN)对应的
+  `gov-nasa-hdrl-data1.s3.amazonaws.com` 月度 CDF。固定 HTTPS 地址，不跟随重定向。
+  按 UTC 月分块，限 `omni_hro_1min` 或 `omni_hro_5min` 的 `v01` 文件。
+  核对逻辑来源、版本、整月每个采样起点的 CDF_EPOCH、字段类型、维度、单位和填充值。
+  浮点量取原单精度值的可往返十进制表示，沿用[原 HRO 字段与质量规则](#omni-高分辨率备用传输)。
+  无对应月份时保留缺口，不切换到 HRO2。本次核查的 v01 文件标注 `Rules_of_use=Public`、
+  `Acknowledgement=NSSDC`，引用 [1 分钟 DOI](https://doi.org/10.48322/45bb-8792) 和
+  [5 分钟 DOI](https://doi.org/10.48322/gbpg-5r77)。
+- [OMNI2 日值](https://omniweb.gsfc.nasa.gov/html/ow_data.html)使用
+  [SPDF 原档](https://cdaweb.gsfc.nasa.gov/pub/data/omni/low_res_omni/)中的 `omni_01_av.dat`。
+  通过 [SPDF 显式 FTPS](https://spdf.gsfc.nasa.gov/ftps_readme.html) 从
+  `spdf.gsfc.nasa.gov:21/pub/data/omni/low_res_omni/` 匿名读取，验证证书，加密控制和数据连接。
+  核对传输字节数、327 字符定宽记录、连续 UTC 年和年积日、小时 0 及 55 个字段。
+  第 51 项（第 300–304 列，F5.1）对应 OMNIWeb 变量 50 的调整至 1 AU 的 F10.7，单位 sfu。
+  `999.9` 仍属缺测。未发布时段不外推。
+
+两类文件均按整档保存 URL、原始字节和 SHA-256，只有请求窗口内的记录进入观测库。
+单次产品同步仅复用最近一份已校验的同 URL 文件，跨次重新检查。来源署名与引用按
+[发布权利](RELEASE_RIGHTS.md#权利与分发要求)及产品元数据执行，注明原始贡献团队、
+NASA GSFC 的 J. H. King 与 N. E. Papitashvili 和实际使用的产品。解析库的许可不涉及数据再分发。
+
 ## 覆盖图与有效覆盖
 
 来源概览的 `first_utc` 和 `last_utc` 为最早与最晚已存样本时标。填充下载时间段使用左闭右开区间，右界 `end_utc` 取所有非空产品各自的 `last_utc + cadence_seconds` 的最大值。无样本时右界为空。这个区间可以包含缺口。

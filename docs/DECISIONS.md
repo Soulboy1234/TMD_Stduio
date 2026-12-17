@@ -16,6 +16,7 @@
 - 现有配置路径继续沿用。DuckDB 连接显式选择 schema，避免 `thermodensity.duckdb` 的 catalog 名与 `thermodensity` schema 名冲突。
 - 以 UTC 采样区间起点作为主键，原源时间单列保存。NASA 小时请求用整点边界，数据标签为半小时。Kyoto 小时标签相对整点后移 29 分 30 秒，入口按产品处理。
 - NASA 与 Kyoto 通过 httpx 读取 HAPI 元数据与 CSV，其中 NASA 日 F10.7 单独使用 OMNIWeb 日列表。SET 的整文件端点采用单独快照适配器，增量窗口接口及许可明确后再注册默认同步。
+- 2026-12-17 两个 NASA 在线入口多次同时握手超时。保留原请求顺序和有限重试，在默认入口连接失败时增加[同产品官方原档](DATA_DICTIONARY.md#omni-官方原档)。按月或整份日表获取，按缺口入库，单次同步复用一份快照。代价是小窗口也可能传输数 MB，日表需要显式 FTPS。新增锁定依赖 [cdflib 1.3.16](https://pypi.org/project/cdflib/1.3.16/) 读取 CDF（当日核查，MIT），无需迁移现有数据库。可通过环境变量禁用原档。
 - 采用 Pandas 2.x 以配合当前 DuckDB DataFrame 输出，避免其在 Pandas 3.1 的弃用警告。以后升级时需要复核 UTC 列、NULL 与 Xarray 互操作。
 
 ## Phase 2
