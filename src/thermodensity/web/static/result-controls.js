@@ -21,16 +21,15 @@
     const payload={kind};
     if(kind==="grid"){
       if(!(comparison?S.compare:S.map).meta)throw new Error("请先加载当前结果的地图");
-      if(!comparison)payload.result_ids=[S.densityId];
     }
-    if(!comparison&&(kind==="series"||kind==="section")){
+    if(!comparison){
       const result=S.results;
-      if(!matchesTimeSelection(result))throw new Error("请重新选择时序或剖面结果组");
+      if(!matchesDensitySelection(result))throw new Error("请重新选择模拟结果组");
       payload.workspace_id=result.workspace_id;
       payload.result_ids=[result.result_id];
       payload.run_ids=result.fields.map(field=>field.run_id);
       return submitPanelJob("/api/results/export",payload,
-        ()=>S.results===result&&matchesTimeSelection(result));
+        ()=>S.results===result&&matchesDensitySelection(result));
     }
     if(comparison){
       const c=S.compare, pair=selectedPair(kind).filter(Boolean);

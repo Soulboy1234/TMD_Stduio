@@ -36,7 +36,6 @@ const context = vm.createContext({
   async api(url, body) {
     requests.push(url);
     if (url === "/api/results/select") return groups.find(g => g.id === body.result_id);
-    if (url === "/api/results?page=grid") return groups[0];
     const kind = url.split("=")[1];
     if (kind === "series" && delay) await delay;
     return { workspace_id: "fixture", current_id: "new", results: groups.filter(g => g.kind === kind) };
@@ -60,18 +59,18 @@ function show(value) {
   }
   assert.ok(requests.every(url => url.startsWith("/api/library?")));
   // A just-finished job should switch to its own output and show that result.
-  await context.refreshResults("grid");
+  await context.refreshResults({completed: groups[0]});
   assert.equal(elements.output.value, "global_grid");
   assert.equal(picker.value, "new");
   picker.value = "old";
   context.updateDensityButtons();
   assert.equal(elements["density-delete"].disabled, true);
   assert.equal(elements["density-switch"].disabled, false);
-  await context.refreshResults("", "old");
+  await context.refreshResults({requestedId:"old"});
   for (const [output, id] of modes) {
     await show(output);
     assert.equal(state.results, null);
-    await context.refreshResults("", id);
+    await context.refreshResults({requestedId:id});
     assert.deepEqual(picker.options.map(o => o.value), [id]);
     assert.equal(state.results.id, id);
   }
@@ -88,6 +87,22 @@ function show(value) {
   await show("longitude_time");
   assert.equal(state.results, null);
   assert.equal(elements["density-delete"].disabled, true);
+  // A stale completion must not fall back to the shared current_id or
+  // activate another group, even if the ID is still present after a restart.
+  const errors = [];
+  context.toast = message => errors.push(message);
+  const before = requests.length;
+  for (const change of [{result_id:""}, {workspace_id:"previous"}, {fields:[]},
+    {fields:[{run_id:"run-new"}]}, {result_id:"expired"}]) {
+    const result = {...groups[1], ...change};
+    await context.refreshResults({completed:result});
+    assert.equal(state.results, null);
+    assert.equal(state.densityId, "");
+    assert.equal(elements["density-delete"].disabled, true);
+    assert.match(errors.pop(), /失效|变更|不匹配/);
+  }
+  assert.ok(requests.slice(before).every(url => url.startsWith("/api/library?")));
+  await context.refreshResults({requestedId:"old"});
   groups.splice(1, 1);
   await show("global_grid");
   assert.equal(state.results, null, "removing a selected group must not select its neighbour");

@@ -799,16 +799,11 @@ async function afterJob(job) {
   if (kind === "result_download") { window.ResultControls.downloadURL(job.result.download_url,"simulation-results.zip"); return; }
   if (["grid", "series", "section", "open", "rerun"].includes(kind)) {
     // A different tab can activate another group before the final poll.
-    const result = job.result;
-    if (result?.kind === "series" || result?.kind === "section") {
-      await refreshResults(result.kind, result.result_id, result);
-    } else {
-      await refreshResults("grid");
-    }
+    await refreshResults({completed: job.result ?? {}});
     if (kind === "open" && S.page === "settings") showPage("simulation");
   } else if (kind === "perturbation") {
     const result = job.result;
-    if (matchesTimeSelection(result) &&
+    if (matchesDensitySelection(result) &&
         S.perturb?.models.some(model => model.run_id === result.run_id)) {
       S.perturb.result = result;
       renderPerturbResult(result);
@@ -861,21 +856,24 @@ function densityOutput(result) {
   return result.kind === "series" ? "time_series" : "global_grid";
 }
 
-async function refreshResults(page = "", requestedId = "", completed = null) {
+async function refreshResults({requestedId = "", completed = null} = {}) {
   const revision = ++densityRevision;
   const picker = $("density-group");
   selectingDensity = true;
   S.results = null;
   S.densityId = "";
   picker.replaceChildren();
-  const opening = page || requestedId || densitySelections.has($("output").value);
+  const opening = completed || requestedId || densitySelections.has($("output").value);
   renderSimulation(opening ? "loading" : "ready");
   try {
-    // Only a completed job (including a history open) should choose the output for us.
-    const current = completed || (page ? await api(`/api/results?page=${encodeURIComponent(page)}`) : null);
-    if (revision !== densityRevision) return;
-    if (current?.kind) {
-      $("output").value = densityOutput(current);
+    if (completed) {
+      if (!["grid", "series", "section"].includes(completed.kind) || !completed.result_id) {
+        throw new Error("任务结果组已失效，请重新选择");
+      }
+      if (completed.workspace_id !== S.bootstrap.workspace_id) {
+        throw new Error("工作区已变更，请刷新页面并重新选择结果组");
+      }
+      $("output").value = densityOutput(completed);
       updateOutputVisibility();
     }
     const output = $("output").value;
@@ -883,12 +881,11 @@ async function refreshResults(page = "", requestedId = "", completed = null) {
     const kind = output === "global_grid" ? "grid" : output === "time_series" ? "series" : "section";
     const library = await api(`/api/library?kind=${kind}`);
     if (revision !== densityRevision) return;
-    if (kind !== "grid" && library.workspace_id !== S.bootstrap.workspace_id) {
+    if (library.workspace_id !== S.bootstrap.workspace_id) {
       throw new Error("工作区已变更，请刷新页面并重新选择结果组");
     }
     const groups = library.results.filter(group => densityOutput(group) === output);
-    const preferred = requestedId || (current?.kind
-      ? current.result_id || library.current_id : densitySelections.get(output));
+    const preferred = completed?.result_id || requestedId || densitySelections.get(output);
     const group = groups.find(item => item.id === preferred);
     if (!group) {
       densitySelections.delete(output);
@@ -897,15 +894,15 @@ async function refreshResults(page = "", requestedId = "", completed = null) {
     for (const item of groups) {
       picker.add(new Option(`${item.label} · ${item.id.slice(-8)}`, item.id));
     }
-    if (!group && (requestedId || current?.kind)) throw new Error("所选结果组已失效，请重新选择");
+    if (!group && (requestedId || completed)) throw new Error("所选结果组已失效，请重新选择");
     if (group) {
       picker.value = group.id;
-      let result = current;
-      if (!current?.kind || group.id !== (current.result_id || library.current_id)) {
+      let result = completed;
+      if (!result) {
         // Serialize changes to the server's active group even when output changes rapidly.
         await pendingSelection;
         if (revision !== densityRevision) return;
-        const request = api("/api/results/select", kind === "grid" ? { result_id: group.id } : {
+        const request = api("/api/results/select", {
           workspace_id: library.workspace_id, result_id: group.id,
           run_ids: group.models.map(model => model.run_id).join(","),
         });
@@ -913,10 +910,11 @@ async function refreshResults(page = "", requestedId = "", completed = null) {
         result = await request;
       }
       if (revision !== densityRevision) return;
-      if (kind !== "grid" && (result.workspace_id !== S.bootstrap.workspace_id ||
-          result.result_id !== group.id || densityOutput(result) !== output ||
-          result.fields.map(field => field.run_id).join(",") !== group.models.map(model => model.run_id).join(","))) {
-        throw new Error("所选时序或剖面已失效，请重新选择结果组");
+      if (result.workspace_id !== library.workspace_id || result.result_id !== group.id ||
+          result.kind !== kind || densityOutput(result) !== output ||
+          !result.fields?.length || result.fields.length !== group.models.length ||
+          result.fields.some((field, i) => field.run_id !== group.models[i].run_id)) {
+        throw new Error("所选结果组与源运行不匹配，请重新选择");
       }
       S.results = result;
       S.densityId = group.id;
@@ -1182,13 +1180,13 @@ function loadSection() {
     "要并排比较保留的剖面结果，请到「多模型比较」选择结果类型「时变剖面」。");
 }
 
-function matchesTimeSelection(source) {
+function matchesDensitySelection(source) {
   return Boolean(S.densityId && source?.result_id === S.densityId &&
     source.workspace_id === S.bootstrap.workspace_id && source.kind === S.results?.kind);
 }
 
 function timeSelection() {
-  if (!matchesTimeSelection(S.results)) throw new Error("请重新选择时序或剖面结果组");
+  if (!matchesDensitySelection(S.results)) throw new Error("请重新选择时序或剖面结果组");
   return {
     workspace_id: S.results.workspace_id, result_id: S.densityId,
     run_ids: S.results.fields.map(field => field.run_id).join(","),
@@ -2146,7 +2144,7 @@ async function loadPerturbation() {
     const selection = timeSelection();
     const data = await api(`/api/perturbation/inputs?${new URLSearchParams(selection)}`);
     if (revision !== densityRevision) return;
-    if (!matchesTimeSelection(data) || data.models.map(model => model.run_id).join(",") !== selection.run_ids) {
+    if (!matchesDensitySelection(data) || data.models.map(model => model.run_id).join(",") !== selection.run_ids) {
       return clearExpiredTimeSelection("扰动输入与所选结果不匹配，请重新选择结果组");
     }
     S.perturb = data;
@@ -2309,7 +2307,7 @@ function renderPerturbForms(data) {
 
 async function computePerturbation(model) {
   const panel = S.perturb;
-  if (!matchesTimeSelection(panel) || !panel.models.includes(model)) {
+  if (!matchesDensitySelection(panel) || !panel.models.includes(model)) {
     return toast("扰动输入已失效，请重新选择结果组", true);
   }
   const card = [...document.querySelectorAll(".perturb-form")]
@@ -3813,7 +3811,7 @@ function bindEvents() {
     refreshResults();
   });
   $("density-group").addEventListener("change", updateDensityButtons);
-  $("density-switch").addEventListener("click", () => refreshResults("", $("density-group").value));
+  $("density-switch").addEventListener("click", () => refreshResults({requestedId: $("density-group").value}));
   $("start").addEventListener("click", startSimulation);
   $("cancel").addEventListener("click", cancelCurrentJob);
   $("job-recheck").addEventListener("click", recheckJob);

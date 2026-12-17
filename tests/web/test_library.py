@@ -44,7 +44,9 @@ def test_each_kind_retains_at_least_five_groups(
     single = [{"model": "first", "mode": "database", "options": {}}]
     for index in range(9):
         moment = f"2025-01-{index + 1:02d}T12:00:00Z"
-        run(console, grid_payload(models=single, time=moment))
+        result = run(console, grid_payload(models=single, time=moment))["result"]
+        if index == 0:
+            oldest = result
 
     grids = library(console, "grid")
     assert grids["retention"] >= 5
@@ -55,6 +57,14 @@ def test_each_kind_retains_at_least_five_groups(
     assert "运行历史" in grids["note"]
     # Newest first, and older groups stay comparable within the window.
     assert grids["results"][-1]["label"].startswith("2025-01-02 12:00 UTC")
+
+    expired = {
+        "workspace_id": oldest["workspace_id"],
+        "result_id": oldest["result_id"],
+        "run_ids": oldest["fields"][0]["run_id"],
+    }
+    assert console.client.post("/api/results/select", expired)[0] == 409
+    assert library(console)["current_id"] == grids["current_id"]
 
     for index in range(6):
         moment = f"2025-02-{index + 1:02d}T00:00:00Z"
@@ -85,6 +95,46 @@ def test_each_kind_retains_at_least_five_groups(
 
     status, body = console.client.get("/api/library?kind=unknown")
     assert status == 400 and "未知结果类型" in body["error"]
+
+
+def test_grid_selection_and_download_require_matching_sources(
+    console_factory: Callable[..., Console],
+) -> None:
+    console = console_factory()
+    client = console.client
+    grid = run(console, grid_payload())["result"]
+    runs = [field["run_id"] for field in grid["fields"]]
+    assert len(runs) == 2
+    selected = {
+        "workspace_id": grid["workspace_id"],
+        "result_id": grid["result_id"],
+        "run_ids": ",".join(runs),
+    }
+    download = {
+        "workspace_id": grid["workspace_id"],
+        "kind": "grid",
+        "result_ids": [grid["result_id"]],
+        "run_ids": runs,
+    }
+    other = run(console, grid_payload(altitude_km=450))["result"]
+    assert (
+        client.post("/api/results/select", {**selected, "run_ids": ",".join(runs[::-1])})[0] == 409
+    )
+    assert client.post("/api/results/export", {**download, "run_ids": runs[::-1]})[0] == 409
+    assert library(console)["current_id"] == other["result_id"]
+    assert client.post("/api/results/select", selected) == (200, grid)
+    assert client.post("/api/results/select", {"result_id": other["result_id"]}) == (200, other)
+
+    root = console.state.settings.data_root
+    for target in (root.with_name("other"), root):
+        assert client.post("/api/workspace", {"data_root": str(target)})[0] == 200
+    assert client.post("/api/results/select", selected)[0] == 409
+    assert client.post("/api/results/export", download)[0] == 409
+    assert library(console)["current_id"] == other["result_id"]
+    assert client.post("/api/results/delete", {"result_ids": [grid["result_id"]]})[0] == 200
+    selected["workspace_id"] = library(console)["workspace_id"]
+    assert client.post("/api/results/select", selected)[0] == 409
+    assert library(console)["current_id"] == other["result_id"]
 
 
 def test_comparison_map_while_only_a_is_selected(console_factory: Callable[..., Console]) -> None:

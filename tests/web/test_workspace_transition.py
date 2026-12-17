@@ -103,6 +103,25 @@ def test_successful_switch_rejects_obsolete_tab_even_after_return(console_factor
 @pytest.mark.parametrize(
     "change",
     [
+        {},
+        {"source": "gfz", "enabeld": False},
+        {"source": "gfz"},
+        {"model": "first", "auto_sync": True},
+        {"enabled": False, "auto_sync": True},
+        {"source": None, "enabled": False},
+        {"source": "", "enabled": True},
+        {"source": " gfz", "enabled": False},
+        {"source": "GFZ", "enabled": True},
+        {"source": "missing", "enabled": False, "model": "first"},
+        {"source": ["gfz"], "enabled": False},
+        {"model": None, "enabled": False},
+        {"model": {"id": "first"}, "enabled": False},
+        {"model": 1, "enabled": False},
+        {"model": "missing", "enabled": True, "auto_sync": True},
+        {"model": "first ", "enabled": False},
+        {"source": "gfz", "enabled": True, "model": []},
+        {"source": "gfz", "enabled": True, "auto_sycn": False},
+        {"parameter_order": ["Dst"], "models": ["first"]},
         {"source": "gfz", "enabled": "false"},
         {"auto_sync": 0},
         {"model": "first", "enabled": 1},
@@ -113,10 +132,40 @@ def test_invalid_settings_cannot_enable_downloads(console_factory, change):
     console = console_factory()
     prefs = console.state.preferences
     prefs.set_enabled("sources", "gfz", False)
+    prefs.set_auto_sync(False)
     before = prefs.path.read_bytes()
-    assert console.client.post("/api/settings", change)[0] == 400
-    assert prefs.disabled("sources") == {"gfz"}
+    snapshot = prefs.as_dict()
+    status, error = console.client.post("/api/settings", change)
+    assert status == 400 and error["error"]
+    assert prefs.as_dict() == snapshot
     assert prefs.path.read_bytes() == before
+    assert Preferences(prefs.path, base_dir=prefs.base_dir).as_dict() == snapshot
+
+
+def test_valid_settings_round_trip_preserves_older_preferences(console_factory):
+    console = console_factory()
+    prefs = console.state.preferences
+    prefs.set_enabled("models", "older-model", False)
+    for enabled in (False, True):
+        status, result = console.client.post(
+            "/api/settings",
+            {
+                "model": "first",
+                "source": "gfz",
+                "enabled": enabled,
+                "auto_sync": not enabled,
+                "parameter_order": ["Dst", "Kp"],
+            },
+        )
+        assert status == 200
+        restored = Preferences(prefs.path, base_dir=prefs.base_dir)
+        assert result["preferences"] == prefs.as_dict() == restored.as_dict()
+        assert restored.disabled("models") == (
+            {"older-model"} if enabled else {"older-model", "first"}
+        )
+        assert restored.disabled("sources") == (set() if enabled else {"gfz"})
+        assert restored.auto_sync is not enabled
+        assert restored.parameter_order == ("Dst", "Kp")
 
 
 def test_open_failure_after_model_setup_closes_candidate(console_factory, monkeypatch):

@@ -1548,6 +1548,7 @@ async function verify(browser, url) {
   await checkResultManagement(page);
   await checkScience(browser,url);
   await checkOrbitAverages(page);
+  await require("./helpers/grid-integrity.cjs")(browser, url, panelArchive);
   await checkTimeTabs(browser, url);
   await checkBrowseTabs(browser, url);
   await require("./helpers/coverage-and-views.cjs")(browser, url);

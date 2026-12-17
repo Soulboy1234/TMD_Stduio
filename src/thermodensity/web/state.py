@@ -867,7 +867,7 @@ class StudioState:
         """Activate a retained group for rendering, sampling, drivers and export."""
         self.ensure_idle()
         entry = (
-            self._time_entry(payload)
+            self._selection_entry(payload, kinds=RESULT_KINDS)
             if "workspace_id" in payload or "run_ids" in payload
             else self.library.get(str(payload.get("result_id", "")))
         )
@@ -1597,6 +1597,7 @@ class StudioState:
             return {"kind": None, "fields": [], "records": [], "views": []}
         return {
             "kind": "grid",
+            "workspace_id": self.workspace_id,
             "fields": [
                 _field_summary(field, record)
                 for field, record in zip(outcome.fields, outcome.records, strict=True)
@@ -2034,7 +2035,7 @@ class StudioState:
             payload["analysis"] = self._series_analysis(entries, field_a, field_b, quantity)
             return payload
         outcome = (
-            self._time_entry(query, kind="series").outcome
+            self._selection_entry(query, kinds=("series",)).outcome
             if {"workspace_id", "result_id", "run_ids"}.intersection(query)
             else self.series
         )
@@ -2542,7 +2543,7 @@ class StudioState:
             payload["analysis"] = self._section_analysis(entries, field_a, field_b, quantity)
             return payload
         outcome = (
-            self._time_entry(query, kind="section").outcome
+            self._selection_entry(query, kinds=("section",)).outcome
             if {"workspace_id", "result_id", "run_ids"}.intersection(query)
             else self.section
         )
@@ -2725,8 +2726,12 @@ class StudioState:
 
     # ------------------------------------------------------------ perturbation
 
-    def _time_entry(
-        self, selection: Mapping[str, Any], *, kind: str | None = None, writing: bool = False
+    def _selection_entry(
+        self,
+        selection: Mapping[str, Any],
+        *,
+        kinds: tuple[ResultKind, ...] = ("series", "section"),
+        writing: bool = False,
     ) -> ResultEntry:
         """Resolve the page's retained source without activating it for other clients."""
         with self._lock:
@@ -2736,12 +2741,8 @@ class StudioState:
             if not isinstance(result_id, str) or not result_id:
                 raise ApiError("请指定当前显示的结果组")
             entry = self.library.get(result_id)
-            if (
-                entry is None
-                or entry.kind not in ("series", "section")
-                or (kind is not None and entry.kind != kind)
-            ):
-                raise ApiError("所选时序或剖面结果组已失效，请重新选择", 409)
+            if entry is None or entry.kind not in kinds:
+                raise ApiError("所选结果组已失效，请重新选择", 409)
             if not writing and selection.get("run_ids") != ",".join(entry.run_ids):
                 raise ApiError("结果组与源运行不匹配，请重新选择", 409)
             return entry
@@ -2755,7 +2756,7 @@ class StudioState:
         with self._lock:
             entry: ResultEntry | None
             if query:
-                entry = self._time_entry(query)
+                entry = self._selection_entry(query)
             else:
                 # Backwards-compatible read only. Writes never use the active group.
                 entry = next(
@@ -2819,7 +2820,7 @@ class StudioState:
         # and deletion. The job then owns this entry until it completes.
         with self._lock:
             self.ensure_idle()
-            entry = self._time_entry(payload, writing=True)
+            entry = self._selection_entry(payload, writing=True)
             return self._start_reference(entry, payload)
 
     def _start_reference(self, entry: ResultEntry, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3801,8 +3802,13 @@ class StudioState:
     # ----------------------------------------------------------------- settings
 
     def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
-        toggles = {key + "s": str(payload[key]) for key in ("source", "model") if key in payload}
-        enabled = _boolean(payload.get("enabled", True), "enabled")
+        allowed = {"source", "model", "enabled", "auto_sync", "parameter_order"}
+        if not payload or not payload.keys() <= allowed:
+            raise ApiError("设置请求为空或含有未知字段")
+        toggles = {key + "s": payload[key] for key in ("source", "model") if key in payload}
+        if bool(toggles) != ("enabled" in payload):
+            raise ApiError("切换数据源或模型时须同时指定标识和 enabled")
+        enabled = _boolean(payload["enabled"], "enabled") if toggles else False
         auto_sync = _boolean(payload["auto_sync"], "auto_sync") if "auto_sync" in payload else None
         order = None
         if "parameter_order" in payload:
@@ -3812,6 +3818,16 @@ class StudioState:
             if len(set(order)) != len(order) or not set(order) <= set(FIELDS):
                 raise ApiError("参数顺序包含未知或重复的参数")
         with self._lock:
+            if "sources" in toggles:
+                source = toggles["sources"]
+                if not isinstance(source, str) or not any(
+                    product.source == source for product in self.workspace.data.products
+                ):
+                    raise ApiError("数据源标识无效，请重新选择")
+            if "models" in toggles:
+                model = toggles["models"]
+                if not isinstance(model, str) or model not in self._metadata():
+                    raise ApiError("模型标识无效，请重新选择")
             if "sources" in toggles or auto_sync is not None:
                 self.ensure_idle()
             self.preferences.apply_settings(toggles, enabled, auto_sync, order)
