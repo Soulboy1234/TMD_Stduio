@@ -1,6 +1,6 @@
 # ThermoDensity Studio
 
-ThermoDensity Studio 是本地热层中性大气质量密度模拟与可视化工具。当前版本为 **[5.1.3 开发基线](docs/ACCEPTANCE.md#513-开发基线)**。本版修复多标签页结果串组、设置误写和科学计算边界问题，完善历史恢复与导出校验。更新后请刷新已打开的控制台页面。详见[更新日志](CHANGELOG.md#513--2026-12-17--开发基线)。
+ThermoDensity Studio 是本地热层中性大气质量密度模拟与可视化工具。当前版本为 **[5.2.0 开发基线](docs/ACCEPTANCE.md#520-开发基线)**。密度和轨道模拟共用驱动设置与手动 CSV 模板。新版支持 OMNI 原档补齐，修复 UTC 解析、模型停用、轨道取消和曲线抽样问题。更新后请同步锁定依赖并刷新已打开的控制台页面。详见[更新日志](CHANGELOG.md#520--2026-12-17--开发基线)。
 
 浏览器控制台支持同步 NASA OMNI、GFZ 与 Kyoto WDC 数据，计算、比较和导出全球密度场、定点时序及时变剖面，查看交互球面及相对平静参考的扰动。轨道模拟可设置三种初值、传播轨迹、对比历史结果并导出科学文件，范围见[轨道用户指南](docs/USER_GUIDE.md#轨道模拟开发增量)。
 
@@ -92,7 +92,7 @@ uv run --locked thermodensity-data restore ./backups/latest ./restored-data
 
 备份命令会收录已保存的轨道、扰动值以及 `orbit_inputs/` 中的验证输入和标定记录。早期备份可能缺少这些文件，恢复前请核对清单并保留原件。根外文件和恢复步骤见[备份和恢复](docs/USER_GUIDE.md#备份和恢复)。
 
-后续开发从 `main` 新建分支。5.1.3 开发基线的本机版本备份位于 `../appVersion/v5.1.3/`，包含 Git 历史、源码、构建包和验证记录。旧版 `../appVersion/v5.0.1/` 保留清理前的分支历史。恢复时先按备份中的 `README.md` 核验 `SHA256SUMS`，再克隆到新目录。数据库、运行结果及本地模型权重需单独保管。
+后续开发从 `main` 新建分支。5.2.0 开发基线的本机归档目录为 `../appVersion/v5.2.0/`，包含主分支历史、源码、构建包、验证记录和清理前的代码。旧版 `../appVersion/v5.1.3/` 继续保留，`../appVersion/v5.0.1/` 保留清理前的分支历史。恢复时先按备份中的 `README.md` 核验 `SHA256SUMS`，再克隆到新目录。数据库、运行结果及本地模型权重需单独保管。
 
 升级到 5.0 前的 4.2.0 完整快照位于本机 `../appVersion/pre-5.0-4.2.0-b3e2cb3/`。该提交含旧标签 `4.2` 之后的清理及启动加速。恢复前先读快照内的 `RESTORE.md`，校验 `SHA256SUMS`，在新目录保留权限解包。旧快照 `../appVersion/v4.2/` 继续保留。两份快照仅供本机恢复，不随仓库分发。
 
@@ -163,7 +163,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./re
 
 ## 文档
 
-[图解操作手册 PDF](docs/manual/ThermoDensity-Studio-5.1.3.pdf) · [离线网页版](docs/manual/index.html) · [合成试算输入](docs/manual/manual.json)
+[图解操作手册 PDF（5.1.3）](docs/manual/ThermoDensity-Studio-5.1.3.pdf) · [离线网页版](docs/manual/index.html) · [5.2.0 手动驱动文件](docs/USER_GUIDE.md#手动驱动文件) · [合成试算 CSV](docs/manual/nrlmsis21-daily-synthetic.csv)
 
 | 要做的事 | 入口 |
 | --- | --- |
