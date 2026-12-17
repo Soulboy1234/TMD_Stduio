@@ -386,7 +386,7 @@ function renderModelList() {
         ${model.enabled ? "checked" : ""} ${model.runnable ? "" : "disabled"}>
       <button type="button" aria-controls="model-summary">
         <span>${escapeHtml(model.name)}</span>
-        <span class="badge">${escapeHtml(model.status)}</span>
+        <span class="badge">${escapeHtml(window.ModelOptions.status(model.status))}</span>
       </button>`;
     item.querySelector("button").addEventListener("click", () => showModelDetails(model.id));
     item.querySelector("input").addEventListener("change", async (event) => {
@@ -410,17 +410,19 @@ function showModelDetails(id) {
     ["适用高度", model.altitude ? model.altitude.join("–") + " km" : "未声明"],
     ["驱动模式", model.modes.join(" · ")],
     ["软件包", [model.package_name, model.package_version].filter(Boolean).join(" ")],
-    ["验证状态", model.validation_status],
-    ["使用许可", model.license_status],
+    ["验证状态", window.ModelOptions.note(model.validation_status)],
+    ["使用许可", window.ModelOptions.note(model.license_status)],
     ["参考文献", model.reference],
   ];
   const drivers = [
     ["必需驱动", model.required_drivers],
     ["可选驱动", model.optional_drivers],
   ];
+  const statusText = [window.ModelOptions.status(model.status)];
+  if (model.runnable) statusText.push(model.enabled ? "已启用" : "已停用");
   $("model-summary").innerHTML = `
     <h3>${escapeHtml(model.name)}</h3>
-    <p class="hint">${escapeHtml(model.status)} · ${model.runnable ? (model.enabled ? "已启用" : "已停用") : "暂不可用"}</p>
+    <p class="hint">${escapeHtml(statusText.join(" · "))}</p>
     <dl>${metrics.map(([label, value]) =>
       `<dt>${label}</dt><dd>${escapeHtml(value || "未声明")}</dd>`).join("")}
     ${drivers.map(([label, fields]) => `<dt>${label}</dt><dd>${fields.map(field =>
@@ -1605,7 +1607,10 @@ async function loadOverview() {
     $("overview-message").textContent = data.message;
     fillTable($("overview-stored"), data.stored.columns, data.stored.rows);
     fillTable($("overview-coverage"), data.coverage.columns, data.coverage.rows);
-    $("overview-models").textContent = data.models.join("\n");
+    const {status, note} = window.ModelOptions;
+    $("overview-models").textContent = S.bootstrap.models.map(model =>
+      `${model.name} · ${status(model.status)} · 验证 ${note(model.validation_status)}\n许可 ${note(model.license_status)}`
+    ).join("\n");
     $("overview-recent").textContent = data.recent.join("\n");
   } catch (error) {
     toast(error.message, true);

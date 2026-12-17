@@ -42,7 +42,7 @@ from thermodensity.core.section import SectionAxis, SectionTimeSeriesRequest
 from thermodensity.core.time_series import PointTimeSeriesRequest
 from thermodensity.data.coverage import CoverageState
 from thermodensity.data.synchronization import SyncMode, SyncResult
-from thermodensity.data.types import FIELDS, Product, TimeWindow, parse_utc
+from thermodensity.data.types import FIELDS, Product, TimeWindow
 from thermodensity.models.base import ModelMetadata, ModelStatus
 from thermodensity.services.desktop_data import (
     BrowseResult,
@@ -78,6 +78,8 @@ from thermodensity.visualization.density_map import (
     nearest_grid_point,
     validate_color_limits,
 )
+from thermodensity.web.input_errors import ApiError as ApiError
+from thermodensity.web.input_errors import utc_input, utc_window
 from thermodensity.web.jobs import BEGIN_PUBLICATION, Job
 from thermodensity.web.library import (
     MAX_COMPARISON_GROUPS,
@@ -340,12 +342,6 @@ HISTORY_COLUMNS = (
 )
 
 
-class ApiError(Exception):
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
-
-
 def _boolean(value: object, label: str) -> bool:
     if not isinstance(value, bool):
         raise ApiError(f"{label} 必须是布尔值")
@@ -384,6 +380,14 @@ def _finite_number(value: object, message: str) -> float:
     if not np.isfinite(number):
         raise ApiError(message)
     return number
+
+
+def _time_step(value: object, message: str) -> timedelta:
+    hours = _finite_number(value, message)
+    try:
+        return timedelta(hours=hours)
+    except OverflowError as error:
+        raise ApiError("时间步长超出支持范围，请减小小时数", diagnostic=str(error)) from error
 
 
 def _coordinate(value: object, label: str, limit: int) -> float:
@@ -1373,7 +1377,7 @@ class StudioState:
         return path
 
     def _grid_requests(self, payload: dict[str, Any]) -> list[GridRequest]:
-        time = parse_utc(str(payload.get("time", "")))
+        time = utc_input(payload.get("time", ""))
         resolution = _resolution(payload)
         policy = self._quality(payload)
         allow_sync = self._allow_sync(payload)
@@ -1397,12 +1401,9 @@ class StudioState:
         series = payload.get("series")
         if not isinstance(series, dict):
             raise ApiError("缺少时间序列参数")
-        try:
-            end = parse_utc(str(series.get("end", "")))
-            step = timedelta(hours=_finite_number(series.get("step_hours", 1), "时间步长无效"))
-        except (ValueError, OverflowError) as error:
-            raise ApiError(str(error)) from error
-        start = parse_utc(str(payload.get("time", "")))
+        end = utc_input(series.get("end", ""), "UTC 结束时间无效")
+        step = _time_step(series.get("step_hours", 1), "时间步长无效")
+        start = utc_input(payload.get("time", ""), "UTC 开始时间无效")
         latitude = _coordinate(series.get("latitude", 0.0), "纬度", 90)
         longitude = _coordinate(series.get("longitude", 0.0), "经度", 180)
         policy = self._quality(payload)
@@ -1437,15 +1438,10 @@ class StudioState:
         section = payload.get("section")
         if not isinstance(section, dict):
             raise ApiError("缺少时变剖面参数")
-        try:
-            end = parse_utc(str(section.get("end", "")))
-            step = timedelta(
-                hours=_finite_number(section.get("step_hours", 1), "时变剖面参数无效，请检查步长")
-            )
-            resolution = _resolution(section)
-        except (ValueError, OverflowError) as error:
-            raise ApiError(f"时变剖面参数无效：{error}") from error
-        start = parse_utc(str(payload.get("time", "")))
+        end = utc_input(section.get("end", ""), "UTC 结束时间无效")
+        step = _time_step(section.get("step_hours", 1), "时变剖面参数无效，请检查步长")
+        resolution = _resolution(section)
+        start = utc_input(payload.get("time", ""), "UTC 开始时间无效")
         axis: SectionAxis = "latitude" if output == "latitude_time" else "longitude"
         fixed = (
             _coordinate(section.get("fixed"), "固定经度", 180)
@@ -3442,10 +3438,7 @@ class StudioState:
         }
 
     def start_browse(self, payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            window = TimeWindow(parse_utc(str(payload["start"])), parse_utc(str(payload["end"])))
-        except (KeyError, ValueError) as error:
-            raise ApiError(f"UTC 区间无效：{error}") from error
+        window = utc_window(payload)
         filters: dict[str, Any] = {}
         if payload.get("source"):
             filters["source"] = str(payload["source"])
@@ -3556,10 +3549,7 @@ class StudioState:
         rows = [item for item in result.series if item.parameter == parameter]
         if not rows:
             raise ApiError("该参数不在当前查询结果中")
-        try:
-            moment = parse_utc(str(query.get("time", "")).strip())
-        except (TypeError, ValueError) as error:
-            raise ApiError(f"时间无效：{error}") from error
+        moment = utc_input(str(query.get("time", "")).strip(), "取样 UTC 时刻无效")
         samples: list[dict[str, Any]] = []
         closest: tuple[float, Any] | None = None
         for series in rows:
@@ -3603,10 +3593,7 @@ class StudioState:
 
     def start_sync(self, payload: dict[str, Any]) -> dict[str, Any]:
         product = self._product(payload)
-        try:
-            window = TimeWindow(parse_utc(str(payload["start"])), parse_utc(str(payload["end"])))
-        except (KeyError, ValueError) as error:
-            raise ApiError(f"UTC 区间无效：{error}") from error
+        window = utc_window(payload)
         try:
             mode = SyncMode(str(payload.get("mode", "offline")))
         except ValueError as error:
@@ -3652,10 +3639,7 @@ class StudioState:
         mode = SYNC_MODES.get(mode_name)
         if mode is None:
             raise ApiError("未知下载方式")
-        try:
-            window = TimeWindow(parse_utc(str(payload["start"])), parse_utc(str(payload["end"])))
-        except (KeyError, ValueError) as error:
-            raise ApiError(f"UTC 区间无效：{error}") from error
+        window = utc_window(payload)
         products = self.workspace.data.products
         disabled = self.preferences.disabled("sources")
         if scope == "source":
@@ -3800,10 +3784,7 @@ class StudioState:
         return _rows(jobs, SYNC_JOB_COLUMNS, SYNC_JOB_NAMES)
 
     def set_windows(self, payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            moment = parse_utc(str(payload.get("time", "")))
-        except ValueError as error:
-            raise ApiError(f"UTC 时刻无效：{error}") from error
+        moment = utc_input(payload.get("time", ""))
         windows = self.workspace.data.set_windows(moment)
         return {
             "windows": [

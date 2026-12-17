@@ -19,7 +19,8 @@ import numpy as np
 
 from thermodensity.core.exceptions import ThermoDensityError
 from thermodensity.web import orbit, runtime
-from thermodensity.web.state import ApiError, StudioState
+from thermodensity.web.input_errors import ApiError, orbit_time_error
+from thermodensity.web.state import StudioState
 
 logger = logging.getLogger(__name__)
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
@@ -100,8 +101,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._check_workspace(expected)
                 self._route(method, parsed.path, query, payload)
         except ApiError as error:
-            self._send_json({"error": str(error)}, error.status)
+            self._send_json(error.payload(), error.status)
         except (ThermoDensityError, ValueError, KeyError, TypeError, OSError) as error:
+            if parsed.path.startswith("/api/orbit/") and (feedback := orbit_time_error(error)):
+                self._send_json(feedback.payload(), feedback.status)
+                return
             logger.warning("Console request failed: %s", error)
             self._send_json({"error": str(error) or type(error).__name__}, HTTPStatus.BAD_REQUEST)
         except Exception as error:

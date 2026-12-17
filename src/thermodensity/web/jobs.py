@@ -9,6 +9,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from thermodensity.core.exceptions import SimulationCancelled
+from thermodensity.web.input_errors import orbit_time_error
 from thermodensity.workers.compute_worker import Progress, SimulationTask
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class Job:
     total: int = 0
     log: list[str] = field(default_factory=list)
     error: str | None = None
+    diagnostic: str | None = None
     result: dict[str, Any] | None = None
     started_at: float = field(default_factory=monotonic)
     finished_at: float | None = None
@@ -64,7 +66,12 @@ class Job:
             self._finish("cancelled", error=str(error) or "已取消")
         except Exception as error:
             logger.exception("Console job %s failed", self.kind)
-            self._finish("failed", error=str(error) or type(error).__name__)
+            feedback = orbit_time_error(error) if self.kind.startswith("orbit_") else None
+            self._finish(
+                "failed",
+                error=str(feedback or error) or type(error).__name__,
+                diagnostic=feedback.diagnostic if feedback else None,
+            )
         else:
             orbit = result.get("manifest", {}) if self.kind.startswith("orbit_") else {}
             if orbit.get("status") == "cancelled":
@@ -79,11 +86,13 @@ class Job:
         status: JobStatus,
         *,
         error: str | None = None,
+        diagnostic: str | None = None,
         result: dict[str, Any] | None = None,
     ) -> None:
         with self._lock:
             self.status = status
             self.error = error
+            self.diagnostic = diagnostic
             self.result = result
             self.finished_at = monotonic()
             if status == "cancelled":
@@ -165,6 +174,7 @@ class Job:
                 "total": self.total,
                 "log": list(self.log),
                 "error": self.error,
+                **({"diagnostic": self.diagnostic} if self.diagnostic else {}),
                 "result": self.result,
                 "elapsed_seconds": round((self.finished_at or monotonic()) - self.started_at, 3),
             }

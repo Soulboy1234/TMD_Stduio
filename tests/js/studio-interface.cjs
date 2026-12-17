@@ -59,15 +59,17 @@ with TemporaryDirectory(prefix="studio-ui-") as tmp:
     try:
         # Synthetic capabilities for testing the three model selectors only.
         a, b = CancellableModel("synthetic-a"), SyntheticModel("synthetic-b")
-        a.metadata = replace(a.metadata, orbit_supported=True, orbit_disabled_reason="")
+        a.metadata = replace(a.metadata, status=ModelStatus.AVAILABLE, orbit_supported=True, orbit_disabled_reason="")
         b.metadata = replace(b.metadata, orbit_supported=True, orbit_disabled_reason="",
                              supported_driver_modes=frozenset({DriverMode.AUTOMATIC, DriverMode.MANUAL}))
         blocked = SyntheticModel("synthetic-blocked")
         blocked.metadata = replace(blocked.metadata, status=ModelStatus.UNAVAILABLE)
+        pending = SyntheticModel("synthetic-restricted")
+        pending.metadata = replace(pending.metadata, status=ModelStatus.LICENSE_PENDING)
         # Use the actual option definitions with a stub availability probe. No inference.
         tmd = TmdResNet(runtime=SimpleNamespace(availability=lambda: None))
         console.state.preferences.set_enabled("models", "tmd_resnet", False)
-        console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked, tmd])
+        console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked, pending, tmd])
         seed_browse_fixture(console.state.workspace)
         print(console.client.base, flush=True)
         sys.stdin.read()
@@ -1485,6 +1487,7 @@ async function verify(browser, url) {
   await page.goto(url);
   await page.locator("#version:not(:empty)").waitFor({ state: "attached" });
   await checkPage(page, "simulation");
+  await require("./helpers/status-and-time.cjs")(page);
   await checkModelChoices(page);
   await checkTmdDensityOptions(page);
   assert.equal(await page.locator("#nav [data-page]").count(), pages.length);

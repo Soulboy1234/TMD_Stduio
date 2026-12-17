@@ -286,7 +286,7 @@
       option.disabled=!!m?.supported_driver_modes && !m.supported_driver_modes.includes(option.value);
     }
     const modelTitle=id==="tmd_resnet"?m?.name:`${m?.name} ${m?.version}`;
-    el("model-info").textContent=m?`${modelTitle} · ${window.ModelOptions.status(m.status)}\n${m.license}\n驱动在积分前冻结；沿轨原生验证仍待补齐\n${(m.warnings||[]).join("；")}`:
+    el("model-info").textContent=m?`${modelTitle} · ${window.ModelOptions.status(m.status)}\n${window.ModelOptions.note(m.license)}\n驱动在积分前冻结；沿轨原生验证仍待补齐\n${(m.warnings||[]).join("；")}`:
       O.draft.environment.kind==="model"?missingModelHint:"恒密度为合成假设，不代表真实热层观测或预报。";
     const options=new Map([...Object.entries(m?.orbit_model_options||{}),...(O.draft.environment.model_options||[])]);
     el("model-options").className=id==="tmd_resnet"?"":"field-grid";

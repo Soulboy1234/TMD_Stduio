@@ -1,6 +1,7 @@
 """Offline checks for relative links and heading references in project documentation."""
 
 import re
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -53,3 +54,34 @@ def test_missing_heading_blocks_document_check(tmp_path):
     )
     (tmp_path / "guide.md").write_text("# 已存在", encoding="utf-8")
     assert broken_links(tmp_path) == [(Path("README.md"), "guide.md#缺失")]
+
+
+def test_storyboard_pair_matches_audited_files():
+    """CO-07. Check both restored paths and bytes without requiring local Git history."""
+    manifest = ROOT / "docs/promo/storyboard.sha256"
+    entries = [line.split("  ") for line in manifest.read_text(encoding="ascii").splitlines()]
+    assert sorted(path for _, path in entries) == [
+        "docs/PROMO_STORYBOARD.md",
+        "docs/promo/keyframes.jpg",
+    ]
+    for digest, path in entries:
+        original = ROOT / path
+        assert original.is_file() and not original.is_symlink(), path
+        assert sha256(original.read_bytes()).hexdigest() == digest, path
+
+
+def test_storyboard_history_keeps_issue_and_original_references():
+    # A deleted link or a link to another existing file passes broken_links().
+    docs = ROOT / "docs"
+    audit = (docs / "AUDIT_5_1_2.md").read_text(encoding="utf-8")
+    issues = re.findall(r"^\|\s*CO-07\s*\|([^|]+)", audit, re.M)
+    assert len(issues) == 1 and "分镜" in issues[0] and "配图" in issues[0]
+    for source, heading in (
+        ("BUILD_LOG.md", "2026-12-15 《95 分钟后》宣传片讨论稿"),
+        ("PROMO_STORM.md", "声画设计"),
+    ):
+        text = (docs / source).read_text(encoding="utf-8")
+        section = text.partition(f"## {heading}\n")[2].partition("\n## ")[0]
+        assert "](PROMO_STORYBOARD.md)" in section, source
+    storyboard = (docs / "PROMO_STORYBOARD.md").read_text(encoding="utf-8")
+    assert re.search(r"!\[[^\]]*\]\(promo/keyframes\.jpg\)", storyboard)
