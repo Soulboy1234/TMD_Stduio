@@ -16,6 +16,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "thermodensity"
+# Modules loaded from a dependency under a private package name are external
+# code. Measure the same source directory that coverage_summary inventories.
+COVERAGE_ARG = "--cov=src/thermodensity"
 # Statement and branch floors are independent. Retain the pre-branch metric.
 COMBINED_MINIMUM = 97
 COVERAGE_FLOORS = {
@@ -46,7 +49,7 @@ def commands(fast: bool) -> list[list[str]]:
             "-q",
             "-m",
             "not native_model",
-            "--cov=thermodensity",
+            COVERAGE_ARG,
             "--cov-branch",
             "--cov-report=term-missing",
             "--tb=short",
@@ -240,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             coverage_path = Path(scratch) / "coverage.json"
             for command in commands(args.fast):
-                measure = "--cov=thermodensity" in command
+                measure = COVERAGE_ARG in command
                 if measure:
                     command = [*command, f"--cov-report=json:{coverage_path}"]
                 print("+", *command, flush=True)

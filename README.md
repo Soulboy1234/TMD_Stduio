@@ -121,7 +121,7 @@ node tests/js/orbit-comparison.cjs  # 主要曲线/分组选看、参考残差�
 node tests/js/orbit-comparison-3d.cjs  # 三维比较的 ITRS 比例、100点窗口、缺口与资源释放
 node tests/js/orbit-ui.cjs  # 历史分页、比较状态/取消/失效、单条参考与辅助轨道来源
 uv run --locked python scripts/acceptance/benchmark_msis_wrapper.py  # 合成内核的包装层基准，不测原生性能
-uv run --locked pytest -m "not native_model" --cov=thermodensity --cov-report=term-missing
+uv run --locked pytest -m "not native_model" --cov=src/thermodensity --cov-report=term-missing
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy src/thermodensity scripts
@@ -136,7 +136,7 @@ uv run --locked python -m build --outdir "$(mktemp -d)"
 ```bash
 uv run --locked pytest -q
 uv run --locked pytest -q tests/model_regression
-uv run --locked pytest --cov=thermodensity --cov-report=term-missing
+uv run --locked pytest --cov=src/thermodensity --cov-report=term-missing
 ```
 
 控制台的端到端验收通过回环服务执行，输出逐项 JSON 结论。

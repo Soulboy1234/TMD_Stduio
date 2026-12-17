@@ -46,6 +46,8 @@ TMD 开启同步时通过 `DatabaseDriverReader.session()` 复用客户端。若
 
 ## 统一模型接口与注册表
 
+JB2008 的[依赖检查](../src/thermodensity/models/jb2008_backend.py)在驱动解析前核对发行版本、模块来源、Numba 和 llvmlite 的可发现性、两个子包入口及常量与数值文件的路径和指纹。首次计算时[私有包](../src/thermodensity/models/_pyatmos127/__init__.py)复查目录，保留上游的相对导入。该路径不执行 pyatmos 顶层初始化，不写进程环境变量，不注册全局兼容模块。校验失败时仅停用对应模型，仍可读取既有历史。[选择依据](DECISIONS.md#jb2008-依赖隔离)
+
 模型须经 [DensityModel](../src/thermodensity/models/base.py) 契约提供 `get_metadata()`、`validate_inputs(request, drivers)` 和 `calculate(request, drivers)`。模型身份和版本由元数据提供。适配层声明有效高度，在超出范围时阻止计算或给出明确警告，严禁静默外推或将外推标记为正常结果。单位转换与其单元测试要求见 [时间坐标与单位](DATA_DICTIONARY.md#时间坐标与单位)。
 
 | 对象 | 约定 |

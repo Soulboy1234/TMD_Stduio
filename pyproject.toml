@@ -100,6 +100,8 @@ branch = true
 patch = ["subprocess"]
 
 [tool.coverage.report]
+# Count unexecuted modules in namespace directories such as models/drivers.
+include_namespace_packages = true
 precision = 2
 
 [tool.ruff]

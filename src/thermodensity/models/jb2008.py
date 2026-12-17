@@ -1,11 +1,10 @@
 """JB2008 adapter for explicit solar and storm drivers."""
 
-import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from importlib import util
-from importlib.metadata import PackageNotFoundError, version
+from importlib import import_module
+from importlib.metadata import version
 from threading import Lock
 from typing import cast
 
@@ -22,6 +21,7 @@ from thermodensity.models.base import (
     ValidationReport,
     validate_altitude,
 )
+from thermodensity.models.jb2008_backend import REPAIR, backend_status
 from thermodensity.models.nrlmsis21 import midnight
 
 DAY = timedelta(days=1)
@@ -29,7 +29,6 @@ MJD_EPOCH = datetime(1858, 11, 17, tzinfo=UTC)
 _EPOCH_MIN = datetime(1950, 1, 1, tzinfo=UTC)
 _EPOCH_MAX = datetime(2051, 1, 1, tzinfo=UTC)
 _IMPORT_LOCK = Lock()
-_REPAIR = "请按项目锁文件恢复依赖并重启应用。"
 LATITUDE_CONVENTIONS = ("geodetic", "geocentric")
 LATITUDE_WARNING = (
     "JB2008 内核纬度标定口径待核实。默认直传 WGS84 大地纬度，地心纬度仅供敏感性分析。"
@@ -73,38 +72,15 @@ JB_REQUIREMENTS = (
 )
 
 
-def _backend_status() -> tuple[str | None, str | None]:
-    """Discover top-level modules without initializing pyatmos, IERS or Numba."""
-    try:
-        installed = version("pyatmos")
-    except PackageNotFoundError:
-        return None, f"未找到 pyatmos 安装元数据。{_REPAIR}"
-    if util.find_spec("pyatmos") is None:
-        return installed, f"未找到 pyatmos 模块。{_REPAIR}"
-    # 1.2.7 eagerly imports coesa76 and MSISE, even for the JB2008 submodule.
-    # Probe the required module itself, not an inferred setuptools version cutoff.
-    if installed == "1.2.7" and util.find_spec("pkg_resources") is None:
-        return installed, f"pyatmos {installed} 缺少 pkg_resources（setuptools）。{_REPAIR}"
-    return installed, None
-
-
 @lru_cache(maxsize=1)
 def _load_kernel() -> Callable[..., tuple[FloatArray, float]]:
-    # Upstream offers this switch to suppress unrelated IERS downloads at package import.
     with _IMPORT_LOCK:
-        previous = os.environ.get("ENABLE_IERS_LOAD")
-        os.environ["ENABLE_IERS_LOAD"] = "false"
         try:
-            from pyatmos.jb2008.JB2008_subfunc import JB2008
+            module = import_module("._pyatmos127.jb2008.JB2008_subfunc", __package__)
         except ImportError as error:
             dependency = error.name or "pyatmos"
-            raise ModelError(f"JB2008 无法导入 {dependency}。{_REPAIR}") from error
-        finally:
-            if previous is None:
-                os.environ.pop("ENABLE_IERS_LOAD", None)
-            else:
-                os.environ["ENABLE_IERS_LOAD"] = previous
-    return cast(Callable[..., tuple[FloatArray, float]], JB2008)
+            raise ModelError(f"JB2008 无法导入 {dependency}。{REPAIR}") from error
+    return cast(Callable[..., tuple[FloatArray, float]], module.JB2008)
 
 
 def _geometry(stamp: datetime) -> tuple[float, float, tuple[float, float], float]:
@@ -127,7 +103,7 @@ def _geometry(stamp: datetime) -> tuple[float, float, tuple[float, float], float
 
 class Jb2008:
     def get_metadata(self) -> ModelMetadata:
-        installed, reason = _backend_status()
+        installed, reason = backend_status()
         return ModelMetadata(
             "jb2008",
             "JB2008",

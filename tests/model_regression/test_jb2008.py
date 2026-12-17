@@ -10,7 +10,41 @@ from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.models.jb2008 import JB_REQUIREMENTS
 from thermodensity.services.model_service import ModelService
 
-pytestmark = pytest.mark.native_model
+# The reference harness selects its expectation before creating the service.
+# Never infer the expected identity from the result that is being checked.
+SPACEWX_SOURCE = "b18c1607239db881940a7b91635a7af39edc82306cf10854ec12080397227999"
+
+
+def _check_identity(run, original):
+    info = run["calculation_metadata"]
+    if original:
+        assert run["package_version"] == "SpaceWx-" + SPACEWX_SOURCE[:12]
+        assert info["backend"] == "SpaceWx JB2008 original Fortran"
+        assert info["source_sha256"] == SPACEWX_SOURCE
+    else:
+        assert run["package_version"] == "1.2.7"
+        assert info["backend"] == "pyatmos JB2008 numerical kernel"
+    assert info["package_version"] == run["package_version"]
+
+
+def test_python_and_official_identities_cannot_be_exchanged():
+    for original, name, version in (
+        (False, "pyatmos JB2008 numerical kernel", "1.2.7"),
+        (True, "SpaceWx JB2008 original Fortran", "SpaceWx-" + SPACEWX_SOURCE[:12]),
+    ):
+        info = {"backend": name, "package_version": version}
+        if original:
+            info["source_sha256"] = SPACEWX_SOURCE
+        record = {"package_version": version, "calculation_metadata": info}
+        _check_identity(record, original)
+        with pytest.raises(AssertionError):
+            _check_identity(record, not original)
+        for field in info:
+            with pytest.raises(AssertionError):
+                _check_identity(
+                    {**record, "calculation_metadata": {**info, field: "other"}}, original
+                )
+
 
 # Orekit bdf730121dae7f63db84bcbe6d9bf342d18d7a20, JB2008Test LegacyInputParams.
 # This is the source test's unrounded driver precision and its own tolerance.
@@ -49,8 +83,9 @@ def manual_drivers(stamp, drivers):
     }
 
 
+@pytest.mark.native_model
 @pytest.mark.parametrize("time,alt,lon,lat,drivers,density", LEGACY)
-def test_independent_legacy_points(tmp_path, time, alt, lon, lat, drivers, density):
+def test_independent_legacy_points(tmp_path, pytestconfig, time, alt, lon, lat, drivers, density):
     stamp = datetime.fromisoformat(time)
     service = ModelService.from_config(data_root=tmp_path)
     result = service.calculate(
@@ -67,9 +102,10 @@ def test_independent_legacy_points(tmp_path, time, alt, lon, lat, drivers, densi
     assert not result.species_number_density
     run = service.history.get(result.run_id)
     assert len(run["inputs"]) == 9
-    assert run["package_version"] == "1.2.7"
+    _check_identity(run, pytestconfig.getoption("--expect-spacewx-original"))
 
 
+@pytest.mark.native_model
 @pytest.mark.parametrize(
     "hour,dtc,alt,lon,lat,density,temperature",
     [
@@ -79,7 +115,7 @@ def test_independent_legacy_points(tmp_path, time, alt, lon, lat, drivers, densi
     ],
 )
 def test_set_fortran_grid_with_quantized_drivers(
-    tmp_path, hour, dtc, alt, lon, lat, density, temperature
+    tmp_path, pytestconfig, hour, dtc, alt, lon, lat, density, temperature
 ):
     # This archive prints actual solar drivers rounded to whole sfu (FORMAT 9F8.0).
     # Check input-rounding sensitivity separately from the precise point regressions.
@@ -98,3 +134,6 @@ def test_set_fortran_grid_with_quantized_drivers(
     )
     assert result.density_kg_m3.min() <= density <= result.density_kg_m3.max()
     assert result.temperature_k.min() - 0.05 <= temperature <= result.temperature_k.max() + 0.05
+    _check_identity(
+        service.history.get(result.run_id), pytestconfig.getoption("--expect-spacewx-original")
+    )

@@ -6,6 +6,12 @@
 
 2026-12-15 查阅 [ICGEM 长期场目录](https://icgem.gfz.de/tom_longtime)、[2023 格式说明](https://icgem.gfz.de/docs/ICGEM-Format-2023.pdf)、[ICGEM 网站条款](https://icgem.gfz.de/imprint)及 [IGS SP3-d 格式说明](https://files.igs.org/pub/data/format/sp3d.pdf)（2016-02-21 版，第 5 页）。当前仅支持本机研究已核对的 ICGEM EGM96 静态场文件，原始 SHA-256 为 `5247a9e9c316dd2c8f8fd491d53be0e163cb5cb3676b021754240cc9e44cb43b`。格式文档用于独立实现解析，系数、第三方星历、反演密度和 IERS 数据由使用者按来源条款本地提供。未确认随软件再分发权，本次不捆绑这些资料。历史实验数据来源见[两星回算](ORBIT_VALIDATION.md#champ-与-grace-a-沿轨密度和传播回算)。
 
+## CO-05 使用范围
+
+2026-12-17，沿用[原版研究核查](#2026-12-14-官方内核复核)。本机归档的 NRL、SpaceWx 原始发布件、JB2008 协议、Fortran 文件和 pymsis 接口源包均复核原指纹。使用未改动的原版、独立接口及离线基准输入。未分发第三方内核或驱动。原始声明和协议随隔离的本机编译件保留。
+
+同日比对 [pyatmos 1.2.7](https://pypi.org/project/pyatmos/1.2.7/) 和 [pymsis 0.13.0](https://pypi.org/project/pymsis/0.13.0/) 的 PyPI 发行件和本机文件，复核 [ATMOS](https://github.com/lcx366/ATMOS/tree/ac957e7aa9732ba7786163599974275a9e5fe8cd) 和 [pymsis](https://github.com/SWxTREC/pymsis/tree/d8170cbde127aa802fc48b9deaf328f25ce32eb5) 上游版本。按 [setuptools 移除说明](https://setuptools.pypa.io/en/stable/deprecated/pkg_resources.html) 使用 82.0.1 作独立缺依赖试验。默认发行包仅检查文件、接口和合成替身，未执行这两份移植或修改版的原生计算。原有使用依据、再分发和 D.7 核查事项保留。
+
 ## 2026-12-14 官方内核复核
 
 2026-12-13 至 14 日复核。所有者未提供单独授权，仅核对公开条款并在隔离环境开展本机非商业学术研究。

@@ -35,7 +35,7 @@ def manual(req, meta):
 
 
 @pytest.mark.parametrize("prior", [None, "custom"])
-def test_kernel_import_scopes_iers_setting(monkeypatch, prior):
+def test_kernel_import_leaves_iers_setting_untouched(monkeypatch, prior):
     if prior is None:
         monkeypatch.delenv("ENABLE_IERS_LOAD", raising=False)
     else:
@@ -44,11 +44,13 @@ def test_kernel_import_scopes_iers_setting(monkeypatch, prior):
     class KernelModule:
         @property
         def JB2008(self):
-            assert os.environ["ENABLE_IERS_LOAD"] == "false"
+            assert os.environ.get("ENABLE_IERS_LOAD") == prior
             return sentinel
 
     sentinel = Mock()
-    monkeypatch.setitem(sys.modules, "pyatmos.jb2008.JB2008_subfunc", KernelModule())
+    monkeypatch.setitem(
+        sys.modules, "thermodensity.models._pyatmos127.jb2008.JB2008_subfunc", KernelModule()
+    )
     jb2008._load_kernel.cache_clear()
     try:
         assert jb2008._load_kernel() is sentinel

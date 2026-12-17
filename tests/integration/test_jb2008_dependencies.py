@@ -11,7 +11,7 @@ import pytest
 from thermodensity.core.config import AppSettings
 from thermodensity.core.exceptions import ModelError
 from thermodensity.core.grid import GridRequest
-from thermodensity.models import jb2008
+from thermodensity.models import jb2008, jb2008_backend
 from thermodensity.models.base import ModelStatus
 from thermodensity.services import simulation_service
 from thermodensity.services.model_service import ModelService
@@ -26,14 +26,20 @@ def hide_module(monkeypatch, missing):
     monkeypatch.setattr(util, "find_spec", discover)
 
 
-@pytest.mark.parametrize("missing", ["pkg_resources", "pyatmos", "distribution"])
+@pytest.mark.parametrize(
+    "missing", ["kernel", "pyatmos", "distribution", "candidate", "numba", "llvmlite"]
+)
 def test_missing_dependency_blocks_only_jb_before_io(tmp_path, monkeypatch, missing):
     if missing == "distribution":
 
         def absent(name):
             raise PackageNotFoundError(name)
 
-        monkeypatch.setattr(jb2008, "version", absent)
+        monkeypatch.setattr(jb2008_backend, "distribution", absent)
+    elif missing == "kernel":
+        monkeypatch.setitem(jb2008_backend.FILES, "jb2008/absent.py", "missing")
+    elif missing == "candidate":
+        monkeypatch.setattr(jb2008_backend, "distribution", lambda name: Mock(version="candidate"))
     else:
         hide_module(monkeypatch, missing)
     models = ModelService.from_settings(AppSettings(data_root=tmp_path))
@@ -42,7 +48,7 @@ def test_missing_dependency_blocks_only_jb_before_io(tmp_path, monkeypatch, miss
         assert metadata["nrlmsis21"].status == ModelStatus.EXPERIMENTAL
         blocked = metadata["jb2008"]
         assert blocked.status == ModelStatus.UNAVAILABLE
-        reason = "pkg_resources" if missing == "pkg_resources" else "pyatmos"
+        reason = missing if missing in ("numba", "llvmlite") else "pyatmos"
         assert reason in blocked.validation_status and "锁" in blocked.validation_status
         assert not blocked.orbit_supported and reason in blocked.orbit_disabled_reason
         assert not blocked.native_automatic_supported
@@ -67,7 +73,7 @@ def test_locked_dependency_probe_is_lazy(monkeypatch):
     original = builtins.__import__
 
     def guard(name, *args, **kwargs):
-        assert name.split(".")[0] not in {"pyatmos", "pkg_resources"}
+        assert name.split(".")[0] not in {"pyatmos", "pkg_resources", "numba", "llvmlite"}
         return original(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", guard)
@@ -78,11 +84,12 @@ def test_locked_dependency_probe_is_lazy(monkeypatch):
     assert meta.validation_status == "Orekit point and SET grid references checked"
 
 
-def test_pkg_resources_probe_is_specific_to_the_pinned_release(monkeypatch):
+def test_unreviewed_version_is_not_given_the_pinned_release_status(monkeypatch):
     hide_module(monkeypatch, "pkg_resources")
-    monkeypatch.setattr(jb2008, "version", lambda name: "candidate")
-    # No claim about a future package's availability or scientific validation.
-    assert "pkg_resources" not in jb2008.Jb2008().get_metadata().validation_status
+    monkeypatch.setattr(jb2008_backend, "distribution", lambda name: Mock(version="candidate"))
+    meta = jb2008.Jb2008().get_metadata()
+    assert meta.status == ModelStatus.UNAVAILABLE
+    assert "candidate" in meta.validation_status and "pkg_resources" not in meta.validation_status
 
 
 @pytest.mark.parametrize("prior", [None, "custom"])
@@ -91,18 +98,16 @@ def test_failed_import_preserves_cause_and_iers_setting(monkeypatch, prior):
         monkeypatch.delenv("ENABLE_IERS_LOAD", raising=False)
     else:
         monkeypatch.setenv("ENABLE_IERS_LOAD", prior)
-    original = builtins.__import__
-    failure = ImportError("cannot import resource_filename", name="pkg_resources")
+    failure = ImportError("cannot import jit", name="numba")
 
-    def fail(name, *args, **kwargs):
-        if name.startswith("pyatmos"):
-            assert os.environ.get("ENABLE_IERS_LOAD") == "false"
-            raise failure
-        return original(name, *args, **kwargs)
+    def fail(name, package):
+        assert name.startswith("._pyatmos127.")
+        assert os.environ.get("ENABLE_IERS_LOAD") == prior
+        raise failure
 
-    monkeypatch.setattr(builtins, "__import__", fail)
+    monkeypatch.setattr(jb2008, "import_module", fail)
     jb2008._load_kernel.cache_clear()
-    with pytest.raises(ModelError, match="pkg_resources") as error:
+    with pytest.raises(ModelError, match="numba") as error:
         jb2008._load_kernel()
     assert error.value.__cause__ is failure
     assert os.environ.get("ENABLE_IERS_LOAD") == prior

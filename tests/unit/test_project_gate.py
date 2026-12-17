@@ -26,7 +26,7 @@ def test_offline_gate_covers_python_node_console_and_chrome(gate):
     assert full[: len(fast)] == fast
     assert any("pre-commit" in command for command in fast)
     assert any("not native_model" in command for command in full)
-    assert any("--cov-branch" in cmd and "--cov=thermodensity" in cmd for cmd in full)
+    assert any("--cov-branch" in cmd and "--cov=src/thermodensity" in cmd for cmd in full)
     expected = {path.name for path in (ROOT / "tests/js").glob("*.cjs")} - {"view-fixtures.cjs"}
     assert {Path(cmd[1]).name for cmd in full if cmd[0] == "node"} == expected
     assert any(
@@ -138,12 +138,17 @@ from pathlib import Path
 path = sys.argv[-1].split('json:',1)[1]
 Path(path).write_text(DATA, encoding='utf-8')
 """.replace("DATA", repr(json.dumps(data)))
-    return [sys.executable, "-c", script + "\n" + write, "--cov=thermodensity"]
+    return [sys.executable, "-c", script + "\n" + write, "--cov=src/thermodensity"]
 
 
 def test_gate_requires_branch_statistics_and_all_sources(gate, tmp_path, monkeypatch):
     data = coverage_fixture(gate, tmp_path, monkeypatch)
     assert gate.coverage_summary(data)["passed"]
+    extra = str(tmp_path / "external" / "synthetic.py")
+    data["files"][extra] = next(iter(data["files"].values()))
+    with pytest.raises(ValueError, match="source"):
+        gate.coverage_summary(data)
+    del data["files"][extra]
     data["meta"]["branch_coverage"] = False
     with pytest.raises(ValueError, match="branch"):
         gate.coverage_summary(data)
@@ -200,7 +205,7 @@ def test_full_gate_blocks_regressions_and_preserves_counts(
     assert not coverage[target][key]["passed"]
 
 
-@pytest.mark.parametrize("argument", ["--cov=thermodensity", "--no-cov"])
+@pytest.mark.parametrize("argument", ["--cov=src/thermodensity", "--no-cov"])
 def test_no_coverage_evidence_blocks_full_gate(gate, tmp_path, monkeypatch, argument):
     monkeypatch.setattr(gate, "commands", lambda fast: [[sys.executable, "-c", "pass", argument]])
     path = tmp_path / "failure.json"
@@ -228,7 +233,7 @@ def test_malformed_coverage_json_fails_with_evidence(gate, tmp_path, monkeypatch
         "-c",
         "import sys; from pathlib import Path; "
         f"Path(sys.argv[-1].split('json:',1)[1]).write_text({payload!r})",
-        "--cov=thermodensity",
+        "--cov=src/thermodensity",
     ]
     monkeypatch.setattr(gate, "commands", lambda fast: [command])
     path = tmp_path / "malformed.json"
