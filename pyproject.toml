@@ -1,6 +1,6 @@
 [project]
 name = "thermodensity-studio"
-version = "5.1.2"
+version = "5.1.3"
 description = "Local desktop workspace for thermospheric mass density modeling"
 readme = "README.md"
 license = "MIT"
