@@ -867,19 +867,22 @@ async function checkCoordinates(page) {
   assert.ok(await page.isVisible("#series-image"));
   assert.equal(await page.inputValue("#density-group"), selected);
   await page.selectOption('[data-mode="synthetic-a"]', "manual");
-  const manual = { "synthetic-a": { flux: { values: 10, unit: "sfu", time_tags: stamps } } };
-  await page.setInputFiles("#manual-file", {
-    name: "synthetic.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manual)),
-  });
-  await page.locator("#manual-name").filter({hasText: "synthetic.json"}).waitFor();
-  await rejectCoordinate(page, "latitude", "35e", "#manual-preview");
-  const [preview] = await Promise.all([page.waitForResponse("**/api/manual/preview"), page.click("#manual-preview")]);
-  assert.equal(preview.status(), 200);
+  const panel = page.locator("#density-manual-drivers");
+  const [preview] = await Promise.all([
+    page.waitForResponse("**/api/manual/preview"),
+    panel.locator("input[type=file]").setInputFiles({
+      name: "synthetic.csv", mimeType: "text/csv",
+      buffer: Buffer.from("time_utc,flux (sfu)\n" + stamps.map(t => t + ",10\n").join("")),
+    }),
+  ]);
+  assert.equal(preview.status(), 202);
+  await panel.locator(".md-ok").waitFor();
+  await rejectCoordinate(page, "latitude", "35e");
   for (const [mode, field] of [["latitude_time", "section-longitude"], ["longitude_time", "section-latitude"]]) {
     await page.selectOption("#output", mode);
     await rejectCoordinate(page, field, "");
     await rejectCoordinate(page, field, "35e");
-    await rejectCoordinate(page, field, "181", "#manual-preview");
+    await rejectCoordinate(page, field, "181");
     assert.equal(await page.evaluate(() => simulationPayload().section.fixed), 0);
   }
   const draft = page.locator("#section-latitude");

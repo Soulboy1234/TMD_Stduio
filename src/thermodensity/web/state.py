@@ -54,7 +54,12 @@ from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.history_service import HistoryService, SampleGroup, StoredSamples
 from thermodensity.services.manual_csv import headings, layout
 from thermodensity.services.manual_files import ManualFiles, templates
-from thermodensity.services.manual_preview import ManualInput, density_csv, prepare_manual
+from thermodensity.services.manual_preview import (
+    DensityRequest,
+    ManualInput,
+    density_csv,
+    prepare_manual,
+)
 from thermodensity.services.perturbation_service import (
     PerturbationStats,
     ReferenceInput,
@@ -1357,33 +1362,17 @@ class StudioState:
             raise ApiError("同一模型只能选择一次")
         return selected
 
-    def _manual_path(
-        self,
-        payload: dict[str, Any],
-        requests: Sequence[GridRequest | PointTimeSeriesRequest | SectionTimeSeriesRequest],
+    def _manual_documents(
+        self, payload: dict[str, Any], requests: Sequence[DensityRequest]
     ) -> ManualInput:
-        """Persist an upload only after validating the simulation coordinates."""
-        if "manual_files" in payload:
-            return self.manual_files.bind(
-                payload, {r.model for r in requests if r.driver_mode == DriverMode.MANUAL}
-            )
-        manual = payload.get("manual")
-        if not isinstance(manual, dict):
-            count = sum(item.driver_mode == DriverMode.MANUAL for item in requests)
-            if count:
-                raise ApiError(f"{count} 个模型使用 Manual 模式，需要选择 CSV 或兼容旧版驱动 JSON")
-            return None
-        content = manual.get("content")
-        if not isinstance(content, str) or not content.strip():
-            raise ApiError("驱动文件为空")
-        filename = Path(str(manual.get("filename", "drivers.json"))).name
-        if not filename.lower().endswith(".json"):
-            filename += ".json"
-        directory = self.settings.data_root / "raw" / "manual"
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"{uuid4().hex}-{filename}"
-        path.write_text(content, encoding="utf-8")
-        return path
+        models = {r.model for r in requests if r.driver_mode == DriverMode.MANUAL}
+        if payload.get("manual") is not None:
+            raise ApiError("手动驱动仅接受 CSV，请按模型选择文件")
+        if "manual_files" not in payload:
+            if models:
+                raise ApiError("Manual 模式需要为每个模型选择一份 CSV 文件")
+            return {}
+        return self.manual_files.bind(payload, models)
 
     def _grid_requests(self, payload: dict[str, Any]) -> list[GridRequest]:
         time = utc_input(payload.get("time", ""))
@@ -1490,16 +1479,16 @@ class StudioState:
         output = _simulation_output(payload)
         if output == "time_series":
             series = self._series_requests(payload)
-            path = self._manual_path(payload, series)
-            job = self._start("series", self._series_operation(series, path))
+            documents = self._manual_documents(payload, series)
+            job = self._start("series", self._series_operation(series, documents))
         elif output in {"latitude_time", "longitude_time"}:
             section = self._section_requests(payload, output)
-            path = self._manual_path(payload, section)
-            job = self._start("section", self._section_operation(section, path))
+            documents = self._manual_documents(payload, section)
+            job = self._start("section", self._section_operation(section, documents))
         else:
             grid = self._grid_requests(payload)
-            path = self._manual_path(payload, grid)
-            job = self._start("grid", self._grid_operation(grid, path))
+            documents = self._manual_documents(payload, grid)
+            job = self._start("grid", self._grid_operation(grid, documents))
         return job.view()
 
     def _manual_targets(self, payload: dict[str, Any]) -> list[ModelMetadata]:
@@ -1544,36 +1533,33 @@ class StudioState:
                 "manual_preview",
                 lambda report, cancelled: document.orbit(meta, times, cancelled, preview=True),
             ).view()
-        if "manual_files" not in payload and not isinstance(payload.get("manual"), dict):
-            raise ApiError("请先选择驱动 JSON")
         output = _simulation_output(payload)
         if output == "time_series":
-            requests: list[Any] = self._series_requests(payload)
+            requests: Sequence[DensityRequest] = self._series_requests(payload)
         elif output in {"latitude_time", "longitude_time"}:
             requests = self._section_requests(payload, output)
         else:
             requests = self._grid_requests(payload)
-        path = self._manual_path(payload, requests)
-        if isinstance(path, dict):
-            selected = [r for r in requests if r.driver_mode == DriverMode.MANUAL]
+        documents = self._manual_documents(payload, requests)
+        if not documents:
+            raise ApiError("请选择手动模型和 CSV 文件")
 
-            def operation(report: Any, cancelled: Event) -> dict[str, Any]:
-                return {
-                    r.model: density_csv(
-                        self.workspace.simulation.models, r, path[r.model], cancelled
-                    )[1]
-                    for r in selected
-                }
+        def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+            return {
+                r.model: density_csv(
+                    self.workspace.simulation.models, r, documents[r.model], cancelled
+                )[1]
+                for r in requests
+                if r.driver_mode == DriverMode.MANUAL
+            }
 
-            return self._start("manual_preview", operation).view()
-        manual, preview = prepare_manual(self.workspace.simulation.models, requests, path)
-        return {"models": sorted(manual), "preview": preview}
+        return self._start("manual_preview", operation).view()
 
-    def _grid_operation(self, requests: list[GridRequest], path: ManualInput) -> Any:
+    def _grid_operation(self, requests: list[GridRequest], documents: ManualInput) -> Any:
         workspace = self.workspace
 
         def operation(report: Any, cancelled: Event) -> dict[str, Any]:
-            manual, _ = prepare_manual(workspace.simulation.models, requests, path, cancelled)
+            manual = prepare_manual(workspace.simulation.models, requests, documents, cancelled)
             task = workspace.simulation.create_task(
                 requests,
                 manual,
@@ -1595,11 +1581,13 @@ class StudioState:
 
         return operation
 
-    def _series_operation(self, requests: list[PointTimeSeriesRequest], path: ManualInput) -> Any:
+    def _series_operation(
+        self, requests: list[PointTimeSeriesRequest], documents: ManualInput
+    ) -> Any:
         workspace = self.workspace
 
         def operation(report: Any, cancelled: Event) -> dict[str, Any]:
-            manual, _ = prepare_manual(workspace.simulation.models, requests, path, cancelled)
+            manual = prepare_manual(workspace.simulation.models, requests, documents, cancelled)
             task = workspace.time_series.create_task(
                 requests, manual, progress=report, cancellation=cancelled
             )
@@ -1620,12 +1608,12 @@ class StudioState:
         return operation
 
     def _section_operation(
-        self, requests: list[SectionTimeSeriesRequest], path: ManualInput
+        self, requests: list[SectionTimeSeriesRequest], documents: ManualInput
     ) -> Any:
         workspace = self.workspace
 
         def operation(report: Any, cancelled: Event) -> dict[str, Any]:
-            manual, _ = prepare_manual(workspace.simulation.models, requests, path, cancelled)
+            manual = prepare_manual(workspace.simulation.models, requests, documents, cancelled)
             task = workspace.section.create_task(
                 requests, manual, progress=report, cancellation=cancelled
             )

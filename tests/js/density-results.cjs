@@ -283,7 +283,7 @@ async function checkExportControls() {
     },
   });
   include("function updateBusy(", "const densitySelections");
-  include('$("cancel").addEventListener(', '$("manual-file").addEventListener(');
+  include('$("cancel").addEventListener(', '$("map-projection").addEventListener(');
   await browser.trackJob({ ...running, stage: "committing" });
   assert.equal($("cancel").disabled, true);
   $("export-status").textContent = "old export";
@@ -333,7 +333,7 @@ async function checkPolling() {
     window: { ResultControls: { refresh() {}, downloadURL(url) { downloads.push(url); } } },
   });
   include("function updateBusy(", "const densitySelections");
-  include('$("cancel").addEventListener(', '$("manual-file").addEventListener(');
+  include('$("cancel").addEventListener(', '$("map-projection").addEventListener(');
   const tick = async delay => {
     assert.deepEqual([...timers.values()], [delay]);
     const [fn] = timers.keys();

@@ -202,7 +202,6 @@ def grid_payload(**extra: Any) -> dict[str, Any]:
             "allow_interpolated": False,
             "allow_predicted": False,
         },
-        "manual": None,
     }
     payload.update(extra)
     return payload

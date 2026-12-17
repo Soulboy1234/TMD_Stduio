@@ -84,7 +84,7 @@ ModelService 从 ModelRegistry 选择 Adapter，使用 DriverResolver 按声明�
 
 - `POST /api/manual/template` 按当前手动模型和时段启动任务，返回单份 CSV 或多份 ZIP 的文件名与 Base64 内容。
 - `POST /api/manual/import` 按偏移顺序分块上传，每块最多 2 MiB。完成后返回临时标识、表头和原件摘要。原轨道独立导入接口保留 2 MiB 整文件上限。
-- `POST /api/manual/preview` 与运行请求接受 `manual_files[]`。提交时复核模型、选项、摘要、用途和覆盖，解析与模板生成在可取消的任务内完成。密度转换为带模型时间标签的 ManualValue，轨道转换为 Parameter。运行记录和缓存保留本次说明。详见[CSV 规则](DATA_DICTIONARY.md#轨道环境输入-csv)。
+- `POST /api/manual/preview` 与运行请求接受 `manual_files[]`。密度页仅接收按模型绑定的 CSV，拒绝内联 `manual` 文件。预览返回 202，校验不写入归档。提交时复核模型、选项、摘要、用途和覆盖，解析与模板生成在可取消的任务内完成。密度转换为带模型时间标签的 ManualValue，轨道转换为 Parameter。运行记录和缓存保留本次说明。详见[CSV 规则](DATA_DICTIONARY.md#轨道环境输入-csv)。
 
 NRLMSIS 把 `storm` 与线性映射合成一个地磁活动取值 `storm_interp`，由 `StudioState` 按模型选项推导请求字段，模型层再用 `validate_inputs` 确认两者一致；命令行用 `--driver-interpolation` 覆盖，缺省时同样按选项推导。`step` 保持已发布样本直到下一个边界；`linear` 需要额外的后继样本，故 Provider 会多读一日 F10.7 与 Ap、多读一个 3 h bin，并按 `models/drivers/interpolation.py` 的 `day_fraction`、`bin_fraction`、`blend` 求值。Automatic 直接采用 pymsis `interpolate=True` 的结果，再用本地 CSV 行独立复算逐项核对，偏差超过 `BLEND_TOLERANCE` 即报错；该容差只吸收 pymsis 以累计小时数取模造成的浮点噪声。Manual 的驱动已是模型时标上的值，要求 `step`；JB2008 未声明该能力。启用线性时，各参数来源的 `interpolation_status` 记为 `time_linear`，`method` 以「linear time interpolation between the two bracketing samples;」开头并保留原参数说明。两种线性取样均将该字段纳入缓存键，阶梯方式继续沿用旧键。
 

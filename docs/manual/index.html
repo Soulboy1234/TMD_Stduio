@@ -136,7 +136,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <aside>当前工作区仅保留最近完成的四次查询。旧页面下载失效时，重新执行相同查询。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　08　</span></footer></article>
 <article id="p9" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>用手工文件跑通示例</h1>
-<figure class=""><img src="screens/file.jpg" alt="旧版 JSON 校验示意。新版可直接选择下方 CSV。"></figure><figcaption><b>图 07　</b>旧版 JSON 校验示意。新版可直接选择下方 CSV。</figcaption>
+<figure class=""><img src="screens/file.jpg" alt="旧界面示意。当前版本只接受下方的 CSV 格式。"></figure><figcaption><b>图 07　</b>旧界面示意。当前版本只接受下方的 CSV 格式。</figcaption>
 <p><i>01</i><strong>选择输出</strong>进入「密度模拟」，选「全球经纬度图」。时刻填 2025-01-01T00:00:00Z，高度填 400 km，全球网格选 5°。</p>
 <p><i>02</i><strong>指定模型</strong>仅勾选 NRLMSIS 2.1，选「手动驱动文件」和 daily。选择<a href="nrlmsis21-daily-synthetic.csv">日 Ap 合成 CSV</a>，等待自动校验。</p>
 <p><i>03</i><strong>核对三项输入</strong>前一日 UTC 零时的 F10.7 为 150 sfu。当日零时的 F10.7_81d 为 150 sfu，日 Ap 为 4。检查单位、时间标签和文件哈希。这些数值来自项目用户指南的合成示例。</p>
@@ -145,7 +145,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <article id="p10" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>按模型配置驱动</h1>
 <figure class=""><img src="screens/options.jpg" alt="三个模型展开后的选项。不同驱动模式会显示不同的控件。"></figure><figcaption><b>图 08　</b>三个模型展开后的选项。不同驱动模式会显示不同的控件。</figcaption>
-<p><i>01</i><strong>选模式</strong>Automatic 可联网或读模型快照。Database 读项目库。Manual 导入按模型 ID 分组的 JSON，按请求准备数值、单位与 UTC 标签。TMD 只支持后两种。</p>
+<p><i>01</i><strong>选模式</strong>Automatic 可联网或读模型快照。Database 读项目库。Manual 按模型选入 CSV，可在选文件前后标记用途。TMD 只支持后两种。</p>
 <p><i>02</i><strong>NRLMSIS</strong>daily 用日 Ap。storm 用当前及此前约 60 小时的 3 小时 ap 历史。storm_interp 在相邻样本间插值。手工模式需自行准备对应数值。亚秒输入可选严格整秒或取当前整秒并记录时间差。</p>
 <p><i>03</i><strong>JB2008</strong>本地库需 SOLFSMY.TXT 和 DTCFILE.TXT。输入始终用 WGS84 大地坐标。内核默认大地纬度，地心纬度用于敏感性分析。</p>
 <p><i>04</i><strong>TMD</strong>准备此前 57 小时 8 分钟的 OMNI 分钟驱动和前后各 40 天日通量。可选左保持、仅分钟线性或全部线性。最后一项可能需到日后第 41 天。</p>
@@ -284,7 +284,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <p><i>01</i><strong>选择密度</strong>先确认开启「大气阻力」。选「模型模拟密度」，再选支持沿轨计算的模型。检查整个高度区间。NRLMSIS 沿轨默认采用整秒时间近似。</p>
 <p><i>02</i><strong>使用历史数据</strong>选择对应时段环境。Database 只读本地，Automatic 可按模型规则联网。TMD 选「本地历史库」。JB2008 要准备 SET 太阳指数和 dTc。</p>
 <p><i>03</i><strong>使用文件</strong>选「手动驱动文件」，按模板填写完整分量。每份 UTF-8 CSV 最大 16 MiB。可添加备选模型并批量选入，本次只用当前模型。</p>
-<p><i>04</i><strong>试跑 TMD</strong>装好权重与后端后，可用 docs/examples/tmd_resnet_orbit_synthetic.csv。设 2025-01-01 00:00 至 01:35 UTC，400 km，保留「情景模拟」。</p>
+<p><i>04</i><strong>试跑 TMD</strong>装好权重与后端后，可用 docs/examples/tmd_resnet_orbit_synthetic.csv。设 2025-01-01 00:00 至 01:35 UTC，400 km，在「数据用途」选「情景模拟」。</p>
 <aside>外部预报输入为开发中，详见预报章节。使用手工文件时须按真实用途标注。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　27　</span></footer></article>
 <article id="p28" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>配置动力学、重力场和积分</h1>
@@ -386,7 +386,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <h1>外部预报与签发信息（开发中）</h1>
 <figure class=""><img src="screens/forecast.jpg" alt="开发中。图中为外部预报数据的签发与环境有效期字段，仅展示入口。"></figure><figcaption><b>图 38　</b>开发中。图中为外部预报数据的签发与环境有效期字段，仅展示入口。</figcaption>
 <p><i>01</i><strong>密度驱动（开发中）</strong>「接受预报驱动」决定是否允许上游预报样本参与。历史研究应关闭并核对未知质量状态。居中平均可能使用事后观测，不可据此宣称当时可用。</p>
-<p><i>02</i><strong>轨道输入（开发中）</strong>选择「手动驱动文件」，在文件下展开「输入文件说明（可选）」，选择「外部预报」。</p>
+<p><i>02</i><strong>轨道输入（开发中）</strong>选择「手动驱动文件」，在该模型的「数据用途」中选择「外部预报」。</p>
 <p><i>03</i><strong>签发与有效期（开发中）</strong>按提供方记录填写来源和签发 UTC，确认有效期与文件覆盖一致或填写实际起止。确认有效期覆盖计算窗口，核实签发时可取得的文件和 EOP。界面校验不能替代来源审核。</p>
 <p><i>04</i><strong>旧记录（开发中）</strong>旧版 Database 或 Automatic 预报可查看与导出。改作历史研究时先打开记录，点「复制方案」和「将当前配置改为历史回算」，检查覆盖后另算。</p>
 <aside>预报业务全部处于开发中。仅限了解界面与研究流程，不应把截图、旧记录或测试输出作为正式业务预报。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　40　</span></footer></article>

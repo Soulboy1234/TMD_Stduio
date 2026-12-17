@@ -24,6 +24,18 @@ module.exports=async function checkManualDrivers(browser,url){
     try {await row.locator(".md-ok").first().waitFor();}
     catch(error){throw new Error(error.message+" · "+await row.innerText());}
   };
+  const purpose=row=>row.locator("[data-note=scenario]");
+  const source=row=>row.locator("[data-note=source]");
+  const mark=async row=>{
+    assert.ok(await purpose(row).isVisible());
+    assert.equal(await purpose(row).inputValue(),"");
+    await purpose(row).selectOption("hypothetical");
+    assert.equal(await purpose(row).inputValue(),"hypothetical");
+    await purpose(row).selectOption("historical");
+    await purpose(row).press("Tab");
+    assert.ok(await source(row).evaluate(el=>el===document.activeElement));
+    await source(row).fill("离线合成测试");
+  };
   try {
     await page.goto(url);
     await page.waitForSelector('#model-rows [data-model="synthetic-a"]');
@@ -39,12 +51,18 @@ module.exports=async function checkManualDrivers(browser,url){
     await mode("synthetic-a").selectOption("manual");
     const panel=page.locator("#density-manual-drivers");
     const first=panel.locator(".md-row").first();
+    assert.equal(await page.locator("#manual-box input[accept*=json]").count(),0);
+    await mark(first);
     const single=await download(panel.locator(".md-primary [data-do=download]"));
     assert.match(single.toString(),/^time_utc,flux \(sfu\)\r?\n/);
     await panel.locator(input).setInputFiles(csv(single));
     await first.locator(".md-error").filter({hasText:"第 2 行"}).waitFor();
+    assert.equal(await purpose(first).inputValue(),"historical");
+    assert.equal(await source(first).inputValue(),"离线合成测试");
     await choose(first.locator("[data-do=choose]"),csv(value(single),"a <b>.csv"));
     await ready(first);
+    assert.equal(await purpose(first).inputValue(),"");
+    assert.equal(await source(first).inputValue(),"");
     assert.match(await first.innerText(),/a <b>.csv/);
     const initial=await page.inputValue("#time");
     // Deliver an obsolete success after a time change. It must never mark the new UTC ready.
@@ -65,7 +83,6 @@ module.exports=async function checkManualDrivers(browser,url){
     await page.fill("#time",initial);
     await page.locator("#time").press("Tab");
     await ready(first);
-    await first.locator(".md-notes summary").press("Enter");
     await first.locator("[data-note=scenario]").selectOption("forecast");
     await first.locator(".md-error").filter({hasText:"签发"}).waitFor();
     await first.locator("[data-note=source]").fill("离线预报测试");
@@ -85,10 +102,15 @@ module.exports=async function checkManualDrivers(browser,url){
     assert.equal(template.toString().split("\n")[0].split(",").length,59);
     for(const order of [true,false]){
       await first.locator("[data-do=remove]").click();
+      assert.equal(await purpose(first).inputValue(),"");
+      await mark(first);
       const files=[csv(value(single)),csv(value(template))];
       await choose(panel.locator(".md-primary [data-do=choose]"),order?files:files.reverse());
       await panel.locator(".md-count").filter({hasText:"2 / 2"}).waitFor();
-      assert.equal(await first.locator("[data-note=source]").inputValue(),"");
+      assert.equal(await source(first).inputValue(),"离线合成测试");
+      assert.equal(await purpose(first).inputValue(),"historical");
+      assert.equal(await purpose(tmdRow).inputValue(),"");
+      assert.equal(await source(tmdRow).inputValue(),"");
       await tmdRow.locator("[data-do=remove]").click();
     }
     await check("tmd_resnet").uncheck();
@@ -110,13 +132,17 @@ module.exports=async function checkManualDrivers(browser,url){
     const orbit=page.locator("#orbit-manual-drivers");
     const orbitFile=await download(orbit.locator(".md-primary [data-do=download]"));
     assert.equal(single.toString().split("\n")[0],orbitFile.toString().split("\n")[0]);
-    await orbit.locator(input).setInputFiles(csv(value(orbitFile)));
     const current=orbit.locator(".md-row").first();
+    await mark(current);
+    await orbit.locator(input).setInputFiles(csv(value(orbitFile)));
     await ready(current);
+    assert.equal(await source(current).inputValue(),"离线合成测试");
+    assert.equal(await purpose(current).inputValue(),"historical");
     await page.selectOption("#orbit-driver-interpolation","linear");
     await current.locator(".md-ok").filter({hasText:"线性"}).waitFor();
     await orbit.locator("[data-backup]").selectOption("synthetic-b");
     const backup=orbit.locator(".md-row").last();
+    assert.equal(await purpose(backup).inputValue(),"");
     await choose(backup.locator("[data-do=choose]"),csv(orbitFile,"bad.csv"));
     await backup.locator(".md-error").waitFor();
     const [preflight]=await Promise.all([page.waitForRequest("**/api/orbit/validate"),page.click("#orbit-validate")]);
@@ -126,12 +152,21 @@ module.exports=async function checkManualDrivers(browser,url){
     await page.locator("#orbit-config").evaluate(node=>node.closest("details").open=true);
     const saved=JSON.parse(await download(page.locator("#orbit-save-json")));
     assert.ok(!saved.manual_files);
+    assert.equal(saved.environment.scenario,"historical");
+    assert.equal(saved.environment.source,"离线合成测试");
+    assert.equal(saved.environment.manual_csv.declared,true);
     assert.equal(saved.environment.drivers[0][1][0].interpolation,"linear");
     await page.selectOption("#orbit-model","synthetic-b");
     await current.locator(".md-error").waitFor();
     assert.match(await current.innerText(),/bad\.csv/);
     await page.selectOption("#orbit-model","synthetic-a");
     await ready(current);
+    assert.equal(await purpose(current).inputValue(),"historical");
+    await page.fill("#orbit-config",JSON.stringify(saved));
+    await page.click("#orbit-apply-json");
+    await page.locator("#orbit-input-notes #orbit-scenario").waitFor();
+    assert.equal(await page.inputValue("#orbit-scenario"),"historical");
+    assert.equal(await purpose(current).count(),0);
     await page.click('[data-page="models"]');
     await page.uncheck(tmd);
     await check("tmd_resnet").waitFor({state:"detached"});

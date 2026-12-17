@@ -35,7 +35,6 @@ const S = {
   },
   seriesScale: "log",
   sectionScale: "log10",
-  manual: null,
   syncTable: null,
   syncSelection: null,
   syncOverview: null,
@@ -167,7 +166,6 @@ function applyBootstrap(data) {
   const firstLoad = !S.bootstrap;
   if(S.bootstrap && S.bootstrap.workspace_id!==data.workspace_id){
     densityDrivers.reset(true);
-    clearLegacyManual();
   }
   S.bootstrap = data;
   window.OrbitUI?.workspace(data);
@@ -519,25 +517,15 @@ function densityTime() {
   return data;
 }
 
-function clearLegacyManual() {
-  S.manual = null;
-  $("manual-file").value = "";
-  $("manual-name").textContent = "未选择驱动文件";
-  $("manual-preview-text").hidden = true;
-  $("manual-clear").hidden = true;
-  $("manual-legacy").open = false;
-}
-
 function updateManualVisibility() {
   const selected = readSimulationModels().filter(item => item.checked && item.mode === "manual");
   $("manual-box").hidden = !selected.length;
-  const models = S.manual ? [] : selected.map(({model, options}) => {
+  const models = selected.map(({model, options}) => {
     if (model === "tmd_resnet") delete options.current_gap;
     return {model, options};
   });
   const controls = manualControls.map(id => $(id).type === "checkbox" ? $(id).checked : $(id).value);
   densityDrivers.update(models, [densityTime(), ...controls]);
-  $("manual-clear").hidden = !S.manual;
 }
 
 function coordinateError(input) {
@@ -582,8 +570,6 @@ function simulationPayload() {
       allow_interpolated: $("q-interpolated").checked,
       allow_predicted: $("q-predicted").checked,
     },
-    manual: S.manual && selected.some(m => m.mode === "manual")
-      ? {filename: S.manual.name, content: S.manual.content} : null,
   };
   if (output === "time_series") {
     payload.series = {
@@ -609,7 +595,7 @@ async function startSimulation() {
     const payload = simulationPayload();
     if (!payload.models.length) throw new Error("请选择至少一个模型");
     if (!payload.time) throw new Error("请填写 UTC 时刻");
-    if (!payload.manual && payload.models.some(m=>m.mode==="manual")) {
+    if (payload.models.some(m=>m.mode==="manual")) {
       updateManualVisibility();
       payload.manual_files = await densityDrivers.ready();
     }
@@ -3879,7 +3865,6 @@ function bindEvents() {
   densityDrivers = window.ManualDrivers.create($("density-manual-drivers"), {
     context: templates => templates ? densityTime() : simulationPayload(),
   });
-  $("manual-clear").onclick = () => { clearLegacyManual(); updateManualVisibility(); };
   document.addEventListener("change", event => {
     if (event.target.matches("#model-rows [data-option]") ||
         ["time", "series-end", "series-step", ...manualControls].includes(event.target.id)) {
@@ -3889,30 +3874,6 @@ function bindEvents() {
   $("start").addEventListener("click", startSimulation);
   $("cancel").addEventListener("click", cancelCurrentJob);
   $("job-recheck").addEventListener("click", recheckJob);
-  $("manual-file").addEventListener("change", async (event) => {
-    const file = event.target.files[0];
-    if(!file){clearLegacyManual();updateManualVisibility();return;}
-    const workspace=S.bootstrap.workspace_id, content=await file.text();
-    if(workspace!==S.bootstrap.workspace_id||event.target.files[0]!==file)return;
-    S.manual = { name:file.name,content };
-    $("manual-legacy").open=true;updateManualVisibility();
-    $("manual-name").textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KiB`;
-    $("manual-preview-text").hidden = true;
-  });
-  $("manual-preview").addEventListener("click", async () => {
-    if (!S.manual) { toast("请先选择驱动 JSON", true); return; }
-    try {
-      const payload = simulationPayload();
-      const data = await api("/api/manual/preview", payload);
-      $("manual-preview-text").textContent = data.preview;
-      $("manual-preview-text").hidden = false;
-      status("Manual 驱动校验通过", "ready");
-    } catch (error) {
-      $("manual-preview-text").textContent = error.message;
-      $("manual-preview-text").hidden = false;
-      toast(error.message, true);
-    }
-  });
   $("map-projection").addEventListener("change", () => {
     S.map.projection = $("map-projection").value;
     // 投影决定主显示区的内容，选中即切换；色标与手动上下限仍由「应用地图设置」提交。

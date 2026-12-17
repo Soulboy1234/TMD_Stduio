@@ -305,10 +305,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif method == "POST" and path == "/api/manual/template":
             self._send_json(state.manual_templates(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/manual/preview":
-            self._send_json(
-                state.preview_manual(payload),
-                HTTPStatus.ACCEPTED if "manual_files" in payload else HTTPStatus.OK,
-            )
+            self._send_json(state.preview_manual(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/job/cancel":
             self._send_json(state.cancel_job(str(payload.get("id", ""))))
         elif method == "POST" and path == "/api/sample":

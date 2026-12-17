@@ -66,21 +66,23 @@ window.ManualDrivers = (() => {
   }
   function notes(row) {
     const n=row.note, forecast=n.scenario==="forecast";
-    return `<details class="md-notes" ${row.open?"open":""}>
-      <summary>输入文件说明（可选） · ${purposes[n.scenario||"hypothetical"]}</summary>
-      <label>数据用途<select data-note="scenario">${Object.entries(purposes).map(([key,title])=>
-        option(key,title,n.scenario||"hypothetical")).join("")}</select></label>
-      ${field("source",forecast?"预报来源（必填）":n.scenario==="historical"?"来源或版本（可选）":"场景或来源（可选）",n.source,n.scenario==="historical"?'maxlength="500" placeholder="来源未说明"':'maxlength="500"')}
+    const label=forecast?"预报来源（必填）":n.scenario==="historical"?"来源或版本（可选）":"用途说明或来源（可选）";
+    return `<div class="md-notes">
+      <label>数据用途（可选）<select data-note="scenario">
+        ${option("","未标记（默认按情景模拟）",n.scenario||"")}
+        ${Object.entries(purposes).map(([key,title])=>option(key,title,n.scenario)).join("")}
+      </select></label>
+      ${field("source",label,n.source,'maxlength="500"')}
       ${forecast?`${field("issued_at","签发 UTC",n.issued_at,'placeholder="YYYY-MM-DDTHH:mm:ssZ"')}
         <label class="checkbox"><input type="checkbox" data-note="use_coverage" ${n.use_coverage?"checked":""}>有效期与文件覆盖一致</label>
         ${n.use_coverage?"":field("valid_start","有效期起始 UTC",n.valid_start)+field("valid_end","有效期结束 UTC",n.valid_end)}
         <p>请核实签发时确实可取得这份数据。</p>`:""}
-    </details>`;
+    </div>`;
   }
   function binding(row) {
     const n=row.note;
     const fields={model:row.model,upload:row.file.upload,sha256:row.file.sha256,
-      scenario:n.scenario,source:n.source?.trim() || undefined,interpolation:row.interpolation};
+      scenario:n.scenario||undefined,source:n.source?.trim() || undefined,interpolation:row.interpolation};
     if(n.scenario==="forecast") Object.assign(fields,{issued_at:n.issued_at},
       n.use_coverage?{use_coverage:true}:{valid_start:n.valid_start,valid_end:n.valid_end});
     return fields;
@@ -139,7 +141,7 @@ window.ManualDrivers = (() => {
           ${row.file?button("remove","移除"):""}
           ${orbit&&i?button("forget","取消备选"):""}</div>
         <div class="md-status" role="status"></div>${button("retry","重新校验","hidden")}
-        <div class="md-detail"></div>${row.file?notes(row):""}</div>`;
+        <div class="md-detail"></div>${row.embedded&&!row.file?"":notes(row)}</div>`;
     }
     function render() {
       root.hidden=!rows.length;
@@ -161,10 +163,6 @@ window.ManualDrivers = (() => {
         ${rows.map(rowHTML).join("")}
         ${orbit&&extra.length?`<select data-backup aria-label="添加备选模型"><option value="">＋ 添加备选模型</option>${extra.map(m=>option(m.model,m.meta.name,"")).join("")}</select>`:""}`;
       rows.forEach(status);
-      for(const detail of root.querySelectorAll(".md-notes")) {
-        const row=rows[Number(detail.closest(".md-row").dataset.row)];
-        detail.ontoggle=()=>{if(detail.isConnected) row.open=detail.open;};
-      }
     }
     const matchesAny=file=>rows.some(r=>matches(r,file));
     function validate(row,delay=0) {
@@ -181,7 +179,7 @@ window.ManualDrivers = (() => {
           try {
             const payload=await context(false);
             if(rev!==row.rev)return;
-            const data=await job("/api/manual/preview",{...payload,models:[settings(row)],manual:null,
+            const data=await job("/api/manual/preview",{...payload,models:[settings(row)],
               manual_files:[binding(row)]},control);
             if(rev===row.rev){
               row.result=orbit?data:data[row.model];
@@ -198,7 +196,9 @@ window.ManualDrivers = (() => {
     }
     function attach(row,file) {
       release(row.file);
-      if(!file||row.file?.sha256!==file.sha256){row.note={};row.open=false;row.coverage=null;}
+      // Keep notes entered before the first upload, never carry them to different content.
+      if(!file||(row.file&&row.file.sha256!==file.sha256)){row.note={};row.coverage=null;}
+      row.embedded=false;
       row.file=file;
       if(file)onFile(row.model);
       changed();validate(row);
@@ -347,8 +347,7 @@ window.ManualDrivers = (() => {
       if(!key)return;
       const value=input.type==="checkbox"?input.checked:input.value;
       if(row.note[key]===value)return;
-      row.open=true;row.note[key]=value;
-      if(!row.note.scenario)row.note.scenario="hypothetical";
+      row.note[key]=value;
       if(key==="scenario"||key==="use_coverage"){
         render();
         root.querySelectorAll(".md-row")[rows.indexOf(row)].querySelector("[data-note="+key+"]").focus();

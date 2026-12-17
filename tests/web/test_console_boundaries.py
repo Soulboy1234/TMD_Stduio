@@ -90,13 +90,17 @@ def test_invalid_model_inputs_and_manual_file_name(console_factory):
         state._series_requests({"series": {"end": "yesterday"}})
     with pytest.raises(ApiError, match="参数无效"):
         state._section_requests({"section": {"end": TIME, "step_hours": "bad"}}, "latitude_time")
-    with pytest.raises(ApiError, match="驱动 JSON"):
+    with pytest.raises(ApiError):
         state.preview_manual({})
-    with pytest.raises(ApiError, match="为空"):
-        state._manual_path({"manual": {"content": " "}}, [])
-    path = state._manual_path({"manual": {"filename": "../input", "content": "{}"}}, [])
-    assert path.parent == state.settings.data_root / "raw" / "manual"
-    assert path.name.endswith("-input.json") and path.read_text() == "{}"
+    with pytest.raises(ApiError, match="CSV"):
+        state.preview_manual(grid_payload(models=[dict(model="first", mode="manual")]))
+    with pytest.raises(ApiError, match="CSV"):
+        state._manual_documents({"manual": {"content": " "}}, [])
+    item = state.manual_files.chunk(
+        {"filename": "../input.csv", "offset": 0, "total": 1, "content_base64": "YQ=="}
+    )
+    assert item["filename"] == "input.csv"
+    assert not (state.settings.data_root / "raw" / "manual").exists()
 
 
 def test_sync_jobs_windows_and_invalid_requests_are_offline(console_factory):

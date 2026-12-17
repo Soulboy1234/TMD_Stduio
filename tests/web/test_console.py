@@ -18,6 +18,7 @@ from conftest import (
     grid_payload,
     mock_http,
     perturbation_source,
+    upload_flux,
     wait_job,
 )
 
@@ -281,12 +282,12 @@ def test_invalid_coordinates_never_start_jobs_or_manual_preview(
     params[key] = "35e"
     payload.update(
         models=[{"model": "first", "mode": "manual"}],
-        manual={"filename": "unused.json", "content": "{}"},
+        manual_files=[upload_flux(console.client, [TIME])],
     )
     for endpoint in ("/api/manual/preview", "/api/simulation"):
         status, body = console.client.post(endpoint, payload)
         assert status == 400 and label in body["error"]
-    assert not list((console.state.settings.data_root / "raw" / "manual").glob("*unused.json"))
+    assert not list((console.state.settings.data_root / "raw" / "manual").glob("*.csv"))
     assert console.state.job_view() is None
     assert console.client.get("/api/history")[1]["runs"] == []
 
@@ -463,17 +464,16 @@ def test_series_difference_views_switch_and_require_a_pair(
     }
 
     def payload(flux: float, filename: str) -> dict[str, Any]:
-        manual = {"first": {"flux": {"values": flux, "unit": "sfu", "time_tags": stamps}}}
         return grid_payload(
             models=[{"model": "first", "mode": "manual"}],
             output="time_series",
             series=series,
-            manual={"filename": filename, "content": json.dumps(manual)},
+            manual_files=[upload_flux(console.client, stamps, flux, filename=filename)],
         )
 
     # B 组驱动较小，A 组驱动较大，差值恒为正，便于核对符号。
-    group_b = run_and_retain(console, payload(10.0, "series-b.json"))
-    group_a = run_and_retain(console, payload(12.0, "series-a.json"))
+    group_b = run_and_retain(console, payload(10.0, "series-b.csv"))
+    group_a = run_and_retain(console, payload(12.0, "series-a.csv"))
     pair = f"{group_a},{group_b}"
 
     status, overlay = console.client.get(f"/api/series?scale=log&results={pair}&view=overlay")
@@ -518,7 +518,7 @@ def test_series_difference_views_switch_and_require_a_pair(
     assert status == 400 and "未知差值类型" in body["error"]
 
     # 位置不同则两组不可配对：视图清单只剩叠加，直接请求差值会得到明确原因。
-    elsewhere = payload(10.0, "series-c.json")
+    elsewhere = payload(10.0, "series-c.csv")
     elsewhere["series"] = {**series, "latitude": 10.0}
     group_c = run_and_retain(console, elsewhere)
     status, mixed = console.client.get(f"/api/series?results={group_a},{group_c}&view=overlay")
@@ -722,12 +722,9 @@ def test_section_difference_views_switch_and_reject_mismatched_lines(
     """时变剖面的两组结果可出三种差值视图，剖面线不同则只保留并列分面。"""
     console = console_factory(adapters=(ExampleAdapter("first"),))
     stamps = [f"2025-01-01T{hour:02d}:00:00Z" for hour in (12, 13, 14, 15)]
-    # 剖面把时间轴广播到整条剖面线：手动驱动必须逐点带 UTC 标签。
-    points = 37  # 5° 分辨率的纬度格点数
+    # CSV 每个时刻一行，沿整条剖面线广播。
 
     def payload(flux: float, filename: str, *, fixed: float) -> dict[str, Any]:
-        tags = [[stamp for _ in range(points)] for stamp in stamps]
-        manual = {"first": {"flux": {"values": flux, "unit": "sfu", "time_tags": tags}}}
         return grid_payload(
             models=[{"model": "first", "mode": "manual"}],
             output="latitude_time",
@@ -737,11 +734,11 @@ def test_section_difference_views_switch_and_reject_mismatched_lines(
                 "fixed": fixed,
                 "resolution_deg": 5,
             },
-            manual={"filename": filename, "content": json.dumps(manual)},
+            manual_files=[upload_flux(console.client, stamps, flux, filename=filename)],
         )
 
-    group_b = run_and_retain(console, payload(10.0, "section-b.json", fixed=121.4737))
-    group_a = run_and_retain(console, payload(12.0, "section-a.json", fixed=121.4737))
+    group_b = run_and_retain(console, payload(10.0, "section-b.csv", fixed=121.4737))
+    group_a = run_and_retain(console, payload(12.0, "section-a.csv", fixed=121.4737))
     pair = f"{group_a},{group_b}"
 
     status, panels = console.client.get(f"/api/section?scale=log10&results={pair}")
@@ -774,7 +771,7 @@ def test_section_difference_views_switch_and_reject_mismatched_lines(
     assert [view["key"] for view in single["views"]] == ["panels"]
 
     # 同方向、不同剖面线的两组无法逐点相减，报错要指出是哪一条不一致。
-    other_line = run_and_retain(console, payload(10.0, "section-c.json", fixed=100.0))
+    other_line = run_and_retain(console, payload(10.0, "section-c.csv", fixed=100.0))
     status, body = console.client.get(
         f"/api/section?results={group_a},{other_line}&view=diff:absolute"
     )
@@ -790,8 +787,6 @@ def test_section_comparison_pairs_explicit_models_and_reports_deviations(
     points = 37  # 5° 分辨率的纬度格点数
 
     def payload(model: str, flux: float, filename: str, *, fixed: float = 121.4737) -> dict:
-        tags = [[stamp for _ in range(points)] for stamp in stamps]
-        manual = {model: {"flux": {"values": flux, "unit": "sfu", "time_tags": tags}}}
         return grid_payload(
             models=[{"model": model, "mode": "manual"}],
             output="latitude_time",
@@ -801,11 +796,11 @@ def test_section_comparison_pairs_explicit_models_and_reports_deviations(
                 "fixed": fixed,
                 "resolution_deg": 5,
             },
-            manual={"filename": filename, "content": json.dumps(manual)},
+            manual_files=[upload_flux(console.client, stamps, flux, model, filename=filename)],
         )
 
-    group_b = run_and_retain(console, payload("first", 10.0, "section-pair-b.json"))
-    group_a = run_and_retain(console, payload("second", 12.0, "section-pair-a.json"))
+    group_b = run_and_retain(console, payload("first", 10.0, "section-pair-b.csv"))
+    group_a = run_and_retain(console, payload("second", 12.0, "section-pair-a.csv"))
     pair = f"{group_a},{group_b}"
 
     status, panels = console.client.get(f"/api/section?scale=log10&results={pair}")
@@ -864,9 +859,7 @@ def test_section_comparison_pairs_explicit_models_and_reports_deviations(
         f"/api/section?results={pair}&a={group_a}:missing&b={group_b}:first"
     )
     assert status == 400 and "不包含该模型" in body["error"]
-    other_line = run_and_retain(
-        console, payload("second", 12.0, "section-pair-c.json", fixed=100.0)
-    )
+    other_line = run_and_retain(console, payload("second", 12.0, "section-pair-c.csv", fixed=100.0))
     status, body = console.client.get(
         f"/api/section?results={group_a},{other_line}"
         f"&a={other_line}:second&b={group_a}:second&view=diff:relative"
@@ -883,8 +876,6 @@ def test_section_comparison_offers_saved_perturbation_values(
     points = 37  # 5° 分辨率的纬度格点数
 
     def payload(model: str, flux: float, filename: str) -> dict[str, Any]:
-        tags = [[stamp for _ in range(points)] for stamp in stamps]
-        manual = {model: {"flux": {"values": flux, "unit": "sfu", "time_tags": tags}}}
         return grid_payload(
             models=[{"model": model, "mode": "manual"}],
             output="latitude_time",
@@ -894,11 +885,11 @@ def test_section_comparison_offers_saved_perturbation_values(
                 "fixed": 121.4737,
                 "resolution_deg": 5,
             },
-            manual={"filename": filename, "content": json.dumps(manual)},
+            manual_files=[upload_flux(console.client, stamps, flux, model, filename=filename)],
         )
 
-    group_b = run_and_retain(console, payload("first", 10.0, "section-dr-b.json"))
-    group_a = run_and_retain(console, payload("second", 12.0, "section-dr-a.json"))
+    group_b = run_and_retain(console, payload("first", 10.0, "section-dr-b.csv"))
+    group_a = run_and_retain(console, payload("second", 12.0, "section-dr-a.csv"))
     base = (
         f"/api/section?scale=log10&results={group_a},{group_b}&a={group_a}:second&b={group_b}:first"
     )
@@ -967,11 +958,6 @@ def test_section_perturbation_difference_views_use_saved_deltas(
     console = console_factory()
     stamps = [f"2025-01-01T{hour:02d}:00:00Z" for hour in (12, 13, 14, 15)]
     points = 37  # 5° 分辨率的纬度格点数
-    tags = [[stamp for _ in range(points)] for stamp in stamps]
-    manual = {
-        "first": {"flux": {"values": 10.0, "unit": "sfu", "time_tags": tags}},
-        "second": {"flux": {"values": 12.0, "unit": "sfu", "time_tags": tags}},
-    }
     payload = grid_payload(
         models=[
             {"model": "first", "mode": "manual"},
@@ -984,7 +970,10 @@ def test_section_perturbation_difference_views_use_saved_deltas(
             "fixed": 121.4737,
             "resolution_deg": 5,
         },
-        manual={"filename": "section-drboth.json", "content": json.dumps(manual)},
+        manual_files=[
+            upload_flux(console.client, stamps, 10.0),
+            upload_flux(console.client, stamps, 12.0, "second"),
+        ],
     )
     group = run_and_retain(console, payload)
     for model in ("first", "second"):
@@ -1054,27 +1043,30 @@ def test_manual_validation_altitude_guard_and_cancellation(
     )
     assert status == 400 and "Manual" in body["error"]
 
-    manual = {"first": {"flux": {"values": 10, "unit": "K", "time_tags": TIME}}}
     payload = grid_payload(
         models=[{"model": "first", "mode": "manual"}],
-        manual={"filename": "drives.json", "content": json.dumps(manual)},
+        manual_files=[upload_flux(console.client, [TIME], unit="K")],
     )
     status, body = console.client.post("/api/manual/preview", payload)
-    assert status == 400 and "flux" in body["error"]
+    assert status == 202, body
+    failed = wait_job(console.client, body["id"])
+    assert failed["status"] == "failed" and "flux" in failed["error"]
 
-    manual["first"]["flux"]["unit"] = "sfu"
-    payload["manual"] = {"filename": "drives.json", "content": json.dumps(manual)}
+    doc = upload_flux(console.client, [TIME])
+    payload["manual_files"] = [doc]
     status, preview = console.client.post("/api/manual/preview", payload)
-    assert status == 200
-    assert preview["models"] == ["first"]
-    assert "sfu" in preview["preview"]
-    saved = list((console.state.settings.data_root / "raw" / "manual").glob("*drives.json"))
-    assert saved and saved[0].is_file()
+    assert status == 202, preview
+    result = wait_job(console.client, preview["id"])["result"]
+    assert list(result) == ["first"]
+    assert "flux (sfu)" in result["first"]["columns"]
+    archive = console.state.settings.data_root / "raw" / "manual"
+    assert not archive.exists()
 
     status, job = console.client.post("/api/simulation", payload)
     assert status == 202, job
     finished = wait_job(console.client, job["id"])
     assert finished["status"] == "completed", finished
+    assert (archive / f"{doc['sha256']}.csv").is_file()
 
     slow = grid_payload(
         models=[{"model": "first", "mode": "automatic"}],
@@ -1771,6 +1763,8 @@ def test_simulation_panel_groups_inputs_and_keeps_strategy_visible() -> None:
     model_group = group("模型与驱动模式", "models-help")
     assert 'id="model-rows"' in model_group
     assert 'id="manual-box"' in model_group
+    assert 'id="density-manual-drivers"' in model_group
+    assert 'id="manual-file"' not in model_group and ".json" not in model_group
     assert "可同时勾选多个模型" in model_group
     assert "最多两个模型" not in markup
 
@@ -1820,9 +1814,10 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
         "models",
         "synchronize",
         "quality",
-        "manual",
     ):
         assert f"{key}:" in payload
+    assert "manual:" not in payload
+    assert "payload.manual_files = await densityDrivers.ready()" in script
     assert "payload.series" in payload
     assert "payload.section" in payload
     assert "固定经度" in script and "固定纬度" in script
@@ -1997,7 +1992,6 @@ def test_storm_interp_is_refused_without_a_capable_model_or_manual_drivers(
             )
         ]
     )
-    manual = {"first": {"flux": {"values": 10, "unit": "sfu", "time_tags": TIME}}}
     status, body = capable.client.post(
         "/api/simulation",
         grid_payload(
@@ -2008,7 +2002,7 @@ def test_storm_interp_is_refused_without_a_capable_model_or_manual_drivers(
                     "options": {"geomagnetic_activity": "storm_interp"},
                 }
             ],
-            manual={"filename": "drives.json", "content": json.dumps(manual)},
+            manual_files=[upload_flux(capable.client, [TIME])],
         ),
     )
     assert status == 400 and "Manual 模式不使用 storm_interp" in body["error"]

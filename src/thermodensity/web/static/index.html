@@ -157,7 +157,7 @@
             <p id="orbit-model-info" class="hint"></p>
             <p id="orbit-scenario-status" class="hint" aria-live="polite"></p>
             <button id="orbit-use-historical" type="button" hidden>将当前配置改为历史回算</button>
-            <details id="orbit-input-notes" hidden><summary>输入文件说明（可选）</summary>
+            <details id="orbit-input-notes" open hidden><summary>输入文件说明（可选）</summary>
             <div class="orbit-field-title">
               <label for="orbit-scenario">上传数据用途</label>
               <button type="button" class="help-trigger" aria-label="上传数据用途与来源备注说明" aria-describedby="orbit-scenario-help orbit-source-help"></button>
@@ -493,19 +493,6 @@
 
             <div id="manual-box" class="manual" hidden>
               <div id="density-manual-drivers" class="manual-drivers"></div>
-              <details id="manual-legacy"><summary>兼容旧版驱动 JSON</summary>
-              <p class="muted">适用于已有文件和各位置取值不同的剖面。选择后仅使用此 JSON。</p>
-              <div class="field-name">
-                <label for="manual-file">手工驱动文件</label>
-                <button type="button" class="help-trigger" aria-label="手工驱动文件说明" aria-describedby="manual-file-help"></button>
-              </div>
-              <p id="manual-file-help" hidden>选择包含手工驱动的 JSON 文件。请先校验参数、单位和时间标签，再开始计算。手工驱动无需联网。</p>
-              <input id="manual-file" type="file" accept=".json,application/json" aria-describedby="manual-file-help">
-              <p id="manual-name" class="muted">未选择驱动文件</p>
-              <button id="manual-preview" class="secondary" type="button">预览并校验手工驱动</button>
-              <pre id="manual-preview-text" class="code small" hidden></pre>
-              <button type="button" id="manual-clear" hidden>改用 CSV</button>
-              </details>
             </div>
           </fieldset>
 

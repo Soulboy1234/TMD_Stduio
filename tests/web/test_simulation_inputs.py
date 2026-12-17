@@ -1,16 +1,16 @@
 """Synthetic HTTP contracts for UTC precision, request types and Manual sections."""
 
-import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from conftest import TIME, ExampleAdapter, grid_payload, perturbation_source, wait_job
+from conftest import TIME, ExampleAdapter, grid_payload, perturbation_source, upload_flux, wait_job
 
 from thermodensity.data.types import parse_utc
 from thermodensity.models.base import DriverRequirement
+from thermodensity.models.drivers.manual import ManualValue
 
 END = "2025-01-01T13:00:00Z"
 OUTPUTS = ("global_grid", "time_series", "latitude_time", "longitude_time")
@@ -59,6 +59,8 @@ def test_invalid_requests_precede_jobs_providers_and_manual_writes(
     console = console_factory()
     start = no_job(console, monkeypatch)
     body = request(output)
+    body["models"] = [dict(model="first", mode="manual")]
+    body["manual_files"] = [upload_flux(console.client, [TIME, END])]
     malformed = [
         {"time": stamp}
         for stamp in (
@@ -91,10 +93,11 @@ def test_invalid_requests_precede_jobs_providers_and_manual_writes(
                 resolution if output == "global_grid" else {"section": body["section"] | resolution}
             )
     for invalid in malformed:
-        payload = body | invalid | {"manual": {"content": "{}"}}
+        payload = body | invalid
         for route in ("/api/simulation", "/api/manual/preview"):
             status, message = console.client.post(route, payload)
             assert status == 400 and message["error"], (invalid, route, status, message)
+            assert "CSV" not in message["error"], (invalid, route, message)
     start.assert_not_called()
     assert not console.state.workspace.simulation.models.resolver.modes
     assert not console.state.workspace.history.list_runs()
@@ -127,6 +130,25 @@ def test_valid_legacy_requests_keep_utc_and_boolean_defaults(console_factory, ou
     assert req.synchronize is console.state.preferences.auto_sync
 
 
+def open_spatial_history(console, payload, data):
+    """Seed a spatial record directly. New panel CSVs provide one value per UTC."""
+    requests = console.state._section_requests(payload, payload["output"])
+    drivers = {name: ManualValue(**values) for name, values in data.items()}
+    (field,) = console.state.workspace.section.run(requests, {"first": drivers})
+    (req,) = requests
+    console.state.workspace.history.save_group(
+        "section",
+        f"section-{field.run_id}",
+        datetime.now(UTC),
+        [field],
+        dict(axis=req.axis, fixed=req.fixed, resolution_deg=req.resolution_deg),
+    )
+    status, submitted = console.client.post("/api/history/open", {"run_ids": [field.run_id]})
+    assert status == 202, submitted
+    job = wait_job(console.client, submitted["id"])
+    assert job["status"] == "completed", job
+
+
 @pytest.mark.parametrize(("output", "count"), [("latitude_time", 91), ("longitude_time", 180)])
 def test_manual_section_preserves_spatial_values_through_reopen(console_factory, output, count):
     adapter = ExampleAdapter("first")
@@ -141,22 +163,13 @@ def test_manual_section_preserves_spatial_values_through_reopen(console_factory,
         flux=dict(unit="sfu", values=flux, time_tags=stamps),
         vector=dict(unit="nT", values=vectors, time_tags=stamps),
     )
-    payload = request(output) | {
-        "models": [dict(model="first", mode="manual")],
-        "manual": {"content": json.dumps({"first": data})},
-    }
-    status, preview = console.client.post("/api/manual/preview", payload)
-    assert status == 200, preview
-    status, submitted = console.client.post("/api/simulation", payload)
-    assert status == 202, submitted
-    job = wait_job(console.client, submitted["id"])
-    assert job["status"] == "completed", job
+    payload = request(output) | {"models": [dict(model="first", mode="manual")]}
+    open_spatial_history(console, payload, data)
     status, panel = console.client.get("/api/perturbation/inputs")
     assert status == 200, panel
     item = panel["models"][0]
     defaults = {x["name"]: x["value"] for x in item["reference"]}
     assert defaults == {"flux": np.median(flux), "vector": np.median(vectors)}
-    assert "空间" in preview["preview"] and "中位数" in preview["preview"]
     curves = {x["name"]: x for x in item["curves"]}
     assert curves["flux"]["values"] == [120, 130]
     assert curves["vector"]["component_values"] == [[10, 20], [50, 60]]
@@ -198,14 +211,18 @@ def test_uniform_manual_section_and_plateau_with_changing_range(console_factory)
     payload["section"]["end"] = stamps[-1]
     payload["models"] = [dict(model="first", mode="manual")]
     for variable in (False, True):
-        values = [[120] * 180 for _ in stamps]
         if variable:
+            values = [[120] * 180 for _ in stamps]
             values[1][-1] = 175
-        data = {"flux": dict(unit="sfu", values=values, time_tags=[[t] for t in stamps])}
-        payload["manual"] = {"content": json.dumps({"first": data})}
-        status, submitted = console.client.post("/api/simulation", payload)
-        assert status == 202, submitted
-        assert wait_job(console.client, submitted["id"])["status"] == "completed"
+            data = {"flux": dict(unit="sfu", values=values, time_tags=[[t] for t in stamps])}
+            open_spatial_history(console, payload, data)
+        else:
+            csv = upload_flux(console.client, stamps, 120)
+            status, submitted = console.client.post(
+                "/api/simulation", dict(payload, manual_files=[csv])
+            )
+            assert status == 202, submitted
+            assert wait_job(console.client, submitted["id"])["status"] == "completed"
         status, panel = console.client.get("/api/perturbation/inputs")
         assert status == 200
         curve = panel["models"][0]["curves"][0]

@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import numpy as np
 import pytest
-from conftest import TIME, ExampleAdapter, grid_payload, wait_job
+from conftest import TIME, ExampleAdapter, grid_payload, upload_csv, wait_job
 
 from thermodensity.core.config import AppSettings
 from thermodensity.services.backup_service import create_backup, restore_backup
@@ -22,22 +22,7 @@ MODEL = {"model": "first", "mode": "manual"}
 
 
 def upload(client, raw=INPUT, model="first"):
-    key = ""
-    for offset in range(0, len(raw), 32):
-        code, r = client.post(
-            "/api/manual/import",
-            {
-                "filename": "test.csv",
-                "total": len(raw),
-                "offset": offset,
-                "upload": key,
-                "content_base64": base64.b64encode(raw[offset : offset + 32]).decode(),
-            },
-        )
-        assert code == 200, r
-        key = r["upload"]
-    assert r["sha256"] == sha256(raw).hexdigest()
-    return dict(model=model, upload=key, sha256=r["sha256"])
+    return upload_csv(client, raw, model)
 
 
 def finish(client, path, data, error=None):
@@ -59,6 +44,24 @@ def inputs(output, file):
         series=dict(end=END, step_hours=1),
         section=dict(end=END, step_hours=1, fixed=20, resolution_deg=5),
     )
+
+
+@pytest.mark.parametrize(
+    "output", ["global_grid", "time_series", "latitude_time", "longitude_time"]
+)
+def test_density_only_accepts_csv(console_factory, output):
+    console = console_factory()
+    client = console.client
+    payload = inputs(output, upload(client))
+    payload["manual"] = {"filename": "unused.json", "content": "{}"}
+    for mixed in (True, False):
+        if not mixed:
+            del payload["manual_files"]
+        for endpoint in ("/api/manual/preview", "/api/simulation"):
+            code, result = client.post(endpoint, payload)
+            assert code == 400 and "CSV" in result["error"]
+    assert console.state.job_view() is None
+    assert not (console.state.settings.data_root / "raw/manual").exists()
 
 
 @pytest.mark.parametrize(
@@ -119,7 +122,9 @@ def test_bulk_and_bad_binding_no_partial_run(console_factory):
     )
     client = console.client
     doc = upload(client)
+    doc["source"] = "仅补充用途说明的合成样本"
     second = upload(client, INPUT.replace(b"100", b"80"), "second")
+    second.update(scenario="hypothetical", source="情景对照")
     models = [MODEL, dict(model="second", mode="manual")]
     payload = grid_payload(models=models, manual_files=[second, doc])
     archive = finish(client, "manual/template", payload)
@@ -147,6 +152,9 @@ def test_bulk_and_bad_binding_no_partial_run(console_factory):
         second["sha256"],
         None,
     ]
+    first_input, second_input = [r["request"]["manual_source"] for r in records[:2]]
+    assert first_input["scenario"] is None and first_input["source"] == doc["source"]
+    assert second_input["scenario"] == "hypothetical" and second_input["source"] == "情景对照"
     assert client.post("/api/manual/import", dict(upload=doc["upload"], release=True))[0] == 200
     assert client.post("/api/simulation", payload)[0] == 400
     old = console.state.manual_files

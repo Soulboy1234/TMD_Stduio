@@ -241,7 +241,7 @@ class ManualFiles:
             or not models
             or len(rows) != len(models)
         ):
-            raise ValueError("每个手动模型需要一份 CSV，不能与旧 JSON 混用")
+            raise ValueError("每个手动模型需要且仅接受一份 CSV 文件")
         documents: dict[str, Document] = {}
         used = set()
         for row in rows:

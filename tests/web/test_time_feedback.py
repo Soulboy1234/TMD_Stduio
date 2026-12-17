@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import TIME, grid_payload, wait_job
+from conftest import TIME, grid_payload, upload_flux, wait_job
 
 
 def test_half_open_windows_use_one_message_and_preserve_diagnostics(console_factory):
@@ -41,7 +41,11 @@ def test_bad_utc_across_density_preview_and_set(console_factory):
     invalid = "2025-01-01T12:00:61Z"
     for output in ("global_grid", "time_series", "latitude_time", "longitude_time"):
         group = "series" if output == "time_series" else "section"
-        data = grid_payload(output=output, manual={"content": "{}"})
+        data = grid_payload(
+            output=output,
+            models=[dict(model="first", mode="manual")],
+            manual_files=[upload_flux(client, [TIME])],
+        )
         data[group] = {"end": TIME, "fixed": 0}
         for route in ("/api/simulation", "/api/manual/preview"):
             code, reply = client.post(route, {**data, "time": invalid})

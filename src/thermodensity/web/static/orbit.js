@@ -67,7 +67,7 @@
         options.geomagnetic_activity=document.querySelector('[data-orbit-model-option="geomagnetic_activity"]')?.value||"storm";
       }
       const interpolation=current?el("driver-interpolation").value:previous?.interpolation||(m.id==="tmd_resnet"?"linear":"step");
-      return {model:m.id,options,interpolation};
+      return {model:m.id,options,interpolation,embedded:current&&!!env.drivers?.length};
     }).sort((a,b)=>Number(b.model===env.model)-Number(a.model===env.model));
     manualPanel.update(models[0]?.model===env.model?models:[],["epoch","duration-unit","duration","end"].map(k=>el(k).value));
     el("csv-config").hidden=!manualPanel.hasFile();

@@ -1,9 +1,11 @@
 """Shared synthetic workspace and live loopback server for console tests."""
 
+import base64
 import json
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from threading import Thread
 from typing import Any
@@ -235,6 +237,39 @@ def wait_job(client: Client, job_id: str, timeout: float = 30) -> dict[str, Any]
     raise AssertionError("console job did not finish")
 
 
+def upload_csv(
+    client: Client, raw: bytes, model: str = "first", filename: str = "test.csv"
+) -> dict[str, str]:
+    key = ""
+    for offset in range(0, len(raw), 32):
+        code, r = client.post(
+            "/api/manual/import",
+            {
+                "filename": filename,
+                "total": len(raw),
+                "offset": offset,
+                "upload": key,
+                "content_base64": base64.b64encode(raw[offset : offset + 32]).decode(),
+            },
+        )
+        assert code == 200, r
+        key = r["upload"]
+    assert r["sha256"] == sha256(raw).hexdigest()
+    return dict(model=model, upload=key, sha256=r["sha256"])
+
+
+def upload_flux(
+    client: Client,
+    stamps: Sequence[str],
+    flux: float = 10,
+    model: str = "first",
+    filename: str = "drivers.csv",
+    unit: str = "sfu",
+) -> dict[str, str]:
+    csv = f"time_utc,flux ({unit})\n" + "".join(f"{t},{flux}\n" for t in stamps)
+    return upload_csv(client, csv.encode(), model, filename)
+
+
 def grid_payload(
     *,
     models: list[dict[str, Any]] | None = None,
@@ -258,7 +293,6 @@ def grid_payload(
             "allow_interpolated": False,
             "allow_predicted": False,
         },
-        "manual": None,
     }
     payload.update(extra)
     return payload
