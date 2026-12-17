@@ -1,0 +1,7 @@
+{
+  "nrlmsis21": {
+    "F10.7": {"values": 150, "unit": "sfu", "time_tags": "2024-12-31T00:00:00Z"},
+    "F10.7_81d": {"values": 150, "unit": "sfu", "time_tags": "2025-01-01T00:00:00Z"},
+    "Ap": {"values": 4, "unit": "index", "time_tags": "2025-01-01T00:00:00Z"}
+  }
+}

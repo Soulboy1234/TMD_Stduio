@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThermoDensity Studio 5.1.3 ｜ 图解操作手册</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box}body{margin:0;background:#e3eaef;color:#132e44;font:11pt/1.62 "PingFang SC","Microsoft YaHei",sans-serif;print-color-adjust:exact}
+article{width:210mm;height:296.8mm;padding:13mm 15mm 12mm;background:white;position:relative;margin:6mm auto;break-after:page}
+article:last-child{break-after:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;color:#116675;font-size:9pt;font-weight:600;letter-spacing:.4pt}
+header{border-bottom:1px solid #a8c5ca;padding-bottom:3mm}
+footer{position:absolute;left:15mm;right:15mm;bottom:9mm;border-top:1px solid #c7d8de;padding-top:2mm}
+a{color:inherit;text-decoration:none}a:hover{color:#118899;text-decoration:underline}
+h1{font-size:22pt;margin:5mm 0 4mm;line-height:1.35;letter-spacing:.3pt}
+figure{display:flex;justify-content:center;align-items:center;gap:5mm;margin:0 auto}
+img{display:block;max-width:100%;max-height:132mm;border:1px solid #d9e3e7;object-fit:contain}
+figure img{cursor:zoom-in}figure img:active{position:fixed;inset:0;margin:auto;max-width:98vw;max-height:98vh;z-index:5;box-shadow:0 0 0 100vmax #061e39cc}
+figure.duo img{max-width:47%;max-height:103mm}figure.stack{flex-direction:column;gap:2mm}figure.stack img{max-width:94%;max-height:79mm}
+figcaption{margin:2mm 0 5mm;color:#476474;font-size:9pt}
+b{color:#006e76}p{margin:0 0 3.3mm;padding-left:9mm;position:relative;overflow-wrap:anywhere;text-align:left}
+p i{font:600 11pt Arial;color:#008185;position:absolute;left:0;top:3px}
+strong{color:#143950;margin-right:3mm}aside{padding:3mm 4mm;background:#eef6f6;border-left:3px solid #13888b;font-size:10pt;color:#214d58;margin-top:5mm}
+.warn aside,.warn header,.warn b{color:#8c4807;border-color:#ce761a}.warn aside{background:#fff4e5}
+.cover{background:#0b2136;color:white;padding:19mm 17mm}.brand{font:600 18pt Arial;color:#82dfdc}.cover h1{font-size:38pt;margin:15mm 0 2mm}.cover img{width:100%;border:0;max-height:132mm;margin:10mm auto 6mm}.cover small{display:block;color:#bcd0df;font-size:10pt;line-height:1.9}.cover a{display:block;margin-top:7mm;color:#90e5df;font-weight:600}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:9mm}nav a,nav h2{display:flex;justify-content:space-between;gap:1mm;align-items:center}
+nav a{font-size:9.1pt;line-height:6.65mm;border-bottom:1px solid #edf1f4}nav h2{margin:4mm 0 1mm;color:#096977;font-size:12pt}nav em{font:9pt Arial;color:#347285}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;color:#d8f2f5;font:10pt/1.6 Menlo,monospace}
+@media print{body{background:white}article{margin:0}figure img{cursor:auto}}
+@media screen and (max-width:795px){article{width:100%;height:auto;min-height:98vh;padding:6vw 5vw 23mm}nav{display:block}footer{left:5vw;right:5vw}h1{font-size:19pt}.cover{padding:9vw}.cover h1{font-size:29pt}header{font-size:8pt}figure img{max-height:65vh}}
+</style><body>
+<article class="cover"><div class="brand">ThermoDensity Studio</div>
+<h1>图解操作手册</h1>热层中性大气质量密度模拟与卫星轨道分析<br>5.1.3 开发基线　／　2026 年 12 月
+<img src="screens/pair.jpg" alt="两组手工驱动下的全球密度场"><small>封面为 NRLMSIS 2.1 的两组全球密度场。示例仅改变日 Ap。<br>全书使用本机控制台实拍截图。试算采用合成输入，仅用于操作演示。<br>模型处于实验阶段，预报相关业务均为开发中。</small>
+<a href="#toc">打开目录　→</a></article>
+<article id="toc"><header>THERMODENSITY STUDIO <span>5.1.3　/　操作手册</span></header>
+<h1>按任务查找</h1><nav><div><h2>01　入门与工作区</h2>
+<a href="#p3">启动控制台，找到工作入口<em>03</em></a>
+<a href="#p4">确认数据根与运行状态<em>04</em></a>
+<h2>02　数据与模型准备</h2>
+<a href="#p5">检查模型状态和适用高度<em>05</em></a>
+<a href="#p6">选择数据源和下载区间<em>06</em></a>
+<a href="#p7">读覆盖图，处理失败任务<em>07</em></a>
+<a href="#p8">查询和导出环境参数<em>08</em></a>
+<h2>03　密度模拟</h2>
+<a href="#p9">用手工文件跑通示例<em>09</em></a>
+<a href="#p10">按模型配置驱动<em>10</em></a>
+<a href="#p11">设置质量策略与联网权限<em>11</em></a>
+<a href="#p12">绘制全球密度场<em>12</em></a>
+<a href="#p13">查询格点并核对数据来源<em>13</em></a>
+<a href="#p14">旋转球面并保存视角<em>14</em></a>
+<a href="#p15">计算定点密度时间序列<em>15</em></a>
+<a href="#p16">固定经度，观察纬度变化<em>16</em></a>
+<a href="#p17">固定纬度，观察经度变化<em>17</em></a>
+<a href="#p18">建立平静参考<em>18</em></a>
+<a href="#p19">读扰动值并保存参考条件<em>19</em></a>
+<h2>04　比较与导出</h2>
+<a href="#p20">选择 A、B 并排看全球图<em>20</em></a>
+<a href="#p21">解释差值与偏差统计<em>21</em></a>
+<a href="#p22">叠加时序并比较扰动<em>22</em></a>
+<a href="#p23">比较时变剖面<em>23</em></a>
+<a href="#p24">下载图像或导出科学文件<em>24</em></a>
+</div><div><h2>05　轨道方案与传播</h2>
+<a href="#p25">从模板建立初始轨道<em>25</em></a>
+<a href="#p26">填写卫星参数与时变序列<em>26</em></a>
+<a href="#p27">沿轨使用大气模型<em>27</em></a>
+<a href="#p28">配置动力学、重力场和积分<em>28</em></a>
+<a href="#p29">检查覆盖并运行四小时<em>29</em></a>
+<a href="#p30">保存、导入和复制配置<em>30</em></a>
+<h2>06　轨道结果与验证</h2>
+<a href="#p31">在三维轨迹上播放和定位<em>31</em></a>
+<a href="#p32">核对地面轨迹和原始点<em>32</em></a>
+<a href="#p33">分析逐点、逐圈和逐日变化<em>33</em></a>
+<a href="#p34">比较两次轨道模拟<em>34</em></a>
+<a href="#p35">定位最大分离并联动读图<em>35</em></a>
+<a href="#p36">用外部位置评估轨迹<em>36</em></a>
+<a href="#p37">导入精密轨道与密度序列<em>37</em></a>
+<a href="#p38">标定弹道系数与科学验证<em>38</em></a>
+<a href="#p39">重开轨道、改名与冻结重跑<em>39</em></a>
+<h2>07　预报业务（开发中）</h2>
+<a href="#p40">外部预报与签发信息（开发中）<em>40</em></a>
+<h2>08　历史、维护与排错</h2>
+<a href="#p41">追溯或重跑密度任务<em>41</em></a>
+<a href="#p42">分组管理模拟结果<em>42</em></a>
+<a href="#p43">恢复记录与彻底删除<em>43</em></a>
+<a href="#p44">备份、校验和恢复工作区<em>44</em></a>
+<a href="#p45">取消任务、查看日志与排错<em>45</em></a>
+<h2>09　命令行速查</h2>
+<a href="#p46">在终端检查与复现实例<em>46</em></a>
+</div></nav><aside>点击标题跳转，页脚可返回目录。网页版长按截图可放大。初次练习请打开第 9 页，使用同目录中的 manual.json。图中的版本、路径和记录编号以演示工作区为例。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　02　</span></footer></article>
+<article id="p3" class=""><header><a href="#toc">01　入门与工作区</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>启动控制台，找到工作入口</h1>
+<figure class=""><img src="screens/home.jpg" alt="首次启动的密度模拟页。左侧切换模块，中间填写条件，右侧查看结果。"></figure><figcaption><b>图 01　</b>首次启动的密度模拟页。左侧切换模块，中间填写条件，右侧查看结果。</figcaption>
+<p><i>01</i><strong>安装与启动</strong>在 app 目录准备 Python 3.11 和 uv。首次可执行 uv sync --locked --python 3.11。macOS 双击 start-macos.command，Windows 双击 start-windows.cmd。已有实例会直接打开。</p>
+<p><i>02</i><strong>确认连接</strong>浏览器访问本机 127.0.0.1，默认端口 8765。端口占用时以前台命令 uv run --locked thermodensity 打印的地址为准。新版启动后请刷新旧标签页。</p>
+<p><i>03</i><strong>认识布局</strong>点左上角折叠导航。窄屏用顶部导航和「模拟输入」「查看结果」跳转。悬停问号看说明，点击固定，按 Esc 收起。输入区和结果区可分别滚动。界面跟随系统深浅主题和减弱动态效果偏好。</p>
+<p><i>04</i><strong>退出</strong>先等任务结束，再点右上角「退出」或运行同平台的 stop 脚本。仅关浏览器标签页会保留后台服务。停止脚本会关闭全部已登记实例。</p>
+<aside>第一次试算可直接翻到「用手工文件跑通示例」。随附文件支持离线计算，无需下载历史库。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　03　</span></footer></article>
+<article id="p4" class=""><header><a href="#toc">01　入门与工作区</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>确认数据根与运行状态</h1>
+<figure class=""><img src="screens/studio.jpg" alt="Studio设置 → 总览。图中使用临时目录，实际路径以本机显示为准。"></figure><figcaption><b>图 02　</b>Studio设置 → 总览。图中使用临时目录，实际路径以本机显示为准。</figcaption>
+<p><i>01</i><strong>定位工作区</strong>先看数据根与日志目录，再核对库大小、时间范围、产品覆盖、模型状态和最近任务。若出现失败，查看校验警告、下载记录和错误说明。</p>
+<p><i>02</i><strong>更改目录</strong>等所有任务结束，点「更改」，输入绝对路径或相对启动目录的路径。切换后手动打开目标结果，其他标签页也要刷新。切换路径不会搬迁文件。</p>
+<p><i>03</i><strong>处理路径锁定</strong>启动时依次采用 --data-root、环境变量 THERMODENSITY_DATA_ROOT、已保存偏好和启动目录下的 data。环境变量锁定路径时，修改变量后重启。</p>
+<p><i>04</i><strong>核查覆盖</strong>在总览切换至「最近区间检查」。库里有起止日期仍可能缺样。涉及预报质量标记的功能为开发中，使用历史资料时逐项核对来源。</p>
+<aside>命令行数据工具不读取控制台保存的偏好。做备份或命令行查询前，确认两边指向同一目录。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　04　</span></footer></article>
+<article id="p5" class=""><header><a href="#toc">02　数据与模型准备</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>检查模型状态和适用高度</h1>
+<figure class=""><img src="screens/models.jpg" alt="模型管理。勾选框控制启停，点击模型名查看右侧详情。"></figure><figcaption><b>图 03　</b>模型管理。勾选框控制启停，点击模型名查看右侧详情。</figcaption>
+<p><i>01</i><strong>核对状态</strong>先看「可用」「实验性」「不可用」或「许可待确认」，再展开「完整模型信息与驱动说明」核对软件包、代码、引用、验证与许可。启用模型不会改变许可或验证等级。</p>
+<p><i>02</i><strong>选定模型</strong>NRLMSIS 2.1 支持 0–1000 km，JB2008 支持 90–2500 km，TMD_ResNetModel 支持 300–460 km。共同算例可选 400 km。三者均为实验性模型。</p>
+<p><i>03</i><strong>找回选项</strong>模拟页仅列出已启用且适合当前任务的模型。停用后仍能查看旧结果。DTM 条目按各自状态处理。轨道科学验证中的模型对照还要求支持 Database。</p>
+<p><i>04</i><strong>准备 TMD</strong>按 src/thermodensity/models/tmd_resnet/README.md 放置本地权重，用 uv run --locked --extra tmd-resnet thermodensity 启动。权重需单独取得。</p>
+<aside>首次计算前还要核对整个轨迹或剖面的高度范围。选择器里能看到模型，并不保证本次输入满足条件。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　05　</span></footer></article>
+<article id="p6" class=""><header><a href="#toc">02　数据与模型准备</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>选择数据源和下载区间</h1>
+<figure class=""><img src="screens/sources.jpg" alt="数据源管理。上方选来源和时段，下方四种操作按下载范围与更新方式排列。"></figure><figcaption><b>图 04　</b>数据源管理。上方选来源和时段，下方四种操作按下载范围与更新方式排列。</figcaption>
+<p><i>01</i><strong>选来源</strong>GFZ 提供 Kp、ap、Ap 和太阳通量等产品，OMNI 提供太阳风、磁场和指数等数据，Kyoto 提供地磁指数。JB2008 本地计算需在对应来源准备 SET 两个产品。</p>
+<p><i>02</i><strong>填 UTC</strong>展开「各数据源在不同时段内包含的物理量」查看可用范围。下载包含开始时刻、排除结束时刻。完整一天应从当天 00:00 到次日 00:00。可用本地覆盖区间填入时间段，再按模型所需的历史窗口向前或向后扩展。</p>
+<p><i>03</i><strong>先检查</strong>点「仅检查所选数据源覆盖（不下载）」。有缺口时优先选「补全缺失 · 所选数据源」。要获取已存记录的上游修订，再用「全量下载 · 所选数据源」更新整个指定区间。</p>
+<p><i>04</i><strong>扩大范围</strong>全部数据源的两项操作分别补缺或全量更新。先核对启用状态、区间和磁盘空间。停用只限制该来源的历史下载，库中已有记录仍可读取。</p>
+<aside>轨道 Database 只读本地。密度 Database 按需补齐还需同时开启来源下载、允许 Database 按需下载和模拟页联网补齐。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　06　</span></footer></article>
+<article id="p7" class=""><header><a href="#toc">02　数据与模型准备</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>读覆盖图，处理失败任务</h1>
+<figure class=""><img src="screens/coverage.jpg" alt="离线演示库。GFZ 接口用合成 Kp 样本模拟，页面上的来源和任务记录仅用于教学。"></figure><figcaption><b>图 05　</b>离线演示库。GFZ 接口用合成 Kp 样本模拟，页面上的来源和任务记录仅用于教学。</figcaption>
+<p><i>01</i><strong>读检查结果</strong>在产品表按行看状态、写入数和说明。出现「含缺口」先确认所需的具体参数。只检查时写入数为 0 属于正常情况。</p>
+<p><i>02</i><strong>读覆盖图</strong>点击「刷新覆盖图」，向左滚动查看较早日期。覆盖图按已存时间标签统计，填充值也可能计入。遇到计算失败请回查具体时刻的质量和单位。</p>
+<p><i>03</i><strong>检查任务</strong>在「任务状态」筛选失败、用户取消或进程中断的任务。选择一行查看尝试次数、错误、原始文件位置、来源 URL 和 SHA-256。</p>
+<p><i>04</i><strong>重试</strong>先解决网络、权限或空间问题，再点「重试所选任务」。重试沿用原区间。点击「刷新任务记录」，确认终态，再检查相同区间是否仍有缺口。</p>
+<aside>任务成功仅说明该任务已完成。日 Ap 与 3 小时 ap、Dst 与 SYM-H 分别核对，不可互相替代。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　07　</span></footer></article>
+<article id="p8" class=""><header><a href="#toc">02　数据与模型准备</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>查询和导出环境参数</h1>
+<figure class=""><img src="screens/kp.jpg" alt="环境参数预览。图中 8 个 Kp 值由离线测试生成，非 GFZ 观测。09:00 UTC 的示例值为 4。"></figure><figcaption><b>图 06　</b>环境参数预览。图中 8 个 Kp 值由离线测试生成，非 GFZ 观测。09:00 UTC 的示例值为 4。</figcaption>
+<p><i>01</i><strong>设置条件</strong>选近 24 小时、7 天或 30 天，或填写 UTC 起止。结束时刻不计入。依次筛选来源、产品、原始采样，再搜索并勾选参数。「清空」后空选会查询全部参数。</p>
+<p><i>02</i><strong>排列曲线</strong>拖动参数右侧手柄或聚焦后按上下键调整顺序，点「查询记录」。每行一个参数，图例区分来源和采样率。鼠标悬停查看最近记录及其实际时刻。</p>
+<p><i>03</i><strong>核查缺口</strong>缺测处会断线，时间轴仍覆盖完整区间。向下滚动看记录表、单位与质量。如果没有结果，先清除筛选，再到数据源管理检查覆盖。</p>
+<p><i>04</i><strong>保存数据</strong>表格最多展示前 1,000 行。「导出 CSV」保留本次查询全量记录，另选未占用的文件名。图旁可保存当前 PNG 或完整数据。</p>
+<aside>当前工作区仅保留最近完成的四次查询。旧页面下载失效时，重新执行相同查询。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　08　</span></footer></article>
+<article id="p9" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>用手工文件跑通示例</h1>
+<figure class=""><img src="screens/file.jpg" alt="手工驱动文件的校验预览。下方说明对应随附的 manual.json。"></figure><figcaption><b>图 07　</b>手工驱动文件的校验预览。下方说明对应随附的 manual.json。</figcaption>
+<p><i>01</i><strong>选择输出</strong>进入「密度模拟」，选「全球经纬度图」。时刻填 2025-01-01T00:00:00Z，高度填 400 km，全球网格选 5°。</p>
+<p><i>02</i><strong>指定模型</strong>仅勾选 NRLMSIS 2.1，驱动模式选 Manual，地磁活动选 daily。打开 docs/manual/manual.json，点「预览并校验手工驱动」。</p>
+<p><i>03</i><strong>核对三项输入</strong>前一日 UTC 零时的 F10.7 为 150 sfu。当日零时的 F10.7_81d 为 150 sfu，日 Ap 为 4。检查单位、时间标签和文件哈希。这些数值来自项目用户指南的合成示例。</p>
+<p><i>04</i><strong>开始计算</strong>点「开始计算」。等底部显示完成，右侧应出现 37 × 72 网格，共 2,664 点。出现校验错误时，先确认日期和 daily 模式。</p>
+<aside>另存一份 JSON，只将 Ap 的 values 从 4 改成 20，重新导入计算。保留两组结果供后面比较。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　09　</span></footer></article>
+<article id="p10" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>按模型配置驱动</h1>
+<figure class=""><img src="screens/options.jpg" alt="三个模型展开后的选项。不同驱动模式会显示不同的控件。"></figure><figcaption><b>图 08　</b>三个模型展开后的选项。不同驱动模式会显示不同的控件。</figcaption>
+<p><i>01</i><strong>选模式</strong>Automatic 可联网或读模型快照。Database 读项目库。Manual 导入按模型 ID 分组的 JSON，按请求准备数值、单位与 UTC 标签。TMD 只支持后两种。</p>
+<p><i>02</i><strong>NRLMSIS</strong>daily 用日 Ap。storm 用当前及此前约 60 小时的 3 小时 ap 历史。storm_interp 在相邻样本间插值。手工模式需自行准备对应数值。亚秒输入可选严格整秒或取当前整秒并记录时间差。</p>
+<p><i>03</i><strong>JB2008</strong>本地库需 SOLFSMY.TXT 和 DTCFILE.TXT。输入始终用 WGS84 大地坐标。内核默认大地纬度，地心纬度用于敏感性分析。</p>
+<p><i>04</i><strong>TMD</strong>准备此前 57 小时 8 分钟的 OMNI 分钟驱动和前后各 40 天日通量。可选左保持、仅分钟线性或全部线性。最后一项可能需到日后第 41 天。</p>
+<aside>TMD 可对部分分钟量做双侧线性补缺，或选缺测时报错。SYM-H、AE 和太阳日值须完整。复现时记录采样次数、种子及批量上限，默认依次为 30、0、自动。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　10　</span></footer></article>
+<article id="p11" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>设置质量策略与联网权限</h1>
+<figure class=""><img src="screens/strategy.jpg" alt="驱动参数策略。图中已取消「接受预报驱动」（开发中）。"></figure><figcaption><b>图 09　</b>驱动参数策略。图中已取消「接受预报驱动」（开发中）。</figcaption>
+<p><i>01</i><strong>限定联网范围</strong>纯本地计算选 Manual，或选 Database 并取消「允许联网补齐本地驱动」。Automatic 有独立的联网行为。切换输出后重新检查保留的选项。</p>
+<p><i>02</i><strong>限制来源</strong>按研究要求决定是否接收临时数据、质量或预测状态未发布的数据和上游插值。要严格筛选历史资料，取消接受未知状态和预报驱动（开发中），并检查来源记录。</p>
+<p><i>03</i><strong>区分插值</strong>「接受标为插值的驱动」控制上游样本能否进入计算。模型的时间取样以及 TMD 分钟缺测处理各自独立设置。多模型任务共用同一套质量策略。</p>
+<p><i>04</i><strong>核查结果</strong>若驱动不符合条件，先查日志中的模型、参数和 UTC。重新准备输入后再算。出图后展开「查看模型实际驱动、来源与质量」保存证据。</p>
+<aside>预报相关业务均为开发中。即使界面默认勾选相关选项，也不能据此认定输入在当时已经发布。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　11　</span></footer></article>
+<article id="p12" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>绘制全球密度场</h1>
+<figure class=""><img src="screens/global_grid2.jpg" alt="第二次试算的 Robinson 全球图。两个算例保持 UTC、高度和分辨率相同。"></figure><figcaption><b>图 10　</b>第二次试算的 Robinson 全球图。两个算例保持 UTC、高度和分辨率相同。</figcaption>
+<p><i>01</i><strong>选择分辨率</strong>设定 UTC 时刻和几何高度。全球网格支持 5°、2°、1°。先用 5° 检查输入，再提高分辨率。2° 网格包含 91 × 180 个点。</p>
+<p><i>02</i><strong>读摘要</strong>结果区显示实际模型、网格、极值、均值和中位数。密度单位为 kg/m³。均值按格点计算，不能直接当作按地表面积加权的平均值。</p>
+<p><i>03</i><strong>调色标</strong>在「色标」选 log₁₀ 或线性。需要跨图固定范围时勾选「手动色标」，按当前变换填写递增的上下限，点「应用地图设置」。核对刻度后再下载。</p>
+<p><i>04</i><strong>看多模型</strong>同次任务完成两个模型，可选「并列地图 · 统一色标」或单个模型。三个及以上模型按单模型查看，两两差异进入「多模型比较」。</p>
+<aside>刷新后页面从空白开始。在「模拟结果组」选记录并点「打开结果」或「切换结果」。较早任务从运行历史打开。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　12　</span></footer></article>
+<article id="p13" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>查询格点并核对数据来源</h1>
+<figure class=""><img src="screens/query.jpg" alt="Plate Carrée 地图下方的最近格点查询与驱动详情。局部截图显示查询表和来源记录。"></figure><figcaption><b>图 11　</b>Plate Carrée 地图下方的最近格点查询与驱动详情。局部截图显示查询表和来源记录。</figcaption>
+<p><i>01</i><strong>直接选点</strong>将投影切到 Plate Carrée，单击图面解锁，再单击目标位置。拖动只移动视野。Robinson 和球面使用下方坐标框。</p>
+<p><i>02</i><strong>输入位置</strong>纬度填 30，经度填 120，点「查询最近网格点」。两个坐标都必须填写，赤道或本初子午线填 0。核对实际返回的格点，行列从 0 编号。</p>
+<p><i>03</i><strong>解释读数</strong>查询返回最近格点的模型密度和来源。±180° 按同一条经线处理。要查看精确指定位置随时间的变化，可改做定点序列。</p>
+<p><i>04</i><strong>核对证据</strong>展开模型实际驱动，检查时间标签、单位、质量和来源。需要复现时保存模型版本、运行编号和原始驱动文件。</p>
+<aside>缩放二维图后可拖动平移。点锁图标或按 Esc 恢复网页滚动。双击已解锁的图面、按 0 或点「全球视图」复位。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　13　</span></footer></article>
+<article id="p14" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>旋转球面并保存视角</h1>
+<figure class=""><img src="screens/globe.jpg" alt="投影 → 球面。赤道标记同时显示经度和地方平太阳时。"></figure><figcaption><b>图 12　</b>投影 → 球面。赤道标记同时显示经度和地方平太阳时。</figcaption>
+<p><i>01</i><strong>进入球面</strong>选「球面」，等待本地服务生成纹理。若无法显示，确认浏览器支持 WebGL，或切回平面投影。并列时两个球可以独立操作。</p>
+<p><i>02</i><strong>调整视角</strong>单击解锁，左键拖动旋转，滚轮或双指捏合缩放。右键、中键、Shift 加拖动或双指移动可平移。点「复位视角」或按 Home 回到初始视角。</p>
+<p><i>03</i><strong>读地方时</strong>东经每 15° 在 UTC 上加一小时，西经则减一小时。例中 UTC 零时对应东经 120° 的 08:00。跨日会显示 +1d 或 −1d。该标注不表示行政时区。</p>
+<p><i>04</i><strong>保存</strong>图旁「下载图片 PNG」保存当前视角。需要最近格点时输入经纬度。需要导出全球科学文件时，先切回 Plate Carrée 或 Robinson。</p>
+<aside>图面缩放只改变展示范围。「下载完整数据」仍按原样本保存。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　14　</span></footer></article>
+<article id="p15" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>计算定点密度时间序列</h1>
+<figure class=""><img src="screens/time_series2.jpg" alt="400 km、纬度 0°、经度 0°。横轴为 UTC，纵轴为密度，示例共 24 个样本。"></figure><figcaption><b>图 13　</b>400 km、纬度 0°、经度 0°。横轴为 UTC，纵轴为密度，示例共 24 个样本。</figcaption>
+<p><i>01</i><strong>填时间</strong>沿用手工示例 Ap = 4，选「定点密度时间序列」。从 2025-01-01T00:00:00Z 到同日 23:00:00Z，步长填 1 小时。两个端点均计入。</p>
+<p><i>02</i><strong>填位置</strong>明确填写几何高度、地理纬度和经度。留空的坐标分量按 0° 处理。检查数字是否完整，再点「计算时间序列」。</p>
+<p><i>03</i><strong>读曲线</strong>切换对数或线性纵轴，按模型核对最小、最大和平均值。示例最小值约 2.07 × 10⁻¹² kg/m³。往下滚动可查看驱动与扰动值。</p>
+<p><i>04</i><strong>排查失败</strong>时长必须能被步长整除，最多 10,000 个时刻。跨日时手工输入需要覆盖每个模型时窗，不能让单日标签代替全部日期。</p>
+<aside>时序和剖面包含终点，环境预览与下载排除终点。需要相同覆盖时请分别设置结束时间。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　15　</span></footer></article>
+<article id="p16" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>固定经度，观察纬度变化</h1>
+<figure class=""><img src="screens/latitude_time2.jpg" alt="固定经度 · 纬度–时间剖面。水平读某一纬度的变化，竖直读同一 UTC 的纬向分布。"></figure><figcaption><b>图 14　</b>固定经度 · 纬度–时间剖面。水平读某一纬度的变化，竖直读同一 UTC 的纬向分布。</figcaption>
+<p><i>01</i><strong>指定剖面</strong>切到「固定经度 · 纬度–时间剖面」。沿用前页 24 个时刻和 400 km 高度，固定经度填 0°，剖面格点选 2°。</p>
+<p><i>02</i><strong>检查方向</strong>固定经度范围为 −180° 到 180°。纵轴从南纬 90° 到北纬 90°，2° 间隔共有 91 个纬度。示例为 24 × 91 = 2,184 点。</p>
+<p><i>03</i><strong>出图</strong>点「计算时变剖面」。横轴是 UTC，颜色从蓝到红代表密度从低到高。按色标区分线性值与 log₁₀ 值。多模型并列使用统一色标。</p>
+<p><i>04</i><strong>复查</strong>切换方向后注意固定坐标字段会变化。要找回已算剖面，可在当前方向选择结果组，也可在运行历史打开。</p>
+<aside>每次最多 10,000 个时刻，时刻数乘剖面格点数不得超过 200,000。超限时加大步长或降低空间分辨率。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　16　</span></footer></article>
+<article id="p17" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>固定纬度，观察经度变化</h1>
+<figure class=""><img src="screens/longitude_time2.jpg" alt="固定纬度 · 经度–时间剖面。斜向色带反映不同经度下高密度区出现的时间。"></figure><figcaption><b>图 15　</b>固定纬度 · 经度–时间剖面。斜向色带反映不同经度下高密度区出现的时间。</figcaption>
+<p><i>01</i><strong>换方向</strong>选择「固定纬度 · 经度–时间剖面」。固定纬度范围为 −90° 到 90°。示例在赤道取 0°，其余时空条件沿用前页。</p>
+<p><i>02</i><strong>核算规模</strong>选择 2° 得到 180 个经度格点。24 小时逐小时采样共 4,320 点。确认高度、模型和驱动后点「计算时变剖面」。</p>
+<p><i>03</i><strong>定位特征</strong>从横轴选 UTC，竖直查看高密度区对应的经度。若只关心某个地点，请在定点时序里填入该经纬度重新计算。</p>
+<p><i>04</i><strong>留作比较</strong>记录剖面方向、固定纬度、分辨率和组号。若准备计算两组差值，还要对齐 UTC 轴、高度及单位。</p>
+<aside>在两种剖面间切换会保留草稿。重新运行前核对当前固定的是纬度还是经度。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　17　</span></footer></article>
+<article id="p18" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>建立平静参考</h1>
+<figure class="stack"><img src="screens/drivers.jpg" alt="上图是手工输入的三条常值曲线，下图是平静参考值输入区。"><img src="screens/quiet.jpg" alt="上图是手工输入的三条常值曲线，下图是平静参考值输入区。"></figure><figcaption><b>图 16　</b>上图是手工输入的三条常值曲线，下图是平静参考值输入区。</figcaption>
+<p><i>01</i><strong>查看输入</strong>时序或剖面出图后向下滚动至「扰动值展示」。悬停曲线查看参数、单位、UTC 和模型。向量分量用不同线型区分，输入可下载为 JSON。</p>
+<p><i>02</i><strong>确定基准</strong>每个模型有独立的参考值。点「窗口中位数」可恢复建议值。位置相关驱动曲线用空间中位数展示，参考默认值来自完整时空窗口。dTc 默认 0，须填整数。</p>
+<p><i>03</i><strong>修改参考</strong>沿用日 Ap = 4 的定点时序。保留两项太阳通量 150，把参考 Ap 改为 2，再点模型卡片上的「计算」。</p>
+<p><i>04</i><strong>保持可比</strong>参考运行沿用原时刻、高度、位置和模型，仅将驱动换成常量。NRLMSIS 使用 ap 历史时，平静参考的各分量统一采用设定的日 Ap。</p>
+<aside>平静参考是合成假设。保存或引用时注明取值和来源，避免将它解释成实际观测。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　18　</span></footer></article>
+<article id="p19" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>读扰动值并保存参考条件</h1>
+<figure class=""><img src="screens/delta.jpg" alt="合成示例。图中报告当前密度减去平静参考密度，下方列出统计及参考记录。"></figure><figcaption><b>图 17　</b>合成示例。图中报告当前密度减去平静参考密度，下方列出统计及参考记录。</figcaption>
+<p><i>01</i><strong>判断方向</strong>Δρ = ρ当前 − ρ参考。正值说明当前密度较高，负值说明较低。时序图以零线为基准，剖面采用绕零对称的色标。</p>
+<p><i>02</i><strong>看统计</strong>按模型读取最小值、最大值、均值、中位数与 RMS。均值可能因正负抵消而很小，判断整体变化幅度时同时看 RMS。</p>
+<p><i>03</i><strong>保存证据</strong>记录参考运行 ID 和实际常量。各模型分别计算并按源运行保存至 perturbations/。重新运行或切组后，可在比较页按原组重新选择。</p>
+<p><i>04</i><strong>恢复</strong>若提示仅本次会话可用，先下载结果。工作区更改后刷新页面并选回原组。旧记录无法核实时，保留旧结果并另建一组。</p>
+<aside>若当前输入全是常数，直接采用相同的中位数可能得到零扰动。改变参考值时同时记录改变的理由。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　19　</span></footer></article>
+<article id="p20" class=""><header><a href="#toc">04　比较与导出</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>选择 A、B 并排看全球图</h1>
+<figure class=""><img src="screens/pair.jpg" alt="多模型比较 → 全球网格。图为同一实验模型在两套合成 Ap 条件下的比较。"></figure><figcaption><b>图 18　</b>多模型比较 → 全球网格。图为同一实验模型在两套合成 Ap 条件下的比较。</figcaption>
+<p><i>01</i><strong>选择对象</strong>先选「结果类型」，再选结果 A 和 B。每类提供最近 8 组。可选同组不同模型，也可跨组选择。只选 A 时显示单图。</p>
+<p><i>02</i><strong>复现实例</strong>将 Ap = 20 的运行选作 A，Ap = 4 的运行选作 B。两组同名时按运行组号和实际驱动确认，不要仅凭名称判断。</p>
+<p><i>03</i><strong>检查条件</strong>全球网格必须一致。时刻或高度不一致时只看并列图。同 UTC、几何高度和密度单位才可计算差值，先核对图题和统一色标。</p>
+<p><i>04</i><strong>交换参照</strong>点「交换 A / B」改变差值方向和参照。并列球面可分别旋转，切换差值后只显示一个球面。</p>
+<aside>比较页不会自动选中最新结果。刷新或切换数据根后需重新选择，旧记录仍可从运行历史查看。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　20　</span></footer></article>
+<article id="p21" class=""><header><a href="#toc">04　比较与导出</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>解释差值与偏差统计</h1>
+<figure class=""><img src="screens/stats.jpg" alt="相对差地图下方的统计区。示例有 2,664 个有效点，平均相对偏差约 +21.82%。"></figure><figcaption><b>图 19　</b>相对差地图下方的统计区。示例有 2,664 个有效点，平均相对偏差约 +21.82%。</figcaption>
+<p><i>01</i><strong>切换视图</strong>选绝对差 A − B、相对差 100 × (A − B) / B 或对数比 log₁₀(A/B)，点「应用」。分别以 kg/m³、% 和无量纲表示。绝对差图保留正负号。</p>
+<p><i>02</i><strong>读表</strong>B 行为参照零值，A 行给出平均偏差、平均绝对偏差、均方根偏差和最大绝对偏差等。交换后分母变化，相对差通常不会简单反号。</p>
+<p><i>03</i><strong>读屏蔽</strong>先看有效点与总点，再读屏蔽原因。非有限或负密度会被屏蔽。B 为零时相对差不可用，绝对差仍可计算。破折号表示无可用值。</p>
+<p><i>04</i><strong>查位置</strong>输入经纬度查询两侧密度、差异及来源。例中的百分比只描述两组手工驱动在指定网格上的差异，不能当作模型精度。</p>
+<aside>计算差值前先核实控制条件。若多个输入同时变化，单凭差值无法判定是哪一项造成变化。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　21　</span></footer></article>
+<article id="p22" class=""><header><a href="#toc">04　比较与导出</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>叠加时序并比较扰动</h1>
+<figure class=""><img src="screens/seriesc.jpg" alt="结果类型 → 定点时间序列。图中选中一组，增加组后还可指定参与差值计算的模型。"></figure><figcaption><b>图 20　</b>结果类型 → 定点时间序列。图中选中一组，增加组后还可指定参与差值计算的模型。</figcaption>
+<p><i>01</i><strong>选组</strong>最多勾选 4 组。全选会保留已选项，再按列表顺序补到上限。颜色区分模型，线型区分组。叠加保留各自的 UTC 采样。</p>
+<p><i>02</i><strong>指定差值</strong>在「A 模型」「B 模型」选对象。叠加仍显示全部所选组。只有 UTC 轴、位置、高度与密度单位一致时才出现差值视图。</p>
+<p><i>03</i><strong>切换量</strong>选择「密度 ρ」或「扰动值 Δρ」。缺少扰动记录的模型会被点名。回到模拟页为相关源运行计算并保存平静参考后再选。</p>
+<p><i>04</i><strong>看扰动差</strong>两边都有记录时可算 ΔρA − ΔρB。相对差以 |ΔρB| 为分母，对数比使用两个绝对值之比。零分母处查看屏蔽提示。</p>
+<aside>若只剩叠加图，检查两个结果的时间标签是否逐点相同。程序不会为比较自动插值。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　22　</span></footer></article>
+<article id="p23" class=""><header><a href="#toc">04　比较与导出</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>比较时变剖面</h1>
+<figure class=""><img src="screens/sectionc.jpg" alt="结果类型 → 时变剖面。图为经度–时间剖面的选择区和图面上部。"></figure><figcaption><b>图 21　</b>结果类型 → 时变剖面。图为经度–时间剖面的选择区和图面上部。</figcaption>
+<p><i>01</i><strong>选择一至两组</strong>先按方向分组，再核对固定坐标。固定纬度 0° 与固定经度 0° 是两条不同的剖面线，不能直接并列比较。</p>
+<p><i>02</i><strong>选择分面</strong>每组一个分面。分别选择 A、B 模型，查看共用色标下的结构。若固定坐标或方向不匹配，取消冲突的组并重新选择。</p>
+<p><i>03</i><strong>计算差值</strong>除位置、单位、高度和 UTC 轴外，还要对齐剖面格点分辨率。在「视图」选择差值方式，按发散色标和诊断说明读结果。</p>
+<p><i>04</i><strong>核查统计</strong>计数单位为时刻数乘剖面格点数。切换至 Δρ 后，需两侧都有已保存且轴线一致的扰动记录才能作差。缺少的一侧不补零。</p>
+<aside>较早组被挤出近期窗口时，先在运行历史确认其内容，再决定是否用同一组条件重算。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　23　</span></footer></article>
+<article id="p24" class=""><header><a href="#toc">04　比较与导出</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>下载图像或导出科学文件</h1>
+<figure class=""><img src="screens/export.jpg" alt="全球图底部的下载按钮与导出提示。示例写入独立临时工作区。"></figure><figcaption><b>图 22　</b>全球图底部的下载按钮与导出提示。示例写入独立临时工作区。</figcaption>
+<p><i>01</i><strong>保存画面</strong>图旁「下载图片 PNG」保留当前视野和底色。放大后的图适合展示局部。要保留所有原始采样、来源和单位，使用「下载完整数据」。</p>
+<p><i>02</i><strong>下载数据</strong>密度面板可包含 CSV、NPZ、JSON。环境预览保存全查询 CSV，轨道面板保留科学文件。确认浏览器下载位置和任务对应的 UTC。</p>
+<p><i>03</i><strong>导出全球网格</strong>切回平面投影，应用色标后点「导出当前结果…」。按页面提示核对导出位置。查看独立子目录的 NetCDF、CSV、Parquet、300 dpi PNG 和摘要 JSON。</p>
+<p><i>04</i><strong>核对文件</strong>双模型任务另有并排图、差异图和比较 NetCDF。三个及以上模型按模型导出。到运行历史核查路径与 SHA-256。</p>
+<aside>写入临时文件时可以取消。进入登记和发布阶段后请等待完成，勿手动移动临时目录。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　24　</span></footer></article>
+<article id="p25" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>从模板建立初始轨道</h1>
+<figure class=""><img src="screens/preview.jpg" alt="轨道模拟 → 初始轨道。右侧是一圈二体预览，仅用于核对初始几何。"></figure><figcaption><b>图 23　</b>轨道模拟 → 初始轨道。右侧是一圈二体预览，仅用于核对初始几何。</figcaption>
+<p><i>01</i><strong>选模板</strong>从 400 km 低倾角近圆、近极轨或太阳同步模板开始。示例选低倾角，名称填 Demo-4，初始 UTC 填 2025-01-01T00:00:00Z。</p>
+<p><i>02</i><strong>选初值</strong>可填 GCRS 密切六根数、笛卡尔位置与速度，或 WGS84 经纬高、速度、航向与飞行路径角。切换时核对参考系、速度定义和单位。</p>
+<p><i>03</i><strong>修改高度</strong>平均参考高度等于半长轴减 6378.137 km。填值后点「由高度更新轨道参数」。勾选 J2 一阶太阳同步条件时会重算倾角。核对近地点与远地点。</p>
+<p><i>04</i><strong>预览</strong>点「检查初值与转换」，检查周期、六根数和地理位置，再点「一圈二体预览」。下载的预览 JSON 标为合成资料。</p>
+<aside>轨道模块用于科研试算。数值容差不代表实际轨道精度，不能以此作精密星历、碰撞预警或再入落点判断。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　25　</span></footer></article>
+<article id="p26" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>填写卫星参数与时变序列</h1>
+<figure class=""><img src="screens/sat.jpg" alt="卫星参数面板。图中展开自动标定选项，初次练习请选择不标定。"></figure><figcaption><b>图 24　</b>卫星参数面板。图中展开自动标定选项，初次练习请选择不标定。</figcaption>
+<p><i>01</i><strong>选择参数化</strong>可用质量、迎风面积与 Cd，也可用面质比与 Cd，或直接填写弹道系数 B。按界面核对 kg、m² 和无量纲系数。等效阻力参数 K = Cd × A / m = 1 / B。</p>
+<p><i>02</i><strong>复现示例</strong>质量填 500 kg，面积 10 m²，Cd 填 2.2。「弹道系数标定」保持不标定。这里的 Cd 只是合成假设。</p>
+<p><i>03</i><strong>使用时变输入</strong>先切到所需参数化，再下载 CSV 模板。填入覆盖全程的 UTC 和相应字段。选阶梯保持或线性后导入，未导入的字段可继续使用固定值。</p>
+<p><i>04</i><strong>检查标定</strong>有同一卫星的参考状态时可选择自动标定，或选已有标定结果。完整序列、单位和文件哈希可在配置中核对。</p>
+<aside>时变质量只影响气动响应。此处假设无推力，不能用质量变化模拟推进过程。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　26　</span></footer></article>
+<article id="p27" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>沿轨使用大气模型</h1>
+<figure class=""><img src="screens/modelorbit.jpg" alt="密度模型与环境 → 模型模拟密度。图中选择了给定空间环境输入序列。"></figure><figcaption><b>图 25　</b>密度模型与环境 → 模型模拟密度。图中选择了给定空间环境输入序列。</figcaption>
+<p><i>01</i><strong>选择密度</strong>先确认开启「大气阻力」。选「模型模拟密度」，再选支持沿轨计算的模型。检查整个高度区间。NRLMSIS 沿轨默认采用整秒时间近似。</p>
+<p><i>02</i><strong>使用历史数据</strong>选择对应时段环境。Database 只读本地，Automatic 可按模型规则联网。TMD 选「本地历史库」。JB2008 要准备 SET 太阳指数和 dTc。</p>
+<p><i>03</i><strong>使用文件</strong>选择给定序列，TMD 选「手工驱动文件」。下载当前模型模板，按表头填单位与完整滞后分量，设置取样后上传 UTF-8 CSV。文件上限 2 MiB。</p>
+<p><i>04</i><strong>试跑 TMD</strong>装好权重与后端后，可用 docs/examples/tmd_resnet_orbit_synthetic.csv。设 2025-01-01 00:00 至 01:35 UTC，400 km，保留「自定义 / 合成输入」。</p>
+<aside>外部预报输入为开发中，详见预报章节。使用手工文件时须按真实用途标注。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　27　</span></footer></article>
+<article id="p28" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>配置动力学、重力场和积分</h1>
+<figure class=""><img src="screens/forces.jpg" alt="展开「动力学与积分」。图示 EGM96 和地球定向参数，基础练习使用默认 J2。"></figure><figcaption><b>图 26　</b>展开「动力学与积分」。图示 EGM96 和地球定向参数，基础练习使用默认 J2。</figcaption>
+<p><i>01</i><strong>选择力模型</strong>可选中心引力、J2 或 EGM96。打开阻力后再决定是否让大气共转。关闭阻力后不调用密度模型，沿轨密度也不会计算。</p>
+<p><i>02</i><strong>导入重力系数</strong>选 EGM96，以「校验并使用系数」载入本地 EGM96.gfc。支持 20、40、60、90 阶。先用 60 阶，再比较高阶结果和耗时。</p>
+<p><i>03</i><strong>调整数值设置</strong>先保留默认最大步长和误差容限。需要检验收敛时，减小步长或收紧容差，保持输出时刻一致再比较。按研究范围设置停止高度。</p>
+<p><i>04</i><strong>设置 EOP</strong>模板用零 DUT1 和零极移近似。需要精确输入时下载模板，标明来源与版本后导入 IERS CSV，两端各多覆盖 0.5 秒。当前不跨闰秒运行。</p>
+<aside>涉及 EOP 预报标记的业务为开发中。检查覆盖给出的重力场耗时仅是估算。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　28　</span></footer></article>
+<article id="p29" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>检查覆盖并运行四小时</h1>
+<figure class=""><img src="screens/run4.jpg" alt="Demo-4 运行完成。左下角保留输入检查信息，右侧可切换轨迹、分析和历史。"></figure><figcaption><b>图 27　</b>Demo-4 运行完成。左下角保留输入检查信息，右侧可切换轨迹、分析和历史。</figcaption>
+<p><i>01</i><strong>设置时间</strong>沿用低倾角模板和初始时刻。密度模式选「恒定密度」，填 4e-12 kg/m³。保留 J2、阻力和共转，时长填 4，单位选小时，输出间隔 60 秒。</p>
+<p><i>02</i><strong>检查覆盖</strong>点「检查覆盖」。核对结束 UTC 为 04:00、输入来源及警告。也可直接设结束 UTC，或用天、分、秒及 UTC 日历月等时长单位。</p>
+<p><i>03</i><strong>开始模拟</strong>检查通过后点「开始模拟」。提交时再次预检并冻结输入。运行中改变草稿不会改变本次快照。结束时应有 241 个原始样本，包含首尾。</p>
+<p><i>04</i><strong>生成对照</strong>把模拟名改为 Demo-8，只将恒定密度改为 8e-12 kg/m³。保持其他条件不变，再次检查并运行。保留两条历史记录。</p>
+<aside>若中止或取消，请核对实际终点与原因。增大输出间隔能减少写盘，积分器内部的模型调用次数未必等比例减少。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　29　</span></footer></article>
+<article id="p30" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>保存、导入和复制配置</h1>
+<figure class=""><img src="screens/config.jpg" alt="完整配置与时序 JSON 位于输入区底部。右侧为先前完成的比较结果，与左侧草稿独立。"></figure><figcaption><b>图 28　</b>完整配置与时序 JSON 位于输入区底部。右侧为先前完成的比较结果，与左侧草稿独立。</figcaption>
+<p><i>01</i><strong>留存方案</strong>展开「完整配置与时序 JSON」。检查初始状态、卫星参数、环境来源、力模型、积分与时序，再点「保存配置 JSON」。</p>
+<p><i>02</i><strong>载入方案</strong>选择本地配置，核对 JSON 后点「应用配置」。查看表单中的时间、单位和模型是否符合预期。更改参数后重新检查覆盖。</p>
+<p><i>03</i><strong>复制已有记录</strong>从「数据与历史」打开原结果，点「复制方案」。改名、修改需要对照的条件并另行运行。需要严格重现原输入时查看「冻结输入重跑」。</p>
+<p><i>04</i><strong>保留依赖</strong>配置文件之外，还应保留环境 CSV、参考状态、系数、外部模型资产和所需的工作区文件。迁移前检查备份清单。</p>
+<aside>表单显示的是可编辑草稿。确认图上结果归属时以模拟名、记录编号和冻结快照为准。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　30　</span></footer></article>
+<article id="p31" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>在三维轨迹上播放和定位</h1>
+<figure class=""><img src="screens/full.jpg" alt="三维轨迹 → 模拟结果记录。橙色位置点对应当前 UTC，蓝色轨迹为已保存样本。"></figure><figcaption><b>图 29　</b>三维轨迹 → 模拟结果记录。橙色位置点对应当前 UTC，蓝色轨迹为已保存样本。</figcaption>
+<p><i>01</i><strong>选记录</strong>点「刷新记录」后选择模拟。三维、地面和分析页共用当前记录。ITRS 固定海岸线，适合看地面覆盖。GCRS 下地球随 UTC 旋转。</p>
+<p><i>02</i><strong>选显示窗口</strong>可看最近 100 点、全部点或仅卫星。点击「定位当前点」找回卫星。解锁后拖动旋转、滚轮缩放，Shift 加拖动平移。</p>
+<p><i>03</i><strong>控制播放</strong>点「播放」，默认每秒 5 个显示点。按模拟时间可选 1×、10× 或 100×。拖动进度条、选择圈界或点击分析曲线可跳到对应时刻。</p>
+<p><i>04</i><strong>读数</strong>展开「当前时刻的物理量」「计算诊断」和运行说明。结束后再点播放从头开始。长记录可能抽稀，查看精确样本请用数据与历史。</p>
+<aside>NASA/GSFC Blue Marble 为静态合成底图，海岸线来自 Natural Earth。底图不随模拟时刻更新。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　31　</span></footer></article>
+<article id="p32" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>核对地面轨迹和原始点</h1>
+<figure class=""><img src="screens/world.jpg" alt="地面轨迹。通过顶部记录选择器切换模拟，使用图下方的进度条定位。"></figure><figcaption><b>图 30　</b>地面轨迹。通过顶部记录选择器切换模拟，使用图下方的进度条定位。</figcaption>
+<p><i>01</i><strong>沿地表检查</strong>切到「地面轨迹」，确认当前 UTC、卫星位置和经纬度刻度。拖动游标观察星下点，按需要放大或复位。</p>
+<p><i>02</i><strong>查看原始点</strong>显示窗口选「全部点」按原始样本绘制。若只看短时间段，选最近 100 点并移动游标。只想核对瞬时位置时选仅卫星。</p>
+<p><i>03</i><strong>解释断线</strong>跨日期变更线、高纬经度快速跳变或原始采样过稀处会断开。先查看相邻样本的 UTC 和经纬度，避免把连线间断误解为传播中止。</p>
+<p><i>04</i><strong>导出</strong>图旁 PNG 保存当前范围。需要更密的原始轨迹时复制方案、减小输出间隔并重算，单纯刷新或放大不会增加样本。</p>
+<aside>图面连线仅用于展示。对比两条接近的轨道时应看同一 UTC 下的距离和分量。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　32　</span></footer></article>
+<article id="p33" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>分析逐点、逐圈和逐日变化</h1>
+<figure class=""><img src="screens/charts.jpg" alt="轨道分析。左侧勾选物理量，右侧多张图共用时间游标，纵轴分别标度。"></figure><figcaption><b>图 31　</b>轨道分析。左侧勾选物理量，右侧多张图共用时间游标，纵轴分别标度。</figcaption>
+<p><i>01</i><strong>逐点读取</strong>选高度、半长轴等，点击曲线跳至最近保存时刻。累计损失以起点为基准，下降为正。仅阻力项是传播器累计的阻力贡献。</p>
+<p><i>02</i><strong>计算均值</strong>点「读取 / 重算逐圈和逐日平均」。完整圈或 UTC 自然日按时间加权，标在区间中点。相邻均值之差至少需要两个完整区间。</p>
+<p><i>03</i><strong>解释损失</strong>若相邻两圈平均高度为 400,000 和 399,985 m，第二圈损失为 15 m/圈。四小时示例没有完整 UTC 日，不能读出逐日损失。</p>
+<p><i>04</i><strong>对照环境</strong>「实际模型驱动」来自冻结输入。「环境观测对照」另查本地 AE、SYM-H、F10.7。补齐后点「读取 / 刷新本地环境观测」。带参考轨道的运行可选残差。</p>
+<aside>恒密度示例没有大气模型驱动。选择本地观测只改变对照图，不会改写已保存轨迹。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　33　</span></footer></article>
+<article id="p34" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>比较两次轨道模拟</h1>
+<figure class=""><img src="screens/cmp2.jpg" alt="轨道演化比较 → 模拟间比较。选定 Demo-8 和 Demo-4 后获得 241 个共同 UTC 样本。"></figure><figcaption><b>图 32　</b>轨道演化比较 → 模拟间比较。选定 Demo-8 和 Demo-4 后获得 241 个共同 UTC 样本。</figcaption>
+<p><i>01</i><strong>指定基准</strong>A 选 Demo-8，B 选 Demo-4。差值为 A − B，径向、切向、法向（RTN）基于 B 的 GCRS 状态。交换 A/B 会改变参照。</p>
+<p><i>02</i><strong>开始比较</strong>点「开始比较」。确认同一初值、卫星、力模型与积分条件，只改变密度。先看共同时间范围、样本数和控制条件提示。</p>
+<p><i>03</i><strong>生成辅助轨道</strong>若需要无阻力对照，展开「生成辅助轨道」，选择来源并生成仅关闭阻力的新轨迹。点「用于比较 A/B」，单轨页的记录保持不变。</p>
+<p><i>04</i><strong>保存</strong>查看统计及来源，点「导出比较 JSON」。改选输入后旧图会保留旧标签，需要重新比较才能导出。</p>
+<aside>两条模拟轨道的差异不代表真实误差。控制条件不一致时，不能单独归因于密度模型。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　34　</span></footer></article>
+<article id="p35" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>定位最大分离并联动读图</h1>
+<figure class=""><img src="screens/separate.jpg" alt="合成恒密度对照。最大空间分离约 1,420 m，共同终点高度差约 −120 m。"></figure><figcaption><b>图 33　</b>合成恒密度对照。最大空间分离约 1,420 m，共同终点高度差约 −120 m。</figcaption>
+<p><i>01</i><strong>跳到峰值</strong>点「定位最大分离」，读同一 UTC 的两组位置和三维距离。全局视图中两条线可能重叠，放大并查看数值。零分离或无有效值时没有该按钮。</p>
+<p><i>02</i><strong>辨别指标</strong>最大分离取共同样本中的最大三维距离。终点高度差只比较最后一个共同时间的高度。两者方向、时间和定义都可能不同。</p>
+<p><i>03</i><strong>联动查看</strong>用上一点、下一点、播放或拖动独立游标。选择形状、角度、密度、阻力、能量或卫星参数，查看叠加、差值与密度比。</p>
+<p><i>04</i><strong>核对圈平均</strong>逐圈量只显示共同区间内的完整圈，按各自中点 UTC 叠加，不直接相减。环境驱动可返回单轨分析核对。</p>
+<aside>本页数字仅适用于本手册的两条合成轨道。更改卫星参数、时长或积分配置后，应重新建立对照。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　35　</span></footer></article>
+<article id="p36" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>用外部位置评估轨迹</h1>
+<figure class=""><img src="screens/ref.jpg" alt="轨道演化比较 → 参考轨道评估。只评估一条模拟时选择 A 即可。"></figure><figcaption><b>图 34　</b>轨道演化比较 → 参考轨道评估。只评估一条模拟时选择 A 即可。</figcaption>
+<p><i>01</i><strong>准备文件</strong>准备 WGS84 经度、纬度、高度和 UTC 的参考 CSV。按页面要求核对表头、单位、来源和用途。合成与数值参考必须明确标注。</p>
+<p><i>02</i><strong>选择模拟</strong>选一条或两条模拟，上传对应文件。先确认模拟与参考有完全相同的 UTC 时刻，再启动评估。不会插值或外推参考位置。</p>
+<p><i>03</i><strong>查看残差</strong>按图例辨别模拟与参考，查看共同样本、距离及残差。比较两条时分别定位相对参考的最大距离，核实时间与覆盖范围。</p>
+<p><i>04</i><strong>区分输入</strong>这里使用经纬高位置对照。要从精密状态初始化、进行动力学检验或拟合弹道系数，使用下一页的含速度参考轨道入口。</p>
+<aside>参考点不足时先检查起始 UTC、采样间隔和时间精度。不要通过随意修改时间标签制造匹配。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　36　</span></footer></article>
+<article id="p37" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>导入精密轨道与密度序列</h1>
+<figure class="duo"><img src="screens/state.jpg" alt="左为初始轨道中的精密参考导入，右为实测密度序列。两处应是同一卫星。"><img src="screens/obs.jpg" alt="左为初始轨道中的精密参考导入，右为实测密度序列。两处应是同一卫星。"></figure><figcaption><b>图 35　</b>左为初始轨道中的精密参考导入，右为实测密度序列。两处应是同一卫星。</figcaption>
+<p><i>01</i><strong>准备参考</strong>在「初始轨道」展开「导入精密参考轨道」，选含速度的状态 CSV 或 SP3。填写卫星编号、来源和用途。SP3 用三字符编号，相邻文件一起选。</p>
+<p><i>02</i><strong>填入初值</strong>导入并检查后，点「用首个参考状态和时段填入表单」。把开始与结束时间收窄到各输入共同覆盖的区间，预留必要余量。</p>
+<p><i>03</i><strong>导入密度</strong>密度模式选「实测密度序列 · 历史验证」。下载密度模板，按等间隔 UTC 准备 kg/m³ 数值，区分观测反演、数值参考与合成样本，导入后检查预览。</p>
+<p><i>04</i><strong>使用边界</strong>确认密度覆盖全段。即便模拟位置偏离，回放仍取原路径的密度。结果用于历史检验。需要对照时另生成同初值无阻力结果。</p>
+<aside>参考状态和密度文件应分别保留版本与哈希。轨道验证输入保存在工作区 orbit_inputs/。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　37　</span></footer></article>
+<article id="p38" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>标定弹道系数与科学验证</h1>
+<figure class=""><img src="screens/science.jpg" alt="轨道演化比较 → 科学验证。按验证类型准备相应输入后运行。"></figure><figcaption><b>图 36　</b>轨道演化比较 → 科学验证。按验证类型准备相应输入后运行。</figcaption>
+<p><i>01</i><strong>先标定</strong>启用阻力，核对质量、面积和 Cd。在卫星参数选自动标定。默认每 60 秒取样，用前 24 小时的沿轨位置残差拟合等效 K。也可复用已有标定。</p>
+<p><i>02</i><strong>分开检验</strong>以五天为例，第一天拟合，第二天零时从参考状态重启，余下四天比较标定前后。按目的选择每日重置并记录设置。</p>
+<p><i>03</i><strong>选择实验</strong>可做动力学基准、重力场和阶次对照、同 K 模型对照或完整实验。按页面补齐 EGM96 系数、观测用途密度与本地驱动。点「运行科学验证」。</p>
+<p><i>04</i><strong>查看结果</strong>展开各检验轨迹，对比末端距离、均方根误差和 RTN。点「打开轨道分析」看残差，以「导出验证 JSON」保存分组统计。</p>
+<aside>等效 K 会吸收姿态、密度尺度及未建模力的影响。手册展示配置入口，未用实测资料进行标定。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　38　</span></footer></article>
+<article id="p39" class=""><header><a href="#toc">06　轨道结果与验证</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>重开轨道、改名与冻结重跑</h1>
+<figure class=""><img src="screens/rows.jpg" alt="数据与历史 → 读取 100 点。图中左侧是草稿，右侧是所选历史运行。"></figure><figcaption><b>图 37　</b>数据与历史 → 读取 100 点。图中左侧是草稿，右侧是所选历史运行。</figcaption>
+<p><i>01</i><strong>查记录</strong>选择「历史运行」，点「打开历史」。需要时点「刷新」。填写原始点页起始索引，点「读取 100 点」，从 0、100、200 依次翻阅。</p>
+<p><i>02</i><strong>改名与导出</strong>编辑「所选模拟名称」后点「保存名称」。原始科学值保持不变。点「导出」下载包含 CSV、单位说明、NetCDF、配置、来源 JSON 和 PNG 的 ZIP。</p>
+<p><i>03</i><strong>选择重跑方式</strong>「冻结输入重跑」要求原软件修订与运行环境一致。源码提交号改变也可能阻止重跑。新版本下可用「复制方案」生成关联的新记录。</p>
+<p><i>04</i><strong>移除</strong>核对名称和 UTC，点「删除所选记录」移至回收站。要找回时进入模拟结果管理。出现 .partial 目录请保留现场及日志。</p>
+<aside>轨道文件位于 orbits/，验证输入和标定记录位于 orbit_inputs/。迁移时要一并保存。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　39　</span></footer></article>
+<article id="p40" class="warn"><header><a href="#toc">07　预报业务（开发中）</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>外部预报与签发信息（开发中）</h1>
+<figure class=""><img src="screens/forecast.jpg" alt="开发中。图中为外部预报数据的签发与环境有效期字段，仅展示入口。"></figure><figcaption><b>图 38　</b>开发中。图中为外部预报数据的签发与环境有效期字段，仅展示入口。</figcaption>
+<p><i>01</i><strong>密度驱动（开发中）</strong>「接受预报驱动」决定是否允许上游预报样本参与。历史研究应关闭并核对未知质量状态。居中平均可能使用事后观测，不可据此宣称当时可用。</p>
+<p><i>02</i><strong>轨道输入（开发中）</strong>TMD 选「手工驱动文件」，其他模型选「给定空间环境输入序列」。上传外部文件，在「输入文件说明（可选）」中选择「外部预报数据」。</p>
+<p><i>03</i><strong>签发与有效期（开发中）</strong>按提供方记录填写签发 UTC、有效起止和版本。确认有效期覆盖计算窗口，核实签发时可取得的文件和 EOP。界面校验不能替代来源审核。</p>
+<p><i>04</i><strong>旧记录（开发中）</strong>旧版 Database 或 Automatic 预报可查看与导出。改作历史研究时先打开记录，点「复制方案」和「将当前配置改为历史回算」，检查覆盖后另算。</p>
+<aside>预报业务全部处于开发中。仅限了解界面与研究流程，不应把截图、旧记录或测试输出作为正式业务预报。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　40　</span></footer></article>
+<article id="p41" class=""><header><a href="#toc">08　历史、维护与排错</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>追溯或重跑密度任务</h1>
+<figure class=""><img src="screens/record.jpg" alt="Studio设置 → 运行历史 → 运行详情。表格中一行代表一次模型运行。"></figure><figcaption><b>图 39　</b>Studio设置 → 运行历史 → 运行详情。表格中一行代表一次模型运行。</figcaption>
+<p><i>01</i><strong>筛选</strong>按模型或任务 UUID 筛选再刷新。勾选一条记录或同任务下两个模型。点「运行详情」，查看驱动值、质量、版本、父运行、文件路径与哈希。</p>
+<p><i>02</i><strong>恢复结果</strong>点「打开结果」。全球图从 cache/model_results/ 校验并读取 NPZ，时序和剖面从数据库恢复。早期未存数值的记录可能仅能看详情。</p>
+<p><i>03</i><strong>重跑网格</strong>点「按原设置重跑」。新记录保留与原运行的关联。Automatic 和 Database 会按当前来源重新解析，比较时需检查驱动修订。</p>
+<p><i>04</i><strong>排查手工文件</strong>Manual 需校验原路径与 SHA-256。文件变动后重新导入并另算。若缓存丢失或损坏，从完整备份恢复，保留原任务 ID。</p>
+<aside>打开结果读取原有数值，重跑会生成新任务。需要引用既有结论时优先核对原运行。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　41　</span></footer></article>
+<article id="p42" class=""><header><a href="#toc">08　历史、维护与排错</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>分组管理模拟结果</h1>
+<figure class=""><img src="screens/selected.jpg" alt="模拟结果管理。全球、定点、两种剖面和轨道分别列出，列表各自独立。"></figure><figcaption><b>图 40　</b>模拟结果管理。全球、定点、两种剖面和轨道分别列出，列表各自独立。</figcaption>
+<p><i>01</i><strong>按类型查找</strong>按输出类型找到目标列表，核对时间、模型、组号和记录数。无法识别方向或类型的旧记录列在「其他运行记录」。轨道按模拟名称辨认。</p>
+<p><i>02</i><strong>选择范围</strong>逐项勾选，或在当前列表「全选」「取消全选」。确认已选数。运行历史中的全选只针对表格当前显示范围。</p>
+<p><i>03</i><strong>移入回收站</strong>点「删除所选 · 可恢复」。文件仍保留。若在密度模拟中点「删除当前组」，会移走整组模型运行。只移走组内一条也会暂时隐藏该组。</p>
+<p><i>04</i><strong>检查结果</strong>操作按类型自动分批，每批最多 100 条。发生失败时先刷新并核对实际处理数量。已完成的批次可能已经生效。</p>
+<aside>需要清理空间时先备份。普通删除保留文件，只有彻底删除才会处理受管文件。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　42　</span></footer></article>
+<article id="p43" class=""><header><a href="#toc">08　历史、维护与排错</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>恢复记录与彻底删除</h1>
+<figure class=""><img src="screens/recycle.jpg" alt="模拟结果管理底部的回收站。图中已选中一条可恢复的网格记录。"></figure><figcaption><b>图 41　</b>模拟结果管理底部的回收站。图中已选中一条可恢复的网格记录。</figcaption>
+<p><i>01</i><strong>恢复</strong>勾选回收站内的密度或轨道记录，点「恢复所选」。即使重启后也能恢复。多模型任务要恢复整组，才会重新出现在近期比较列表。</p>
+<p><i>02</i><strong>核查数量</strong>查看恢复提示中实际恢复、重复、不存在及已在历史中的记录数。如果组仍不可见，核对数据根、组号和近期列表上限。</p>
+<p><i>03</i><strong>彻底删除</strong>只有确认不再需要时才点红色「彻底删除所选 · 不可恢复」。按类型核对总数后确认。全选会跨密度和轨道，超过 100 条也只确认一次。</p>
+<p><i>04</i><strong>理解范围</strong>仅处理当前工作区受管结果。共享文件在最后引用删除后清理。原始观测、根外文件、其他下载副本和旧备份仍保留。</p>
+<aside>若记录已移出回收站，刷新后重新选择。彻底删除提交后无法撤销，本手册未执行此操作。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　43　</span></footer></article>
+<article id="p44" class=""><header><a href="#toc">08　历史、维护与排错</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>备份、校验和恢复工作区</h1>
+<figure class=""><img src="screens/root.jpg" alt="恢复前后都在 Studio设置 中确认数据根。下列命令在已激活项目环境的终端执行。"></figure><figcaption><b>图 42　</b>恢复前后都在 Studio设置 中确认数据根。下列命令在已激活项目环境的终端执行。</figcaption>
+<p><i>01</i><strong>准备</strong>等工作区空闲并停止服务。将 THERMODENSITY_DATA_ROOT 设为源数据根，先创建 backups 父目录。请使用新备份名称。</p>
+<p><i>02</i><strong>备份</strong>运行 thermodensity-data backup ./backups/latest。该命令收录数据库、原始响应、缓存、导出、轨道、验证输入和扰动值。仅复制数据库会丢失外部结果。</p>
+<p><i>03</i><strong>校验</strong>运行 thermodensity-data verify-backup ./backups/latest。加 --check-external 可检查外部路径。另行保管根外手工文件、权重、日志与偏好。</p>
+<p><i>04</i><strong>恢复</strong>运行 thermodensity-data restore ./backups/latest ./restored-data。目标须为新目录。将环境变量指向新根重启，或解除锁定后用「更改」切换，再按 ID 打开旧结果。</p>
+<aside>备份或恢复失败时保留原件，先查磁盘、活动进程、外部引用和哈希。不要手工补写摘要。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　44　</span></footer></article>
+<article id="p45" class=""><header><a href="#toc">08　历史、维护与排错</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>取消任务、查看日志与排错</h1>
+<figure class=""><img src="screens/logs.jpg" alt="底部任务区可展开「日志」。图中是在隔离库中运行示例后的总览。"></figure><figcaption><b>图 43　</b>底部任务区可展开「日志」。图中是在隔离库中运行示例后的总览。</figcaption>
+<p><i>01</i><strong>进度停滞</strong>先看当前阶段，点「取消当前任务」后等待后台确认。下载可能等请求返回，计算可能等当前分块完成。已成功的模型仍可打开。</p>
+<p><i>02</i><strong>连接中断</strong>出现「任务状态未知」时点「重新查询」。仍无法确认时核对运行历史和导出目录。查看数据根 logs/，启动失败先看 logs/console.out。</p>
+<p><i>03</i><strong>记录缺失</strong>确认数据根和筛选条件。下载返回空数据时核实产品覆盖期。OMNI 填充值可能已归档，若需检查上游修订，只更新对应来源和时段。</p>
+<p><i>04</i><strong>结果未发布</strong>看到 summary.json.pending 时可重新打开工作区让程序核验登记信息。仍不完整时另选目录重新导出。不要覆盖原有文件。</p>
+<aside>记录问题时保留版本、UTC、任务 ID、运行 ID 和错误原文。重启后可在下载列表查找 interrupted 任务。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　45　</span></footer></article>
+<article id="p46" class=""><header><a href="#toc">09　命令行速查</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
+<h1>在终端检查与复现实例</h1>
+<pre># 离线检查 1 天的 Kp 覆盖
+thermodensity-data sync gfz Kp 2025-01-01T00:00:00Z 2025-01-02T00:00:00Z --mode offline
+
+# 用随附文件生成 400 km 全球网格
+thermodensity-grid --data-root ./demo-data --time 2025-01-01T00:00:00Z --altitude 400 --model nrlmsis21:manual --manual-drivers docs/manual/manual.json --resolution 5 --local-only</pre><figcaption><b>命令 44　</b>以下示例均从 app 目录执行。先激活项目环境，或在工具名前加 uv run --locked。</figcaption>
+<p><i>01</i><strong>控制台</strong>thermodensity --start 后台启动，--status 查询状态，--stop 关闭已登记实例。--no-browser 仅启动服务。--port 0 自动选择空闲端口。--data-root 仅指定本次目录。</p>
+<p><i>02</i><strong>数据工具</strong>thermodensity-data catalog 列产品。jobs --status failed 查失败，retry 后跟任务 ID。sync 支持 offline 检查、online 补齐和 manual 更新，可重复指定 --parameter。</p>
+<p><i>03</i><strong>网格工具</strong>thermodensity-grid 支持一到两个模型。可设 --output、--model-option、--driver-interpolation、--chunk-size、--scale、--projection 和 --progress。用 --help 查选项。</p>
+<p><i>04</i><strong>核对产物</strong>下方示例使用随附合成文件。成功后终端返回任务 ID、运行 ID 与 bundle 路径，目录内应有模型文件与 summary.json。选择独立数据根以隔离演示结果。</p>
+<aside>Windows 可用 python scripts/create_windows_shortcut.py --dry-run 预览快捷方式，去掉 --dry-run 后创建。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　46　</span></footer></article>
+</body></html>

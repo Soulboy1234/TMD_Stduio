@@ -1,5 +1,7 @@
 # 用户指南
 
+按页面操作可参阅[图解操作手册 PDF](manual/ThermoDensity-Studio-5.1.3.pdf)或[离线网页版](manual/index.html)。第 9 页使用[合成驱动示例](manual/manual.json)。预报相关业务均为开发中。
+
 首次使用请从[启动与数据目录](#启动与数据目录)开始。计算前可查[模型高度和驱动模式](MODEL_VALIDATION.md#模型与驱动速查)。
 
 | 任务 | 操作入口 |

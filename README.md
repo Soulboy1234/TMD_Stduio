@@ -163,6 +163,8 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./re
 
 ## 文档
 
+[图解操作手册 PDF](docs/manual/ThermoDensity-Studio-5.1.3.pdf) · [离线网页版](docs/manual/index.html) · [合成试算输入](docs/manual/manual.json)
+
 | 要做的事 | 入口 |
 | --- | --- |
 | 操作软件、迁移数据 | [用户指南](docs/USER_GUIDE.md) · [备份和恢复](docs/USER_GUIDE.md#备份和恢复) · [模拟结果管理](docs/REQUIREMENTS.md#模拟结果管理) |

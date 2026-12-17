@@ -3975,3 +3975,11 @@ Chromium ctrl+wheel、双击复位。二维图围绕指针/手势中心缩放并
 本地 pre-commit 配置中列出的同等 Ruff/mypy 检查；未运行 `uv lock --check`，依赖和
 锁文件均未修改。复核 OPEN_ISSUES，既有原生模型、真实轨道、平台与分发未决项不变，
 本轮无新增科学/许可结论。测试服务与浏览器验证结束后关闭，用户工作区数据未改动。
+
+## 2026-12-17 图解操作手册
+
+以 5.1.3 开发基线 a74c305 为准，新增[网页版](manual/index.html)、[PDF](manual/ThermoDensity-Studio-5.1.3.pdf)与[合成驱动示例](manual/manual.json)。在 macOS、Python 3.11.18 和 Chrome 的独立临时工作区实拍 45 张图，覆盖 8 个一级页面。预报业务按开发中标注。
+
+- 离线演示使用用户指南的 NRLMSIS daily 手工输入及 Ap = 20 的对照，运行全球网格、定点时序、两种剖面、平静参考、比较和导出。以手册末页命令在独立目录复核网格导出。两次四小时恒密度轨道比较得到 241 个共同 UTC 样本。临时网格移入回收站后成功恢复。
+- 环境预览和覆盖演示仿照 tests/web/test_console.py 的 HTTP mock，使用 8 个合成 Kp 样本，未下载实时数据。未进行实测标定或业务预报验收。复核未决问题，原模型、许可与验证限制不变。
+- 离线检查包括逐页渲染、核对 46 页标题与 134 个 PDF 内部链接、网页图片和锚点检查。执行 `.venv/bin/python -m pytest -q tests/unit/test_document_links.py`，4 项通过。文档变更检查使用 `git diff --cached --check`。
