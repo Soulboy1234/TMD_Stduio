@@ -744,3 +744,61 @@ def test_jb2008_density_and_frozen_orbit_half_kelvin(
         values = [json.loads(path.sample(t, 0, 0, 400000).drivers)["dTc"]["value"] for t in stamps]
         assert values == expected
     assert direct.values["dTc"].tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "flag,option",
+    [
+        ("provisional", "allow_provisional"),
+        ("unknown", "allow_unknown"),
+        ("interpolated", "allow_interpolated"),
+        ("predicted", "allow_predicted"),
+    ],
+)
+def test_orbit_policy_revalidates_frozen_sources(setup_models, flag, option):
+    from thermodensity.orbit.schemas import DriverQuality
+
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    reader.quality["Ap"] = {MIDNIGHT: flag}
+    if flag == "predicted":
+        reader.predicted = True
+        reader.quality.clear()
+    cfg = configuration().model_copy(update={"quality": DriverQuality()})
+    prepared = models.prepare_orbit_evaluator(cfg, (START, END))
+    strict = DriverQuality(**{option: False})
+    with pytest.raises(DriverError, match="quality policy"):
+        models.prepare_orbit_evaluator(cfg.model_copy(update={"quality": strict}), (START, END))
+    reader.calls.clear()
+    with pytest.raises(DriverError, match="quality policy"):
+        models.prepare_orbit_evaluator(
+            prepared.config.model_copy(update={"quality": strict}), (START, END)
+        )
+    assert not reader.calls
+
+
+def test_orbit_database_sync_only_during_freeze(setup_models, monkeypatch):
+    workspace, reader = setup_models
+    models = workspace.simulation.models
+    seen = []
+    original = reader.read
+
+    def read(*args, synchronize):
+        seen.append(synchronize)
+        return original(*args, synchronize=False)
+
+    monkeypatch.setattr(reader, "read", read)
+    for enabled, requested in [(True, False), (False, True), (True, True)]:
+        models.orbit_sync_allowed = lambda _model, enabled=enabled: enabled
+        cfg = configuration().model_copy(update={"synchronize": requested})
+        seen.clear()
+        prepared = models.prepare_orbit_evaluator(cfg, (START, END))
+        assert seen and set(seen) == {enabled and requested}
+        seen.clear()
+        prepared.sample(START, 0, 0, 400000)
+        models.prepare_orbit_evaluator(prepared.config, (START, END))
+        assert seen == []
+    for cfg in [configuration(model="jb2008"), configuration(mode="automatic")]:
+        seen.clear()
+        models.prepare_orbit_evaluator(cfg.model_copy(update={"synchronize": True}), (START, END))
+        assert not any(seen)

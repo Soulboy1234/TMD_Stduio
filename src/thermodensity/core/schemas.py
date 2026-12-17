@@ -104,6 +104,7 @@ class ManualCSVSource(SourceRecord):
     def reference(self) -> dict[str, str | None]:
         return {
             "format": "csv-v1",
+            **({"sampling": "linear"} if self.interpolation_status == "time_linear" else {}),
             "path": self.source_file,
             "sha256": self.file_hash,
             "filename": self.filename,

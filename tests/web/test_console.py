@@ -1812,10 +1812,11 @@ def test_simulation_script_keeps_payload_and_disables_irrelevant_fields() -> Non
         "altitude_km",
         "resolution_deg",
         "models",
-        "synchronize",
-        "quality",
     ):
         assert f"{key}:" in payload
+    assert "...window.ModelOptions.policy()" in payload
+    policy = (static / "model-options.js").read_text()
+    assert "synchronize:" in policy and "quality:" in policy
     assert "manual:" not in payload
     assert "payload.manual_files = await densityDrivers.ready()" in script
     assert "payload.series" in payload
@@ -1861,14 +1862,17 @@ def test_simulation_script_renders_model_help_next_to_controls() -> None:
     """Mode and option help share an accessible trigger and refresh on change."""
     static = Path(__file__).resolve().parents[2] / "src/thermodensity/web/static"
     script = (static / "app.js").read_text(encoding="utf-8")
+    assert "window.ModelOptions.render(" in script
+    assert "window.ModelOptions.render(" in (static / "orbit.js").read_text()
+    script = (static / "model-options.js").read_text()
     assert "mode_help" in script
     assert "mode_notes" in script
     assert "option_help" in script
     assert 'class="help-trigger"' in script
     assert "aria-describedby" in script
     assert "本模型：" in script
-    assert "modeField.setHelp(" in script and "optionField.setHelp(" in script
-    assert "syncModeHelp" in script and "syncOptionHelp" in script
+    assert 'get(name+"-help").textContent = text' in script
+    assert 'addEventListener("change",sync)' in script
 
 
 def test_navigation_has_seven_entries_and_nests_overview_in_settings() -> None:

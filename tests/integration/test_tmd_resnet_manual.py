@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from pathlib import Path
+from threading import Event
 
 import numpy as np
 import pytest
@@ -62,6 +63,8 @@ def test_manual_service_history_and_stochastic_cache_policy(tmp_path, monkeypatc
         assert set(runtime.limits) == {8192}
         assert runtime.seeds == expected
         assert second.calculation_metadata["max_batch_rows"] == 8192
+        assert second.calculation_metadata["actual_batch_rows"] == (8192 // 30) * 30
+        assert first.calculation_metadata["actual_batch_rows"] == 30000
         a, b = models.history.get(first.run_id), models.history.get(second.run_id)
         assert a["status"] == b["status"] == "success"
         assert a["cache_key"] != b["cache_key"]
@@ -122,6 +125,23 @@ def test_manual_orbit_csv_and_custom_ensemble(tmp_path, orbit_request, monkeypat
         )
         start = orbit_request.initial_state.epoch
         env = models.prepare_orbit_evaluator(config, (start, orbit_request.end))
+        assert "current_gap" not in env.provenance["effective_model_options"]
+        payload = orbit_request.model_dump(mode="json")
+        payload.update(
+            end="2025-01-01T00:00:30Z",
+            stop_altitude_km=300,
+            output_step_s=15,
+            environment=config.model_dump(mode="json"),
+        )
+        payload["forces"]["drag"] = True
+        run_id = service.run(payload, Event(), lambda _: None)["run_id"]
+        replay = service.run(
+            service.rerun_payload(run_id), Event(), lambda _: None, frozen_run_id=run_id
+        )
+        a = service.store.read(run_id)["columns"]
+        b = service.store.read(replay["run_id"])["columns"]
+        for column in ("density_kg_m3", "density_std_kg_m3", "position_gcrs_m", "drivers_json"):
+            np.testing.assert_array_equal(a[column], b[column])
         assert env.provenance["sampling"]["mc_seed"] == 42
         assert env.provenance["sampling"]["pole_policy"] == "exact_pole_lon_0_first_sample_v1"
         # Check a marker on an interior knot not visited by any preparation probe.

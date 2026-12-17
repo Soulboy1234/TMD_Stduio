@@ -2,7 +2,7 @@
 
 import logging
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -95,6 +95,7 @@ class ModelService:
         logging_scope: WorkspaceLogging | None = None,
     ) -> None:
         self.registry = registry
+        self.orbit_sync_allowed: Callable[[str], bool] = lambda model: False
         self.resolver = resolver
         self.history = history
         self._logging_scope = logging_scope

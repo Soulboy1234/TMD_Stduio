@@ -22,6 +22,8 @@ from scripts.acceptance.verify_web_console import open_console, SyntheticModel, 
 from thermodensity.core.operation import wait_before_retry
 from thermodensity.models.base import DriverMode, ModelStatus
 from thermodensity.models.tmd_resnet import TmdResNet
+from thermodensity.models.nrlmsis21 import Nrlmsis21
+from thermodensity.models.jb2008 import Jb2008
 
 def seed_browse_fixture(workspace):
     # Offline test observations only. No agency product or network calls.
@@ -68,8 +70,9 @@ with TemporaryDirectory(prefix="studio-ui-") as tmp:
         pending.metadata = replace(pending.metadata, status=ModelStatus.LICENSE_PENDING)
         # Use the actual option definitions with a stub availability probe. No inference.
         tmd = TmdResNet(runtime=SimpleNamespace(availability=lambda: None))
-        console.state.preferences.set_enabled("models", "tmd_resnet", False)
-        console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked, pending, tmd])
+        for name in ("tmd_resnet","nrlmsis21","jb2008"):
+            console.state.preferences.set_enabled("models",name,False)
+        console.state.workspace.simulation.models.registry = ModelRegistry([a, b, blocked, pending, tmd,Nrlmsis21(),Jb2008()])
         seed_browse_fixture(console.state.workspace)
         print(console.client.base, flush=True)
         sys.stdin.read()
@@ -142,10 +145,10 @@ async function checkTmdDensityOptions(page) {
   const row = page.locator("#model-rows .model-row").filter({has:page.locator('[data-model="tmd_resnet"]')});
   const inputs = row.locator(".model-field");
   const tip = page.locator('#context-help[role="tooltip"]');
-  assert.deepEqual(await inputs.locator("label").allTextContents(),
-    ["驱动模式","驱动时间取样","分钟缺测处理","随机采样次数","随机种子","推理批量上限"]);
+  assert.deepEqual(await inputs.locator(".field-name label").allTextContents(),
+    ["驱动模式","驱动时间取样","分钟缺测处理","随机采样次数（随机Dropout次数）","随机种子"]);
   const labels = await inputs.locator("option").allTextContents();
-  assert.ok(labels.every(text=>!/[a-z]/i.test(text)), "TMD choices must be in Chinese");
+  assert.deepEqual(labels.slice(0,2),["Database · 本地历史库","手动驱动文件"]);
   const sampling = row.locator("[data-driver-interpolation]");
   const gap = row.locator('[data-option="current_gap"]');
   const mode = row.locator("[data-mode]");
@@ -161,11 +164,11 @@ async function checkTmdDensityOptions(page) {
     await tip.waitFor();
     const text = await tip.innerText();
     assert.match(text, pattern);
-    assert.doesNotMatch(text, /Database|Manual|Dropout|mc_seed|mc_samples|batch_rows|current_gap|minute_linear/);
+    assert.doesNotMatch(text, /mc_seed|mc_samples|batch_rows|current_gap|minute_linear/);
     await page.keyboard.press("Escape");
     await tip.waitFor({state:"hidden"});
   };
-  for(const [index, pattern] of [/历史库/,/41 天/,/双侧/,/标准差/,/种子/,/内存/].entries()){
+  for(const [index, pattern] of [/历史库/,/41 天/,/双侧/,/标准差/,/种子/].entries()){
     await hoverHelp(inputs.nth(index),pattern);
   }
   await sampling.selectOption("minute_linear");
@@ -176,12 +179,23 @@ async function checkTmdDensityOptions(page) {
   await sampling.selectOption("linear");
   await hoverHelp(inputs.nth(1),/41 天/);
   await hoverHelp(inputs.nth(2),/不补缺/);
-  await row.locator('[data-option="batch_rows"]').selectOption("4096");
-  await hoverHelp(inputs.nth(5),/上限/);
+  assert.equal(await row.locator('[data-option="batch_rows"]').count(),0);
+  const count=row.locator('[data-option="mc_samples"]'), custom=row.locator("[data-custom-count]");
+  await count.selectOption("custom");
+  for(const invalid of ["0","101","1.2",""]) {
+    await custom.fill(invalid);
+    await assert.rejects(payload(),/1–100/);
+  }
+  for(const k of ["1","10","30","37","60","100"]){
+    await custom.fill(k);
+    assert.equal((await payload()).options.mc_samples,k);
+    assert.equal(await row.getByText("单次随机采样，无法评估随机离散程度").isVisible(),k==="1");
+  }
+  await count.selectOption("30");
   const selected = await payload();
   assert.equal(selected.driver_interpolation,"linear");
   assert.equal(selected.options.current_gap,"error");
-  assert.equal(selected.options.batch_rows,"4096");
+  assert.ok(!("batch_rows" in selected.options));
   assert.ok(!("driver_interpolation" in selected.options));
   await mode.selectOption("manual");
   assert.ok(await sampling.isHidden() && await gap.isHidden());
@@ -196,9 +210,9 @@ async function checkTmdDensityOptions(page) {
   await page.selectOption("#orbit-density-mode","model");
   await page.selectOption("#orbit-model","tmd_resnet");
   const orbit = page.locator("#orbit-model-controls");
-  const fields = orbit.locator(".orbit-field-title:visible");
-  assert.deepEqual(await fields.locator("label").allTextContents(),
-    ["密度模型",...await inputs.locator("label").allTextContents()]);
+  const fields = orbit.locator(".orbit-field-title:visible, .model-field:visible");
+  assert.deepEqual(await fields.locator("label:visible").allTextContents(),
+    ["密度模型",...await inputs.locator(".field-name label").allTextContents()]);
   const controls = orbit.locator("select:visible");
   for (let i=0; i<5; i++) {
     assert.deepEqual(await controls.nth(i+1).locator("option").allTextContents(),
@@ -209,7 +223,7 @@ async function checkTmdDensityOptions(page) {
   assert.equal(await page.inputValue("#orbit-tmd-driver-interpolation"), "linear");
   const env = async () => JSON.parse(await page.inputValue("#orbit-config")).environment;
   assert.equal((await env()).tmd_driver_interpolation, "linear");
-  for (const [i, pattern] of [/密度/,/历史库/,/41 天/,/双侧/,/标准差/,/种子/,/一个位置/].entries()) {
+  for (const [i, pattern] of [/密度/,/历史库/,/41 天/,/双侧/,/标准差/,/种子/].entries()) {
     await hoverHelp(fields.nth(i),pattern);
   }
   await page.selectOption('[data-orbit-model-option="current_gap"]',"error");
@@ -220,22 +234,16 @@ async function checkTmdDensityOptions(page) {
   await hoverHelp(fields.nth(3),/不补缺/);
   assert.equal((await env()).tmd_driver_interpolation,"minute_linear");
   assert.deepEqual(Object.fromEntries((await env()).model_options),{current_gap:"error",mc_samples:"60",mc_seed:"42"});
-  assert.match(await page.inputValue("#orbit-tmd-batch_rows"),/^60 行/);
-  assert.ok(await page.locator("#orbit-tmd-batch_rows").evaluate(el=>el.readOnly));
+  assert.equal(await page.locator("#orbit-tmd-batch_rows").count(),0);
   await page.selectOption("#orbit-driver-input","manual");
-  assert.equal(await page.inputValue("#orbit-driver-interpolation"),"linear");
   assert.equal((await env()).tmd_driver_interpolation,undefined);
-  assert.deepEqual(await fields.locator("label").allTextContents(),
-    ["密度模型","驱动模式","驱动时间取样","随机采样次数","随机种子","推理批量上限"]);
+  assert.equal(Object.fromEntries((await env()).model_options).current_gap,undefined);
+  assert.deepEqual(await fields.locator("label:visible").allTextContents(),
+    ["密度模型","驱动模式","随机采样次数（随机Dropout次数）","随机种子"]);
   await hoverHelp(fields.nth(1),/文件/);
-  await hoverHelp(fields.nth(2),/自动重新校验 CSV/);
   assert.ok(await page.isVisible("#orbit-manual-drivers [data-do=choose]"));
-  await page.selectOption("#orbit-driver-interpolation","tmd_minute_linear");
-  await hoverHelp(fields.nth(2),/左侧/);
+  assert.equal(await page.locator("#orbit-driver-interpolation,#orbit-period-source").count(),0);
   await page.selectOption("#orbit-model","synthetic-a");
-  assert.equal(await page.inputValue("#orbit-driver-interpolation"),"step");
-  await page.selectOption("#orbit-driver-input","period");
-  assert.ok(await page.isVisible("#orbit-period-source"));
   await page.selectOption("#orbit-density-mode","constant");
   await page.click('[data-page="models"]');
   await page.uncheck(enable);
@@ -655,7 +663,7 @@ async function checkDriverHelp(page) {
     synchronize: true, allow_provisional: true, allow_unknown: true,
     allow_interpolated: true, allow_predicted: true,
   };
-  assert.equal(await page.locator(".strategy input:checked").count(), 5);
+  assert.equal(await page.locator("#driver-strategy input:checked").count(), 5);
   assert.deepEqual(await policy(), defaults);
 
   await page.focus("#output");
@@ -1584,7 +1592,8 @@ async function run() {
     assert.ok(url, "Synthetic console did not start");
     browser = await chromium.launch({ channel: "chrome", env });
     console.log("Chrome", browser.version());
-    await require("./helpers/manual-drivers.cjs")(browser,url);
+    await require("./helpers/manual-drivers.cjs")(browser,url,python);
+    await require("./helpers/shared-settings.cjs")(browser,url);
     await verify(browser, url);
   } finally {
     server.stdin.end();

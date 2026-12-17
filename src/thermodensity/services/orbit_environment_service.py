@@ -104,12 +104,25 @@ class PreparedModelEnvironment:
         self.cancelled = cancelled or Event()
         # SimulationRequest has a custom constructor; dataclasses.replace would
         # pass time_utc/latitude_deg instead of its time/latitude arguments.
-        self.quality_policy = QualityPolicy(allow_predicted=config.scenario == "forecast")
+        self.quality_policy = (
+            QualityPolicy(**config.quality.model_dump())
+            if config.quality
+            else QualityPolicy(allow_predicted=config.scenario == "forecast")
+        )
         self.resolver = models.resolver
         self.adapter = models.registry.get(config.model)
         self.metadata = self.adapter.get_metadata()
         metadata = self.metadata
-        self.model_options = dict(metadata.orbit_model_options) | dict(config.model_options)
+        self.synchronize = bool(
+            config.synchronize
+            and config.driver_mode == "database"
+            and not config.snapshot
+            and metadata.database_sync_source
+            and models.orbit_sync_allowed(config.model)
+        )
+        self.model_options = metadata.effective_orbit_options(
+            config.driver_mode, config.model_options
+        )
         if metadata.status not in {ModelStatus.AVAILABLE, ModelStatus.EXPERIMENTAL}:
             raise ValueError(f"environment.model: {metadata.status}; {metadata.license_status}")
         if not metadata.orbit_supported:
@@ -177,6 +190,12 @@ class PreparedModelEnvironment:
                 values = [part.value] if part.mode == "constant" else [v for _, v in part.samples]
                 if any(v is None or not spec.minimum <= v <= spec.maximum for v in values):
                     raise ValueError(f"environment.drivers.{name}: outside model range")
+                if (
+                    config.driver_mode == "manual"
+                    and name in metadata.orbit_integer_drivers
+                    and any(v is not None and not v.is_integer() for v in values)
+                ):
+                    raise ValueError(f"environment.drivers.{name}: requires integer K")
                 if config.driver_mode == "manual" and metadata.model_id == "tmd_resnet":
                     warning = check_manual_fill(
                         name, values, hypothetical=config.scenario == "hypothetical"
@@ -248,6 +267,8 @@ class PreparedModelEnvironment:
         self.provenance: dict[str, object] = {
             "metadata": asdict(metadata),
             "environment_snapshot": config.model_dump(mode="json"),
+            "database_sync_allowed": self.synchronize,
+            "quality_policy": asdict(self.quality_policy),
             "effective_model_options": self.model_options,
             "warnings": metadata.orbit_warnings,
             "driver_sampling": "prepared model-facing values sampled on request UTC; "
@@ -385,7 +406,7 @@ class PreparedModelEnvironment:
             driver_mode=config.driver_mode,
             driver_interpolation=self.driver_interpolation,
             model_options=self.model_options,
-            synchronize=False,
+            synchronize=self.synchronize,
             quality_policy=self.quality_policy,
         )
         resolved = self.models.resolve_drivers(request, metadata, None, resolver=self.resolver)
@@ -441,9 +462,7 @@ class PreparedModelEnvironment:
         driver_key: list[object] = []
         for name in self.fields:
             spec = self._requirements[name]
-            integer = (
-                self.config.driver_mode != "manual" and name in self.metadata.orbit_integer_drivers
-            )
+            integer = name in self.metadata.orbit_integer_drivers
             values = [sampler.at(stamp, integer=integer) for sampler in self._samplers[name]]
             tags = spec.time_tags(request.time_utc.item())
             driver_key.append((name, tuple(values), tags))
@@ -571,6 +590,10 @@ class PreparedModelEnvironment:
                 ),
                 "source_ref": f"environment_snapshot.json:{trace.parameter}",
             }
+            if self.config.manual_csv:
+                traces[trace.parameter]["sampling"] = [
+                    sampler.sampling_at(epoch) for sampler in self._samplers[trace.parameter]
+                ]
         if "model_time" in field.calculation_metadata:
             traces["_model_evaluation"] = field.calculation_metadata["model_time"]
         if self.tmd_minute_linear:

@@ -102,7 +102,7 @@
             <button id="orbit-csv-template" type="button">下载 CSV 模板</button>
             <pre id="orbit-import-info" class="code small"></pre>
           </details>
-          <details open><summary>密度模型与环境</summary>
+          <details open><summary>热层环境设置</summary>
             <label>密度模式 <select id="orbit-density-mode"><option value="constant">恒定密度</option><option value="model">模型模拟密度</option><option value="series">实测密度序列 · 历史验证</option></select></label>
             <div id="orbit-density-input" hidden>
               <p class="hint">按 UTC 线性取样，模拟偏离后仍使用原路径密度。须连续等间隔，无缺测。仅在本地保存。</p>
@@ -120,39 +120,12 @@
             </div>
             <select id="orbit-model" aria-describedby="orbit-model-help"><option value="">请选择模型</option></select>
             <p id="orbit-model-help" hidden>选择沿轨推算大气密度的模型。运行前请核对适用高度和驱动覆盖范围。模型管理中可查看版本和验证状态。</p>
-            <div class="orbit-field-title">
-              <label for="orbit-driver-input" id="orbit-driver-title">空间环境输入</label>
-              <button type="button" class="help-trigger" id="orbit-driver-trigger" aria-label="空间环境输入说明" aria-describedby="orbit-driver-help"></button>
-            </div>
-            <select id="orbit-driver-input" aria-describedby="orbit-driver-help"><option value="period">使用对应时段的空间环境变化</option><option value="manual">手动驱动文件</option></select>
-            <p id="orbit-driver-help" hidden>记录情景、参考系和主要假设。运行前冻结完整驱动序列、来源、质量与文件哈希，逐输出点保存实际驱动，可导出核对。使用对应时段数据时，Database 只读本地，缺测请到数据源管理同步。Automatic 可按模型规则联网获取数据。AE、SYM-H 等对照观测不会自动替代模型驱动。</p>
-            <div id="orbit-period-controls">
-              <label id="orbit-period-source-field">环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
-              <div id="orbit-tmd-driver-controls" hidden>
-                <div class="orbit-field-title">
-                  <label for="orbit-tmd-driver-interpolation">驱动时间取样</label>
-                  <button type="button" class="help-trigger" aria-label="驱动时间取样说明" aria-describedby="orbit-tmd-driver-help"></button>
-                </div>
-                <select id="orbit-tmd-driver-interpolation" aria-describedby="orbit-tmd-driver-help"></select>
-                <p id="orbit-tmd-driver-help" hidden></p>
-              </div>
-            </div>
-            <div id="orbit-csv-sampling-controls" hidden>
-              <div class="orbit-field-title">
-                <label id="orbit-csv-sampling-title" for="orbit-driver-interpolation">驱动时间取样</label>
-                <button type="button" class="help-trigger" id="orbit-csv-sampling-trigger" aria-label="驱动时间取样说明" aria-describedby="orbit-csv-sampling-help"></button>
-              </div>
-              <select id="orbit-driver-interpolation" aria-describedby="orbit-csv-sampling-help">
-                <option value="step">左保持阶梯</option>
-                <option id="orbit-tmd-csv-sampling" value="tmd_minute_linear" hidden disabled>仅分钟驱动线性插值</option>
-                <option value="linear">全部驱动线性插值</option>
-              </select>
-              <p id="orbit-csv-sampling-help" hidden></p>
-            </div>
-            <div id="orbit-model-options" class="field-grid"></div>
+            <div id="orbit-model-options" class="model-body"></div>
             <div id="orbit-manual-controls">
               <div id="orbit-manual-drivers" class="manual-drivers"></div>
-            </div></div>
+            </div>
+            <section id="orbit-strategy" class="strategy" aria-labelledby="orbit-strategy-title"></section>
+            </div>
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
             <p id="orbit-scenario-status" class="hint" aria-live="polite"></p>
@@ -496,13 +469,13 @@
             </div>
           </fieldset>
 
-          <section class="strategy" aria-labelledby="strategy-title">
+          <section class="strategy" id="driver-strategy" aria-labelledby="strategy-title">
             <h3 id="strategy-title">驱动参数策略</h3>
             <div class="strategy-sync">
               <label class="checkbox"><input id="sync" type="checkbox" checked> 允许联网补齐本地驱动</label>
               <button type="button" class="help-trigger" aria-label="联网补齐本地驱动说明" aria-describedby="sync-help"></button>
             </div>
-            <p id="sync-help" hidden>使用本地历史库时，还需在「数据源管理」开启按需下载，才能联网补查缺少的观测。取消后只查本地库。此项不改变时间取样和分钟缺测处理。使用模型原生驱动时仍可访问提供方网络。</p>
+            <p id="sync-help" hidden>使用本地历史库时，还需在「数据源管理」开启按需下载，才能联网补查缺少的观测。取消后只查本地库。JB2008 需提前准备 SET 数据。轨道驱动在积分前冻结。此项不改变时间取样和分钟缺测处理。使用模型原生驱动时仍可访问提供方网络。</p>
             <p class="strategy-label">数据质量策略<button type="button" class="help-trigger" aria-label="数据质量策略说明" aria-describedby="quality-help"></button></p>
             <label class="checkbox"><input id="q-provisional" type="checkbox" checked> 接受临时数据</label>
             <label class="checkbox"><input id="q-unknown" type="checkbox" checked> 接受未发布质量或预测状态的来源</label>

@@ -14,3 +14,12 @@ def interpolate_integer(left: int, right: int, elapsed: timedelta, interval: tim
     duration = interval // _MICROSECOND
     offset = elapsed // _MICROSECOND
     return (left * (duration - offset) + right * offset + duration // 2) // duration
+
+
+def linear_value(
+    left: float, right: float, elapsed: timedelta, interval: timedelta, *, integer: bool
+) -> float:
+    """Blend validated nodes in native units, with exact integer-K rounding for dTc."""
+    if integer:
+        return interpolate_integer(int(left), int(right), elapsed, interval)
+    return left + (right - left) * (elapsed / interval)

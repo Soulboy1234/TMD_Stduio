@@ -215,31 +215,6 @@ function applyBootstrap(data) {
 
 /* ------------------------------------------------------------------- models */
 
-// Keep the label and its help button separate so help never changes the selection.
-function modelSelect(parent, modelIndex, modelName, title) {
-  const field = document.createElement("div");
-  field.className = "model-field";
-  const id = `model-select-${modelIndex}-${parent.childElementCount}`;
-  field.innerHTML = `
-    <div class="field-name">
-      <label for="${id}">${escapeHtml(title)}</label>
-      <button type="button" class="help-trigger" aria-label="${escapeHtml(modelName)} ${escapeHtml(title)}说明" aria-describedby="${id}-help"></button>
-    </div>
-    <select id="${id}" aria-describedby="${id}-help"></select>
-    <p id="${id}-help" hidden></p>`;
-  parent.appendChild(field);
-  const trigger = field.querySelector("button");
-  const help = field.querySelector("p");
-  return {
-    field,
-    select: field.querySelector("select"),
-    setHelp(text) {
-      help.textContent = text;
-      trigger.hidden = !text;
-    },
-  };
-}
-
 function renderModelRows() {
   const container = $("model-rows");
   const previous = readSimulationModels();
@@ -250,7 +225,6 @@ function renderModelRows() {
   }
   models.forEach((model, index) => {
     const prior = previous.find((item) => item.model === model.id);
-    const tmd = model.id === "tmd_resnet";
     const status = window.ModelOptions.status(model.status);
     const checked = prior ? prior.checked : index === 0;
     const altitude = model.altitude
@@ -267,76 +241,8 @@ function renderModelRows() {
       <div class="model-body"></div>`;
     container.appendChild(row);
     const body = row.querySelector(".model-body");
-    const modeField = modelSelect(body, index, model.name, "驱动模式");
-    const select = modeField.select;
-    select.dataset.mode = model.id;
-    select.setAttribute("aria-label", `${model.name} 驱动模式`);
-    for (const mode of model.modes) {
-      const option = document.createElement("option");
-      option.value = mode;
-      const label = tmd && window.ModelOptions.tmdModes[mode];
-      option.textContent = label || S.bootstrap.modes[mode] || mode;
-      select.appendChild(option);
-    }
-    if (prior && model.modes.includes(prior.mode)) select.value = prior.mode;
-    else if (model.modes.includes(model.default_mode)) select.value = model.default_mode;
-    const databaseFields = [];
-    const syncModeHelp = () => {
-      for (const field of databaseFields) field.hidden = select.value !== "database";
-      const text = (S.bootstrap.mode_help || {})[select.value] || "";
-      const note = (model.mode_notes || {})[select.value] || "";
-      modeField.setHelp(tmd ? note : [text, note && `本模型：${note}`].filter(Boolean).join("\n"));
-    };
-    const choices = { ...model.options };
-    if (tmd && model.driver_interpolations?.includes("minute_linear")) {
-      choices.driver_interpolation = model.driver_interpolations;
-    }
-    const names = Object.keys(choices);
-    if (tmd) {
-      const order = window.ModelOptions.tmdOrder;
-      const rank = name => order.includes(name) ? order.indexOf(name) : order.length;
-      names.sort((a, b) => rank(a) - rank(b));
-    }
-    for (const name of names) {
-      const values = choices[name];
-      if (!values?.length) continue;
-      const helpData = model.option_help?.[name] || {};
-      const title = helpData.title || ({
-        latitude_convention: "内核纬度", geomagnetic_activity: "地磁活动", time_sampling: "模型时间取样",
-      })[name] || name;
-      const optionField = modelSelect(body, index, model.name, title);
-      const combo = optionField.select;
-      const sampling = name === "driver_interpolation";
-      if (sampling) combo.dataset.driverInterpolation = model.id;
-      else combo.dataset.option = name;
-      if (tmd && (sampling || name === "current_gap")) databaseFields.push(optionField.field);
-      const labels = helpData.labels || ({
-        latitude_convention: {geodetic: "大地纬度", geocentric: "地心纬度（敏感性分析）"},
-        time_sampling: {strict: "严格整秒", previous_second: "使用当前整秒（时间差小于 1 秒）"},
-      })[name] || {};
-      const preferred = sampling ? model.default_database_interpolation : (tmd ? helpData.default : "");
-      if (!preferred) combo.add(new Option(helpData.default_label || "模型默认", ""));
-      for (const value of values) {
-        const label = window.ModelOptions.label(value, { ...helpData, labels }, preferred);
-        combo.add(new Option(label, value));
-      }
-      const previousValue = sampling ? prior?.driver_interpolation : prior?.options[name];
-      combo.value = values.includes(previousValue) ? previousValue : preferred || "";
-      const syncOptionHelp = () => {
-        const texts = helpData.values || {};
-        let text = "";
-        if (combo.value) {
-          text = texts[combo.value] || helpData.description || "";
-        } else if (helpData.default_text) {
-          text = helpData.default_text;
-        } else if (helpData.default && texts[helpData.default]) {
-          text = `模型默认 = ${helpData.default}。${texts[helpData.default]}`;
-        }
-        optionField.setHelp(text);
-      };
-      combo.addEventListener("change", syncOptionHelp);
-      syncOptionHelp();
-    }
+    row.settings = window.ModelOptions.render(body, model, prior, "density-"+index);
+    row.settings.mode.addEventListener("change", updateManualVisibility);
     const check = row.querySelector("[data-model]");
     const showConfig = () => {
       row.classList.toggle("selected", check.checked);
@@ -346,32 +252,16 @@ function renderModelRows() {
       showConfig();
       updateManualVisibility();
     });
-    select.addEventListener("change", () => {
-      syncModeHelp();
-      updateManualVisibility();
-    });
-    syncModeHelp();
     showConfig();
   });
   updateManualVisibility();
 }
 
-function readSimulationModels() {
+function readSimulationModels(validate = false) {
   const rows = [...document.querySelectorAll("#model-rows .model-row")];
   return rows.map((row) => {
     const check = row.querySelector("[data-model]");
-    const mode = row.querySelector("[data-mode]");
-    const options = {};
-    for (const combo of row.querySelectorAll("[data-option]")) {
-      if (combo.value) options[combo.dataset.option] = combo.value;
-    }
-    return {
-      model: check.dataset.model,
-      checked: check.checked,
-      mode: mode.value,
-      driver_interpolation: row.querySelector("[data-driver-interpolation]")?.value,
-      options,
-    };
+    return {...row.settings.read(validate && check.checked),checked:check.checked};
   });
 }
 
@@ -520,10 +410,7 @@ function densityTime() {
 function updateManualVisibility() {
   const selected = readSimulationModels().filter(item => item.checked && item.mode === "manual");
   $("manual-box").hidden = !selected.length;
-  const models = selected.map(({model, options}) => {
-    if (model === "tmd_resnet") delete options.current_gap;
-    return {model, options};
-  });
+  const models = selected.map(({model, options}) => ({model, options}));
   const controls = manualControls.map(id => $(id).type === "checkbox" ? $(id).checked : $(id).value);
   densityDrivers.update(models, [densityTime(), ...controls]);
 }
@@ -549,27 +436,14 @@ function coordinateValue(id) {
 
 function simulationPayload() {
   const output = $("output").value;
-  const selected = readSimulationModels().filter(item => item.checked);
+  const selected = readSimulationModels(true).filter(item => item.checked);
   const payload = {
     output,
     time: $("time").value.trim(),
     altitude_km: Number($("altitude").value),
     resolution_deg: Number($("resolution").value),
-    models: selected.map(({ model, mode, options, driver_interpolation }) => {
-        const entry = { model, mode, options };
-        if (mode === "database" && driver_interpolation) {
-          entry.driver_interpolation = driver_interpolation;
-        }
-        if (mode === "manual" && model === "tmd_resnet") delete options.current_gap;
-        return entry;
-      }),
-    synchronize: $("sync").checked,
-    quality: {
-      allow_provisional: $("q-provisional").checked,
-      allow_unknown: $("q-unknown").checked,
-      allow_interpolated: $("q-interpolated").checked,
-      allow_predicted: $("q-predicted").checked,
-    },
+    models: selected.map(({checked,...entry}) => entry),
+    ...window.ModelOptions.policy(),
   };
   if (output === "time_series") {
     payload.series = {
@@ -3866,7 +3740,7 @@ function bindEvents() {
     context: templates => templates ? densityTime() : simulationPayload(),
   });
   document.addEventListener("change", event => {
-    if (event.target.matches("#model-rows [data-option]") ||
+    if (event.target.matches("#model-rows [data-option], #model-rows [data-custom-count]") ||
         ["time", "series-end", "series-step", ...manualControls].includes(event.target.id)) {
       updateManualVisibility();
     }

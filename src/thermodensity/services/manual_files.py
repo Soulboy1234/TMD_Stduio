@@ -26,6 +26,7 @@ from thermodensity.services.manual_csv import (
     Table,
     check_cancelled,
     parse_csv,
+    readme,
     stamp,
     template,
 )
@@ -90,7 +91,8 @@ class Document:
         ):
             raise ValueError("合成默认驱动不能标记为历史或预报")
         issued = None
-        start, end = table.times[0], table.times[-1]
+        table.require_coverage(times)
+        start, end = table.coverage
         if forecast:
             if not b.source or not b.issued_at:
                 raise ValueError("外部预报需要填写来源和签发 UTC")
@@ -120,7 +122,7 @@ class Document:
             valid_end=stamp(end),
             quality_flags=("unknown", "predicted") if forecast else ("unknown",),
             prediction_status="predicted" if forecast else "unknown",
-            interpolation_status="none",
+            interpolation_status="time_linear",
         )
         return table, source
 
@@ -135,19 +137,18 @@ class Document:
         if not meta.orbit_supported or DriverMode.MANUAL not in meta.supported_driver_modes:
             raise ValueError("该模型不支持手动轨道输入")
         table, source = self.load(meta, times, cancelled)
-        if not table.times[0] <= times[0] < times[-1] <= table.times[-1]:
-            raise ValueError("轨道至少需要两个节点，文件覆盖须包含整个传播时段")
-        method = self.binding.interpolation or (
-            "linear" if meta.model_id == "tmd_resnet" else "step"
-        )
-        if method == "tmd_minute_linear" and meta.model_id != "tmd_resnet":
-            raise ValueError("仅 TMD 支持分钟线性取样")
+        if times[0] >= times[1]:
+            raise ValueError("轨道结束 UTC 必须晚于开始时间")
+        if self.binding.interpolation not in (None, "linear"):
+            raise ValueError("手动 CSV 仅支持逐列线性插值")
+        method = "linear"
         label = source.source_version or "来源未说明"
         if not source.scenario:
             label += " · 默认情景模拟"
         if preview:
-            table.check_sampling(method)
-            return {**table.preview(times), "sampling": method}
+            table.check_sampling()
+            # Only the boundaries are known before adaptive propagation.
+            return table.sample(times, cancelled)[1]
         drivers = table.orbit_drivers(method, f"{self.filename} · {label} · CSV v1", cancelled)
         return {
             "manual_csv": {
@@ -260,28 +261,21 @@ class ManualFiles:
 def templates(
     models: Sequence[ModelMetadata], times: tuple[datetime, ...], cancelled: Event
 ) -> dict[str, str]:
-    files = {}
-    for meta in models:
-        suffix = ""
-        if meta.model_id == "nrlmsis21":
-            suffix = (
-                "-storm"
-                if any(
+    stream = io.BytesIO()
+    name = "drivers-templates.zip"
+    with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
+        for meta in models:
+            suffix = ""
+            if meta.model_id == "nrlmsis21":
+                history = any(
                     r.name == "ap_history" for r in (*meta.required_drivers, *meta.optional_drivers)
                 )
-                else "-daily"
-            )
-        name = f"drivers-{meta.model_id}{suffix}.csv"
-        files[name] = template(meta, map(stamp, times), cancelled).encode()
-    if len(files) == 1:
-        name, body = next(iter(files.items()))
-    else:
-        name = "drivers-templates.zip"
-        stream = io.BytesIO()
-        with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
-            for key, data in files.items():
-                check_cancelled(cancelled)
-                archive.writestr(key, data)
-        body = stream.getvalue()
+                suffix = "-storm" if history else "-daily"
+            stem = f"drivers-{meta.model_id}{suffix}"
+            if len(models) == 1:
+                name = stem + ".zip"
+            check_cancelled(cancelled)
+            archive.writestr(stem + ".csv", template(meta, map(stamp, times), cancelled))
+            archive.writestr(stem + ".README.txt", readme(meta))
     check_cancelled(cancelled)
-    return {"filename": name, "content_base64": base64.b64encode(body).decode("ascii")}
+    return {"filename": name, "content_base64": base64.b64encode(stream.getvalue()).decode("ascii")}

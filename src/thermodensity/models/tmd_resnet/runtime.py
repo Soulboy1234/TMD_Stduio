@@ -28,9 +28,12 @@ WIDTHS = (512, 1024, 2048, 1024, 512, 256, 128)
 _NATIVE_LOCK = RLock()
 
 
+MC_SAMPLES = range(1, 101)
+
+
 def make_masks(members: int, seed: int) -> tuple[NDArray[np.float32], ...]:
-    if members < 2 or seed < 0:
-        raise ValueError("At least two members and a nonnegative seed are required")
+    if type(members) is not int or members not in MC_SAMPLES or seed < 0:
+        raise ValueError("1 to 100 members and a nonnegative seed are required")
     streams = np.random.SeedSequence(seed).spawn(7)
     result = []
     for width, stream in zip(WIDTHS, streams, strict=True):
@@ -165,7 +168,7 @@ class Runtime:
         batch_rows: int = DEFAULT_ROWS,
     ) -> Any:
         """Return [member, point] in kg/m³. Serial retains v1 for reference checks."""
-        if not 1 <= members <= batch_rows:
+        if type(members) is not int or members not in MC_SAMPLES or members > batch_rows:
             raise ValueError("Invalid TMD member count")
         self.load()
         with _NATIVE_LOCK:
@@ -187,7 +190,7 @@ class Runtime:
                 values = self.tf.concat(batches, axis=0).numpy()
             except self.tf.errors.ResourceExhaustedError as error:
                 raise ModelError(
-                    f"TMD 推理内存不足（每批上限 {batch_rows} 行），请降低批量行数后重试。"
+                    f"TMD 推理内存不足（每批上限 {batch_rows} 行），请释放内存后重试。"
                 ) from error
             return values.reshape(len(features), members).T.astype(np.float64) / 1e12
 

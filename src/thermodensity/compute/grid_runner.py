@@ -56,6 +56,7 @@ def run_grid(
         options = resolve_options(request.model_options, min(request.chunk_size, grid.size))
         block_request = replace(request, model_options=options)
     calculate_block = getattr(adapter, "calculate_grid_block", None)
+    peak_rows = 0
     last_part: DensityField
     for start in range(0, grid.size, request.chunk_size):
         before_block()
@@ -84,6 +85,7 @@ def run_grid(
         )
         if last_part.request is not point_request or last_part.model_version != version:
             raise ModelError("Adapter returned an inconsistent grid block")
+        peak_rows = max(peak_rows, int(last_part.calculation_metadata.get("actual_batch_rows", 0)))
         values = field_outputs(last_part)
         if start == 0:
             outputs = {name: np.empty(grid.shape) for name in values}
@@ -99,4 +101,7 @@ def run_grid(
             array[0, :] = array[0, 0]
             array[-1, :] = array[-1, 0]
     field = assemble_field(request, version, outputs, drivers)
-    return replace(field, calculation_metadata=last_part.calculation_metadata)
+    metadata = dict(last_part.calculation_metadata)
+    if peak_rows:
+        metadata["actual_batch_rows"] = peak_rows
+    return replace(field, calculation_metadata=metadata)

@@ -79,6 +79,50 @@ def author_args(req: SimulationRequest, values: Any) -> list[Any]:
     ]
 
 
+def check_member_masks(runtime: Runtime, features: Any) -> list[dict[str, int]]:
+    """Probe all saved Dropout operators and the seven task-owned mask tensors."""
+    layers = [layer for layer in runtime.network.layers if type(layer).__name__ == "Dropout"]
+    assert len(layers) == 7
+    checks = []
+    for k in (1, 10, 30, 37, 60, 100):
+        masks = make_masks(k, 42)
+
+        # Ones expose every actual Bernoulli decision, including units normally at zero.
+        def native_masks(tensors: Any) -> list[Any]:
+            runtime.tf.random.set_seed(42)
+            return [
+                layer(runtime.tf.ones(mask.shape), training=True).numpy()
+                for layer, mask in zip(layers, tensors, strict=True)
+            ]
+
+        native = native_masks(masks)
+        for a, b in zip(native, native_masks(masks), strict=True):
+            np.testing.assert_array_equal(a, b)
+        for ensemble in (native, list(masks)):
+            assert len({a.tobytes() for a in ensemble}) == 7
+            for mask in ensemble:
+                assert np.unique(mask, axis=0).shape[0] == k
+                assert set(np.unique(mask)) == {0, 2.5}
+        # Force a memory break between two identical points and replay the complete run.
+        points = np.repeat(features, 2, axis=0)
+        samples = runtime.native_samples(points, k, 42, batch_rows=k)
+        np.testing.assert_array_equal(samples, runtime.native_samples(points, k, 42, batch_rows=k))
+        assert samples.shape == (k, 2) and not np.array_equal(samples[:, 0], samples[:, 1])
+        predict = runtime.bind_orbit(masks)
+        orbit = predict(features)
+        np.testing.assert_array_equal(orbit, predict(features))
+        np.testing.assert_allclose(
+            orbit, runtime.member_samples(features, masks), rtol=2e-5, atol=2e-18
+        )
+        for values in (samples, orbit):
+            mean, std = summarize(values)
+            np.testing.assert_array_equal(mean, values.mean(axis=0))
+            np.testing.assert_array_equal(std, values.std(axis=0, ddof=0))
+            assert np.all(std == 0) if k == 1 else np.all(std > 0)
+        checks.append({"members": k, "native_layers": len(native), "orbit_layers": len(masks)})
+    return checks
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", type=Path, default=PROJECT / "data/tmd-resnet-benchmark.json")
@@ -95,6 +139,7 @@ def main() -> None:
     adapter = TmdResNet(runtime)
     drivers = DriverResolver({}).resolve(adapter.get_metadata(), req, manual)
     features = encode(req, drivers)
+    mask_checks = check_member_masks(runtime, features)
     prediction = reference_prediction()
     original = author_args(req, drivers.values)
 
@@ -318,6 +363,7 @@ def main() -> None:
             "native_mean_std": hold_a.mean(axis=0).tolist(),
             "frozen_mean_std": hold_b.mean(axis=0).tolist(),
         },
+        "member_masks": mask_checks,
         "checks": {
             "author_feature_exact": True,
             "service_mean_std": True,

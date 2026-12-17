@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
+    StrictBool,
     field_validator,
     model_validator,
 )
@@ -166,7 +167,17 @@ class ManualCSVReference(FrozenInput):
     declared: bool
 
 
+class DriverQuality(FrozenInput):
+    allow_provisional: StrictBool = True
+    allow_unknown: StrictBool = True
+    allow_interpolated: StrictBool = True
+    allow_predicted: StrictBool = True
+
+
 class EnvironmentConfig(FrozenInput):
+    # Omitted on legacy requests so their serialized signatures and policies survive.
+    synchronize: StrictBool | None = Field(default=None, exclude_if=lambda value: value is None)
+    quality: DriverQuality | None = Field(default=None, exclude_if=lambda value: value is None)
     manual_csv: ManualCSVReference | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

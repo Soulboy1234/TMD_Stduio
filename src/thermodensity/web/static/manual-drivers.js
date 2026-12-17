@@ -3,7 +3,9 @@
 window.ManualDrivers = (() => {
   "use strict";
   const purposes = {hypothetical:"情景模拟", historical:"历史回算", forecast:"外部预报"};
-  const sampling = {step:"左保持阶梯",linear:"全部驱动线性",tmd_minute_linear:"仅分钟驱动线性"};
+  const dailyHint = "输入前一日 F10.7、以当日为中心的 81 日平均 F10.7，以及当日 Ap。";
+  const templateHint = type => dailyHint + (type==="storm"
+    ? "还需输入当前及前 3、6、9 小时的 ap，以及此前 12–33 小时和 36–57 小时两个区间的 ap 平均值。" : "");
   const esc = value => escapeHtml(String(value ?? ""));
   const button = (action, title, extra="") =>
     `<button type="button" class="secondary" data-do="${action}" ${extra}>${title}</button>`;
@@ -38,12 +40,10 @@ window.ManualDrivers = (() => {
     const [first,...cols] = file.headings;
     const labels = new Set(cols);
     if(first!=="time_utc" || labels.size!==cols.length) return false;
-    const meta = row.meta, mode = row.options.geomagnetic_activity;
+    const meta = row.meta;
     for(const {name} of [...meta.required_drivers,...meta.optional_drivers]) {
       const group = meta.manual_columns[name];
-      if(name==="ap_history" && mode==="daily") continue;
-      if(meta.optional_drivers.some(d=>d.name===name) && !group.some(h=>labels.has(h)) &&
-          !(name==="ap_history" && mode==="storm")) continue;
+      if(meta.optional_drivers.some(d=>d.name===name) && !group.some(h=>labels.has(h))) continue;
       if(!group.every(h=>labels.delete(h))) return false;
     }
     return !labels.size;
@@ -82,7 +82,7 @@ window.ManualDrivers = (() => {
   function binding(row) {
     const n=row.note;
     const fields={model:row.model,upload:row.file.upload,sha256:row.file.sha256,
-      scenario:n.scenario||undefined,source:n.source?.trim() || undefined,interpolation:row.interpolation};
+      scenario:n.scenario||undefined,source:n.source?.trim() || undefined};
     if(n.scenario==="forecast") Object.assign(fields,{issued_at:n.issued_at},
       n.use_coverage?{use_coverage:true}:{valid_start:n.valid_start,valid_end:n.valid_end});
     return fields;
@@ -95,10 +95,13 @@ window.ManualDrivers = (() => {
       return format(a)+" 至 "+format(a.slice(0,10)===b.slice(0,10)?b.slice(11):b)+" UTC";
     }
     if(!info) return row.coverage?`<small>文件覆盖 · ${interval(row.coverage)}</small>`:"";
-    const mode=row.model==="nrlmsis21"&&!row.options.geomagnetic_activity?(info.columns.some(c=>c.startsWith("ap_history["))?"风暴":"日 Ap"):"";
+    const mode=info.geomagnetic_activity ? " · 已识别为 " +
+      (info.geomagnetic_activity==="storm"?"ap历史数组（storm）":"当日 Ap（daily）") : "";
     const cells = (a,tag="td") => a.map(x=>`<${tag}>${esc(x)}</${tag}>`).join("");
-    return `<small>${interval(info.coverage)} · ${info.rows} 行 ${mode}</small>
+    return `<small>共同覆盖 · ${interval(info.coverage)} · ${info.rows} 行${mode}</small>
       <details><summary>查看详情</summary>
+      <div class="md-table" tabindex="0"><table><thead><tr><th>字段</th><th>有效节点</th><th>插值次数</th></tr></thead>
+      <tbody>${Object.entries(info.nodes).map(([name,n])=>`<tr>${cells([name,n,info.linear_counts[name]])}</tr>`).join("")}</tbody></table></div>
       <p>实际使用 UTC（首尾） · ${info.used.map(esc).join(" / ")}</p>
       <div class="md-table" tabindex="0"><table><thead><tr>${cells(info.columns,"th")}</tr></thead>
         <tbody>${info.sample.map(a=>`<tr>${cells(a)}</tr>`).join("")}</tbody></table></div>
@@ -106,7 +109,7 @@ window.ManualDrivers = (() => {
       <p>SHA-256 · ${esc(info.sha256)}</p></details>`;
   }
   function create(root, {orbit=false, context, changed=()=>{}, onFile=()=>{}}) {
-    const drafts=new Map(), backups=new Set();
+    const drafts=new Map();
     let rows=[], pending=[], available=[], revision=0, serial=0, active, uploading=false, target, signature="";
     const find = sel => root.querySelector(sel);
     const settings = row => ({model:row.model,mode:"manual",options:row.options});
@@ -121,8 +124,8 @@ window.ManualDrivers = (() => {
       if(!node) return;
       const s=node.querySelector(".md-status"), info=row.result;
       s.className="md-status "+(row.error?"md-error":info?"md-ok":"");
-      s.textContent=row.error?"⚠ "+localError(row.error):info?"✓ "+(orbit?sampling[info.sampling]:
-        `${info.matched} 个时刻均匹配${info.unused?" · 未用 "+info.unused+" 行":""}`):
+      s.textContent=row.error?"⚠ "+localError(row.error):info?
+        `✓ 逐列线性插值 · ${orbit?"传播首尾":info.matched+" 个时刻"} · ${info.interpolated} 个插值${!orbit&&info.unused?" · 未用 "+info.unused+" 行":""}`:
         row.file?"正在校验…":"未选择文件";
       node.querySelector(".md-detail").innerHTML=result(row);
       node.querySelector("[data-do=retry]").hidden=!row.error;
@@ -130,16 +133,17 @@ window.ManualDrivers = (() => {
     }
     function rowHTML(row,i) {
       const multiple=rows.length>1;
-      const nrl=row.model==="nrlmsis21" && !row.options.geomagnetic_activity;
-      const variant=({daily:" · 日 Ap",storm:" · 风暴"})[row.options.geomagnetic_activity]||"";
+      const nrl=row.model==="nrlmsis21";
       return `<div class="md-row" data-row="${i}">
-        <div class="md-line"><strong>${esc(row.meta.name)}${variant}${orbit&&multiple?(i?" · 备选":" · 本次使用"):""}</strong>
-          ${multiple?button("download","下载 CSV 模板"):""}</div>
-        ${nrl?`<label>模板类型<select data-template>${option("storm","风暴 · 6 个历史分量",row.template)}${option("daily","日 Ap",row.template)}</select></label>`:""}
+        <div class="md-line"><strong>${esc(row.meta.name)}</strong>
+          ${multiple?button("download","下载模板 ZIP"):""}</div>
+        ${nrl?`<label>模板类型<select data-template>${option("storm","ap历史数组",row.template)}${option("daily","当日 Ap",row.template)}</select></label>
+          <small data-template-hint>${templateHint(row.template)}</small>
+          <small>模板类型仅用于下载，上传后按实际列自动识别。</small>`:""}
         <div class="md-line"><b>${esc(row.file?.filename)}</b>
           ${row.file||multiple?button("choose",row.file?"更换":"选择"):""}
           ${row.file?button("remove","移除"):""}
-          ${orbit&&i?button("forget","取消备选"):""}</div>
+        </div>
         <div class="md-status" role="status"></div>${button("retry","重新校验","hidden")}
         <div class="md-detail"></div>${row.embedded&&!row.file?"":notes(row)}</div>`;
     }
@@ -147,21 +151,19 @@ window.ManualDrivers = (() => {
       root.hidden=!rows.length;
       if(!rows.length){root.replaceChildren();return;}
       const multiple=rows.length>1;
-      const extra=available.filter(m=>!rows.some(r=>r.model===m.model));
       root.innerHTML=`<div class="md-line"><strong>手动驱动文件（CSV）</strong><small class="md-count"></small></div>
         <div class="md-line md-primary">${button("choose",multiple?"选择 CSV（可多选）":"选择 CSV 文件")}
-        ${button("download",multiple?"下载全部模板 ZIP":"下载 CSV 模板")}</div>
+        ${button("download",multiple?"下载全部模板 ZIP":"下载模板 ZIP")}</div>
         <input type="file" accept=".csv,text/csv" hidden aria-label="选择 CSV 文件" ${multiple?"multiple":""}>
         <details class="md-help"><summary>填写要求 · UTF-8，每份 ≤ 16 MiB</summary>
-          <p>首列为请求 UTC，严格递增。填入按模型时标准备的值，替换全部占位符。${orbit?"至少两个节点，覆盖传播全程。JB2008 的 dTc 仅限整数 K 阶梯取样。":"按请求 UTC 精确匹配，不自动补值或重复滞后。"}</p>
+          <p>解压后按同名 README 填写 CSV。首列为严格递增的 UTC。每列可错时填写，空单元格跳过，按相邻有效节点独立线性插值，不外推。每列须覆盖整个模拟时段。JB2008 的 dTc 填整数 K。</p>
           <p>每份最多 300,001 行、120 万个驱动值。工作区临时文件共 64 MiB，闲置 2 小时后失效。</p></details>
         <div class="md-message" role="status"></div>${button("cancel","取消处理",active||uploading?"":"hidden")}
         ${pending.map((file,i)=>`<div class="md-pending" data-index="${i}"><strong>${esc(file.filename)} · 待分配</strong><br><small>SHA-256 · ${esc(file.sha256.slice(0,12))}…</small>
           <p>${matchesAny(file)?"表头重复、目标已有文件或归属不唯一":"没有匹配的完整表头，请核对字段和单位"}</p>
           <select aria-label="选择文件对应模型">${rows.map((r,j)=>option(String(j),r.meta.name+(r.file?"（替换已有文件）":""),"")).join("")}</select>
           ${button("assign","确认分配")}${button("discard","移除")}</div>`).join("")}
-        ${rows.map(rowHTML).join("")}
-        ${orbit&&extra.length?`<select data-backup aria-label="添加备选模型"><option value="">＋ 添加备选模型</option>${extra.map(m=>option(m.model,m.meta.name,"")).join("")}</select>`:""}`;
+        ${rows.map(rowHTML).join("")}`;
       rows.forEach(status);
     }
     const matchesAny=file=>rows.some(r=>matches(r,file));
@@ -236,7 +238,7 @@ window.ManualDrivers = (() => {
         try {
           const models=selected.map(row=>{
             const entry=settings(row);
-            if(row.model==="nrlmsis21"&&!row.options.geomagnetic_activity)
+            if(row.model==="nrlmsis21")
               entry.options={...entry.options,geomagnetic_activity:row.template};
             return entry;
           });
@@ -245,7 +247,7 @@ window.ManualDrivers = (() => {
           const data=await job("/api/manual/template",{...input,models},control);
           if(version!==revision)return;
           const blob=new Blob([Uint8Array.from(atob(data.content_base64),c=>c.charCodeAt(0))],
-            {type:models.length>1?"application/zip":"text/csv;charset=utf-8"});
+            {type:"application/zip"});
           const a=document.createElement("a");
           a.download=data.filename;a.href=URL.createObjectURL(blob);a.click();
           setTimeout(()=>URL.revokeObjectURL(a.href),30000);message("");
@@ -258,10 +260,10 @@ window.ManualDrivers = (() => {
       const interrupted=uploading;
       serial++; uploading=false; revision++;
       const before=rows;
-      rows=available.filter((m,i)=>!orbit || i===0 || backups.has(m.model)).map(m=>{
+      rows=available.map(m=>{
         const row=drafts.get(m.model)||{rev:0,note:{},template:"storm"};
         drafts.set(m.model,row);
-        const key=JSON.stringify([m.options,m.interpolation,signature]);
+        const key=JSON.stringify([m.options,signature]);
         const stale=key!==row.key || !before.includes(row);
         Object.assign(row,m,{key,stale});
         return row;
@@ -275,7 +277,6 @@ window.ManualDrivers = (() => {
       const next=models.map(m=>({...m,meta:S.bootstrap.models.find(x=>x.id===m.model)})).filter(m=>m.meta?.enabled);
       const key=JSON.stringify(timeKey);
       if(signature===key&&JSON.stringify(next)===JSON.stringify(available))return;
-      if(orbit&&rows[0]?.file)backups.add(rows[0].model);
       available=next;signature=key;
       rebuild();
     }
@@ -284,7 +285,7 @@ window.ManualDrivers = (() => {
       if(!forget)pending.forEach(release);
       serial++;revision++;uploading=false;
       drafts.forEach(row=>{row.rev++;clearTimeout(row.timer);});
-      drafts.clear(); backups.clear(); pending=[]; available=[]; rows=[];signature="";
+      drafts.clear(); pending=[]; available=[]; rows=[];signature="";
       if(active)active.cancelled=true;
       render();
     }
@@ -292,7 +293,7 @@ window.ManualDrivers = (() => {
       const version=revision;
       if(uploading)throw new Error("正在上传，请稍候");
       if(!orbit&&pending.length)throw new Error("请分配或移除待处理文件");
-      const required=orbit?rows.slice(0,1):rows;
+      const required=rows;
       if(!required.length)throw new Error("请选择已启用的手动模型");
       for(const row of required) {
         if(!row.file)throw new Error(row.meta.name+" 需要选择 CSV 文件");
@@ -321,7 +322,6 @@ window.ManualDrivers = (() => {
         case "download": download(row?[row]:rows);break;
         case "remove": attach(row,null);render();break;
         case "retry":validate(row);break;
-        case "forget":backups.delete(row.model);rebuild();break;
         case "assign":
         case "discard": {
           const [file]=pending.splice(Number(group.dataset.index),1);
@@ -339,11 +339,10 @@ window.ManualDrivers = (() => {
       const input=event.target;
       if(event.type==="input" && input.type!=="text")return;
       if(input.type==="file"){if(input.files.length)select([...input.files]);return;}
-      if(input.hasAttribute("data-backup")){backups.add(input.value);rebuild();return;}
       const line=input.closest(".md-row");
       if(!line)return;
       const row=rows[Number(line.dataset.row)], key=input.dataset.note;
-      if(input.hasAttribute("data-template")){revision++;row.template=input.value;return;}
+      if(input.hasAttribute("data-template")){revision++;row.template=input.value;line.querySelector("[data-template-hint]").textContent=templateHint(row.template);return;}
       if(!key)return;
       const value=input.type==="checkbox"?input.checked:input.value;
       if(row.note[key]===value)return;
@@ -355,8 +354,7 @@ window.ManualDrivers = (() => {
       changed();validate(row,input.type==="text"?350:0);
     }
     root.addEventListener("change",edit);root.addEventListener("input",edit);
-    return {update,ready,reset,hasFile:()=>!!rows[0]?.file,
-      previous:model=>drafts.get(model)};
+    return {update,ready,reset,hasFile:()=>!!rows[0]?.file};
   }
   return {create,expand:payload=>enqueue(()=>job("/api/orbit/manual-config",payload,{}))};
 })();

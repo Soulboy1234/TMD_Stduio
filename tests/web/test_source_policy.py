@@ -93,3 +93,35 @@ def test_rerun_restricts_each_original_request_independently(offline, monkeypatc
         finished = wait_job(console.client, ticket["id"])
         assert finished["result"]["policy"] == expected
         jobs = [replace(j, synchronize=False) for j in jobs]
+
+
+@pytest.mark.parametrize("model,source", [("nrlmsis21", "gfz"), ("tmd_resnet", "omni")])
+def test_orbit_prepare_obeys_workspace_policy(offline, orbit_request, model, source):
+    console, routes = offline
+    payload = orbit_request.model_dump(mode="json")
+    payload["end"] = "2025-01-01T00:01:00Z"
+    payload["output_step_s"] = 30
+    payload["forces"]["drag"] = True
+    payload["environment"].update(
+        kind="model",
+        scenario="historical",
+        model=model,
+        driver_mode="database",
+        density_kg_m3=None,
+        synchronize=True,
+    )
+    for global_sync, enabled, requested in [
+        (True, True, True),
+        (False, True, True),
+        (True, False, True),
+        (True, True, False),
+    ]:
+        routes[source].reset_mock()
+        console.state.preferences.set_auto_sync(global_sync)
+        console.state.preferences.set_enabled("sources", source, enabled)
+        payload["environment"]["synchronize"] = requested
+        code, job = console.client.post("/api/orbit/validate", payload)
+        assert code == 202, job
+        done = wait_job(console.client, job["id"])
+        assert done["status"] == "failed" and done["error"]
+        assert routes[source].called is (global_sync and enabled and requested), done["error"]

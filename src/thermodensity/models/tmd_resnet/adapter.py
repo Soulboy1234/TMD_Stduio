@@ -29,6 +29,7 @@ from thermodensity.models.tmd_resnet.features import (
     solar_tags,
 )
 from thermodensity.models.tmd_resnet.runtime import (
+    MC_SAMPLES,
     WEIGHT_SHA256,
     OrbitPredictor,
     Runtime,
@@ -40,7 +41,7 @@ from thermodensity.models.tmd_resnet.screening import check_manual_fill, screeni
 VERSION = "SYMH_AE_IMF_noDaily / lr3 / 2023-08-29-19-50"
 POLE_POLICY = "exact_pole_lon_0_first_sample_v1"
 POLE_WARNING = "正南北极按经度 0° 编码，同一极点复用首组统计量。近极区仍对经度敏感，适用性待验证。"
-MC_SAMPLES = (10, 30, 60)
+TMD_DEFAULTS = {"mc_samples": "30", "mc_seed": "0", "current_gap": "linear"}
 MC_SEEDS = (0, 1, 42, 2026)
 NATIVE_SAMPLING = {
     "weights_sha256": WEIGHT_SHA256,
@@ -148,15 +149,16 @@ class TmdResNet:
             ),
             default_database_interpolation=DriverInterpolation.LINEAR,
             model_options={
+                "current_gap": ("linear", "error"),
                 "mc_samples": tuple(map(str, MC_SAMPLES)),
                 "batch_rows": tuple(map(str, ROW_LIMITS)),
                 "mc_seed": tuple(map(str, MC_SEEDS)),
-                "current_gap": ("linear", "error"),
             },
             orbit_supported=reason is None,
             orbit_disabled_reason=reason or "",
             orbit_driver_cadence_s=60,
-            orbit_model_options={"mc_samples": "30", "mc_seed": "0", "current_gap": "linear"},
+            option_modes={"current_gap": ("database",), "driver_interpolation": ("database",)},
+            orbit_model_options=TMD_DEFAULTS,
             orbit_warnings=(
                 POLE_WARNING,
                 "研究试验，仅限椭球高 300–460 km。沿轨固定随机失活掩码，"
@@ -184,6 +186,8 @@ class TmdResNet:
             POLE_WARNING,
             "研究试验：300–460 km；标准差为 MC Dropout 总体标准差，非观测误差或置信区间",
         )
+        if request.model_options.get("mc_samples") == "1":
+            warnings += ("单次随机采样，无法评估随机离散程度",)
         if request.driver_mode == DriverMode.MANUAL:
             # Recheck at the adapter boundary, including already resolved inputs.
             assumed = {
@@ -231,7 +235,7 @@ class TmdResNet:
         return ValidationReport(tuple(errors), warnings)
 
     def resolve_grid_options(self, options: Mapping[str, str], points: int) -> dict[str, str]:
-        members = int(options.get("mc_samples", "30"))
+        members = int(options.get("mc_samples", TMD_DEFAULTS["mc_samples"]))
         rows = choose_rows(points, members, options.get("batch_rows"))
         return {**options, "batch_rows": str(rows)}
 
@@ -245,8 +249,8 @@ class TmdResNet:
         report = self.validate_inputs(request, drivers)
         if not report.allowed:
             raise ModelError("; ".join(report.errors))
-        members = int(request.model_options.get("mc_samples", "30"))
-        seed = int(request.model_options.get("mc_seed", "0"))
+        members = int(request.model_options.get("mc_samples", TMD_DEFAULTS["mc_samples"]))
+        seed = int(request.model_options.get("mc_seed", TMD_DEFAULTS["mc_seed"]))
         if members not in MC_SAMPLES or seed not in MC_SEEDS:
             raise ModelError("Unsupported TMD MC configuration")
         features = encode(request, drivers)
@@ -280,6 +284,8 @@ class TmdResNet:
                 "mc_samples": members,
                 "mc_seed": seed,
                 "max_batch_rows": rows,
+                "actual_batch_rows": min(len(features), request.chunk_size, rows // members)
+                * members,
                 "chunk_size": request.chunk_size,
                 "cache_reuse": False,
                 "minute_screening": screening_summaries(drivers),
@@ -304,6 +310,8 @@ class TmdOrbitSampler:
             "pole_policy": POLE_POLICY,
             "numpy": np.__version__,
             "mc_samples": self.members,
+            "max_batch_rows": self.members,
+            "actual_batch_rows": self.members,
             "mc_seed": self.seed,
             "sampling_strategy": "frozen_layer_member_pcg64_v1",
             "feature_algorithm": "author_noDaily_67_v1",

@@ -1,9 +1,10 @@
 "use strict";
 // Isolated page. Only the two synthetic adapters are ever submitted.
 const assert=require("node:assert/strict");
+const {execFileSync}=require("node:child_process");
 const {readFile}=require("node:fs/promises");
 
-module.exports=async function checkManualDrivers(browser,url){
+module.exports=async function checkManualDrivers(browser,url,python){
   const page=await browser.newPage({viewport:{width:1200,height:820},colorScheme:"dark"});
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
@@ -11,7 +12,21 @@ module.exports=async function checkManualDrivers(browser,url){
   await page.route("**/*",route=>new URL(route.request().url()).origin===url?route.continue():route.abort());
   const download=async button=>{
     const [item]=await Promise.all([page.waitForEvent("download"),button.click()]);
-    return readFile(await item.path());
+    const body=await readFile(await item.path());
+    if(!item.suggestedFilename().endsWith(".zip"))return body;
+    assert.equal(body.subarray(0,2).toString(),"PK");
+    return execFileSync(python,["-c",`
+from zipfile import ZipFile
+import sys,io
+body=sys.stdin.buffer.read()
+with ZipFile(io.BytesIO(body)) as z:
+    names=z.namelist()
+    csv=[n for n in names if n.endswith(".csv")]
+    assert len(names)==2*len(csv)
+    for n in csv:
+        assert "合成示例" in z.read(n[:-4]+".README.txt").decode()
+    sys.stdout.buffer.write(z.read(csv[0]) if len(csv)==1 else body)
+`],{input:body});
   };
   const csv=(contents,name="same.csv")=>({name,mimeType:"text/csv",buffer:Buffer.from(contents)});
   const value=body=>body.toString().replaceAll("REPLACE_WITH_VALUE","100");
@@ -79,7 +94,7 @@ module.exports=async function checkManualDrivers(browser,url){
     await page.fill("#time","2001-01-01T00:00:00Z");
     await page.locator("#time").press("Tab");
     unblock();
-    await first.locator(".md-error").filter({hasText:"缺少"}).waitFor();
+    await first.locator(".md-error").filter({hasText:"覆盖"}).waitFor();
     await page.fill("#time",initial);
     await page.locator("#time").press("Tab");
     await ready(first);
@@ -138,13 +153,16 @@ module.exports=async function checkManualDrivers(browser,url){
     await ready(current);
     assert.equal(await source(current).inputValue(),"离线合成测试");
     assert.equal(await purpose(current).inputValue(),"historical");
-    await page.selectOption("#orbit-driver-interpolation","linear");
     await current.locator(".md-ok").filter({hasText:"线性"}).waitFor();
-    await orbit.locator("[data-backup]").selectOption("synthetic-b");
-    const backup=orbit.locator(".md-row").last();
-    assert.equal(await purpose(backup).inputValue(),"");
-    await choose(backup.locator("[data-do=choose]"),csv(orbitFile,"bad.csv"));
-    await backup.locator(".md-error").waitFor();
+    assert.equal(await orbit.locator("[data-backup]").count(),0);
+    await page.selectOption("#orbit-model","synthetic-b");
+    await page.selectOption("#orbit-driver-input","manual");
+    assert.equal(await orbit.locator(".md-row").count(),1);
+    assert.equal(await purpose(current).inputValue(),"");
+    await choose(orbit.locator(".md-primary [data-do=choose]"),csv(orbitFile,"bad.csv"));
+    await current.locator(".md-error").waitFor();
+    await page.selectOption("#orbit-model","synthetic-a");
+    await ready(current);
     const [preflight]=await Promise.all([page.waitForRequest("**/api/orbit/validate"),page.click("#orbit-validate")]);
     assert.deepEqual(preflight.postDataJSON().manual_files.map(f=>f.model),["synthetic-a"]);
     await page.waitForFunction(()=>S.job?.kind==="orbit_validate"&&S.job.status!=="running");

@@ -4,7 +4,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime
 
-from thermodensity.core.interpolation import interpolate_integer
+from thermodensity.core.interpolation import linear_value
 from thermodensity.orbit.schemas import Parameter, SpacecraftConfig
 from thermodensity.orbit.time_system import utc
 
@@ -22,6 +22,11 @@ class ParameterSampler:
         self.parameter = parameter
         self.times = tuple(utc(t) for t, _ in parameter.samples)
 
+    def sampling_at(self, stamp: datetime) -> str:
+        """Classify a covered series point for the saved driver trace."""
+        i = bisect_right(self.times, stamp) - 1
+        return "exact" if self.times[i] == stamp else self.parameter.interpolation
+
     def at(self, stamp: datetime, *, integer: bool = False) -> float:
         parameter, times = self.parameter, self.times
         if parameter.mode == "constant":
@@ -37,9 +42,7 @@ class ParameterSampler:
             return left
         right = parameter.samples[i + 1][1]
         elapsed, interval = stamp - times[i], times[i + 1] - times[i]
-        if integer:
-            return interpolate_integer(int(left), int(right), elapsed, interval)
-        return left + (right - left) * (elapsed / interval)
+        return linear_value(left, right, elapsed, interval, integer=integer)
 
 
 def sample(parameter: Parameter, stamp: datetime) -> float:

@@ -127,6 +127,7 @@ class Nrlmsis21:
             },
             orbit_supported=True,
             orbit_disabled_reason="",
+            option_modes={"geomagnetic_activity": ("automatic", "database")},
             orbit_model_options={"time_sampling": "previous_second"},
             orbit_driver_cadence_s=10800,
             orbit_warnings=(

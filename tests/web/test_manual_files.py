@@ -74,7 +74,12 @@ def test_template_preview_run_restore_and_hash(console_factory, tmp_path, output
     payload = inputs(output, doc | dict(scenario="historical", source="用户声明的合成测试来源"))
     grid = output == "global_grid"
     result = finish(client, "manual/template", payload)
-    body = base64.b64decode(result["content_base64"]).decode().splitlines()
+    body = (
+        ZipFile(BytesIO(base64.b64decode(result["content_base64"])))
+        .read("drivers-first.csv")
+        .decode()
+        .splitlines()
+    )
     assert body[0] == HEADER and len(body) == (2 if grid else 3)
     result = finish(client, "manual/preview", payload)["first"]
     assert result["unused"] == int(grid) and result["tags"][TIME]["flux"] == [TIME]
@@ -86,7 +91,7 @@ def test_template_preview_run_restore_and_hash(console_factory, tmp_path, output
     run_id = outcome.fields[0].run_id
     details = state.workspace.history.details(run_id)
     source = details["request"]["manual_source"]
-    assert source["format"] == "csv-v1"
+    assert source["format"] == "csv-v1" and source["sampling"] == "linear"
     assert source["source"] == "用户声明的合成测试来源" and source["scenario"] == "historical"
     assert source["sha256"] == doc["sha256"] and source["filename"] == "test.csv"
     path = state.settings.data_root / source["path"]
@@ -129,7 +134,12 @@ def test_bulk_and_bad_binding_no_partial_run(console_factory):
     payload = grid_payload(models=models, manual_files=[second, doc])
     archive = finish(client, "manual/template", payload)
     with ZipFile(BytesIO(base64.b64decode(archive["content_base64"]))) as files:
-        assert files.namelist() == ["drivers-first.csv", "drivers-second.csv"]
+        assert files.namelist() == [
+            "drivers-first.csv",
+            "drivers-first.README.txt",
+            "drivers-second.csv",
+            "drivers-second.README.txt",
+        ]
     for rows in (
         [],
         [doc],
@@ -175,11 +185,12 @@ def test_coverage_and_forecast_guards(console_factory):
     c = console.client
     doc = upload(c)
     body = inputs("time_series", doc)
-    finish(c, "manual/preview", dict(body, series=dict(end=END, step_hours=0.5)), "12:30:00Z")
+    stats = finish(c, "manual/preview", dict(body, series=dict(end=END, step_hours=0.5)))["first"]
+    assert stats["interpolated"] == 1 and stats["unused"] == 0
     forecast = dict(doc, scenario="forecast", source="synthetic test only", issued_at=TIME)
     confirmed = dict(forecast, use_coverage=True)
     for row, message in [
-        (dict(doc, interpolation="step"), "精确匹配"),
+        (dict(doc, interpolation="step"), "线性"),
         (dict(doc, issued_at=TIME), "仅外部预报"),
         (dict(doc, scenario="historical", source="合成假设，可编辑"), "合成"),
         (dict(doc, scenario="forecast"), "来源"),
@@ -225,15 +236,29 @@ def test_orbit_uses_only_active_csv_and_freezes_forecast(console_factory):
     )
     payload = dict(time=start, end=end, models=[MODEL], orbit=True, manual_files=[forecast])
     tpl = finish(client, "manual/template", payload)
-    assert base64.b64decode(tpl["content_base64"]).decode().splitlines()[0] == HEADER
+    assert (
+        ZipFile(BytesIO(base64.b64decode(tpl["content_base64"])))
+        .read("drivers-first.csv")
+        .decode()
+        .splitlines()[0]
+        == HEADER
+    )
+    assert client.post("/api/manual/template", dict(payload, models=[MODEL, MODEL]))[0] == 400
+    for flag, msg in [("allow_predicted", "接受预报"), ("allow_unknown", "未发布质量")]:
+        finish(
+            client,
+            "manual/preview",
+            dict(payload, quality={"allow_predicted": True, flag: False}),
+            msg,
+        )
     preview = finish(client, "manual/preview", payload)
-    assert preview["sha256"] == doc["sha256"] and preview["sampling"] == "step"
+    assert preview["sha256"] == doc["sha256"] and preview["sampling"] == "linear"
     assert client.post("/api/manual/template", dict(payload, end=start))[0] == 400
     finish(
         client,
         "manual/preview",
         dict(payload, manual_files=[dict(doc, interpolation="tmd_minute_linear")]),
-        "仅 TMD",
+        "线性",
     )
     finish(client, "manual/preview", dict(payload, manual_files=[doc], end=END), "覆盖")
     data["environment"].update(
@@ -259,3 +284,33 @@ def test_orbit_uses_only_active_csv_and_freezes_forecast(console_factory):
     assert client.post("/api/orbit/normalize", frozen)[0] == 400
     assert client.post("/api/manual/import", dict(upload=doc["upload"], release=True))[0] == 200
     finish(client, "orbit/rerun", {"run_id": run["run_id"]})
+
+
+def test_sparse_grid_history_keeps_linear_and_legacy_exact_distinct(console_factory):
+    from thermodensity.core.grid import GridRequest
+    from thermodensity.services.manual_preview import reload_csv
+
+    console = console_factory()
+    client = console.client
+    doc = upload(client)
+    req = inputs("global_grid", doc)
+    req["time"] = "2025-01-01T12:30:00Z"
+    req["quality"]["allow_interpolated"] = False
+    finish(client, "simulation", req)
+    grid = console.state.grid
+    source = grid.records[0]["request"]["manual_source"]
+    run_id = grid.fields[0].run_id
+    finish(client, "history/rerun", {"run_ids": [run_id]})
+    assert console.state.grid.records[0]["status"] == "cache_hit"
+    models = console.state.workspace.simulation.models
+    root = console.state.settings.data_root
+    request = GridRequest("first", req["time"], 400, driver_mode="manual")
+    assert reload_csv(models, request, root, source)["flux"].values == 105
+    legacy = dict(source)
+    legacy.pop("sampling")
+    with pytest.raises(ValueError, match="精确节点"):
+        reload_csv(models, request, root, legacy)
+    with pytest.raises(ValueError, match="未知"):
+        reload_csv(models, request, root, dict(source, sampling="invalid"))
+    exact = GridRequest("first", TIME, 400, driver_mode="manual")
+    assert reload_csv(models, exact, root, legacy)["flux"].values == 100

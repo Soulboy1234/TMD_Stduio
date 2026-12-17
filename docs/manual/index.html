@@ -138,7 +138,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <h1>用手工文件跑通示例</h1>
 <figure class=""><img src="screens/file.jpg" alt="旧界面示意。当前版本只接受下方的 CSV 格式。"></figure><figcaption><b>图 07　</b>旧界面示意。当前版本只接受下方的 CSV 格式。</figcaption>
 <p><i>01</i><strong>选择输出</strong>进入「密度模拟」，选「全球经纬度图」。时刻填 2025-01-01T00:00:00Z，高度填 400 km，全球网格选 5°。</p>
-<p><i>02</i><strong>指定模型</strong>仅勾选 NRLMSIS 2.1，选「手动驱动文件」和 daily。选择<a href="nrlmsis21-daily-synthetic.csv">日 Ap 合成 CSV</a>，等待自动校验。</p>
+<p><i>02</i><strong>指定模型</strong>仅勾选 NRLMSIS 2.1，选「手动驱动文件」，系统会识别 daily。选择<a href="nrlmsis21-daily-synthetic.csv">日 Ap 合成 CSV</a>，等待自动校验。</p>
 <p><i>03</i><strong>核对三项输入</strong>前一日 UTC 零时的 F10.7 为 150 sfu。当日零时的 F10.7_81d 为 150 sfu，日 Ap 为 4。检查单位、时间标签和文件哈希。这些数值来自项目用户指南的合成示例。</p>
 <p><i>04</i><strong>开始计算</strong>点「开始计算」。等底部显示完成，右侧应出现 37 × 72 网格，共 2,664 点。出现校验错误时，先确认日期和 daily 模式。</p>
 <aside>另存一份 CSV，只将第一行数据的 Ap 从 4 改成 20，重新导入计算。保留两组结果供后面比较。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　09　</span></footer></article>
@@ -146,10 +146,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <h1>按模型配置驱动</h1>
 <figure class=""><img src="screens/options.jpg" alt="三个模型展开后的选项。不同驱动模式会显示不同的控件。"></figure><figcaption><b>图 08　</b>三个模型展开后的选项。不同驱动模式会显示不同的控件。</figcaption>
 <p><i>01</i><strong>选模式</strong>Automatic 可联网或读模型快照。Database 读项目库。Manual 按模型选入 CSV，可在选文件前后标记用途。TMD 只支持后两种。</p>
-<p><i>02</i><strong>NRLMSIS</strong>daily 用日 Ap。storm 用当前及此前约 60 小时的 3 小时 ap 历史。storm_interp 在相邻样本间插值。手工模式需自行准备对应数值。亚秒输入可选严格整秒或取当前整秒并记录时间差。</p>
+<p><i>02</i><strong>NRLMSIS</strong>daily 用日 Ap。storm 用当前及此前约 60 小时的 3 小时 ap 历史。storm_interp 在相邻样本间插值。手动 CSV 按列自动识别当日 Ap 或 ap历史数组。密度要求整秒，沿轨内部取当前整秒。</p>
 <p><i>03</i><strong>JB2008</strong>本地库需 SOLFSMY.TXT 和 DTCFILE.TXT。输入始终用 WGS84 大地坐标。内核默认大地纬度，地心纬度用于敏感性分析。</p>
 <p><i>04</i><strong>TMD</strong>准备此前 57 小时 8 分钟的 OMNI 分钟驱动和前后各 40 天日通量。可选左保持、仅分钟线性或全部线性。最后一项可能需到日后第 41 天。</p>
-<aside>TMD 可对部分分钟量做双侧线性补缺，或选缺测时报错。SYM-H、AE 和太阳日值须完整。复现时记录采样次数、种子及批量上限，默认依次为 30、0、自动。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　10　</span></footer></article>
+<aside>TMD 可对部分分钟量做双侧线性补缺，或选缺测时报错。SYM-H、AE 和太阳日值须完整。每点采样 1–100 次，默认 30 次、种子 0。批量自动管理。单次随机采样无法评估离散程度。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　10　</span></footer></article>
 <article id="p11" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>设置质量策略与联网权限</h1>
 <figure class=""><img src="screens/strategy.jpg" alt="驱动参数策略。图中已取消「接受预报驱动」（开发中）。"></figure><figcaption><b>图 09　</b>驱动参数策略。图中已取消「接受预报驱动」（开发中）。</figcaption>
@@ -280,10 +280,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <aside>时变质量只影响气动响应。此处假设无推力，不能用质量变化模拟推进过程。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　26　</span></footer></article>
 <article id="p27" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>沿轨使用大气模型</h1>
-<figure class=""><img src="screens/modelorbit.jpg" alt="密度模型与环境 → 模型模拟密度。图中旧版的序列输入现为「手动驱动文件」。"></figure><figcaption><b>图 25　</b>密度模型与环境 → 模型模拟密度。图中旧版的序列输入现为「手动驱动文件」。</figcaption>
+<figure class=""><img src="screens/modelorbit.jpg" alt="热层环境设置 → 模型模拟密度。图中旧版的序列输入现为「手动驱动文件」。"></figure><figcaption><b>图 25　</b>热层环境设置 → 模型模拟密度。图中旧版的序列输入现为「手动驱动文件」。</figcaption>
 <p><i>01</i><strong>选择密度</strong>先确认开启「大气阻力」。选「模型模拟密度」，再选支持沿轨计算的模型。检查整个高度区间。NRLMSIS 沿轨默认采用整秒时间近似。</p>
-<p><i>02</i><strong>使用历史数据</strong>选择对应时段环境。Database 只读本地，Automatic 可按模型规则联网。TMD 选「本地历史库」。JB2008 要准备 SET 太阳指数和 dTc。</p>
-<p><i>03</i><strong>使用文件</strong>选「手动驱动文件」，按模板填写完整分量。每份 UTF-8 CSV 最大 16 MiB。可添加备选模型并批量选入，本次只用当前模型。</p>
+<p><i>02</i><strong>使用历史数据</strong>选「Database · 本地历史库」可按策略补齐 GFZ 或 OMNI，积分前冻结。Automatic 可按模型规则联网。JB2008 要准备 SET 太阳指数和 dTc。</p>
+<p><i>03</i><strong>使用文件</strong>选「手动驱动文件」，解压 ZIP 后按同名 README 填好当前模型的 CSV。可错时填写，各列按有效 UTC 节点线性插值，须覆盖全程。上限 16 MiB。</p>
 <p><i>04</i><strong>试跑 TMD</strong>装好权重与后端后，可用 docs/examples/tmd_resnet_orbit_synthetic.csv。设 2025-01-01 00:00 至 01:35 UTC，400 km，在「数据用途」选「情景模拟」。</p>
 <aside>外部预报输入为开发中，详见预报章节。使用手工文件时须按真实用途标注。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　27　</span></footer></article>
 <article id="p28" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>

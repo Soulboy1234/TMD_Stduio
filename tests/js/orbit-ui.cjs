@@ -6,7 +6,17 @@ const vm = require("node:vm");
 let focused = null;
 class Element {
   constructor(id=""){this.id=id;this.value="";this.options=[];this.dataset={};this.listeners={};this.textContent="";this.files=[];}
+  get innerHTML(){return this.markup || "";}
   set innerHTML(markup){
+    if(this.id==="orbit-model-options"){
+      for(const [,id,attrs,body] of markup.matchAll(/<select id="([^"]+)"([^>]*)>(.*?)<\/select>/gs)){
+        const node=el(id);
+        node.listeners={};node.innerHTML=body;
+        node.value=body.match(/value="([^"]+)" selected/)?.[1] || node.value;
+        node.dataset.orbitModelOption=attrs.match(/data-orbit-model-option="([^"]+)"/)?.[1];
+        node.dataset.driverInterpolation=attrs.match(/data-driver-interpolation="([^"]+)"/)?.[1];
+      }
+    }
     this.markup=markup;
     this.options=Array.from(markup.matchAll(/<option value="([^"]*)"/g),m=>({value:m[1]}));
     if(this.options.length)this.value=this.options[0].value;
@@ -131,12 +141,15 @@ const context={
   clearInterval:timer=>timers.delete(timer),
   btoa:text=>Buffer.from(text,"binary").toString("base64"),api,escapeHtml:String,toast:message=>errors.push(message),structuredClone,trackJob(job){context.S.job=job;},S:{},
 };
-context.S.bootstrap={models:[{
+context.S.bootstrap={modes:{automatic:"Automatic",database:"Database",manual:"手动驱动文件"},models:[{
+  id:"jb2008",default_mode:"automatic",modes:["automatic","database","manual"],options:{},option_help:{},
+},{
+  options:{mc_samples:["10","30","60"],mc_seed:["0","42"],current_gap:["linear","error"]},
+  modes:["database","manual"],default_mode:"database",
   id:"tmd_resnet", default_database_interpolation:"linear", driver_interpolations:["step","minute_linear","linear"],
   option_help:{
-    driver_interpolation:{values:{step:"保持",minute_linear:"仅分钟",linear:"全部"}},
-    mc_samples:{title:"随机采样次数"},mc_seed:{title:"随机种子"},current_gap:{title:"分钟缺测处理"},
-    batch_rows:{title:"推理批量上限"},
+    driver_interpolation:{modes:["database"],values:{step:"保持",minute_linear:"仅分钟",linear:"全部"}},
+    mc_samples:{default:"30"},mc_seed:{default:"0"},current_gap:{modes:["database"],default:"linear"},
   },
 }]};
 const loadScript=file=>vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,"../../src/thermodensity/web/static",file),"utf8"),context);
@@ -192,18 +205,17 @@ loadScript("orbit.js");
   await el("orbit-form").fire("change");
   assert.equal(JSON.parse(el("orbit-config").value).environment.density_kg_m3,0);
   el("orbit-density").value=originalDensity;
-  el("orbit-period-source").options=[{value:"database"},{value:"automatic"}];
-  el("orbit-period-source").value="automatic";
+  for(const name of ["sync","q-provisional","q-unknown","q-interpolated","q-predicted"])el("orbit-"+name).checked=true;
   el("orbit-density-mode").value="model";
   await el("orbit-density-mode").fire("change");
   assert.equal(el("orbit-stop").value,300);
-  assert.equal(el("orbit-period-source").value,"database");
-  assert.equal(el("orbit-period-source").options[1].disabled,true);
+  assert.equal(el("orbit-driver-input").value,"database");
+  assert.deepEqual(el("orbit-driver-input").options.map(o=>o.value),["database","manual"]);
   assert.match(el("orbit-model-options").markup,/value="30" selected/);
   const draft=()=>JSON.parse(el("orbit-config").value);
   assert.equal(draft().environment.scenario,"historical");
-  const sampling=el("orbit-tmd-driver-interpolation"),csvSampling=el("orbit-driver-interpolation");
-  assert.equal(el("orbit-tmd-driver-controls").hidden,false);
+  const sampling=el("orbit-tmd-driver-interpolation");
+  assert.equal(el("orbit-tmd-driver-interpolation-field").hidden,false);
   assert.equal(sampling.value,"linear");
   assert.equal(draft().environment.tmd_driver_interpolation,"linear");
   assert.equal(draft().output_step_s,60);
@@ -229,7 +241,7 @@ loadScript("orbit.js");
   const legacy=draft(),issued="2028-02-28T18:00:00Z";
   delete legacy.environment.tmd_driver_interpolation;
   legacy.environment.model_options=legacy.environment.model_options.filter(([key])=>key!=="current_gap");
-  modelInputs.push({dataset:{orbitModelOption:"current_gap"},value:"linear"});
+  modelInputs.push(el("orbit-current_gap"));
   Object.assign(legacy.environment,{scenario:"forecast",issued_at:issued,valid_start:issued,
     snapshot:[{name:"synthetic"}],snapshot_provider:"fixture"});
   el("orbit-config").value=JSON.stringify(legacy);
@@ -269,16 +281,13 @@ loadScript("orbit.js");
   modelInputs.length=0;
   el("orbit-driver-input").value="manual";
   await el("orbit-driver-input").fire("change");
-  assert.equal(el("orbit-tmd-driver-controls").hidden,true);
+  assert.equal(el("orbit-tmd-driver-interpolation-field").hidden,true);
   assert.equal(draft().environment.tmd_driver_interpolation,undefined);
-  assert.equal(csvSampling.value,"linear");
-
-  for(const method of ["tmd_minute_linear","linear","step"]){
-    csvSampling.value=method;
-    await el("orbit-form").fire("change",{target:csvSampling});
-    assert.equal(environmentImports.at(-1).model,"tmd_resnet");
-    assert.equal(environmentImports.at(-1).interpolation,method);
-  }
+  assert.equal(environmentImports.at(-1).model,"tmd_resnet");
+  assert.equal(environmentImports.at(-1).interpolation,undefined);
+  assert.equal(environmentImports.at(-1).options.current_gap,undefined);
+  assert.equal(draft().environment.synchronize,true);
+  assert.ok(Object.values(draft().environment.quality).every(Boolean));
   el("orbit-scenario").value="forecast";
   await el("orbit-scenario").fire("change");
   el("orbit-issued").value=issued;
@@ -287,12 +296,11 @@ loadScript("orbit.js");
   assert.equal(draft().environment.issued_at,issued);
   assert.equal(el("orbit-use-historical").hidden,true);
   assert.match(el("orbit-scenario-status").textContent,/用户声明/);
-  csvSampling.value="tmd_minute_linear";
   el("orbit-model").value="jb2008";
   await el("orbit-model").fire("change");
-  assert.equal(el("orbit-tmd-driver-controls").hidden,true);
-  assert.equal(el("orbit-tmd-csv-sampling").disabled,true);
-  assert.equal(csvSampling.value,"step");
+  assert.equal(el("orbit-tmd-driver-interpolation-field").hidden,true);
+  assert.equal(el("orbit-driver-input").value,"automatic");
+  assert.equal(draft().environment.driver_mode,"automatic");
   assert.equal(draft().environment.tmd_driver_interpolation,undefined);
   el("orbit-density-mode").value="constant";
   await el("orbit-density-mode").fire("change");

@@ -93,6 +93,27 @@ class ModelMetadata:
     default_database_interpolation: DriverInterpolation = DriverInterpolation.STEP
     # Only Database providers with a project-managed gap-filling route opt in.
     database_sync_source: str | None = None
+    option_modes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def effective_orbit_options(
+        self, mode: str, supplied: tuple[tuple[str, str], ...]
+    ) -> dict[str, str]:
+        """Merge applicable defaults, retaining explicit options on frozen inputs."""
+        defaults = {
+            key: value
+            for key, value in self.orbit_model_options.items()
+            if key not in self.option_modes or mode in self.option_modes[key]
+        }
+        return defaults | dict(supplied)
+
+    @property
+    def selectable_options(self) -> dict[str, tuple[str, ...]]:
+        """Keep engine and replay parameters out of both simulator forms."""
+        return {
+            name: choices
+            for name, choices in self.model_options.items()
+            if name not in {"time_sampling", "batch_rows"}
+        }
 
 
 @dataclass(frozen=True)

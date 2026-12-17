@@ -135,16 +135,19 @@ def test_window_endpoint_tags_across_leap_day_and_year(t):
     assert tuple(x - timedelta(minutes=8) for x in tags) == history_tags(t, delayed=True)
 
 
-def test_masks_have_independent_member_and_layer_streams():
-    masks = make_masks(30, 42)
-    again = make_masks(30, 42)
+@pytest.mark.parametrize("count", [1, 10, 30, 37, 60, 100])
+def test_masks_have_independent_member_and_layer_streams(count):
+    masks = make_masks(count, 42)
+    again = make_masks(count, 42)
+    assert len(masks) == 7
+    assert len({a.tobytes() for a in masks}) == 7
     for a, b in zip(masks, again, strict=True):
         np.testing.assert_array_equal(a, b)
         assert not a.flags.writeable
         assert set(np.unique(a)) == {0, 2.5}
-        assert len(np.unique(a, axis=0)) == 30
+        assert len(np.unique(a, axis=0)) == count
     assert not np.array_equal(masks[0], masks[4])
-    assert not np.array_equal(masks[0], make_masks(30, 43)[0])
+    assert not np.array_equal(masks[0], make_masks(count, 43)[0])
 
 
 def test_std_is_not_a_species_and_survives_cache(tmp_path):
@@ -518,7 +521,7 @@ def test_revalidate_fill_and_mode_before_network():
         longitude=0,
         altitude_km=400,
         driver_mode="manual",
-        model_options={"mc_samples": "9"},
+        model_options={"mc_samples": "101"},
     )
     with pytest.raises(ModelError, match="MC"):
         adapter.calculate_grid_block(altered, drivers, point_offset=0)
@@ -545,8 +548,9 @@ def test_mask_order_and_input_checks_without_tensorflow():
         runtime.member_samples(np.ones((2, 67)), masks)
     with pytest.raises(ValueError, match="member count"):
         runtime.native_samples(point, 11, 0, batch_rows=10)
-    with pytest.raises(ValueError, match="two members"):
-        make_masks(1, 0)
+    for k in [0, 101, 1.5, True]:
+        with pytest.raises(ValueError, match="members"):
+            make_masks(k, 0)
     expected = np.array([1 + sum(float(m[i, 0]) for m in masks) for i in range(10)]) / 1e12
     for serial in (False, True):
         np.testing.assert_array_equal(runtime.member_samples(point, masks, serial=serial), expected)
@@ -622,3 +626,26 @@ def test_feature_transform_rejects_nonpositive_flux_and_missing_minutes():
         screen_history({}, (request.time_utc.item(),), "bx", (-1000, 1000), ())
     with pytest.raises(ValueError, match="no extrapolation"):
         screen_history({}, (request.time_utc.item(),), "bx", (-1000, 1000), (), current_linear=True)
+
+
+@pytest.mark.parametrize("members", [1, 10, 30, 37, 60, 100])
+def test_sample_count_is_per_point_independent_of_memory_limit(members):
+    req, adapter, drivers, _ = scenario([0, 40], [0, 60])
+    request = SimulationRequest(
+        model="tmd_resnet",
+        time=req.time_utc,
+        latitude=req.latitude_deg,
+        longitude=req.longitude_deg,
+        altitude_km=400,
+        driver_mode="manual",
+        model_options={"mc_samples": str(members), "batch_rows": "4096"},
+    )
+    report = adapter.validate_inputs(request, drivers)
+    assert ("单次随机采样，无法评估随机离散程度" in report.warnings) is (members == 1)
+    field = adapter.calculate(request, drivers)
+    assert field.calculation_metadata["actual_batch_rows"] == 2 * members
+    assert field.calculation_metadata["max_batch_rows"] == 4096
+    assert field.calculation_metadata["mc_samples"] == members
+    draws = np.linspace(1, 3, members) * 1e-12
+    np.testing.assert_allclose(field.density_kg_m3, draws.mean(), rtol=1e-14, atol=0)
+    np.testing.assert_allclose(field.density_std_kg_m3, draws.std(ddof=0), rtol=1e-14, atol=0)

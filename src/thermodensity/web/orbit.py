@@ -104,6 +104,13 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
                 raise ValueError("手动 CSV 不能与其他驱动或已冻结输入混用")
             document = state.manual_files.bind(request, {model})[model]
             del request["manual_files"]
+            pairs = env.get("model_options", [])
+            options = dict(pairs)
+            if len(options) != len(pairs):
+                raise ValueError("模型选项不能重复")
+            if model == "nrlmsis21":
+                options.pop("geomagnetic_activity", None)
+                env["model_options"] = list(options.items())
             meta = state._manual_targets(
                 {
                     "orbit": True,
@@ -111,7 +118,7 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
                         {
                             "model": model,
                             "mode": "manual",
-                            "options": dict(env.get("model_options", [])),
+                            "options": options,
                         }
                     ],
                 }

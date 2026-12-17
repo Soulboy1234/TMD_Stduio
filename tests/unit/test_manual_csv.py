@@ -1,6 +1,9 @@
 """Offline synthetic drivers only. Both consumers must see identical nodes."""
 
+import base64
+from io import BytesIO
 from threading import Event
+from zipfile import ZipFile
 
 import pytest
 
@@ -20,7 +23,21 @@ TIMES = ("2025-01-01T00:00:00Z", "2025-01-01T01:00:00Z")
 def test_layout_and_samples(adapter, mode, width):
     meta = layout(adapter().get_metadata(), {"geomagnetic_activity": mode} if mode else {})
     raw = template(meta, TIMES)
-    assert len(raw.splitlines()[0].split(",")) == width
+    from thermodensity.orbit.time_system import utc
+    from thermodensity.services.manual_files import templates
+
+    package = templates([meta], tuple(map(utc, TIMES)), Event())
+    stem = package["filename"].removesuffix(".zip")
+    with ZipFile(BytesIO(base64.b64decode(package["content_base64"]))) as archive:
+        assert archive.namelist() == [stem + ".csv", stem + ".README.txt"]
+        assert archive.read(stem + ".csv").decode() == raw
+        readme = archive.read(stem + ".README.txt").decode()
+        labels = raw.splitlines()[0].split(",")
+        assert len(labels) == width
+        for i, label in enumerate(labels, 1):
+            assert f"{i}. {label} " in readme
+        example = readme.split("合成示例（仅演示格式）\n")[1]
+        parse_csv(example.encode(), meta)
     with pytest.raises(ValueError, match="number"):
         parse_csv(raw.encode(), meta)
     table = parse_csv(("\ufeff" + raw.replace("REPLACE_WITH_VALUE", "100")).encode(), meta)
@@ -37,7 +54,8 @@ def test_manual_csv_rejections_and_cancellation():
         (raw.replace("Z", ""), "UTC"),
         (raw.replace("01:00:00Z", "01:00:00+01:00"), "UTC"),
         (raw.replace("Ap (index)", "F10.7 (sfu)"), "模板"),
-        (raw.replace(",80", ",", 1), "第 2 行"),
+        (raw.replace(",80,80,80", ",,,", 1), "第 2 行"),
+        (raw.replace("Z,80", "Z,"), "F10.7"),
         (raw.replace(",80", ",inf", 1), "F10.7"),
         (raw.replace(",80", ",80,1", 1), "第 2 行"),
     ]:
@@ -56,7 +74,6 @@ def test_manual_csv_rejections_and_cancellation():
 
 
 def test_chunk_lifetime_sizes_and_order(tmp_path, monkeypatch):
-    import base64
 
     from thermodensity.services.manual_files import ManualFiles
 
@@ -92,7 +109,6 @@ def test_chunk_lifetime_sizes_and_order(tmp_path, monkeypatch):
 
 
 def test_tmd_long_table_and_missing_values(tmp_path, monkeypatch):
-    import base64
     from datetime import timedelta
 
     from thermodensity.core.exceptions import DriverError
@@ -103,6 +119,7 @@ def test_tmd_long_table_and_missing_values(tmp_path, monkeypatch):
     meta = TmdResNet().get_metadata()
     times = tuple(utc(TIMES[0]) + timedelta(minutes=i) for i in range(10000))
     body = base64.b64decode(templates([meta], times, Event())["content_base64"])
+    body = ZipFile(BytesIO(body)).read("drivers-tmd_resnet.csv")
     assert 10 * 1024**2 < len(body) < 16 * 1024**2
     raw = body.replace(b"REPLACE_WITH_VALUE", b"100.000000")
     files = ManualFiles(tmp_path)
@@ -185,8 +202,7 @@ def test_cross_consumer_shapes_tags_and_step_rules(tmp_path, monkeypatch):
         if key == "dTc":
             with pytest.raises(ValueError, match="整数"):
                 parse_csv(raw.replace(b",100\r", b",100.5\r"), meta)
-            with pytest.raises(ValueError, match="step"):
-                parse_csv(raw, meta).orbit_drivers("linear", "fixture")
+            assert part["interpolation"] == "linear"
         if key == "bx":
             modes = dict(parse_csv(raw, meta).orbit_drivers("tmd_minute_linear", "fixture"))
             assert (
@@ -238,3 +254,75 @@ def test_csv_limits_and_bad_rows(tmp_path):
     with pytest.raises(ValueError, match="符号链接"):
         document.archive()
     assert not list(other.iterdir())
+
+
+def test_sparse_utc_columns_and_integer_ties():
+    from thermodensity.orbit.schemas import Parameter
+    from thermodensity.orbit.spacecraft import ParameterSampler
+    from thermodensity.orbit.time_system import utc
+
+    meta = Nrlmsis21().get_metadata()
+    raw = b"""time_utc,F10.7 (sfu),F10.7_81d (sfu),Ap (index)
+2024-12-31T23:00:00Z,120,130,4
+2025-01-01T00:00:00Z,,,8
+2025-01-01T01:00:00Z,140,132,12
+2025-01-01T01:05:00Z,150,,13
+"""
+    table = parse_csv(raw, meta)
+    times = tuple(map(utc, TIMES))
+    values, stats = table.sample(times)
+    assert list(values.values()) == [[130, 140], [131, 132], [8, 12]]
+    assert stats["coverage"] == ["2024-12-31T23:00:00Z", TIMES[1]]
+    assert stats["interpolated"] == 2 and stats["unused"] == 1
+    assert stats["nodes"]["F10.7 (sfu)"] == 3
+    with pytest.raises(ValueError, match="F10.7_81d"):
+        table.sample((table.times[-1],))
+    single = parse_csv(raw.replace(b",130,", b",,"), meta)
+    assert single.sample((times[1],))[0]["F10.7_81d (sfu)"] == [132]
+    with pytest.raises(ValueError, match="F10.7_81d"):
+        single.sample(times)
+    meta = Jb2008().get_metadata()
+    raw = (
+        template(meta, TIMES)
+        .replace("REPLACE_WITH_VALUE", "100")
+        .replace(",100\r", ",0\r", 1)
+        .replace(",100\r", ",45\r")
+    )
+    table = parse_csv(raw.encode(), meta)
+    when = utc("2025-01-01T00:42:00Z")
+    assert table.sample((when,))[0]["dTc (K)"] == [32]
+    item = dict(table.orbit_drivers("linear", "synthetic"))["dTc"][0]
+    assert ParameterSampler(Parameter.model_validate(item)).at(when, integer=True) == 32
+
+
+@pytest.mark.parametrize("adapter,name", [(Nrlmsis21, "ap_history"), (TmdResNet, "bx")])
+def test_staggered_array_components_are_sampled_separately(adapter, name):
+    from thermodensity.orbit.schemas import Parameter
+    from thermodensity.orbit.spacecraft import ParameterSampler
+    from thermodensity.orbit.time_system import utc
+    from thermodensity.services.manual_csv import headings
+
+    meta = adapter().get_metadata()
+    middle = "2025-01-01T00:15:00Z"
+    lines = template(meta, [TIMES[0], middle, TIMES[1]]).splitlines()
+    header = lines[0].split(",")
+    width = len(header) - 1
+    column = next(i for i, v in enumerate(header) if v.startswith(name + "[0]"))
+    mid = [""] * width
+    mid[column] = "35"
+    raw = "\n".join(
+        [lines[0], TIMES[0] + ",20" * width, middle + "," + ",".join(mid), TIMES[1] + ",40" * width]
+    )
+    table = parse_csv(raw.encode(), meta)
+    when = utc(middle)
+    values, stats = table.sample((when,))
+    parts = dict(table.orbit_drivers("linear", "synthetic"))[name]
+    for i, label in enumerate(headings(table.fields[name])):
+        sampler = ParameterSampler(Parameter.model_validate(parts[i]))
+        assert values[label][0] == sampler.at(when) == (35 if i == 1 else 25)
+        assert stats["linear_counts"][label] == int(i != 1)
+        assert sampler.sampling_at(when) == ("exact" if i == 1 else "linear")
+    with pytest.raises(ValueError, match="所有分量"):
+        parse_csv(",".join(header[:column] + header[column + 1 :]).encode(), meta)
+    with pytest.raises(ValueError, match="历史文件缺少精确节点"):
+        table.sample((when,), exact=True)

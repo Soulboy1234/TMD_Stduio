@@ -2021,3 +2021,9 @@ button.view-lock {
 .manual-drivers .md-notes label.checkbox {display:flex;align-items:center;}
 .manual-drivers .md-notes input[type=text], .manual-drivers select { width:100%; min-width:0; }
 #orbit-manual-drivers { padding:10px; border:1px solid var(--line-strong);border-radius:var(--control-radius); }
+
+#orbit-model-options { border: 0; padding: 0; margin-bottom: 12px; }
+#orbit-strategy { margin: 12px 0; }
+.model-field .field-name label { margin: 0; line-height: 1.45; }
+.model-field .help-trigger { flex-shrink: 0; }
+.md-row [data-template-hint] { display: block; line-height: 1.55; margin: 4px 0; }

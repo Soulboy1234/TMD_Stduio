@@ -102,9 +102,7 @@ class OrbitService:
                     "disabled_reason": m.orbit_disabled_reason,
                     "altitude_range_km": m.valid_altitude_range,
                     "supported_driver_modes": sorted(m.supported_driver_modes),
-                    "model_options": {
-                        k: v for k, v in m.model_options.items() if k != "batch_rows"
-                    },
+                    "model_options": m.selectable_options,
                     "orbit_model_options": dict(m.orbit_model_options),
                     "warnings": m.orbit_warnings,
                     "drivers": [
@@ -143,12 +141,11 @@ class OrbitService:
                     metadata, str(payload["start"]), str(payload["end"])
                 )
             }
-        default = "linear" if metadata.model_id == "tmd_resnet" else "step"
         return {
             "drivers": import_environment_csv(
                 content,
                 metadata,
-                str(payload.get("interpolation", default)),
+                str(payload.get("interpolation", "linear")),
                 str(payload["source"]),
             )
         }
@@ -636,7 +633,7 @@ class OrbitService:
             )
             identity = saved.get("metadata")
             keys = ("model_id", "model_version", "package_name", "package_version")
-            options = dict(meta.orbit_model_options) | dict(config.model_options)
+            options = meta.effective_orbit_options(config.driver_mode, config.model_options)
             if (
                 not isinstance(identity, dict)
                 or any(key not in identity or identity[key] != getattr(meta, key) for key in keys)

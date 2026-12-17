@@ -44,6 +44,7 @@ from thermodensity.data.coverage import CoverageState
 from thermodensity.data.synchronization import SyncMode, SyncResult
 from thermodensity.data.types import FIELDS, Product, TimeWindow
 from thermodensity.models.base import ModelMetadata, ModelStatus
+from thermodensity.models.tmd_resnet.adapter import TMD_DEFAULTS
 from thermodensity.orbit.time_system import utc
 from thermodensity.services.desktop_data import (
     BrowseResult,
@@ -127,12 +128,12 @@ MODE_HELP = {
         "上游不可达或限流时该模型会失败，结果取决于提供方版本与缓存。"
     ),
     DriverMode.DATABASE: (
-        "只读本工作区 DuckDB 的已同步驱动，缺测是否补齐由“允许 Database 自动补齐”"
+        "读取本工作区 DuckDB 的已同步驱动，缺测是否补齐由“允许联网补齐本地驱动”"
         "控制；适合离线、可复现的批量运行，未补齐时缺测会使该模型失败。"
     ),
     DriverMode.MANUAL: (
         "按模型导入 CSV 驱动，不访问网络或本地库；适合固定驱动复现与外部结果对比，"
-        "单位、UTC 标签或时窗不符会被拒绝。"
+        "各列按 UTC 独立线性插值，必须覆盖整个时段，不外推。"
     ),
 }
 MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
@@ -145,7 +146,7 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
         ),
         "manual": (
             "使用手动驱动文件中的两个太阳量和八组分钟驱动，每组含当前值和六段历史均值。"
-            "请按模拟时刻准备好单位、时间标签和完整分量。直接使用文件中的值，不再取样或补缺。"
+            "请按模拟时刻准备好单位、时间标签和完整分量。按分量插值，不重复滞后或平均。"
         ),
     },
     "nrlmsis21": {
@@ -164,7 +165,7 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
             "按 SET 规则下载。"
         ),
         "database": (
-            "只读本地显式归档的 SET SOLFSMY.TXT 与 DTCFILE.TXT（F10.7、S10.7、M10.7、"
+            "须先显式准备 SET，仅读取本地归档的 SOLFSMY.TXT 与 DTCFILE.TXT（F10.7、S10.7、M10.7、"
             "Y10.7 与 dTc）。"
         ),
         "manual": (
@@ -176,6 +177,8 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
 MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
     "jb2008": {
         "latitude_convention": {
+            "title": "内核纬度",
+            "labels": {"geodetic": "大地纬度", "geocentric": "地心纬度（敏感性分析）"},
             "default": "geodetic",
             "values": {
                 "geodetic": "直传 WGS84 大地纬度，沿用历史基准。内核标定口径待核实。",
@@ -209,15 +212,8 @@ MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
         },
         "current_gap": {
             "title": "分钟缺测处理",
-            "default": "linear",
+            "default": TMD_DEFAULTS["current_gap"],
             "labels": {"linear": "线性补缺", "error": "缺测时报错"},
-            "orbit_values": {
-                "linear": (
-                    "行星际磁场或太阳风当前分钟缺测或历史整窗无有效值时，"
-                    "只查本地同一参数的双侧有效观测，线性补缺。缺少端点时报错，不联网、不外推。"
-                    "此项不改变驱动时间取样。"
-                ),
-            },
             "values": {
                 "linear": (
                     "行星际磁场或太阳风当前分钟缺测或历史整窗无有效值时，用同一参数的双侧有效观测"
@@ -231,52 +227,34 @@ MODEL_OPTION_HELP: dict[str, dict[str, dict[str, Any]]] = {
             },
         },
         "mc_samples": {
-            "title": "随机采样次数",
-            "default": "30",
+            "title": "随机采样次数（随机Dropout次数）",
+            "default": TMD_DEFAULTS["mc_samples"],
+            "presets": ["10", "30", "60"],
             "suffix": " 次",
             "description": (
-                "每个位置和时刻重复推理的次数。次数越多，平均密度和标准差通常越稳定，计算也越慢。"
+                "每个位置和时刻的独立 Dropout 实验数，支持 1–100 次。"
+                "沿轨每个成员在同一任务内固定掩码。"
+                "次数越多，平均密度和标准差通常越稳定，计算也越慢。"
                 "标准差表示随机采样的离散程度，不能代表观测误差。"
             ),
         },
         "mc_seed": {
             "title": "随机种子",
-            "default": "0",
+            "default": TMD_DEFAULTS["mc_seed"],
             "description": (
-                "控制随机采样序列。复现实验时请保持种子、采样次数和批量设置一致。"
+                "控制随机采样序列。复现实验时请保持种子、采样次数和运行环境一致。"
                 "更换种子可检查结果对随机采样的敏感性。"
-            ),
-        },
-        "batch_rows": {
-            "title": "推理批量上限",
-            "orbit_description": (
-                "轨道积分每次计算一个位置，一批包含该位置的全部随机样本。"
-                "行数随随机采样次数变化，无需单独设置。"
-            ),
-            "default_label": "自动选择",
-            "suffix": " 行",
-            "default_text": (
-                "根据任务规模和可用内存自动选择每批推理的行数上限。"
-                "无法读取内存信息时采用 32,768 行。每个点占用的行数等于随机采样次数。"
-            ),
-            "description": (
-                "限制每批推理的总行数。每个点占用的行数等于随机采样次数。"
-                "降低上限可减少内存占用。复现实验时请选择原运行记录中的批量上限。"
             ),
         },
     },
     "nrlmsis21": {
-        "time_sampling": {
-            "default": "strict",
-            "default_text": "密度模拟默认要求整秒 UTC；轨道模拟使用当前整秒近似。",
-            "values": {
-                "strict": "请求 UTC 必须是整秒。",
-                "previous_second": (
-                    "模型时刻向下取整，时间差小于 1 秒；位置、高度和驱动仍取实际请求值。"
-                ),
-            },
-        },
         "geomagnetic_activity": {
+            "title": "地磁活动",
+            "labels": {
+                "daily": "daily · 当日 Ap",
+                "storm": "storm · ap历史数组",
+                "storm_interp": "storm_interp · 历史分量线性插值",
+            },
             "default": "storm",
             "default_text": (
                 "Automatic 与 Database 默认使用 storm（当前及之前约 60 小时的 3 小时 ap"
@@ -618,6 +596,7 @@ class StudioState:
         self.settings = settings
         self.preferences = preferences
         self.workspace = workspace
+        workspace.simulation.models.orbit_sync_allowed = self._orbit_sync_allowed
         self.manual_files = ManualFiles(settings.data_root)
         # A different generation even if a tab switches away and then reopens
         # the same data root, or opens a backup with identical persisted IDs.
@@ -713,10 +692,13 @@ class StudioState:
             "default_mode": str(meta.default_driver_mode),
             "driver_interpolations": list(meta.driver_interpolations),
             "default_database_interpolation": meta.default_database_interpolation,
-            "options": {name: list(values) for name, values in meta.model_options.items()},
+            "options": {name: list(values) for name, values in meta.selectable_options.items()},
             "mode_notes": MODEL_MODE_NOTES.get(meta.model_id, {}),
             "option_help": {
-                name: MODEL_OPTION_HELP[meta.model_id][name]
+                name: {
+                    **MODEL_OPTION_HELP[meta.model_id][name],
+                    "modes": meta.option_modes.get(name),
+                }
                 for name in (*meta.model_options, "driver_interpolation")
                 if name in MODEL_OPTION_HELP.get(meta.model_id, {})
             },
@@ -1349,6 +1331,8 @@ class StudioState:
             for key, value in options.items():
                 if value not in meta.model_options.get(key, ()):
                     raise ApiError(f"{meta.model_name} 的模型选项 {key} 无效")
+            if model_id == "nrlmsis21" and mode == DriverMode.MANUAL and "manual_files" in payload:
+                options.pop("geomagnetic_activity", None)
             bounds = meta.valid_altitude_range
             if bounds and not bounds[0] <= altitude <= bounds[1]:
                 raise ApiError(
@@ -1491,19 +1475,23 @@ class StudioState:
             job = self._start("grid", self._grid_operation(grid, documents))
         return job.view()
 
-    def _manual_targets(self, payload: dict[str, Any]) -> list[ModelMetadata]:
+    def _manual_targets(
+        self, payload: dict[str, Any], *, download: bool = False
+    ) -> list[ModelMetadata]:
         metadata = self._metadata()
         selected = self._selected_models({"models": payload.get("models")})
+        if payload.get("orbit") and len(selected) != 1:
+            raise ApiError("轨道仅接受当前模型的一份模板或 CSV")
         targets = []
         for model, mode, options, _, _ in selected:
             meta = metadata[model]
             if mode != DriverMode.MANUAL or (payload.get("orbit") and not meta.orbit_supported):
                 raise ApiError("仅支持已启用的手动模型")
-            targets.append(layout(meta, options))
+            targets.append(layout(meta, options) if download else meta)
         return targets
 
     def manual_templates(self, payload: dict[str, Any]) -> dict[str, Any]:
-        targets = self._manual_targets(payload)
+        targets = self._manual_targets(payload, download=True)
         start = utc(payload["time"])
         if payload.get("orbit"):
             end = utc(payload["end"])
@@ -1524,14 +1512,26 @@ class StudioState:
     def preview_manual(self, payload: dict[str, Any]) -> dict[str, Any]:
         if payload.get("orbit"):
             targets = self._manual_targets(payload)
-            if len(targets) != 1:
-                raise ApiError("轨道逐个核对模型")
             meta = targets[0]
             document = self.manual_files.bind(payload, {meta.model_id})[meta.model_id]
             times = (utc(payload["time"]), utc(payload["end"]))
+            policy = self._quality(payload) if payload.get("quality") is not None else None
+
+            def preview_orbit(report: Any, cancelled: Event) -> dict[str, Any]:
+                info = document.orbit(meta, times, cancelled, preview=True)
+                if policy and not policy.allow_unknown:
+                    raise ValueError("手动 CSV 需要接受未发布质量或预测状态的来源")
+                if (
+                    policy
+                    and not policy.allow_predicted
+                    and document.binding.scenario == "forecast"
+                ):
+                    raise ValueError("外部预报需要启用「接受预报驱动」")
+                return info
+
             return self._start(
                 "manual_preview",
-                lambda report, cancelled: document.orbit(meta, times, cancelled, preview=True),
+                preview_orbit,
             ).view()
         output = _simulation_output(payload)
         if output == "time_series":
@@ -3386,6 +3386,9 @@ class StudioState:
         self.last_output = "grid"
         return self._grid_payload()
 
+    def _orbit_sync_allowed(self, model: str) -> bool:
+        return self._database_sync_allowed(model, self.preferences.auto_sync)
+
     def _database_sync_allowed(self, model: str, allow_sync: bool) -> bool:
         if not allow_sync:
             return False
@@ -3927,6 +3930,7 @@ class StudioState:
             self.workspace_id = pending.workspace_id
             self.manual_files = pending.manual_files
             self.workspace = workspace
+            workspace.simulation.models.orbit_sync_allowed = self._orbit_sync_allowed
             self.settings = pending.settings
             self.grid, self.series, self.section = pending.grid, pending.series, pending.section
             self.library = pending.library

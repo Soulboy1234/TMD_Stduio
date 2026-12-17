@@ -1,6 +1,7 @@
 """Validate, freeze and reload density drivers from per-model CSV files."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -15,7 +16,7 @@ from thermodensity.core.section import SectionTimeSeriesRequest
 from thermodensity.core.time_series import PointTimeSeriesRequest
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.orbit.time_system import utc
-from thermodensity.services.manual_csv import check_cancelled, headings, layout, stamp
+from thermodensity.services.manual_csv import check_cancelled, headings, layout
 from thermodensity.services.manual_files import Binding, Document
 from thermodensity.services.model_service import ModelService
 
@@ -28,26 +29,26 @@ def density_csv(
     request: DensityRequest,
     document: Document,
     cancelled: Event | None = None,
+    *,
+    exact: bool = False,
 ) -> tuple[dict[str, ManualValue], dict[str, Any]]:
-    if document.binding.interpolation:
-        raise ValueError("密度模拟手动驱动必须逐时刻精确匹配，不接受轨道取样选项")
+    if document.binding.interpolation not in (None, "linear"):
+        raise ValueError("手动 CSV 仅支持逐列线性插值")
     meta = models.registry.get(request.model).get_metadata()
     times = (utc(request.time),) if isinstance(request, GridRequest) else request.times_utc
     table, source = document.load(layout(meta, request.model_options), times, cancelled)
-    rows = {t: i for i, t in enumerate(table.times)}
-    missing = [t for t in times if t not in rows]
-    if missing:
-        raise ValueError(f"缺少 {len(missing)} 个请求时刻，首个缺失 UTC 为 {stamp(missing[0])}")
+    columns, info = table.sample(times, cancelled, exact=exact)
+    if exact:
+        source = replace(source, interpolation_status="none")
     if source.scenario == "forecast" and not request.quality_policy.allow_predicted:
         raise ValueError("外部预报需要启用「接受预报驱动」")
-    indices = [rows[t] for t in times]
     sampling = (
         request.point_request() if isinstance(request, GridRequest) else request.sampling_request()
     )
     items = {}
     for name, req in table.fields.items():
         check_cancelled(cancelled)
-        values = np.column_stack([table.columns[label] for label in headings(req)])[indices]
+        values = np.column_stack([columns[label] for label in headings(req)])
         if req.width == 1:
             values = values[:, 0]
         if isinstance(request, GridRequest):
@@ -56,11 +57,7 @@ def density_csv(
             values = values[:, None, ...]
         items[name] = ManualValue(values, req.unit, req.expected_tags(sampling), source)
     models.prepare(sampling, items)
-    return items, {
-        **table.preview(times),
-        "matched": len(times),
-        "unused": len(table.times) - len(times),
-    }
+    return items, info
 
 
 def reload_csv(
@@ -84,7 +81,9 @@ def reload_csv(
     if path.resolve() != path or file_sha256(path) != binding.sha256:
         raise ValueError("手动 CSV 原件校验失败")
     document = Document(binding, source["filename"], path.read_bytes(), root)
-    return density_csv(models, request, document)[0]
+    if source.get("sampling") not in (None, "linear"):
+        raise ValueError("未知的手动 CSV 历史取样方式")
+    return density_csv(models, request, document, exact="sampling" not in source)[0]
 
 
 def prepare_manual(
