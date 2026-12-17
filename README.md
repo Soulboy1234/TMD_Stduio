@@ -171,6 +171,7 @@ uv run --locked python scripts/acceptance/verify_web_console.py --data-root ./re
 | 准备驱动、核对结果 | [模型与驱动速查](docs/MODEL_VALIDATION.md#模型与驱动速查) · [数据字典](docs/DATA_DICTIONARY.md) · [TMD 缺测处理](docs/MODEL_VALIDATION.md#tmd-缺测处理) |
 | 分析轨道 | [轨道动力学](docs/ORBIT_DYNAMICS.md) · [轨道验证](docs/ORBIT_VALIDATION.md) · [整秒取样](docs/MODEL_VALIDATION.md#nrlmsis-模型时间) |
 | 开发与测试 | [工程规则](AGENTS.md) · [产品需求](docs/REQUIREMENTS.md) · [架构](docs/ARCHITECTURE.md) · [测试与验收](docs/ACCEPTANCE.md) |
+| 评审输入设计 | [手动空间环境输入统一方案与 CSV 样例（设计稿）](docs/DEVELOPMENT_PLAN/MANUAL_DRIVERS.md) |
 | 评估发布条件 | [未决问题](docs/OPEN_ISSUES.md) · [正式发布门槛](docs/ACCEPTANCE.md#正式发布门槛) · [发布权利](docs/RELEASE_RIGHTS.md) |
 | 追溯变更 | [变更记录](CHANGELOG.md) · [构建日志](docs/BUILD_LOG.md) · [工程决策](docs/DECISIONS.md) |
 
