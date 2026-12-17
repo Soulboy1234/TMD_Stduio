@@ -4,6 +4,7 @@ import base64
 import copy
 from typing import TYPE_CHECKING, Any, Literal
 
+from thermodensity.core.operation import operation_context
 from thermodensity.orbit.time_system import duration_end, utc
 from thermodensity.services.orbit_inputs import import_spacecraft_csv
 
@@ -193,4 +194,10 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
             )
     else:
         raise ValueError("unknown orbit endpoint")
-    return state._start(f"orbit_{path}", operation).view()
+
+    def run_job(report: Any, cancelled: Any) -> dict[str, Any]:
+        # Synchronous driver providers use this context during the pre-integration freeze.
+        with operation_context(report, cancelled):
+            return operation(report, cancelled)
+
+    return state._start(f"orbit_{path}", run_job).view()

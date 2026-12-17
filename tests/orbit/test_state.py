@@ -139,7 +139,22 @@ def test_enu_and_rotating_velocity():
     np.testing.assert_allclose(to_gcrs(fixed, EPOCH, EOP), relative, atol=1e-8)
 
 
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "2025-01-01T12:00:00+00:60",
+        "2025-01-01X12:00:00Z",
+        "2025-01-01T12:00.5Z",
+        "0001-01-01T00:00:00+01:00",
+    ],
+)
+def test_orbit_rejects_malformed_or_overflowing_utc(invalid):
+    with pytest.raises(ValueError, match="epoch"):
+        utc(invalid)
+
+
 def test_time_and_eop_fail_closed():
+    assert utc("2025-01-01T01:30:00+01:30") == utc("2025-01-01T00:00:00Z")
     with pytest.raises(ValueError, match="timezone"):
         utc("2025-01-01")
     leap = OrbitClock(utc("2016-12-31T23:59:59Z"))

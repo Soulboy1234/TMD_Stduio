@@ -2,12 +2,14 @@
 
 from dataclasses import replace
 from functools import partial
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
 from conftest import grid_payload, wait_job
 
 from thermodensity.core.exceptions import DriverError
+from thermodensity.core.operation import report_operation, wait_before_retry
 from thermodensity.models.tmd_resnet.runtime import Runtime
 
 
@@ -125,3 +127,39 @@ def test_orbit_prepare_obeys_workspace_policy(offline, orbit_request, model, sou
         done = wait_job(console.client, job["id"])
         assert done["status"] == "failed" and done["error"]
         assert routes[source].called is (global_sync and enabled and requested), done["error"]
+
+
+@pytest.mark.parametrize("endpoint", ["validate", "run"])
+def test_orbit_cancel_interrupts_driver_retry(offline, orbit_request, endpoint):
+    console, routes = offline
+    payload = orbit_request.model_dump(mode="json")
+    payload["forces"]["drag"] = True
+    payload["environment"].update(
+        kind="model",
+        scenario="historical",
+        model="nrlmsis21",
+        driver_mode="database",
+        density_kg_m3=None,
+        synchronize=True,
+    )
+    started, release = Event(), Event()
+
+    def synthetic_retry(*args, **kwargs):
+        report_operation("合成驱动重试")
+        started.set()
+        assert release.wait(5)
+        wait_before_retry(5, lambda seconds: None)
+        raise DriverError("取消后不应继续请求")
+
+    routes["gfz"].side_effect = synthetic_retry
+    client = console.client
+    code, job = client.post(f"/api/orbit/{endpoint}", payload)
+    assert code == 202, job
+    try:
+        assert started.wait(5)
+        assert client.post("/api/job/cancel", {"id": job["id"]})[0] == 200
+    finally:
+        release.set()
+    done = wait_job(client, job["id"], timeout=3)
+    assert done["status"] == "cancelled" and "合成驱动重试" in done["log"], done
+    assert client.get("/api/orbit/history")[1]["runs"] == []

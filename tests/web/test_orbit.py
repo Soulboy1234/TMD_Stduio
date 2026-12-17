@@ -94,6 +94,30 @@ def test_manual_forecast_preserves_upload_and_rejects_synthetic_defaults(forecas
     assert [r["run_id"] for r in client.get("/api/orbit/history")[1]["runs"]] == [run_id]
 
 
+def test_disabled_model_blocks_frozen_computation_only(forecast_console):
+    client = forecast_console.client
+    data = forecast_request("database")
+    data["environment"].update(issued_at=None, scenario="historical")
+    run = orbit_job(client, "run", data)
+    assert run["status"] == "completed", run
+    run_id = run["result"]["run_id"]
+    pair = {"a": run_id, "b": run_id}
+    models = forecast_console.state.workspace.simulation.models
+    calls = models.registry.get("synthetic").calls
+    forecast_console.state.preferences.set_enabled("models", "synthetic", False)
+    for route, body in (
+        ("rerun", {"run_id": run_id}),
+        ("compare", {**pair, "mode": "same_trajectory"}),
+    ):
+        job = orbit_job(client, route, body)
+        assert job["status"] == "failed" and "启用" in job["error"], job
+    assert orbit_job(client, "compare", pair)["status"] == "completed"
+    assert models.registry.get("synthetic").calls == calls
+    assert [r["run_id"] for r in client.get("/api/orbit/history")[1]["runs"]] == [run_id]
+    forecast_console.state.preferences.set_enabled("models", "synthetic", True)
+    assert orbit_job(client, "rerun", {"run_id": run_id})["status"] == "completed"
+
+
 def legacy_forecast(forecast_console, mode):
     """Model an old forecast in a separate fixture, preserving the historical control."""
     from thermodensity.services.orbit_store import write_json
@@ -384,6 +408,27 @@ def test_orbit_context_reads_isolated_observations_and_exports_full_data(console
         assert sym["points"][-1]["break_before"]
         assert sym["points"][-1]["file_sha256"] == artifact.sha256
         assert sym["source_urls"] == ["https://example.test/synthetic-context-fixture"]
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed"])
+def test_interrupted_preview_never_replaces_the_trajectory(console_factory, monkeypatch, status):
+    from thermodensity.orbit.propagation import OrbitPropagator, PropagationResult
+
+    client = console_factory().client
+    propagate = OrbitPropagator.propagate
+
+    def interrupt(self, request, environment, cancel_event, progress, sink):
+        if status == "failed":
+            return PropagationResult("failed", request.initial_state.epoch, "synthetic failure", {})
+        cancel_event.set()
+        return propagate(self, request, environment, cancel_event, progress, sink)
+
+    monkeypatch.setattr(OrbitPropagator, "propagate", interrupt)
+    job = orbit_job(client, "preview", payload())
+    assert job["status"] == status and not job.get("result"), job
+    if status == "failed":
+        assert "synthetic failure" in job["error"]
+    assert client.get("/api/orbit/history")[1]["runs"] == []
 
 
 def test_orbit_cancel_busy_and_workspace_isolation(console_factory):

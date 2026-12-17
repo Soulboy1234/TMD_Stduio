@@ -52,6 +52,9 @@ def test_manual_csv_rejections_and_cancellation():
     )
     for broken, error in [
         (raw.replace("Z", ""), "UTC"),
+        (raw.replace("Z", "+00:60"), "UTC"),
+        (raw.replace("T00:", "X00:"), "UTC"),
+        (raw.replace(TIMES[0], "0001-01-01T00:00:00+01:00"), "UTC"),
         (raw.replace("01:00:00Z", "01:00:00+01:00"), "UTC"),
         (raw.replace("Ap (index)", "F10.7 (sfu)"), "模板"),
         (raw.replace(",80,80,80", ",,,", 1), "第 2 行"),

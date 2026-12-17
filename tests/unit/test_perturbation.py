@@ -37,7 +37,7 @@ from thermodensity.services.perturbation_service import (
 )
 from thermodensity.services.perturbation_store import PerturbationStore
 from thermodensity.visualization.perturbation import draw_perturbation, draw_perturbation_deltas
-from thermodensity.web.perturbation import compress_curve, curve_payload, decimate
+from thermodensity.web.perturbation import curve_payload
 
 START = datetime(2025, 1, 1, 0, tzinfo=UTC)
 TIMES = np.array([START + timedelta(hours=index) for index in range(4)], dtype=object)
@@ -392,25 +392,43 @@ def test_run_reference_uses_manual_constants() -> None:
 
 
 def test_compress_curve_keeps_plateau_edges() -> None:
-    times = [START + timedelta(hours=index) for index in range(6)]
-    kept_times, kept = compress_curve(times, [1.0, 1.0, 1.0, 2.0, 2.0, 2.0])
-    assert kept == [1.0, 1.0, 2.0, 2.0]
-    assert kept_times == [times[0], times[2], times[3], times[5]]
+    times = np.array([START + timedelta(hours=i) for i in range(6)], dtype=object)
+    trace = DriverTrace("demo", "flux", "sfu", times, np.array([1.0] * 3 + [2.0] * 3))
+    payload = curve_payload(trace)
+    assert payload["values"] == [1.0, 1.0, 2.0, 2.0]
+    assert payload["times"] == [int(times[i].timestamp() * 1000) for i in (0, 2, 3, 5)]
+    assert payload["truncated"] is False
 
 
 def test_compress_curve_keeps_every_change() -> None:
-    times = [START + timedelta(hours=index) for index in range(4)]
-    _, kept = compress_curve(times, [1.0, 2.0, 3.0, 4.0])
-    assert kept == [1.0, 2.0, 3.0, 4.0]
+    trace = DriverTrace("demo", "flux", "sfu", TIMES, np.arange(1.0, 5.0))
+    assert curve_payload(trace, limit=4)["values"] == [1.0, 2.0, 3.0, 4.0]
 
 
 def test_decimate_keeps_the_last_sample() -> None:
-    times = [START + timedelta(hours=index) for index in range(11)]
-    kept_times, kept, truncated = decimate(times, list(range(11)), 4)
-    assert truncated is True
-    assert kept_times[-1] == times[-1]
-    assert kept[-1] == 10
-    assert len(kept) <= 5
+    times = np.array([START + timedelta(hours=i) for i in range(11)], dtype=object)
+    trace = DriverTrace("demo", "flux", "sfu", times, np.arange(11.0))
+    payload = curve_payload(trace, limit=4)
+    assert payload["truncated"] is True
+    assert payload["times"] == [int(times[i].timestamp() * 1000) for i in (0, 3, 6, 10)]
+    assert payload["values"] == [0, 3, 6, 10]
+    with pytest.raises(ValueError, match="端点"):
+        curve_payload(trace, limit=1)
+
+
+@pytest.mark.parametrize("count", [1501, 3000, 4500])
+def test_curve_payload_respects_limit_and_retains_endpoints(count: int) -> None:
+    times = np.array([START + timedelta(seconds=i) for i in range(count)], dtype=object)
+    series = np.arange(count, dtype=float)
+    trace = DriverTrace("demo", "flux", "sfu", times, np.column_stack((series, -series)))
+    payload = curve_payload(trace)
+    assert payload["truncated"] is True
+    kept = np.asarray(payload["component_values"])
+    assert kept.shape == (2, 1500)
+    np.testing.assert_array_equal(kept[:, [0, -1]], [[0, count - 1], [0, 1 - count]])
+    assert np.all(np.diff(kept[0]) > 0)
+    np.testing.assert_array_equal(kept[0], -kept[1])
+    np.testing.assert_array_equal(payload["times"], (START.timestamp() + kept[0]) * 1000)
 
 
 def test_curve_payload_reports_vector_width() -> None:

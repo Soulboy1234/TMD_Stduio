@@ -95,6 +95,7 @@ class ModelService:
         logging_scope: WorkspaceLogging | None = None,
     ) -> None:
         self.registry = registry
+        self.orbit_model_enabled: Callable[[str], bool] = lambda model: True
         self.orbit_sync_allowed: Callable[[str], bool] = lambda model: False
         self.resolver = resolver
         self.history = history
@@ -161,6 +162,9 @@ class ModelService:
         """Build a run-owned evaluator; stage calls do not query history or providers."""
         from thermodensity.services.orbit_environment_service import prepare_environment
 
+        # Frozen reruns and same-trajectory comparisons also invoke the model.
+        if config.model and not self.orbit_model_enabled(config.model):
+            raise ModelError("请先在模型管理中启用所选模型")
         return prepare_environment(self, config, window, cancelled)
 
     def calculate(

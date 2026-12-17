@@ -9,6 +9,8 @@ from math import isfinite
 
 import erfa
 
+from thermodensity.data.types import MissingTimezoneError, as_utc, parse_utc
+
 
 def utc(value: str | datetime) -> datetime:
     """Validate before datetime or Pydantic can truncate or infer Unix time."""
@@ -17,18 +19,13 @@ def utc(value: str | datetime) -> datetime:
     if isinstance(value, str) and re.search(r"[.,][0-9]{7}", value):
         raise ValueError("UTC: maximum precision is one microsecond (6 fractional digits)")
     try:
-        stamp = (
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
-            if isinstance(value, str)
-            else value
-        )
+        return parse_utc(value) if isinstance(value, str) else as_utc(value)
+    except MissingTimezoneError as error:
+        raise ValueError("epoch: timezone is required") from error
     except ValueError as error:
         raise ValueError(
-            "epoch: require ISO 8601 UTC; leap-second labels are unsupported"
+            "epoch: require ISO 8601 UTC with timezone; leap-second labels are unsupported"
         ) from error
-    if stamp.tzinfo is None or stamp.utcoffset() is None:
-        raise ValueError("epoch: timezone is required")
-    return stamp.astimezone(UTC)
 
 
 def utc_jd(stamp: datetime) -> tuple[float, float]:

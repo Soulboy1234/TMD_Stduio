@@ -26,7 +26,6 @@ window.ManualDrivers = (() => {
   async function job(path, payload, control) {
     if (control.cancelled) throw new Error("已取消");
     let item = await api(path, payload);
-    control.id = item.id;
     while (item?.status==="running") {
       if (control.cancelled) await api("/api/job/cancel",{id:item.id}).catch(()=>{});
       await new Promise(resolve=>setTimeout(resolve,100));

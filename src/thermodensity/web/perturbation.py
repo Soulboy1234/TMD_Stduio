@@ -31,35 +31,13 @@ def _compress_indices(times: Sequence[datetime], values: Sequence[Sequence[float
     return keep
 
 
-def compress_curve(
-    times: Sequence[datetime], values: Sequence[float]
-) -> tuple[list[datetime], list[float]]:
-    """Keep both ends of every constant run so step drivers stay exact.
-
-    Daily F10.7 or 3 h ap hold one value until the next published sample. Sending
-    every request instant would repeat the same number thousands of times; keeping
-    the first and last index of each plateau preserves the staircase exactly.
-    """
-    keep = _compress_indices(times, [[value] for value in values])
-    return [times[index] for index in keep], [values[index] for index in keep]
-
-
 def _decimate_indices(count: int, limit: int) -> tuple[list[int], bool]:
+    if limit < 2:
+        raise ValueError("曲线至少需要保留两个端点")
     if count <= limit:
         return list(range(count)), False
-    step = max(1, int(np.ceil(count / limit)))
-    indices = list(range(0, count, step))
-    if indices[-1] != count - 1:
-        indices.append(count - 1)
-    return indices, True
-
-
-def decimate(
-    times: Sequence[datetime], values: Sequence[float], limit: int
-) -> tuple[list[datetime], list[float], bool]:
-    """Evenly subsample an over-long curve, always keeping the last sample."""
-    indices, truncated = _decimate_indices(len(times), limit)
-    return [times[index] for index in indices], [values[index] for index in indices], truncated
+    # Divide the intervals so the last sample is already inside the budget.
+    return [i * (count - 1) // (limit - 1) for i in range(limit)], True
 
 
 def curve_payload(trace: DriverTrace, *, limit: int = MAX_CURVE_POINTS) -> dict[str, object]:

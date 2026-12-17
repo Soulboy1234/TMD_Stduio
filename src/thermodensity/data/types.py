@@ -16,10 +16,17 @@ _TIMESTAMP = re.compile(
 )
 
 
+class MissingTimezoneError(ValueError):
+    """A valid timestamp has no UTC offset."""
+
+
 def as_utc(value: datetime) -> datetime:
     if value.utcoffset() is None:
-        raise ValueError("A timezone-aware timestamp is required")
-    return value.astimezone(UTC)
+        raise MissingTimezoneError("A timezone-aware timestamp is required")
+    try:
+        return value.astimezone(UTC)
+    except OverflowError as error:
+        raise ValueError("UTC timestamp is outside the supported date range") from error
 
 
 def parse_utc(value: str) -> datetime:
@@ -29,10 +36,7 @@ def parse_utc(value: str) -> datetime:
     fraction = match.group("fraction") or ""
     if fraction[6:].strip("0"):
         raise ValueError("UTC timestamps require microsecond precision or coarser")
-    try:
-        return as_utc(datetime.fromisoformat(value))
-    except OverflowError as error:
-        raise ValueError("UTC timestamp is outside the supported date range") from error
+    return as_utc(datetime.fromisoformat(value))
 
 
 @dataclass(frozen=True, order=True)

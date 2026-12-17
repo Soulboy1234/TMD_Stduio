@@ -16,6 +16,7 @@ import erfa
 import h5netcdf
 import numpy as np
 
+from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.core.workspace_lock import workspace_lock
 from thermodensity.data.repositories.observations import ObservationRepository
 from thermodensity.data.repositories.orbit_runs import OrbitRunRepository
@@ -453,6 +454,10 @@ class OrbitService:
             lambda _: None,
             lambda batch: points.extend(batch),
         )
+        if result.status == "cancelled" or cancelled.is_set():
+            raise SimulationCancelled("轨道预览已取消")
+        if result.status == "failed" or not points:
+            raise ValueError(f"轨道预览失败 · {result.termination_reason}")
         columns = {key: [p[key] for p in points] for key in points[0]}
         columns.update(point_losses(columns, points[0]["altitude_m"]))
         return {
@@ -780,8 +785,6 @@ class OrbitService:
     def compare_density(
         self, a_id: str, b_id: str, cancelled: Event, report: Callable[[object], None]
     ) -> dict[str, Any]:
-        from thermodensity.core.exceptions import SimulationCancelled
-
         candidate = self.store.manifest(a_id)
         reference = self.store.manifest(b_id)
         config = OrbitSimulationRequest.model_validate(self._read_request(a_id, candidate["name"]))

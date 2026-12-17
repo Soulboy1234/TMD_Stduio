@@ -133,9 +133,11 @@ class StudioHandler(BaseHTTPRequestHandler):
         if host not in allowed:
             return False
         origin = self.headers.get("Origin")
-        return origin is None or origin.lower().startswith(
-            (f"http://127.0.0.1:{port}", f"http://localhost:{port}", f"http://[::1]:{port}")
-        )
+        return origin is None or origin.lower() in {
+            f"http://127.0.0.1:{port}",
+            f"http://localhost:{port}",
+            f"http://[::1]:{port}",
+        }
 
     def _read_json(self) -> dict[str, Any]:
         # Unread body bytes must never become the next HTTP/1.1 request.

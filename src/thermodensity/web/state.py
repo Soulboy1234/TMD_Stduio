@@ -596,7 +596,7 @@ class StudioState:
         self.settings = settings
         self.preferences = preferences
         self.workspace = workspace
-        workspace.simulation.models.orbit_sync_allowed = self._orbit_sync_allowed
+        self._bind_model_policy(workspace)
         self.manual_files = ManualFiles(settings.data_root)
         # A different generation even if a tab switches away and then reopens
         # the same data root, or opens a backup with identical persisted IDs.
@@ -1280,7 +1280,7 @@ class StudioState:
         return DriverInterpolation.STEP
 
     def _selected_models(
-        self, payload: dict[str, Any], *, manual_only: bool = False
+        self, payload: dict[str, Any]
     ) -> list[tuple[str, DriverMode, dict[str, str], float, DriverInterpolation]]:
         entries = payload.get("models")
         if not isinstance(entries, list) or not entries:
@@ -1304,8 +1304,6 @@ class StudioState:
                 raise ApiError(f"{meta.model_name} 的驱动模式无效") from error
             if mode not in meta.supported_driver_modes:
                 raise ApiError(f"{meta.model_name} 不支持 {mode} 模式")
-            if manual_only and mode != DriverMode.MANUAL:
-                continue
             raw_options = entry.get("options", {})
             if not isinstance(raw_options, dict) or any(
                 type(v) not in (str, int) for v in raw_options.values()
@@ -1340,8 +1338,6 @@ class StudioState:
                     f"允许范围 {bounds[0]:g}–{bounds[1]:g} km"
                 )
             selected.append((model_id, mode, options, altitude, interpolation))
-        if not selected:
-            raise ApiError("请选择使用 Manual 的模型" if manual_only else "请选择至少一个模型")
         if len({item[0] for item in selected}) != len(selected):
             raise ApiError("同一模型只能选择一次")
         return selected
@@ -2882,6 +2878,8 @@ class StudioState:
             raise ApiError("当前结果不包含该模型")
         if not field.run_id or payload.get("run_id") != field.run_id:
             raise ApiError("所选模型与源运行不匹配，请重新选择结果组", 409)
+        if not self._model_enabled(model_id):
+            raise ApiError("请先在模型管理中启用所选模型")
         values = payload.get("reference")
         if not isinstance(values, dict):
             raise ApiError("缺少平静参考值")
@@ -3385,6 +3383,13 @@ class StudioState:
         self.perturbations.clear()
         self.last_output = "grid"
         return self._grid_payload()
+
+    def _bind_model_policy(self, workspace: DesktopWorkspace) -> None:
+        workspace.simulation.models.orbit_model_enabled = self._model_enabled
+        workspace.simulation.models.orbit_sync_allowed = self._orbit_sync_allowed
+
+    def _model_enabled(self, model: str) -> bool:
+        return model not in self.preferences.disabled("models")
 
     def _orbit_sync_allowed(self, model: str) -> bool:
         return self._database_sync_allowed(model, self.preferences.auto_sync)
@@ -3930,7 +3935,7 @@ class StudioState:
             self.workspace_id = pending.workspace_id
             self.manual_files = pending.manual_files
             self.workspace = workspace
-            workspace.simulation.models.orbit_sync_allowed = self._orbit_sync_allowed
+            self._bind_model_policy(workspace)
             self.settings = pending.settings
             self.grid, self.series, self.section = pending.grid, pending.series, pending.section
             self.library = pending.library

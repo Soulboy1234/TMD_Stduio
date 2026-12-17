@@ -81,8 +81,8 @@ def test_invalid_model_inputs_and_manual_file_name(console_factory):
     ):
         with pytest.raises(ApiError, match=message):
             state._selected_models({"models": entries})
-    with pytest.raises(ApiError, match="Manual"):
-        state._selected_models({"models": [model]}, manual_only=True)
+    with pytest.raises(ApiError, match="仅支持已启用的手动模型"):
+        state._manual_targets({"models": [model]})
     assert state._quality({"quality": None}).allow_provisional
     with pytest.raises(ApiError, match="缺少"):
         state._series_requests({})

@@ -68,8 +68,28 @@ def test_index_bootstrap_and_static_assets(console_factory: Callable[..., Consol
     assert status == 404 and "不存在" in body["error"]
     status, body = console.client.get("/api/bootstrap", headers={"Host": "evil.example"})
     assert status == 403
+    for origin in (console.client.base, console.client.base.replace("127.0.0.1", "localhost")):
+        assert console.client.get("/api/bootstrap", headers={"Origin": origin})[0] == 200
+        assert console.client.get("/api/bootstrap", headers={"Origin": origin + "0"})[0] == 403
     status, body = console.client.get("/static/%2e%2e/state.py")
     assert status == 404
+
+
+def test_disabled_model_keeps_history_but_cannot_recompute_reference(console_factory):
+    console = console_factory()
+    run_and_retain(
+        console,
+        grid_payload(output="time_series", series={"end": "2025-01-01T13:00:00Z", "step_hours": 1}),
+    )
+    console.state.preferences.set_enabled("models", "first", False)
+    binding = perturbation_source(console.client, "first")
+    data = {**binding, "model": "first", "reference": {"flux": 1}}
+    code, error = console.client.post("/api/perturbation", data)
+    assert code == 400 and "启用" in error["error"]
+    assert perturbation_source(console.client, "first") == binding
+    console.state.preferences.set_enabled("models", "first", True)
+    code, job = console.client.post("/api/perturbation", data)
+    assert code == 202 and wait_job(console.client, job["id"])["status"] == "completed"
 
 
 def test_console_includes_offline_symbols(console_factory: Callable[..., Console]) -> None:
