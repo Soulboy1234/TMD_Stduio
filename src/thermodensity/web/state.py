@@ -39,11 +39,12 @@ from thermodensity.core.schemas import (
     QualityPolicy,
 )
 from thermodensity.core.section import SectionAxis, SectionTimeSeriesRequest
-from thermodensity.core.time_series import PointTimeSeriesRequest
+from thermodensity.core.time_series import PointTimeSeriesRequest, inclusive_time_axis
 from thermodensity.data.coverage import CoverageState
 from thermodensity.data.synchronization import SyncMode, SyncResult
 from thermodensity.data.types import FIELDS, Product, TimeWindow
 from thermodensity.models.base import ModelMetadata, ModelStatus
+from thermodensity.orbit.time_system import utc
 from thermodensity.services.desktop_data import (
     BrowseResult,
     SyncOutcome,
@@ -51,7 +52,9 @@ from thermodensity.services.desktop_data import (
 )
 from thermodensity.services.desktop_workspace import DesktopWorkspace
 from thermodensity.services.history_service import HistoryService, SampleGroup, StoredSamples
-from thermodensity.services.manual_preview import prepare_manual
+from thermodensity.services.manual_csv import headings, layout
+from thermodensity.services.manual_files import ManualFiles, templates
+from thermodensity.services.manual_preview import ManualInput, density_csv, prepare_manual
 from thermodensity.services.perturbation_service import (
     PerturbationStats,
     ReferenceInput,
@@ -111,7 +114,7 @@ PERTURBATION_QUANTITY = "perturbation"
 MODE_NAMES = {
     DriverMode.AUTOMATIC: "Automatic · 原生或官方",
     DriverMode.DATABASE: "Database · 本地历史库",
-    DriverMode.MANUAL: "Manual · 驱动文件",
+    DriverMode.MANUAL: "手动驱动文件",
 }
 MODE_HELP = {
     DriverMode.AUTOMATIC: (
@@ -123,7 +126,7 @@ MODE_HELP = {
         "控制；适合离线、可复现的批量运行，未补齐时缺测会使该模型失败。"
     ),
     DriverMode.MANUAL: (
-        "使用导入的 JSON 驱动，不访问网络或本地库；适合固定驱动复现与外部结果对比，"
+        "按模型导入 CSV 驱动，不访问网络或本地库；适合固定驱动复现与外部结果对比，"
         "单位、UTC 标签或时窗不符会被拒绝。"
     ),
 }
@@ -136,7 +139,7 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
             "联网补查受自动补齐开关控制。"
         ),
         "manual": (
-            "使用手工驱动文件中的两个太阳量和八组分钟驱动，每组含当前值和六段历史均值。"
+            "使用手动驱动文件中的两个太阳量和八组分钟驱动，每组含当前值和六段历史均值。"
             "请按模拟时刻准备好单位、时间标签和完整分量。直接使用文件中的值，不再取样或补缺。"
         ),
     },
@@ -148,9 +151,7 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
         "database": (
             "读取本地 GFZ Fobs、日 Ap 与 3 小时 ap；F10.7_81d 由 81 个 Fobs 日样本取中心均值。"
         ),
-        "manual": (
-            "JSON 需含 F10.7、F10.7_81d、Ap；含 ap_history 时按 storm，仅前三项时按 daily。"
-        ),
+        "manual": ("CSV 需含 F10.7、F10.7_81d、Ap；含 ap_history 时按 storm，仅前三项时按 daily。"),
     },
     "jb2008": {
         "automatic": (
@@ -162,7 +163,7 @@ MODEL_MODE_NOTES: dict[str, dict[str, str]] = {
             "Y10.7 与 dTc）。"
         ),
         "manual": (
-            "JSON 需含 F10.7、F10.7_81d、S10.7、S10.7_81d、M10.7、M10.7_81d、Y10.7、"
+            "CSV 需含 F10.7、F10.7_81d、S10.7、S10.7_81d、M10.7、M10.7_81d、Y10.7、"
             "Y10.7_81d 与 dTc（整数 K）。"
         ),
     },
@@ -612,6 +613,7 @@ class StudioState:
         self.settings = settings
         self.preferences = preferences
         self.workspace = workspace
+        self.manual_files = ManualFiles(settings.data_root)
         # A different generation even if a tab switches away and then reopens
         # the same data root, or opens a backup with identical persisted IDs.
         self.workspace_id = uuid4().hex
@@ -712,6 +714,9 @@ class StudioState:
                 name: MODEL_OPTION_HELP[meta.model_id][name]
                 for name in (*meta.model_options, "driver_interpolation")
                 if name in MODEL_OPTION_HELP.get(meta.model_id, {})
+            },
+            "manual_columns": {
+                r.name: headings(r) for r in (*meta.required_drivers, *meta.optional_drivers)
             },
             "required_drivers": [
                 {"name": item.name, "unit": item.unit, "description": item.description}
@@ -1356,13 +1361,17 @@ class StudioState:
         self,
         payload: dict[str, Any],
         requests: Sequence[GridRequest | PointTimeSeriesRequest | SectionTimeSeriesRequest],
-    ) -> Path | None:
+    ) -> ManualInput:
         """Persist an upload only after validating the simulation coordinates."""
+        if "manual_files" in payload:
+            return self.manual_files.bind(
+                payload, {r.model for r in requests if r.driver_mode == DriverMode.MANUAL}
+            )
         manual = payload.get("manual")
         if not isinstance(manual, dict):
             count = sum(item.driver_mode == DriverMode.MANUAL for item in requests)
             if count:
-                raise ApiError(f"{count} 个模型使用 Manual 模式，需要导入驱动 JSON")
+                raise ApiError(f"{count} 个模型使用 Manual 模式，需要选择 CSV 或兼容旧版驱动 JSON")
             return None
         content = manual.get("content")
         if not isinstance(content, str) or not content.strip():
@@ -1493,8 +1502,49 @@ class StudioState:
             job = self._start("grid", self._grid_operation(grid, path))
         return job.view()
 
+    def _manual_targets(self, payload: dict[str, Any]) -> list[ModelMetadata]:
+        metadata = self._metadata()
+        selected = self._selected_models({"models": payload.get("models")})
+        targets = []
+        for model, mode, options, _, _ in selected:
+            meta = metadata[model]
+            if mode != DriverMode.MANUAL or (payload.get("orbit") and not meta.orbit_supported):
+                raise ApiError("仅支持已启用的手动模型")
+            targets.append(layout(meta, options))
+        return targets
+
+    def manual_templates(self, payload: dict[str, Any]) -> dict[str, Any]:
+        targets = self._manual_targets(payload)
+        start = utc(payload["time"])
+        if payload.get("orbit"):
+            end = utc(payload["end"])
+            if end <= start:
+                raise ApiError("轨道结束 UTC 必须晚于开始时间")
+            times: tuple[datetime, ...] = (start, end)
+        elif _simulation_output(payload) == "global_grid":
+            times = (start,)
+        else:
+            axis = payload["series" if payload["output"] == "time_series" else "section"]
+            times = inclusive_time_axis(
+                start, utc(axis["end"]), _time_step(axis["step_hours"], "时间步长无效")
+            )[2]
+        return self._start(
+            "manual_template", lambda report, cancelled: templates(targets, times, cancelled)
+        ).view()
+
     def preview_manual(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if not isinstance(payload.get("manual"), dict):
+        if payload.get("orbit"):
+            targets = self._manual_targets(payload)
+            if len(targets) != 1:
+                raise ApiError("轨道逐个核对模型")
+            meta = targets[0]
+            document = self.manual_files.bind(payload, {meta.model_id})[meta.model_id]
+            times = (utc(payload["time"]), utc(payload["end"]))
+            return self._start(
+                "manual_preview",
+                lambda report, cancelled: document.orbit(meta, times, cancelled, preview=True),
+            ).view()
+        if "manual_files" not in payload and not isinstance(payload.get("manual"), dict):
             raise ApiError("请先选择驱动 JSON")
         output = _simulation_output(payload)
         if output == "time_series":
@@ -1504,14 +1554,26 @@ class StudioState:
         else:
             requests = self._grid_requests(payload)
         path = self._manual_path(payload, requests)
+        if isinstance(path, dict):
+            selected = [r for r in requests if r.driver_mode == DriverMode.MANUAL]
+
+            def operation(report: Any, cancelled: Event) -> dict[str, Any]:
+                return {
+                    r.model: density_csv(
+                        self.workspace.simulation.models, r, path[r.model], cancelled
+                    )[1]
+                    for r in selected
+                }
+
+            return self._start("manual_preview", operation).view()
         manual, preview = prepare_manual(self.workspace.simulation.models, requests, path)
         return {"models": sorted(manual), "preview": preview}
 
-    def _grid_operation(self, requests: list[GridRequest], path: Path | None) -> Any:
+    def _grid_operation(self, requests: list[GridRequest], path: ManualInput) -> Any:
         workspace = self.workspace
 
         def operation(report: Any, cancelled: Event) -> dict[str, Any]:
-            manual, _ = prepare_manual(workspace.simulation.models, requests, path)
+            manual, _ = prepare_manual(workspace.simulation.models, requests, path, cancelled)
             task = workspace.simulation.create_task(
                 requests,
                 manual,
@@ -1533,11 +1595,11 @@ class StudioState:
 
         return operation
 
-    def _series_operation(self, requests: list[PointTimeSeriesRequest], path: Path | None) -> Any:
+    def _series_operation(self, requests: list[PointTimeSeriesRequest], path: ManualInput) -> Any:
         workspace = self.workspace
 
         def operation(report: Any, cancelled: Event) -> dict[str, Any]:
-            manual, _ = prepare_manual(workspace.simulation.models, requests, path)
+            manual, _ = prepare_manual(workspace.simulation.models, requests, path, cancelled)
             task = workspace.time_series.create_task(
                 requests, manual, progress=report, cancellation=cancelled
             )
@@ -1558,12 +1620,12 @@ class StudioState:
         return operation
 
     def _section_operation(
-        self, requests: list[SectionTimeSeriesRequest], path: Path | None
+        self, requests: list[SectionTimeSeriesRequest], path: ManualInput
     ) -> Any:
         workspace = self.workspace
 
         def operation(report: Any, cancelled: Event) -> dict[str, Any]:
-            manual, _ = prepare_manual(workspace.simulation.models, requests, path)
+            manual, _ = prepare_manual(workspace.simulation.models, requests, path, cancelled)
             task = workspace.section.create_task(
                 requests, manual, progress=report, cancellation=cancelled
             )
@@ -3875,6 +3937,7 @@ class StudioState:
 
             previous = self.workspace
             self.workspace_id = pending.workspace_id
+            self.manual_files = pending.manual_files
             self.workspace = workspace
             self.settings = pending.settings
             self.grid, self.series, self.section = pending.grid, pending.series, pending.section

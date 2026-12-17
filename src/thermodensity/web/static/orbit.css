@@ -1,5 +1,9 @@
 /* Inputs stay in the shared workspace layout. */
 #orbit-form details { margin: 0; border-bottom: 1px solid var(--line); }
+#orbit-form .manual-drivers details { margin: 8px 0; border: 0; padding: 0; }
+#orbit-form .manual-drivers details > summary { font-size: 12px; font-weight: 400; color: var(--accent); padding: 0; }
+#orbit-form .manual-drivers .md-help > summary { color: var(--muted); }
+#orbit-form .manual-drivers button[data-do] { margin-top: 0; }
 #orbit-form details[open] { padding-bottom: 14px; }
 #orbit-form summary {
   padding: 12px 0;

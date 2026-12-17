@@ -18,7 +18,7 @@ from thermodensity.compute.grid_runner import run_grid
 from thermodensity.core.config import load_settings
 from thermodensity.core.exceptions import SimulationCancelled
 from thermodensity.core.grid import GridRequest
-from thermodensity.core.schemas import DensityField, DriverMode, SimulationRequest
+from thermodensity.core.schemas import DensityField, DriverMode, ManualCSVSource, SimulationRequest
 from thermodensity.core.workspace_lock import database_root, workspace_lock
 from thermodensity.data.repositories.model_runs import GridRunRecord
 from thermodensity.models.base import DensityModel, ModelMetadata, ResolvedDrivers
@@ -154,7 +154,9 @@ class SimulationService:
         engine: dict[str, Any] = {}
         manual_source = next(
             (
-                {"path": value.source.source_file, "sha256": value.source.file_hash}
+                value.source.reference()
+                if isinstance(value.source, ManualCSVSource)
+                else {"path": value.source.source_file, "sha256": value.source.file_hash}
                 for value in (supplied or {}).values()
                 if value.source.source_file
             ),

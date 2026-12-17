@@ -165,6 +165,10 @@ async function boot() {
 
 function applyBootstrap(data) {
   const firstLoad = !S.bootstrap;
+  if(S.bootstrap && S.bootstrap.workspace_id!==data.workspace_id){
+    densityDrivers.reset(true);
+    clearLegacyManual();
+  }
   S.bootstrap = data;
   window.OrbitUI?.workspace(data);
   window.ResultControls?.refresh();
@@ -498,9 +502,42 @@ function updateOutputVisibility() {
   updateManualVisibility();
 }
 
+let densityDrivers;
+const manualControls = [
+  "altitude", "resolution", "latitude", "longitude", "section-longitude", "section-latitude",
+  "section-resolution", "q-provisional", "q-unknown", "q-interpolated", "q-predicted",
+];
+
+function densityTime() {
+  const output = $("output").value;
+  const data = {output, time: $("time").value.trim()};
+  if (output !== "global_grid") {
+    data[output === "time_series" ? "series" : "section"] = {
+      end: $("series-end").value.trim(), step_hours: Number($("series-step").value),
+    };
+  }
+  return data;
+}
+
+function clearLegacyManual() {
+  S.manual = null;
+  $("manual-file").value = "";
+  $("manual-name").textContent = "未选择驱动文件";
+  $("manual-preview-text").hidden = true;
+  $("manual-clear").hidden = true;
+  $("manual-legacy").open = false;
+}
+
 function updateManualVisibility() {
-  const manual = readSimulationModels().some((item) => item.checked && item.mode === "manual");
-  $("manual-box").hidden = !manual;
+  const selected = readSimulationModels().filter(item => item.checked && item.mode === "manual");
+  $("manual-box").hidden = !selected.length;
+  const models = S.manual ? [] : selected.map(({model, options}) => {
+    if (model === "tmd_resnet") delete options.current_gap;
+    return {model, options};
+  });
+  const controls = manualControls.map(id => $(id).type === "checkbox" ? $(id).checked : $(id).value);
+  densityDrivers.update(models, [densityTime(), ...controls]);
+  $("manual-clear").hidden = !S.manual;
 }
 
 function coordinateError(input) {
@@ -524,13 +561,13 @@ function coordinateValue(id) {
 
 function simulationPayload() {
   const output = $("output").value;
+  const selected = readSimulationModels().filter(item => item.checked);
   const payload = {
     output,
     time: $("time").value.trim(),
     altitude_km: Number($("altitude").value),
     resolution_deg: Number($("resolution").value),
-    models: readSimulationModels().filter((item) => item.checked)
-      .map(({ model, mode, options, driver_interpolation }) => {
+    models: selected.map(({ model, mode, options, driver_interpolation }) => {
         const entry = { model, mode, options };
         if (mode === "database" && driver_interpolation) {
           entry.driver_interpolation = driver_interpolation;
@@ -545,7 +582,8 @@ function simulationPayload() {
       allow_interpolated: $("q-interpolated").checked,
       allow_predicted: $("q-predicted").checked,
     },
-    manual: S.manual ? { filename: S.manual.name, content: S.manual.content } : null,
+    manual: S.manual && selected.some(m => m.mode === "manual")
+      ? {filename: S.manual.name, content: S.manual.content} : null,
   };
   if (output === "time_series") {
     payload.series = {
@@ -571,6 +609,10 @@ async function startSimulation() {
     const payload = simulationPayload();
     if (!payload.models.length) throw new Error("请选择至少一个模型");
     if (!payload.time) throw new Error("请填写 UTC 时刻");
+    if (!payload.manual && payload.models.some(m=>m.mode==="manual")) {
+      updateManualVisibility();
+      payload.manual_files = await densityDrivers.ready();
+    }
     const job = await api("/api/simulation", payload);
     trackJob(job);
   } catch (error) {
@@ -3834,13 +3876,26 @@ function bindEvents() {
   });
   $("density-group").addEventListener("change", updateDensityButtons);
   $("density-switch").addEventListener("click", () => refreshResults({requestedId: $("density-group").value}));
+  densityDrivers = window.ManualDrivers.create($("density-manual-drivers"), {
+    context: templates => templates ? densityTime() : simulationPayload(),
+  });
+  $("manual-clear").onclick = () => { clearLegacyManual(); updateManualVisibility(); };
+  document.addEventListener("change", event => {
+    if (event.target.matches("#model-rows [data-option]") ||
+        ["time", "series-end", "series-step", ...manualControls].includes(event.target.id)) {
+      updateManualVisibility();
+    }
+  });
   $("start").addEventListener("click", startSimulation);
   $("cancel").addEventListener("click", cancelCurrentJob);
   $("job-recheck").addEventListener("click", recheckJob);
   $("manual-file").addEventListener("change", async (event) => {
     const file = event.target.files[0];
-    if (!file) { S.manual = null; $("manual-name").textContent = "未选择驱动文件"; return; }
-    S.manual = { name: file.name, content: await file.text() };
+    if(!file){clearLegacyManual();updateManualVisibility();return;}
+    const workspace=S.bootstrap.workspace_id, content=await file.text();
+    if(workspace!==S.bootstrap.workspace_id||event.target.files[0]!==file)return;
+    S.manual = { name:file.name,content };
+    $("manual-legacy").open=true;updateManualVisibility();
     $("manual-name").textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KiB`;
     $("manual-preview-text").hidden = true;
   });

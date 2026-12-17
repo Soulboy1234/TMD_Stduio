@@ -89,12 +89,50 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
         )
         return service.environment_input(payload, environment_content)
     frozen = copy.deepcopy(payload)
-    if path in {"validate", "run", "preview"}:
+    if path in {"validate", "run", "preview", "science", "manual-config"}:
+        request = frozen.get("request", {}) if path == "science" else frozen
+        env = request.get("environment", {})
+        model = env.get("model")
+        document = None
+        if "manual_files" in request:
+            if (
+                env.get("kind") != "model"
+                or env.get("driver_mode") != "manual"
+                or env.get("snapshot")
+                or env.get("drivers")
+            ):
+                raise ValueError("手动 CSV 不能与其他驱动或已冻结输入混用")
+            document = state.manual_files.bind(request, {model})[model]
+            del request["manual_files"]
+            meta = state._manual_targets(
+                {
+                    "orbit": True,
+                    "models": [
+                        {
+                            "model": model,
+                            "mode": "manual",
+                            "options": dict(env.get("model_options", [])),
+                        }
+                    ],
+                }
+            )[0]
+
+        def prepare(cancelled: Any) -> None:
+            if document:
+                times = (utc(request["initial_state"]["epoch"]), utc(request["end"]))
+                env.update(document.orbit(meta, times, cancelled))
+                if path in {"run", "science"}:
+                    document.archive()
+
+    if path in {"validate", "run", "preview", "manual-config"}:
         model = frozen.get("environment", {}).get("model")
         if model in state.preferences.disabled("models"):
             raise ValueError("orbit: selected model is disabled")
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            prepare(cancelled)
+            if path == "manual-config":
+                return service.normalize(frozen)
             if path == "validate":
                 return service.preflight(frozen, cancelled)
             if path == "preview":
@@ -107,6 +145,7 @@ def post(state: "StudioState", path: str, payload: dict[str, Any]) -> dict[str, 
             raise ValueError("orbit: selected model is disabled")
 
         def operation(report: Any, cancelled: Any) -> dict[str, Any]:
+            prepare(cancelled)
             return service.validate_science(frozen, cancelled, report)
     elif path == "ingest":
 

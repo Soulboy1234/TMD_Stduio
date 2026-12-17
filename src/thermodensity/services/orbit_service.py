@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import UTC, datetime
 from hashlib import sha256
 from importlib.metadata import version
@@ -132,14 +132,11 @@ class OrbitService:
     def environment_input(
         self, payload: dict[str, Any], content: bytes | None = None
     ) -> dict[str, Any]:
+        from thermodensity.services.manual_csv import layout
         from thermodensity.services.orbit_inputs import environment_template, import_environment_csv
 
         metadata = self.models.registry.get(str(payload["model"])).get_metadata()
-        if (
-            metadata.model_id == "nrlmsis21"
-            and dict(payload.get("model_options", ())).get("geomagnetic_activity") == "daily"
-        ):
-            metadata = replace(metadata, optional_drivers=())
+        metadata = layout(metadata, dict(payload.get("model_options", ())))
         if content is None:
             return {
                 "content": environment_template(

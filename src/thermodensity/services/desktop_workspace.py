@@ -41,7 +41,7 @@ class DesktopWorkspace:
                 simulation,
                 TimeSeriesService(models),
                 SectionService(models),
-                HistoryService(simulation.history, simulation.cache),
+                HistoryService(simulation.history, simulation.cache, models),
                 GridExportService(simulation.history),
                 DesktopDataService(settings),
                 OrbitService(models, settings.data_root),

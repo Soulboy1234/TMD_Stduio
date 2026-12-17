@@ -226,9 +226,10 @@ async function checkTmdDensityOptions(page) {
   assert.equal(await page.inputValue("#orbit-driver-interpolation"),"linear");
   assert.equal((await env()).tmd_driver_interpolation,undefined);
   assert.deepEqual(await fields.locator("label").allTextContents(),
-    ["密度模型","驱动模式","驱动时间取样","随机采样次数","随机种子","推理批量上限","上传空间环境序列 · UTF-8，最大 2 MiB"]);
+    ["密度模型","驱动模式","驱动时间取样","随机采样次数","随机种子","推理批量上限"]);
   await hoverHelp(fields.nth(1),/文件/);
-  await hoverHelp(fields.nth(2),/下次导入/);
+  await hoverHelp(fields.nth(2),/自动重新校验 CSV/);
+  assert.ok(await page.isVisible("#orbit-manual-drivers [data-do=choose]"));
   await page.selectOption("#orbit-driver-interpolation","tmd_minute_linear");
   await hoverHelp(fields.nth(2),/左侧/);
   await page.selectOption("#orbit-model","synthetic-a");
@@ -1580,6 +1581,7 @@ async function run() {
     assert.ok(url, "Synthetic console did not start");
     browser = await chromium.launch({ channel: "chrome", env });
     console.log("Chrome", browser.version());
+    await require("./helpers/manual-drivers.cjs")(browser,url);
     await verify(browser, url);
   } finally {
     server.stdin.end();

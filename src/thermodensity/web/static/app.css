@@ -1999,3 +1999,25 @@ button.view-lock {
   select:not([multiple]) { appearance: auto; background-image: none; }
   button:focus-visible { outline: 2px dashed ButtonText; outline-offset: 1px; }
 }
+
+/* Both inspector widths use the same file controls. */
+.manual-drivers { min-width: 0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.manual-drivers .md-line { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-block:5px; }
+.manual-drivers .md-line > :first-child { flex:1 1 104px; min-width:0; }
+.manual-drivers .md-line > b:empty { display:none; }
+.manual-drivers .md-primary > button { flex:1 1 122px; }
+.manual-drivers button[data-do] { font-size:12px; padding:4px 8px; white-space:normal; height:auto; }
+.manual-drivers .md-primary button:first-child { background:var(--primary); color:var(--on-accent); border-color:var(--primary); }
+.manual-drivers .md-row, .manual-drivers .md-pending { padding-block:6px; border-top:1px solid var(--line); }
+.manual-drivers .md-row > .md-line:has(>b:only-child:empty) { display:none; }
+.manual-drivers .md-status, .manual-drivers small, .manual-drivers .md-message,
+.manual-drivers .md-help > summary { font-size:12px; color:var(--muted); }
+.manual-drivers .md-ok {color:var(--ok);}
+.manual-drivers .md-error,.manual-drivers .md-pending {color:var(--danger);white-space:pre-line;}
+.manual-drivers .md-table { overflow:auto; max-width:100%; }
+.manual-drivers .md-table :is(td,th) { white-space:nowrap; padding:3px 6px; }
+.manual-drivers .md-detail pre { max-height:160px; overflow:auto; white-space:pre; }
+.manual-drivers .md-notes label { display:block; font-size:12px; margin-top:7px; }
+.manual-drivers .md-notes label.checkbox {display:flex;align-items:center;}
+.manual-drivers .md-notes input[type=text], .manual-drivers select { width:100%; min-width:0; }
+#orbit-manual-drivers { padding:10px; border:1px solid var(--line-strong);border-radius:var(--control-radius); }

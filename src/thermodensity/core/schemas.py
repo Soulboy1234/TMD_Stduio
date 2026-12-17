@@ -92,6 +92,30 @@ class SourceRecord:
 
 
 @dataclass(frozen=True)
+class ManualCSVSource(SourceRecord):
+    """The optional declaration belongs to a use of the bytes, not the file hash."""
+
+    filename: str = ""
+    scenario: str | None = None
+    issued_at: str | None = None
+    valid_start: str | None = None
+    valid_end: str | None = None
+
+    def reference(self) -> dict[str, str | None]:
+        return {
+            "format": "csv-v1",
+            "path": self.source_file,
+            "sha256": self.file_hash,
+            "filename": self.filename,
+            "scenario": self.scenario,
+            "source": self.source_version,
+            "issued_at": self.issued_at,
+            "valid_start": self.valid_start,
+            "valid_end": self.valid_end,
+        }
+
+
+@dataclass(frozen=True)
 class DriverProvenance:
     parameter: str
     unit: str

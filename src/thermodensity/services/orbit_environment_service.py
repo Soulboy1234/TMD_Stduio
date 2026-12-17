@@ -35,6 +35,7 @@ from thermodensity.orbit.atmosphere import (
     PreparedEnvironment,
 )
 from thermodensity.orbit.schemas import (
+    SYNTHETIC_CSV_DIGESTS,
     SYNTHETIC_DRIVER_SOURCE,
     DriverSnapshot,
     EnvironmentConfig,
@@ -221,6 +222,14 @@ class PreparedModelEnvironment:
                             raise ValueError(
                                 "environment.snapshot: require adjacent UTC minutes or midnights"
                             )
+        # Validate the actual components first. Keep old JSON snapshots readable,
+        # but a new calculation cannot relabel the distributed synthetic files.
+        if config.scenario != "hypothetical" and any(
+            part.file_sha256 in SYNTHETIC_CSV_DIGESTS
+            for _, parts in config.drivers
+            for part in parts
+        ):
+            raise ValueError("合成示例不能标记为历史或预报")
         self._sources = {
             name: SourceRecord(
                 "user",

@@ -84,7 +84,7 @@ const api=async(url,payload)=>{
     {id:"tmd_resnet",name:"ResNet",enabled:true,altitude_range_km:[300,460],supported_driver_modes:["manual","database"],orbit_model_options:{mc_samples:"30",mc_seed:"0",current_gap:"linear"},model_options:{mc_samples:["10","30","60"],mc_seed:["0","42"],current_gap:["linear","error"]}},
     {id:"jb2008",name:"JB2008",enabled:true,supported_driver_modes:["manual","database","automatic"]},
   ],next_name:"Run502"};
-  if(url==="/api/orbit/environment-import"){environmentImports.push(payload);return {drivers:[]};}
+
   if(url==="/api/orbit/averages"){
     const job={id:`averages-${++jobNumber}`,kind:"orbit_averages",status:"running"};
     submissions.push({job,payload});return job;
@@ -120,7 +120,10 @@ function advance(ms){
   now=end;
 }
 const context={
-  window:{addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){},snapshot(){return {};},dispose(){chartsDisposed++;}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
+  window:{ManualDrivers:{create(){return {
+    update(models){if(models.length)environmentImports.push(models[0]);},
+    previous(){},reset(){},hasFile(){return false;},
+  };}},addEventListener(){},OrbitPlots:{quantities:[],createCharts:(_,c)=>{displayed.push(c);return {update(){},snapshot(){return {};},dispose(){chartsDisposed++;}};}} ,OrbitComparison:{render:(_,result,options)=>{displayed.push({result,options});return {snapshot:()=>({index:1})};}}},
   document:{createElement:()=>new Element(),getElementById:el,querySelectorAll:selector=>selector==="[data-orbit-model-option]"?modelInputs:selector==="[data-orbit-compare-mode]"?modes:selector==="[data-orbit-run]"?pickers:selector==="[data-orbit-view]"?tabs:selector===".orbit-view"?views:[]},
   Blob:class{constructor(parts){this.parts=parts;}},URL:{createObjectURL(blob){downloads.push(JSON.parse(blob.parts[0]));return "blob:fixture";},revokeObjectURL(){}},setTimeout:fn=>fn(),
   performance:{now:()=>now},
@@ -269,10 +272,11 @@ loadScript("orbit.js");
   assert.equal(el("orbit-tmd-driver-controls").hidden,true);
   assert.equal(draft().environment.tmd_driver_interpolation,undefined);
   assert.equal(csvSampling.value,"linear");
-  const upload={target:{files:[{name:"synthetic-test.csv",size:1,arrayBuffer:async()=>new Uint8Array([1])}]}};
+
   for(const method of ["tmd_minute_linear","linear","step"]){
     csvSampling.value=method;
-    await el("orbit-environment-csv").onchange(upload);
+    await el("orbit-form").fire("change",{target:csvSampling});
+    assert.equal(environmentImports.at(-1).model,"tmd_resnet");
     assert.equal(environmentImports.at(-1).interpolation,method);
   }
   el("orbit-scenario").value="forecast";

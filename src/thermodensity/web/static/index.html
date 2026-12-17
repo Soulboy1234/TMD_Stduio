@@ -124,7 +124,7 @@
               <label for="orbit-driver-input" id="orbit-driver-title">空间环境输入</label>
               <button type="button" class="help-trigger" id="orbit-driver-trigger" aria-label="空间环境输入说明" aria-describedby="orbit-driver-help"></button>
             </div>
-            <select id="orbit-driver-input" aria-describedby="orbit-driver-help"><option value="period">使用对应时段的空间环境变化</option><option value="manual">给定空间环境输入序列</option></select>
+            <select id="orbit-driver-input" aria-describedby="orbit-driver-help"><option value="period">使用对应时段的空间环境变化</option><option value="manual">手动驱动文件</option></select>
             <p id="orbit-driver-help" hidden>记录情景、参考系和主要假设。运行前冻结完整驱动序列、来源、质量与文件哈希，逐输出点保存实际驱动，可导出核对。使用对应时段数据时，Database 只读本地，缺测请到数据源管理同步。Automatic 可按模型规则联网获取数据。AE、SYM-H 等对照观测不会自动替代模型驱动。</p>
             <div id="orbit-period-controls">
               <label id="orbit-period-source-field">环境数据来源 <select id="orbit-period-source"><option value="database">Database · 本地历史数据</option><option value="automatic">Automatic · 模型数据源与缓存</option></select></label>
@@ -139,8 +139,8 @@
             </div>
             <div id="orbit-csv-sampling-controls" hidden>
               <div class="orbit-field-title">
-                <label id="orbit-csv-sampling-title" for="orbit-driver-interpolation">下次导入的序列取样</label>
-                <button type="button" class="help-trigger" id="orbit-csv-sampling-trigger" aria-label="下次导入的序列取样说明" aria-describedby="orbit-csv-sampling-help"></button>
+                <label id="orbit-csv-sampling-title" for="orbit-driver-interpolation">驱动时间取样</label>
+                <button type="button" class="help-trigger" id="orbit-csv-sampling-trigger" aria-label="驱动时间取样说明" aria-describedby="orbit-csv-sampling-help"></button>
               </div>
               <select id="orbit-driver-interpolation" aria-describedby="orbit-csv-sampling-help">
                 <option value="step">左保持阶梯</option>
@@ -151,13 +151,7 @@
             </div>
             <div id="orbit-model-options" class="field-grid"></div>
             <div id="orbit-manual-controls">
-              <button id="orbit-environment-template" type="button">下载当前模型 CSV 模板</button>
-              <div class="orbit-field-title">
-                <label for="orbit-environment-csv">上传空间环境序列 · UTF-8，最大 2 MiB</label>
-                <button type="button" class="help-trigger" aria-label="空间环境序列格式说明" aria-describedby="orbit-environment-help"></button>
-              </div>
-              <input id="orbit-environment-csv" type="file" accept=".csv,text/csv" aria-describedby="orbit-environment-help">
-              <p id="orbit-environment-help" hidden>模板表头含单位，向量分量逐列给出。请替换全部占位值，按模型时标准备滞后值、平均值和完整 ap 历史。插值使用上传序列的相邻 UTC 节点。TMD 仅插值分钟驱动时，太阳通量和 81 日均值按左侧节点取值。JB2008 手工输入的 dTc 只接受整数 K 的阶梯序列。UTC 须严格递增并覆盖模拟时段，软件不补缺或外推。</p>
+              <div id="orbit-manual-drivers" class="manual-drivers"></div>
             </div></div>
             <label id="orbit-density-label">恒密度 (kg/m³) <input id="orbit-density" type="number" value="4e-12" min="0" step="any"></label>
             <p id="orbit-model-info" class="hint"></p>
@@ -244,6 +238,7 @@
           </details>
           <details><summary>完整配置与时序 JSON</summary>
             <label>导入配置 <input id="orbit-json-file" type="file" accept=".json,application/json"></label>
+            <p id="orbit-csv-config" class="hint" hidden>正在使用单独选择的 CSV。下方为基本配置，保存时会写入已校验的序列和说明。应用完整配置会解除 CSV 绑定。</p>
             <textarea id="orbit-config" rows="22" spellcheck="false" aria-label="完整轨道配置 JSON"></textarea>
             <button id="orbit-apply-json" type="button">应用配置</button>
             <button id="orbit-save-json" type="button">保存配置 JSON</button>
@@ -497,6 +492,9 @@
             <p id="models-help" hidden>可同时勾选多个模型，分别设置驱动模式和模型选项。取消勾选会收起设置，重新勾选时保留原值。</p>
 
             <div id="manual-box" class="manual" hidden>
+              <div id="density-manual-drivers" class="manual-drivers"></div>
+              <details id="manual-legacy"><summary>兼容旧版驱动 JSON</summary>
+              <p class="muted">适用于已有文件和各位置取值不同的剖面。选择后仅使用此 JSON。</p>
               <div class="field-name">
                 <label for="manual-file">手工驱动文件</label>
                 <button type="button" class="help-trigger" aria-label="手工驱动文件说明" aria-describedby="manual-file-help"></button>
@@ -506,6 +504,8 @@
               <p id="manual-name" class="muted">未选择驱动文件</p>
               <button id="manual-preview" class="secondary" type="button">预览并校验手工驱动</button>
               <pre id="manual-preview-text" class="code small" hidden></pre>
+              <button type="button" id="manual-clear" hidden>改用 CSV</button>
+              </details>
             </div>
           </fieldset>
 
@@ -1219,6 +1219,7 @@
 <script src="/static/context-help.js"></script>
 <script src="/static/view-gestures.js"></script>
 <script src="/static/model-options.js"></script>
+<script src="/static/manual-drivers.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/orbit-earth.js"></script>
 <script src="/static/orbit-plots.js"></script>

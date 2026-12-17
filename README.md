@@ -37,7 +37,7 @@ Apple Silicon 的原生 arm64 环境会随该选项安装 Metal。更新依赖�
 “推理批量上限（行）”保留模型默认即可在 Apple Silicon 上按内存余量和压力自动选择。
 历史网格重跑自动沿用已记录的 `max_batch_rows`。新建任务复现时可手动选择同一档位。详见[批量选择](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
-每个模拟时刻需要此前 57 小时加 8 分钟的 OMNI 分钟数据，以及目标日前后各 40 天的日 F10.7。新建数据库任务默认使用「全部驱动线性插值」，需备齐相邻分钟和相邻 UTC 零时所对应的日值与居中窗口，最远用到目标日后第 41 天。居中窗口可能用到事后观测，请选择资料齐全的历史时段。缺测处理和数据库准备见[用户指南](docs/USER_GUIDE.md#tmd_resnetmodel-数据库计算)。也可在密度模拟的「手工驱动文件」模式导入[合成情景](docs/examples/tmd_resnet_manual.json)，对应 2008-08-08 12:00 UTC、400 km。标准差与采样细节见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
+每个模拟时刻需要此前 57 小时加 8 分钟的 OMNI 分钟数据，以及目标日前后各 40 天的日 F10.7。新建数据库任务默认使用「全部驱动线性插值」，需备齐相邻分钟和相邻 UTC 零时所对应的日值与居中窗口，最远用到目标日后第 41 天。居中窗口可能用到事后观测，请选择资料齐全的历史时段。缺测处理和数据库准备见[用户指南](docs/USER_GUIDE.md#tmd_resnetmodel-数据库计算)。密度与轨道模拟均可在[手动驱动文件](docs/USER_GUIDE.md#手动驱动文件)模式导入 [TMD 合成 CSV](docs/examples/tmd_resnet_orbit_synthetic.csv)。标准差与采样细节见[模型验证](docs/MODEL_VALIDATION.md#tmd_resnetmodel)。
 
 ### 一键启动与关闭
 

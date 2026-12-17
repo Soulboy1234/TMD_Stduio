@@ -1,7 +1,7 @@
 # 手动空间环境输入统一方案
 
 **设计稿 · 2026-12-17 · 基线 `0bae505`**　适用于密度模拟的四种输出和轨道模拟的「模型模拟密度」。
-当前版本的实际操作仍见[驱动模式](../USER_GUIDE.md#驱动模式)和[轨道环境输入 CSV](../DATA_DICTIONARY.md#轨道环境输入-csv)。
+本方案已实施。当前操作见[驱动模式](../USER_GUIDE.md#驱动模式)和[轨道环境输入 CSV](../DATA_DICTIONARY.md#轨道环境输入-csv)。
 
 建议两页共用一个「手动驱动文件（CSV）」面板。**一个模型一份 CSV，同一模型和选项在两页使用相同表头。**
 先选文件，旁边可直接下载模板。系统核对文件后，用户可以直接运行，也可以补充用途和来源。
@@ -120,4 +120,4 @@ time_utc,F10.7 (sfu),F10.7_81d (sfu),Ap (index)
 | 预报和历史 | 不展开说明可运行。预报无来源、晚签发、有效期或序列覆盖不足、关闭接受预报都要拦截。切换用途保留原始文件，不误标观测。轨道旧预报限制继续生效 |
 | 界面与负载 | 键盘、窄栏、深浅色均可操作。多选大文件、长 TMD 时序、取消、超限及迟到响应逐项测试。导出和恢复后逐文件比对哈希 |
 
-扩展现有[密度输入](../../tests/web/test_simulation_inputs.py)、[轨道驱动](../../tests/orbit/test_environment_drivers.py)、[预报](../../tests/orbit/test_msis_time_sampling.py)、[历史与缓存](../../tests/integration/test_grid_tasks.py)、[备份](../../tests/integration/test_backup.py)、[轨道表单](../../tests/js/orbit-ui.cjs)和[控制台交互](../../tests/js/studio-interface.cjs)测试。模型使用离线合成输入和模拟内核。上述通过条件是实施目标，当前验证范围见[本次记录](../BUILD_LOG.md#2026-12-17-手动空间环境输入方案)。
+扩展现有[密度输入](../../tests/web/test_simulation_inputs.py)、[轨道驱动](../../tests/orbit/test_environment_drivers.py)、[预报](../../tests/orbit/test_msis_time_sampling.py)、[历史与缓存](../../tests/integration/test_grid_tasks.py)、[备份](../../tests/integration/test_backup.py)、[轨道表单](../../tests/js/orbit-ui.cjs)和[控制台交互](../../tests/js/studio-interface.cjs)测试。模型使用离线合成输入和模拟内核。实施结果见[验收记录](../BUILD_LOG.md#2026-12-17-统一手动驱动文件)。

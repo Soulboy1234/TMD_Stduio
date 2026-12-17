@@ -222,6 +222,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 )
                 accepted = method == "POST" and endpoint in {
                     "run",
+                    "manual-config",
                     "validate",
                     "rerun",
                     "ingest",
@@ -299,8 +300,15 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(state.start_simulation(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/perturbation":
             self._send_json(state.start_perturbation(payload), HTTPStatus.ACCEPTED)
+        elif method == "POST" and path == "/api/manual/import":
+            self._send_json(state.manual_files.chunk(payload))
+        elif method == "POST" and path == "/api/manual/template":
+            self._send_json(state.manual_templates(payload), HTTPStatus.ACCEPTED)
         elif method == "POST" and path == "/api/manual/preview":
-            self._send_json(state.preview_manual(payload))
+            self._send_json(
+                state.preview_manual(payload),
+                HTTPStatus.ACCEPTED if "manual_files" in payload else HTTPStatus.OK,
+            )
         elif method == "POST" and path == "/api/job/cancel":
             self._send_json(state.cancel_job(str(payload.get("id", ""))))
         elif method == "POST" and path == "/api/sample":

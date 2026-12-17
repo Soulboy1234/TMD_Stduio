@@ -85,7 +85,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <a href="#p45">取消任务、查看日志与排错<em>45</em></a>
 <h2>09　命令行速查</h2>
 <a href="#p46">在终端检查与复现实例<em>46</em></a>
-</div></nav><aside>点击标题跳转，页脚可返回目录。网页版长按截图可放大。初次练习请打开第 9 页，使用同目录中的 manual.json。图中的版本、路径和记录编号以演示工作区为例。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　02　</span></footer></article>
+</div></nav><aside>点击标题跳转，页脚可返回目录。网页版长按截图可放大。初次练习请打开第 9 页，使用同目录中的 nrlmsis21-daily-synthetic.csv。图中的版本、路径和记录编号以演示工作区为例。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　02　</span></footer></article>
 <article id="p3" class=""><header><a href="#toc">01　入门与工作区</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>启动控制台，找到工作入口</h1>
 <figure class=""><img src="screens/home.jpg" alt="首次启动的密度模拟页。左侧切换模块，中间填写条件，右侧查看结果。"></figure><figcaption><b>图 01　</b>首次启动的密度模拟页。左侧切换模块，中间填写条件，右侧查看结果。</figcaption>
@@ -136,12 +136,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <aside>当前工作区仅保留最近完成的四次查询。旧页面下载失效时，重新执行相同查询。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　08　</span></footer></article>
 <article id="p9" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>用手工文件跑通示例</h1>
-<figure class=""><img src="screens/file.jpg" alt="手工驱动文件的校验预览。下方说明对应随附的 manual.json。"></figure><figcaption><b>图 07　</b>手工驱动文件的校验预览。下方说明对应随附的 manual.json。</figcaption>
+<figure class=""><img src="screens/file.jpg" alt="旧版 JSON 校验示意。新版可直接选择下方 CSV。"></figure><figcaption><b>图 07　</b>旧版 JSON 校验示意。新版可直接选择下方 CSV。</figcaption>
 <p><i>01</i><strong>选择输出</strong>进入「密度模拟」，选「全球经纬度图」。时刻填 2025-01-01T00:00:00Z，高度填 400 km，全球网格选 5°。</p>
-<p><i>02</i><strong>指定模型</strong>仅勾选 NRLMSIS 2.1，驱动模式选 Manual，地磁活动选 daily。打开 docs/manual/manual.json，点「预览并校验手工驱动」。</p>
+<p><i>02</i><strong>指定模型</strong>仅勾选 NRLMSIS 2.1，选「手动驱动文件」和 daily。选择<a href="nrlmsis21-daily-synthetic.csv">日 Ap 合成 CSV</a>，等待自动校验。</p>
 <p><i>03</i><strong>核对三项输入</strong>前一日 UTC 零时的 F10.7 为 150 sfu。当日零时的 F10.7_81d 为 150 sfu，日 Ap 为 4。检查单位、时间标签和文件哈希。这些数值来自项目用户指南的合成示例。</p>
 <p><i>04</i><strong>开始计算</strong>点「开始计算」。等底部显示完成，右侧应出现 37 × 72 网格，共 2,664 点。出现校验错误时，先确认日期和 daily 模式。</p>
-<aside>另存一份 JSON，只将 Ap 的 values 从 4 改成 20，重新导入计算。保留两组结果供后面比较。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　09　</span></footer></article>
+<aside>另存一份 CSV，只将第一行数据的 Ap 从 4 改成 20，重新导入计算。保留两组结果供后面比较。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　09　</span></footer></article>
 <article id="p10" class=""><header><a href="#toc">03　密度模拟</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>按模型配置驱动</h1>
 <figure class=""><img src="screens/options.jpg" alt="三个模型展开后的选项。不同驱动模式会显示不同的控件。"></figure><figcaption><b>图 08　</b>三个模型展开后的选项。不同驱动模式会显示不同的控件。</figcaption>
@@ -280,11 +280,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <aside>时变质量只影响气动响应。此处假设无推力，不能用质量变化模拟推进过程。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　26　</span></footer></article>
 <article id="p27" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>沿轨使用大气模型</h1>
-<figure class=""><img src="screens/modelorbit.jpg" alt="密度模型与环境 → 模型模拟密度。图中选择了给定空间环境输入序列。"></figure><figcaption><b>图 25　</b>密度模型与环境 → 模型模拟密度。图中选择了给定空间环境输入序列。</figcaption>
+<figure class=""><img src="screens/modelorbit.jpg" alt="密度模型与环境 → 模型模拟密度。图中旧版的序列输入现为「手动驱动文件」。"></figure><figcaption><b>图 25　</b>密度模型与环境 → 模型模拟密度。图中旧版的序列输入现为「手动驱动文件」。</figcaption>
 <p><i>01</i><strong>选择密度</strong>先确认开启「大气阻力」。选「模型模拟密度」，再选支持沿轨计算的模型。检查整个高度区间。NRLMSIS 沿轨默认采用整秒时间近似。</p>
 <p><i>02</i><strong>使用历史数据</strong>选择对应时段环境。Database 只读本地，Automatic 可按模型规则联网。TMD 选「本地历史库」。JB2008 要准备 SET 太阳指数和 dTc。</p>
-<p><i>03</i><strong>使用文件</strong>选择给定序列，TMD 选「手工驱动文件」。下载当前模型模板，按表头填单位与完整滞后分量，设置取样后上传 UTF-8 CSV。文件上限 2 MiB。</p>
-<p><i>04</i><strong>试跑 TMD</strong>装好权重与后端后，可用 docs/examples/tmd_resnet_orbit_synthetic.csv。设 2025-01-01 00:00 至 01:35 UTC，400 km，保留「自定义 / 合成输入」。</p>
+<p><i>03</i><strong>使用文件</strong>选「手动驱动文件」，按模板填写完整分量。每份 UTF-8 CSV 最大 16 MiB。可添加备选模型并批量选入，本次只用当前模型。</p>
+<p><i>04</i><strong>试跑 TMD</strong>装好权重与后端后，可用 docs/examples/tmd_resnet_orbit_synthetic.csv。设 2025-01-01 00:00 至 01:35 UTC，400 km，保留「情景模拟」。</p>
 <aside>外部预报输入为开发中，详见预报章节。使用手工文件时须按真实用途标注。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　27　</span></footer></article>
 <article id="p28" class=""><header><a href="#toc">05　轨道方案与传播</a><span>ThermoDensity Studio　 /　5.1.3</span></header>
 <h1>配置动力学、重力场和积分</h1>
@@ -386,8 +386,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:5mm;background:#0b263a;c
 <h1>外部预报与签发信息（开发中）</h1>
 <figure class=""><img src="screens/forecast.jpg" alt="开发中。图中为外部预报数据的签发与环境有效期字段，仅展示入口。"></figure><figcaption><b>图 38　</b>开发中。图中为外部预报数据的签发与环境有效期字段，仅展示入口。</figcaption>
 <p><i>01</i><strong>密度驱动（开发中）</strong>「接受预报驱动」决定是否允许上游预报样本参与。历史研究应关闭并核对未知质量状态。居中平均可能使用事后观测，不可据此宣称当时可用。</p>
-<p><i>02</i><strong>轨道输入（开发中）</strong>TMD 选「手工驱动文件」，其他模型选「给定空间环境输入序列」。上传外部文件，在「输入文件说明（可选）」中选择「外部预报数据」。</p>
-<p><i>03</i><strong>签发与有效期（开发中）</strong>按提供方记录填写签发 UTC、有效起止和版本。确认有效期覆盖计算窗口，核实签发时可取得的文件和 EOP。界面校验不能替代来源审核。</p>
+<p><i>02</i><strong>轨道输入（开发中）</strong>选择「手动驱动文件」，在文件下展开「输入文件说明（可选）」，选择「外部预报」。</p>
+<p><i>03</i><strong>签发与有效期（开发中）</strong>按提供方记录填写来源和签发 UTC，确认有效期与文件覆盖一致或填写实际起止。确认有效期覆盖计算窗口，核实签发时可取得的文件和 EOP。界面校验不能替代来源审核。</p>
 <p><i>04</i><strong>旧记录（开发中）</strong>旧版 Database 或 Automatic 预报可查看与导出。改作历史研究时先打开记录，点「复制方案」和「将当前配置改为历史回算」，检查覆盖后另算。</p>
 <aside>预报业务全部处于开发中。仅限了解界面与研究流程，不应把截图、旧记录或测试输出作为正式业务预报。</aside><footer><a href="#toc">返回目录　↑</a><span>ThermoDensity Studio　 /　40　</span></footer></article>
 <article id="p41" class=""><header><a href="#toc">08　历史、维护与排错</a><span>ThermoDensity Studio　 /　5.1.3</span></header>

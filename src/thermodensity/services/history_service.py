@@ -22,6 +22,7 @@ from thermodensity.core.schemas import (
     DriverMode,
     DriverProvenance,
     DriverTrace,
+    ManualCSVSource,
     ProvenanceStatus,
     QualityPolicy,
     SimulationRequest,
@@ -35,11 +36,14 @@ from thermodensity.data.types import parse_utc
 from thermodensity.models.base import ResolvedDrivers, driver_traces
 from thermodensity.models.drivers.manual import ManualValue
 from thermodensity.services.manual_drivers import load_manual_drivers
+from thermodensity.services.manual_preview import reload_csv
+from thermodensity.services.model_service import ModelService
 
 
 def _source_record(source: dict[str, Any]) -> SourceRecord:
     last_success = source.get("last_success_at_utc")
-    return SourceRecord(
+    cls = ManualCSVSource if source.get("product_id") == "manual-csv" else SourceRecord
+    return cls(
         **{
             **source,
             "quality_flags": tuple(source["quality_flags"]),
@@ -133,9 +137,12 @@ class StoredSamples:
 
 
 class HistoryService:
-    def __init__(self, repository: ModelRunRepository, cache: GridCache) -> None:
+    def __init__(
+        self, repository: ModelRunRepository, cache: GridCache, models: ModelService | None = None
+    ) -> None:
         self.repository = repository
         self.cache = cache
+        self.models = models
 
     def list_runs(
         self,
@@ -299,6 +306,15 @@ class HistoryService:
         )
         if not path.is_file():
             raise ValueError(f"Manual 驱动文件缺失或已移动：{path}")
+        if source.get("format") == "csv-v1":
+            if self.models is None:
+                raise ValueError("重读 CSV 需要当前模型注册表")
+            return reload_csv(
+                self.models,
+                request_from_run(run),
+                database_root(self.repository.database_path).resolve(),
+                source,
+            )
         items = load_manual_drivers(path).get(model, {})
         if not items or any(value.source.file_hash != source["sha256"] for value in items.values()):
             raise ValueError(f"Manual 驱动文件校验失败：{path}")

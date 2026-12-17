@@ -20,6 +20,13 @@ from thermodensity.orbit.time_system import OrbitClock, utc
 
 OrbitTimestamp = Annotated[datetime, BeforeValidator(utc)]
 SYNTHETIC_DRIVER_SOURCE = "合成假设，可编辑"
+# Only the exact distributed examples can be identified with certainty.
+SYNTHETIC_CSV_DIGESTS = frozenset(
+    {
+        "656c18ac28201ff7b9c192f18f4c4cbda45a484541b430811aaf3c3b59231de1",
+        "be66a7fc7c23fd51ce6b89564f352c510788f193bb4a5c2b1b503d0481b12b10",
+    }
+)
 
 
 class FrozenInput(BaseModel):
@@ -152,7 +159,17 @@ class OrbitSeries(FrozenInput):
         return self
 
 
+class ManualCSVReference(FrozenInput):
+    format: Literal["csv-v1"]
+    filename: str = Field(min_length=1, max_length=255)
+    sha256: Digest
+    declared: bool
+
+
 class EnvironmentConfig(FrozenInput):
+    manual_csv: ManualCSVReference | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     kind: Literal["constant", "model", "series"]
     series: OrbitSeries | None = None
     sample_reference: OrbitSeries | None = None
@@ -217,6 +234,16 @@ class EnvironmentConfig(FrozenInput):
             raise ValueError("environment: constant density requires density and no model")
         if self.kind == "model" and (not self.model or self.density_kg_m3 is not None):
             raise ValueError("environment: model requires model ID and no constant density")
+        if self.manual_csv and (
+            self.kind != "model"
+            or not self.drivers
+            or any(
+                part.file_sha256 != self.manual_csv.sha256 or part.mode != "series"
+                for _, parts in self.drivers
+                for part in parts
+            )
+        ):
+            raise ValueError("手动 CSV 的原件摘要与序列不一致")
         if self.driver_mode != "manual" and self.drivers:
             raise ValueError("environment: period drivers cannot be mixed with manual inputs")
         if (self.tmd_driver_interpolation is not None) != (

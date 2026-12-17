@@ -1,0 +1,253 @@
+"""End-to-end CSV workflow with isolated workspaces and synthetic drivers."""
+
+import base64
+import json
+from dataclasses import replace
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+
+import numpy as np
+import pytest
+from conftest import TIME, ExampleAdapter, grid_payload, wait_job
+
+from thermodensity.core.config import AppSettings
+from thermodensity.services.backup_service import create_backup, restore_backup
+
+END = "2025-01-01T13:00:00Z"
+HEADER = "time_utc,flux (sfu)"
+INPUT = f"\ufeff{HEADER}\r\n{TIME},100\r\n{END},110\r\n".encode()
+MODEL = {"model": "first", "mode": "manual"}
+
+
+def upload(client, raw=INPUT, model="first"):
+    key = ""
+    for offset in range(0, len(raw), 32):
+        code, r = client.post(
+            "/api/manual/import",
+            {
+                "filename": "test.csv",
+                "total": len(raw),
+                "offset": offset,
+                "upload": key,
+                "content_base64": base64.b64encode(raw[offset : offset + 32]).decode(),
+            },
+        )
+        assert code == 200, r
+        key = r["upload"]
+    assert r["sha256"] == sha256(raw).hexdigest()
+    return dict(model=model, upload=key, sha256=r["sha256"])
+
+
+def finish(client, path, data, error=None):
+    code, r = client.post("/api/" + path, data)
+    assert code == 202, r
+    job = wait_job(client, r["id"])
+    if error:
+        assert job["status"] == "failed" and error in job["error"], job.get("error")
+    else:
+        assert job["status"] == "completed", job.get("error")
+    return job["result"]
+
+
+def inputs(output, file):
+    return grid_payload(
+        output=output,
+        models=[MODEL],
+        manual_files=[file],
+        series=dict(end=END, step_hours=1),
+        section=dict(end=END, step_hours=1, fixed=20, resolution_deg=5),
+    )
+
+
+@pytest.mark.parametrize(
+    "output", ["global_grid", "time_series", "latitude_time", "longitude_time"]
+)
+def test_template_preview_run_restore_and_hash(console_factory, tmp_path, output):
+    console = console_factory()
+    client = console.client
+    doc = upload(client)
+    payload = inputs(output, doc | dict(scenario="historical", source="用户声明的合成测试来源"))
+    grid = output == "global_grid"
+    result = finish(client, "manual/template", payload)
+    body = base64.b64decode(result["content_base64"]).decode().splitlines()
+    assert body[0] == HEADER and len(body) == (2 if grid else 3)
+    result = finish(client, "manual/preview", payload)["first"]
+    assert result["unused"] == int(grid) and result["tags"][TIME]["flux"] == [TIME]
+    assert result["sample"] == [[TIME, 100], [END, 110]]
+    assert not (console.state.settings.data_root / "raw/manual").exists()
+    finish(client, "simulation", payload)
+    state = console.state
+    outcome = state.grid if grid else state.series if output == "time_series" else state.section
+    run_id = outcome.fields[0].run_id
+    details = state.workspace.history.details(run_id)
+    source = details["request"]["manual_source"]
+    assert source["format"] == "csv-v1"
+    assert source["source"] == "用户声明的合成测试来源" and source["scenario"] == "historical"
+    assert source["sha256"] == doc["sha256"] and source["filename"] == "test.csv"
+    path = state.settings.data_root / source["path"]
+    assert path.read_bytes() == INPUT
+    saved = outcome.fields[0].density_kg_m3.copy()
+    finish(client, "history/open", {"run_ids": [run_id]})
+    if not grid:
+        return
+    exported = finish(client, "export", {"directory": str(tmp_path / "csv-exports")})
+    summary = (Path(exported["path"]) / "summary.json").read_text()
+    assert doc["sha256"] in summary and "csv-v1" in summary and "test.csv" in summary
+    finish(client, "history/rerun", {"run_ids": [run_id]})
+    np.testing.assert_array_equal(state.grid.fields[0].density_kg_m3, saved)
+    assert state.grid.records[0]["status"] == "cache_hit"
+    finish(client, "simulation", inputs(output, doc))
+    assert state.grid.records[0]["status"] != "cache_hit"
+    assert state.grid.records[0]["request"]["manual_source"]["scenario"] is None
+    backup = tmp_path / "backup"
+    restored = tmp_path / "restore"
+    create_backup(state.settings.data_root, backup)
+    restore_backup(backup, restored)
+    other = console_factory(AppSettings(data_root=restored))
+    finish(other.client, "history/rerun", {"run_ids": [run_id]})
+    assert (restored / source["path"]).read_bytes() == INPUT
+    path.write_bytes(INPUT.replace(b"100", b"120"))
+    finish(client, "history/rerun", {"run_ids": [run_id]}, "校验失败")
+    finish(client, "simulation", payload, "归档")
+
+
+def test_bulk_and_bad_binding_no_partial_run(console_factory):
+    console = console_factory(
+        adapters=[ExampleAdapter(name, 0) for name in ("first", "second", "third")]
+    )
+    client = console.client
+    doc = upload(client)
+    second = upload(client, INPUT.replace(b"100", b"80"), "second")
+    models = [MODEL, dict(model="second", mode="manual")]
+    payload = grid_payload(models=models, manual_files=[second, doc])
+    archive = finish(client, "manual/template", payload)
+    with ZipFile(BytesIO(base64.b64decode(archive["content_base64"]))) as files:
+        assert files.namelist() == ["drivers-first.csv", "drivers-second.csv"]
+    for rows in (
+        [],
+        [doc],
+        [doc, doc],
+        [doc, dict(doc, model="second")],
+        [second, dict(doc, model="third")],
+    ):
+        assert client.post("/api/simulation", dict(payload, manual_files=rows))[0] == 400
+    assert client.post("/api/simulation", dict(payload, manual={"content": "{}"}))[0] == 400
+    assert client.post("/api/manual/template", grid_payload())[0] == 400
+    models.append(dict(model="third", mode="database"))
+    bad = dict(second, sha256="0" * 64)
+    finish(client, "simulation", dict(payload, manual_files=[bad, doc]), "校验失败")
+    service = console.state.workspace.simulation.models
+    assert service.registry.get("first").calls == 0 and not service.resolver.modes
+    finish(client, "simulation", payload)
+    records = console.state.grid.records
+    assert [r["request"].get("manual_source", {}).get("sha256") for r in records] == [
+        doc["sha256"],
+        second["sha256"],
+        None,
+    ]
+    assert client.post("/api/manual/import", dict(upload=doc["upload"], release=True))[0] == 200
+    assert client.post("/api/simulation", payload)[0] == 400
+    old = console.state.manual_files
+    assert (
+        client.post(
+            "/api/workspace",
+            {"data_root": str(console.state.settings.data_root.parent / "switched")},
+        )[0]
+        == 200
+    )
+    assert not console.state.manual_files.uploads and old is not console.state.manual_files
+    with pytest.raises(ValueError, match="失效"):
+        console.state.manual_files.bind(payload, {"first", "second"})
+
+
+def test_coverage_and_forecast_guards(console_factory):
+    console = console_factory()
+    c = console.client
+    doc = upload(c)
+    body = inputs("time_series", doc)
+    finish(c, "manual/preview", dict(body, series=dict(end=END, step_hours=0.5)), "12:30:00Z")
+    forecast = dict(doc, scenario="forecast", source="synthetic test only", issued_at=TIME)
+    confirmed = dict(forecast, use_coverage=True)
+    for row, message in [
+        (dict(doc, interpolation="step"), "精确匹配"),
+        (dict(doc, issued_at=TIME), "仅外部预报"),
+        (dict(doc, scenario="historical", source="合成假设，可编辑"), "合成"),
+        (dict(doc, scenario="forecast"), "来源"),
+        (forecast, "请确认"),
+        (dict(forecast, issued_at="2025-01-01"), "签发 UTC"),
+        (dict(confirmed, valid_start=TIME), "一种"),
+        (dict(confirmed, issued_at=END), "不能晚于"),
+        (dict(forecast, valid_start=TIME, valid_end=TIME), "预报有效期"),
+        (confirmed, "接受预报驱动"),
+    ]:
+        finish(c, "manual/preview", dict(body, manual_files=[row]), message)
+    body["quality"]["allow_predicted"] = True
+    finish(c, "simulation", dict(body, manual_files=[confirmed]))
+    record = console.state.workspace.history.details(console.state.series.fields[0].run_id)
+    assert record["inputs"][0]["source_records"][0]["prediction_status"] == "predicted"
+    assert record["request"]["manual_source"]["issued_at"] == TIME
+    one = upload(c, INPUT.split(END.encode())[0])
+    single = inputs("global_grid", dict(confirmed, **one))
+    single["quality"]["allow_predicted"] = True
+    finish(c, "manual/preview", single)
+    finish(c, "simulation", single)
+
+
+def test_orbit_uses_only_active_csv_and_freezes_forecast(console_factory):
+    adapter = ExampleAdapter("first", 0)
+    adapter.metadata = replace(adapter.metadata, orbit_supported=True, orbit_driver_cadence_s=3600)
+    console = console_factory(adapters=[adapter])
+    client = console.client
+    data = json.loads(
+        (Path(__file__).parents[1] / "fixtures/orbit/synthetic_request.json").read_text()
+    )
+    start = data["initial_state"]["epoch"]
+    end = data["end"] = "2025-01-01T00:00:30Z"
+    raw = f"{HEADER}\n{start},100\n{end},110\n".encode()
+    doc = upload(client, raw)
+    forecast = dict(
+        doc,
+        source="synthetic forecast test",
+        issued_at=start,
+        valid_start=start,
+        valid_end=end,
+        scenario="forecast",
+    )
+    payload = dict(time=start, end=end, models=[MODEL], orbit=True, manual_files=[forecast])
+    tpl = finish(client, "manual/template", payload)
+    assert base64.b64decode(tpl["content_base64"]).decode().splitlines()[0] == HEADER
+    preview = finish(client, "manual/preview", payload)
+    assert preview["sha256"] == doc["sha256"] and preview["sampling"] == "step"
+    assert client.post("/api/manual/template", dict(payload, end=start))[0] == 400
+    finish(
+        client,
+        "manual/preview",
+        dict(payload, manual_files=[dict(doc, interpolation="tmd_minute_linear")]),
+        "仅 TMD",
+    )
+    finish(client, "manual/preview", dict(payload, manual_files=[doc], end=END), "覆盖")
+    data["environment"].update(
+        kind="model", model="first", density_kg_m3=None, driver_mode="manual"
+    )
+    data["manual_files"] = [forecast]
+    assert client.post("/api/orbit/run", dict(data, manual_files=[doc, doc]))[0] == 400
+    frozen = finish(client, "orbit/manual-config", data)
+    assert "manual_files" not in frozen
+    assert client.post("/api/orbit/run", dict(frozen, manual_files=[doc]))[0] == 400
+    finish(client, "orbit/validate", data)
+    run = finish(client, "orbit/run", data)
+    code, request = client.get("/api/orbit/request?run_id=" + run["run_id"])
+    assert code == 200 and "manual_files" not in request
+    env = request["environment"]
+    assert env["manual_csv"] == dict(
+        format="csv-v1", filename="test.csv", sha256=doc["sha256"], declared=True
+    )
+    assert env["source"] == forecast["source"] and env["scenario"] == "forecast"
+    assert dict(env["drivers"])["flux"][0]["file_sha256"] == sha256(raw).hexdigest()
+    assert frozen["environment"]["drivers"] == env["drivers"]
+    frozen["environment"]["manual_csv"]["sha256"] = "0" * 64
+    assert client.post("/api/orbit/normalize", frozen)[0] == 400
+    assert client.post("/api/manual/import", dict(upload=doc["upload"], release=True))[0] == 200
+    finish(client, "orbit/rerun", {"run_id": run["run_id"]})

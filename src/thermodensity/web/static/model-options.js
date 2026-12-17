@@ -19,7 +19,7 @@ window.ModelOptions = {
     if (value?.startsWith("Missing model-local weights: ")) return "缺少本地模型权重，路径见完整模型信息";
     return modelNotes.get(value) ?? value;
   },
-  tmdModes: {database: "本地历史库", manual: "手工驱动文件"},
+  tmdModes: {database: "本地历史库", manual: "手动驱动文件"},
   tmdOrder: ["driver_interpolation", "current_gap", "mc_samples", "mc_seed", "batch_rows"],
   status(value) {
     return ({experimental: "实验性", available: "可用", unavailable: "不可用",

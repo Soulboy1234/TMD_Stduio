@@ -13,7 +13,7 @@ from thermodensity.core.exceptions import StorageError
 from thermodensity.core.files import file_sha256
 from thermodensity.core.grid import GlobalGrid
 from thermodensity.core.result import encode_json, result_hash
-from thermodensity.core.schemas import DensityField, SimulationRequest
+from thermodensity.core.schemas import DensityField, ManualCSVSource, SimulationRequest
 from thermodensity.core.workspace_lock import database_root
 from thermodensity.core.workspace_paths import WorkspacePaths
 from thermodensity.data.database.schema import connect, transaction
@@ -124,6 +124,8 @@ class ModelRunRepository:
             for trace in sorted(drivers.provenance, key=lambda item: item.parameter):
                 values = drivers.values[trace.parameter]
                 source = trace.sources[0]
+                if isinstance(source, ManualCSVSource):
+                    stored["manual_source"] = source.reference()
                 sources = [asdict(item) for item in trace.sources]
                 flags = {flag for item in trace.sources for flag in item.quality_flags}
                 levels = flags & {"definitive", "provisional", "quicklook", "unknown"}
